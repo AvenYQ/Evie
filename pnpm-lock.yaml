@@ -1133,6 +1133,12 @@ importers:
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@t3tools/tasks-contracts':
+        specifier: workspace:*
+        version: link:../../packages/tasks-contracts
+      '@t3tools/tasks-web':
+        specifier: workspace:*
+        version: link:../../packages/tasks-web
       '@tanstack/react-pacer':
         specifier: ^0.19.4
         version: 0.19.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

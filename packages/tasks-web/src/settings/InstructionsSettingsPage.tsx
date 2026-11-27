@@ -1,4 +1,6 @@
 import {
+  CUSTOM_INSTRUCTIONS_MAX_CHARS,
+  DEFAULT_CUSTOM_INSTRUCTIONS,
   defaultTaskPromptSettings,
   EMPTY_TASK_PROMPT_SETTINGS,
   LEGACY_TASK_WORKFLOW_VERSION,
@@ -7,13 +9,7 @@ import {
   type TaskPromptSettings,
   type TaskWorkflowVersion,
 } from "@t3tools/tasks-contracts/v1";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  CUSTOM_INSTRUCTIONS_MAX_CHARS,
-  DEFAULT_CUSTOM_INSTRUCTIONS,
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -26,8 +22,6 @@ import { SettingsPageContainer } from "../../../../apps/web/src/components/setti
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { ensureLocalApi } from "../../../../apps/web/src/localApi.ts";
 import { useServerConfigs } from "../../../../apps/web/src/state/entities.ts";
-import { serverEnvironment } from "../../../../apps/web/src/state/server.ts";
-import { useAtomCommand } from "../../../../apps/web/src/state/use-atom-command.ts";
 import {
   readTasksWebAccess,
   readTasksWebClient,
@@ -148,9 +142,7 @@ function InstructionsSettingsPage() {
   const { scope, search, environment } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const environmentLabel = environment?.label ?? null;
-  const savedCustomInstructions =
-    environment?.serverConfig?.settings.customInstructions ??
-    DEFAULT_SERVER_SETTINGS.customInstructions;
+  const savedCustomInstructions = DEFAULT_CUSTOM_INSTRUCTIONS;
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   // Tasks keys a project's additions by its checkout on that environment.
   const memberId = isProjectScope
@@ -164,6 +156,7 @@ function InstructionsSettingsPage() {
       savedCustomInstructions,
       project: projectTitle === null ? null : { id: memberId, title: projectTitle },
     }),
+    // oxlint-disable-next-line react/memo-dependencies -- The target embeds the saved text, so it must change with it.
     [environmentId, environmentLabel, memberId, projectTitle, savedCustomInstructions],
   );
   const searchKey = JSON.stringify(search);
@@ -257,9 +250,6 @@ function InstructionsEditor({
     !readTasksWebAccess(environmentId).canReadTasks
       ? undefined
       : readTasksWebClient(environmentId);
-  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    reportFailure: false,
-  });
   const projectId = project?.id ?? null;
   // The global texts a project's additions follow, shown for context.
   const [globalPrompts, setGlobalPrompts] = useState<TaskPromptSettings>();
@@ -296,12 +286,15 @@ function InstructionsEditor({
   const editingAllChats = tab.id === ALL_CHATS_TAB.id;
   const promptDefaults = promptDefaultsFor(project, workflowVersion);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells the parent page whether the editor has unsaved edits.
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   // Config events (provider status, keybindings, settings) reload the texts
   // without disabling the editor or replacing fields edited on the page.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refetches the server's texts on a config event, keeping the editor in step with settings saved elsewhere.
   useEffect(() => {
     let cancelled = false;
+    // oxlint-disable-next-line react/set-state-in-effect -- Clears the last load's error before refetching; the load's own state lands in the promise callbacks.
     setError(undefined);
     if (!api) {
       setLoading(false);
@@ -333,11 +326,14 @@ function InstructionsEditor({
     return () => {
       cancelled = true;
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A config event changes the client the texts come from, not the ids.
   }, [api, projectId, serverConfigs]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Hands the All chats text back to the saved value once the server's settings catch up with a save.
   useEffect(() => {
     // Hand back to the saved value once settings catch up with a save.
     if (customInstructionsDraft?.text === savedCustomInstructions) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Dropping the draft is the whole point of this effect.
       setCustomInstructionsDraft(undefined);
     }
   }, [customInstructionsDraft, savedCustomInstructions]);
@@ -388,14 +384,6 @@ function InstructionsEditor({
           });
           return;
         }
-      } else if (customInstructionsDirty && environmentId !== null) {
-        const result = await updateServerSettings({
-          environmentId,
-          input: { patch: { customInstructions } },
-        });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-        const stored = result.value.customInstructions;
-        setCustomInstructionsDraft({ text: stored, base: stored });
       }
       toastManager.add({ type: "success", title: gt("Instructions saved") });
     } catch (cause) {
@@ -424,9 +412,9 @@ function InstructionsEditor({
     promptsDirty,
     saved,
     saving,
-    updateServerSettings,
   ]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the page's save-shortcut listener in step with the current save handler.
   useEffect(() => {
     const handleSaveShortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {

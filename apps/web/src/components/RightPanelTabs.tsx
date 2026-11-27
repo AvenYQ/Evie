@@ -41,6 +41,7 @@ import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dn
 import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  Blocks,
   Bot,
   CircleDotIcon,
   Smartphone,
@@ -57,6 +58,7 @@ import {
   VolumeOffIcon,
 } from "lucide-react";
 import {
+  type ComponentType,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
@@ -116,6 +118,10 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import {
+  productRightPanelSurface,
+  useShownProductRightPanelSurfaces,
+} from "~/product/ProductSlots";
 
 export interface RightPanelTabsProps {
   mode: PreviewPanelMode;
@@ -160,6 +166,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Offers product feature surfaces (e.g. Tasks); left out where the panel is not beside a thread. */
+  onAddFeatureSurface?: ((featureSurfaceId: string) => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -223,6 +231,30 @@ const SURFACE_UNAVAILABLE_HINTS = {
   device: msg("Available from a thread."),
   sideChat: msg("Available after the first message."),
 } as const;
+
+interface FeatureSurfaceAction {
+  readonly label: string;
+  readonly icon: ComponentType<{ readonly className?: string }>;
+  readonly shortcut: string;
+  readonly available: true;
+  readonly disabledReason: string;
+  readonly onClick: () => void;
+}
+
+function featureSurfaceActions(
+  surfaces: ReturnType<typeof useShownProductRightPanelSurfaces>,
+  onAdd: ((featureSurfaceId: string) => void) | undefined,
+): FeatureSurfaceAction[] {
+  if (!onAdd) return [];
+  return surfaces.map((surface) => ({
+    label: surface.label,
+    icon: surface.icon,
+    shortcut: surface.shortcut,
+    available: true,
+    disabledReason: "",
+    onClick: () => onAdd(surface.id),
+  }));
+}
 
 type TabContextMenuAction =
   | "open-in-main-view"
@@ -355,6 +387,7 @@ function RightPanelEmptyState(props: {
   deviceAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  featureActions: readonly FeatureSurfaceAction[];
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -432,6 +465,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
+    ...props.featureActions,
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -631,6 +665,10 @@ function surfaceTitle(
         surface,
         resolve(msg("Thread on {label}", { label: surface.label })),
       );
+    case "feature":
+      return resolve(
+        productRightPanelSurface(surface.featureSurfaceId)?.label ?? surface.featureSurfaceId,
+      );
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
@@ -725,6 +763,10 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
+    case "feature": {
+      const Icon = productRightPanelSurface(surface.featureSurfaceId)?.icon ?? Blocks;
+      return <Icon className="size-3 shrink-0" />;
+    }
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1167,6 +1209,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     });
   };
 
+  const featureActions = featureSurfaceActions(
+    useShownProductRightPanelSurfaces(),
+    props.onAddFeatureSurface,
+  );
   const addSurfaceActions = [
     {
       label: msg("Browser"),
@@ -1237,6 +1283,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...featureActions,
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1708,6 +1755,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             deviceAvailable={props.deviceAvailable}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            featureActions={featureActions}
           />
         ) : (
           props.children

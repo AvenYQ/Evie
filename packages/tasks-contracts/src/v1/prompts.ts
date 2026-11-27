@@ -8,6 +8,11 @@ import * as Schema from "effect/Schema";
 
 import { LEGACY_TASK_WORKFLOW_VERSION, type TaskWorkflowVersion } from "./tasks.ts";
 
+/** Maximum character count for shared custom instructions when edited via Tasks settings. */
+export const CUSTOM_INSTRUCTIONS_MAX_CHARS = 20_000;
+/** Default shared custom instructions text (Evie does not define a separate core setting). */
+export const DEFAULT_CUSTOM_INSTRUCTIONS = "";
+
 // Shipped defaults reach existing installs only as instruction updates: change one together
 // with a new entry in instructionUpdates.ts, never with a migration that rewrites stored texts.
 // See docs/internals/instruction-updates.md.
@@ -56,12 +61,9 @@ const InstructionsTexts = Schema.Struct({
 });
 
 /**
- * The settings page save; fields left out stay as they are. `allChats` is the
- * core `customInstructions` setting: saving it here records it in the
- * instructions history. `base` holds the text a field had when the page loaded
- * it: a field whose current text differs was changed elsewhere and is not saved.
- * With `projectId` the save edits that project's additions; `allChats` is
- * global only and is refused then.
+ * The settings page save: fields left out stay as they are; `base` is the text a field had when
+ * the page loaded it, so a field whose text differs elsewhere is not overwritten. `allChats` is
+ * the core `customInstructions` setting and global only, refused with `projectId`.
  */
 export const TaskPromptSettingsUpdateInput = Schema.Struct({
   projectId: Schema.optional(TrimmedNonEmptyString),

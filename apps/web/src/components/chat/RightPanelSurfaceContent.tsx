@@ -28,6 +28,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { ProductRightPanelSurface } from "../../product/ProductSlots";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -250,6 +251,15 @@ export function RightPanelSurfaceContent(props: {
           panelRef={threadRef}
           surface={surface}
           visible={visible && props.activeSurfaceId === surface.id}
+        />
+      );
+    case "feature":
+      return (
+        <ProductRightPanelSurface
+          featureSurfaceId={surface.featureSurfaceId}
+          environmentId={props.environmentId}
+          threadId={threadRef.threadId}
+          projectId={props.pullRequest.projectId}
         />
       );
     case "device":

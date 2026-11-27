@@ -4,6 +4,9 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   resolve: {
+    // Same resolvers as apps/web: `~` for its sources, and the tsconfig paths that map
+    // `@pierre/words/{core,wasm}` past that package's exports field.
+    tsconfigPaths: true,
     alias: {
       "~": NodeURL.fileURLToPath(new URL("../../apps/web/src", import.meta.url)),
     },

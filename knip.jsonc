@@ -117,9 +117,27 @@
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
       // `src/product/ProductSlots.tsx` exposes host slots staged for later Evie batches.
+      // Batch 2 brings the sidebar, composer and bots base as tasks-web's internal dependency
+      // only, and the web extension base for the build-time feature entry; Batch 3 wires those
+      // exports, so their unused ones are expected until then.
       "ignoreIssues": {
         "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
         "src/product/ProductSlots.tsx": ["exports"],
+        "src/adaptiveSidebar/**": ["exports"],
+        "src/components/bot-character-configurable/**": ["exports"],
+        "src/components/chat/composerTaskDrag.ts": ["exports"],
+        "src/components/errors/ErrorDetails.tsx": ["exports"],
+        "src/composerFooter/**": ["exports"],
+        "src/extensionApi.ts": ["exports"],
+        "src/linkedProjects/**": ["exports"],
+        "src/product/sidebarThreadClaims.ts": ["exports"],
+        "src/serverUpToDate/**": ["exports"],
+        "src/sidebarComputers/**": ["exports"],
+        "src/sidebarMetrics/**": ["exports"],
+        "src/sidebarNotifications/**": ["exports"],
+        "src/sidebarProjects/**": ["exports"],
+        "src/sidebarThreadRow/**": ["exports"],
+        "src/timelineMinimapDays/**": ["exports"],
       },
     },
     "apps/marketing": {
@@ -171,6 +189,17 @@
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
+    },
+    "packages/tasks-web": {
+      "includeEntryExports": true,
+      // Batch 3 (bots) and Batch 4 (automations, reminders) register these from feature.tsx.
+      // Batch 2 leaves them unregistered on purpose, so nothing imports them yet.
+      "ignore": [
+        "src/bots/BotMentionNotificationCard.tsx",
+        "src/bots/BotPage.tsx",
+        "src/planner/reminders/TaskReminderNotifications.tsx",
+        "src/ui/AutomationsRoute.tsx",
+      ],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

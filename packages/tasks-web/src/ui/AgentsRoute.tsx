@@ -9,8 +9,8 @@ import {
   type AppModelOption,
 } from "../../../../apps/web/src/modelSelection.ts";
 import {
+  brandProviderInstanceEntries,
   deriveProviderInstanceEntries,
-  sortProviderInstanceEntries,
 } from "../../../../apps/web/src/providerInstances.ts";
 import { useEnvironmentProviders } from "../../../../apps/web/src/state/environments.ts";
 
@@ -44,8 +44,9 @@ export default function AgentsRoute() {
     )) {
       const environmentProviders = providersByEnvironment.get(environmentId);
       if (!environmentProviders) continue;
-      const entries = sortProviderInstanceEntries(
+      const entries = brandProviderInstanceEntries(
         deriveProviderInstanceEntries(environmentProviders),
+        settings,
       );
       const modelOptionsByInstance = new Map<ProviderInstanceId, readonly AppModelOption[]>();
       for (const entry of entries) {
