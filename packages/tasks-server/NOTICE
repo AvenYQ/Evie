@@ -1,0 +1,18 @@
+Tasks packages (tasks-contracts, tasks-server, tasks-web)
+
+These three packages are copied from Up.computer, https://github.com/krl-gr/upcomputer,
+at commit 714b9ec506f3ac53d30f338c412032fa40906224 (2026-11-25), and changed for
+Evie:
+
+  - the product feature, its RPC namespaces and its feature-migration namespace
+    are renamed from Up.computer's to Evie's (`evie.tasks`);
+  - the V1 cutover, the V1/Wande import and the telemetry code are removed;
+  - the remaining feature code reaches the host application through Evie's
+    extension API instead of Up.computer's.
+
+Up.computer is licensed under the MIT License; its full text is in LICENSE in
+this directory. Up.computer in turn builds on T3 Code,
+https://github.com/pingdotgg/t3code, also MIT licensed.
+
+Files that differ from the source commit are the ones this notice describes;
+no file carries a separate license or notice of its own.
