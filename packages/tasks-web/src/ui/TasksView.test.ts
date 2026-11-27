@@ -88,6 +88,16 @@ test("the rendered table preserves global order and exposes accessible isolated 
           new URL("../../../../packages/contracts/src/index.ts", import.meta.url),
         ),
         "~": NodeURL.fileURLToPath(new URL("../../../../apps/web/src", import.meta.url)),
+        // apps/web's tsconfig paths reach these past @pierre/words' exports field.
+        "@pierre/words/core": NodeURL.fileURLToPath(
+          new URL("../../../../apps/web/node_modules/@pierre/words/dist/core.js", import.meta.url),
+        ),
+        "@pierre/words/wasm": NodeURL.fileURLToPath(
+          new URL(
+            "../../../../apps/web/node_modules/@pierre/words/dist/words.wasm.mjs",
+            import.meta.url,
+          ),
+        ),
         "@t3tools/client-runtime/environment": NodeURL.fileURLToPath(
           new URL("../../../../packages/client-runtime/src/environment/index.ts", import.meta.url),
         ),

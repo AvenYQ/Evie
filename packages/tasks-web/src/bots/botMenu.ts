@@ -16,10 +16,9 @@ import { botPage, readShownBots } from "./botData.tsx";
  * already owns. A busy chat is offered, and the bot page explains why it must wait.
  */
 export function canBecomeBotChat(
-  thread: Pick<
-    EnvironmentThreadShell,
-    "id" | "sidebarHidden" | "archivedAt" | "deletedAt" | "lineage"
-  >,
+  thread: Pick<EnvironmentThreadShell, "id" | "archivedAt" | "deletedAt" | "lineage"> & {
+    readonly sidebarHidden?: boolean | undefined;
+  },
   bots: ReadonlyArray<Pick<Bot, "threadId" | "latestTaskRun">>,
 ) {
   return (

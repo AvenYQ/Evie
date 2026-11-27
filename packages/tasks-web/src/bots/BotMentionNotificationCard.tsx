@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CircleAlertIcon, MessageCircleIcon } from "lucide-react";
 
@@ -24,6 +24,23 @@ function BotFace(props: {
   );
 }
 
+interface BotMentionNotificationSource {
+  readonly kind: "bot_mention";
+  readonly step: "sent" | "request" | "reply";
+  readonly agentId: string;
+  readonly name: string;
+  readonly botThreadId: ThreadId;
+}
+
+function isBotMentionSource(source: unknown): source is BotMentionNotificationSource {
+  return (
+    typeof source === "object" &&
+    source !== null &&
+    "kind" in source &&
+    (source as { readonly kind?: unknown }).kind === "bot_mention"
+  );
+}
+
 /**
  * A bot the person asked with `@` from this chat: their message, a question the bot waits on
  * in its own chat, and the bot's reply, which it wrote in its chat.
@@ -31,8 +48,9 @@ function BotFace(props: {
 export function BotMentionNotificationCard(props: ExperimentalWebNotificationCardProps) {
   const gt = useGT();
   const { notification } = props;
-  if (notification.source.kind !== "bot_mention") return null;
-  const { source } = notification;
+  const rawSource: unknown = notification.source;
+  if (!isBotMentionSource(rawSource)) return null;
+  const source = rawSource;
   const replied = source.step === "reply" && notification.outcome === "completed";
   const openChat = (
     <InlineButton

@@ -1,4 +1,4 @@
-import { type AssistantCitation } from "@t3tools/contracts";
+import { isTaskOutputCitation, type AssistantCitation } from "@t3tools/contracts";
 
 import { mathWrapperOf } from "../markdown-clipboard";
 
@@ -24,13 +24,16 @@ export function findAssistantCitationSourceAnchor(
   document: Document,
   citation: AssistantCitation,
 ): AssistantCitationSourceAnchor | null {
+  const [sourceId, threadId] = isTaskOutputCitation(citation)
+    ? [citation.taskId, undefined]
+    : [citation.messageId, citation.threadId];
   const source = [
     ...document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
   ].find(
     (element) =>
-      element.dataset.assistantCitationSource === citation.messageId &&
+      element.dataset.assistantCitationSource === sourceId &&
       element.dataset.assistantCitationEnvironment === citation.environmentId &&
-      element.dataset.assistantCitationThread === citation.threadId,
+      element.dataset.assistantCitationThread === threadId,
   );
   const viewport = source?.closest<HTMLElement>("[data-assistant-citation-viewport]");
   if (!source || !viewport) return null;

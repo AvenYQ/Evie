@@ -1,10 +1,15 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
+import {
+  isTaskOutputCitation,
+  type AssistantCitation,
+  type ResponseContextRecord,
+} from "@t3tools/contracts";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useOpenTask } from "@t3tools/tasks-web/openTask";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
@@ -39,8 +44,17 @@ import { textDirection } from "~/textDirection";
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
   const sourceThread = useQuietThreadShell(
-    scopeThreadRef(citation.environmentId, citation.threadId),
+    isTaskOutputCitation(citation)
+      ? null
+      : scopeThreadRef(citation.environmentId, citation.threadId),
   );
+  const openTask = useOpenTask();
+  if (isTaskOutputCitation(citation)) {
+    return {
+      ...openTask.linkProps(citation.environmentId, citation.taskId),
+      "data-markdown-copy": serializeAssistantCitation(citation),
+    };
+  }
   return {
     ...assistantCitationRoute(citation, sourceThread),
     "data-markdown-copy": serializeAssistantCitation(citation),
@@ -55,6 +69,12 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
 }
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
+
+const isTitleOnlyTaskCitation = (citation: AssistantCitation): boolean =>
+  isTaskOutputCitation(citation) &&
+  citation.prefix === "" &&
+  citation.suffix === "" &&
+  flat(citation.text) === flat(citation.taskTitle);
 
 /**
  * The card a response shows as inside a message. Clicking it goes to the source; a comment follows
@@ -76,7 +96,7 @@ function ResponseCard({
   cardCopyMarkdown?: string;
   label: string;
   title?: string | undefined;
-  preview: ReactNode;
+  preview: ReactNode | null;
   comment?: string | undefined;
   leading: boolean;
   trailing: boolean;
@@ -103,9 +123,11 @@ function ResponseCard({
             {title}
           </span>
         ) : null}
-        <span className="line-clamp-2" dir={textDirection(citation.text)}>
-          {preview}
-        </span>
+        {preview !== null ? (
+          <span className="line-clamp-2" dir={textDirection(citation.text)}>
+            {preview}
+          </span>
+        ) : null}
       </Link>
       {comment ? (
         <span className="mt-1.5 block whitespace-pre-wrap" dir={textDirection(comment)}>
@@ -128,18 +150,30 @@ export function AssistantCitationEmbed({
 }) {
   const gt = useGT();
   const wholeResponse = citation.prefix === "" && citation.suffix === "";
+  const titleOnlyTask = isTitleOnlyTaskCitation(citation);
   const { comment, ...quoted } = citation;
   return (
     <ResponseCard
       citation={citation}
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
-      label={gt("Go to quoted response: {label}", { label: assistantCitationLabel(quoted) })}
+      label={
+        titleOnlyTask
+          ? gt("Go to quoted task: {label}", { label: assistantCitationLabel(quoted) })
+          : isTaskOutputCitation(citation)
+            ? gt("Go to quoted task output: {label}", { label: assistantCitationLabel(quoted) })
+            : gt("Go to quoted response: {label}", { label: assistantCitationLabel(quoted) })
+      }
+      title={
+        isTaskOutputCitation(citation)
+          ? gt("Task: {title}", { title: citation.taskTitle })
+          : undefined
+      }
       comment={comment}
       leading={leading}
       trailing={trailing}
       preview={
-        wholeResponse ? (
+        titleOnlyTask ? null : wholeResponse ? (
           flat(citation.text)
         ) : (
           <>
@@ -270,7 +304,13 @@ export function AssistantCitationChip({
     <Link
       {...sourceLinkProps}
       className="inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm"
-      aria-label={gt("View cited assistant text: {label}", { label })}
+      aria-label={
+        isTitleOnlyTaskCitation(citation)
+          ? gt("View cited task: {label}", { label })
+          : isTaskOutputCitation(citation)
+            ? gt("View cited task output: {label}", { label })
+            : gt("View cited assistant text: {label}", { label })
+      }
     >
       <QuoteIcon aria-hidden="true" />
       <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>

@@ -1,4 +1,8 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  isTaskOutputCitation,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
   use,
@@ -56,8 +60,9 @@ export function AssistantCitationCommentEditor({
     ownerKey: JSON.stringify([
       "citation",
       environmentId,
-      citation.threadId,
-      citation.messageId,
+      ...(isTaskOutputCitation(citation)
+        ? [citation.taskId]
+        : [citation.threadId, citation.messageId]),
       citation.start,
       citation.end,
     ]),

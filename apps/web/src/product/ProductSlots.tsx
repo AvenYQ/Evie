@@ -10,6 +10,7 @@ import { BlankWorkspacePage } from "../components/BlankWorkspacePage";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { WEB_PRODUCT } from "./productEntry";
+import { useHiddenRightPanelSurfaces } from "./rightPanelSurfaceVisibility";
 import type {
   ExperimentalWebRightPanelSurfaceContribution,
   ExperimentalWebRightPanelSurfaceProps,
@@ -222,6 +223,12 @@ export function ProductSettingsPage(props: { readonly pathname: string }) {
 /** Feature surfaces the right panel beside a thread offers after core's. */
 export function productRightPanelSurfaces(): ReadonlyArray<ExperimentalWebRightPanelSurfaceContribution> {
   return WEB_PRODUCT.rightPanelSurfaces;
+}
+
+/** Feature surfaces currently shown in the right panel launcher and "+" menu. */
+export function useShownProductRightPanelSurfaces(): ReadonlyArray<ExperimentalWebRightPanelSurfaceContribution> {
+  const { hidden } = useHiddenRightPanelSurfaces();
+  return WEB_PRODUCT.rightPanelSurfaces.filter((surface) => !hidden.includes(surface.id));
 }
 
 export function productRightPanelSurface(

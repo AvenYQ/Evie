@@ -336,16 +336,19 @@ function BotForm({
       throw cause;
     }
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the retry handler's ref in step with the autosave the button calls.
   useEffect(() => {
     retrySave.current = () => autosave.schedule(0);
   }, [autosave]);
   const textKey = JSON.stringify([name, instructions]);
   const choiceKey = JSON.stringify([appearance, selection, runtimeMode, projectId, memoryMode]);
   // Text saves after a pause in typing or when the field loses focus; a pick saves at once.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the autosave timer in step with a pause in typing.
   useEffect(() => {
     autosave.schedule(800);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key is the change that schedules a save.
   }, [autosave, textKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Saves a pick at once, outside React's render.
   useEffect(() => {
     autosave.schedule(0);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key is the change that schedules a save.
@@ -383,7 +386,19 @@ function BotForm({
       });
     });
   };
-  const restoreNotices = (configs.get(environmentId)?.backgroundNotices ?? []).filter(
+  const backgroundNotices = (
+    configs.get(environmentId) as
+      | {
+          readonly backgroundNotices?: ReadonlyArray<{
+            readonly id: string;
+            readonly title: string;
+            readonly message: string;
+            readonly detail?: string;
+          }>;
+        }
+      | undefined
+  )?.backgroundNotices;
+  const restoreNotices = (backgroundNotices ?? []).filter(
     (notice) => notice.id === `bots:restore:${id}` || notice.id === `bots:name:${id}`,
   );
   const remove = () => {
@@ -930,6 +945,7 @@ function MemorySections({
   // Null until the first read returns, so the empty line does not flash before it.
   const [entries, setEntries] = useState<ReadonlyArray<BotMemory> | null>(null);
   const [error, setError] = useState<unknown>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads the bot's saved memories once on mount; they have no atom yet.
   useEffect(() => {
     let disposed = false;
     client.memory({ agentId: bot.agent.id }).then(

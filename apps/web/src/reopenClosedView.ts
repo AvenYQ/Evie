@@ -163,6 +163,9 @@ export async function reopenClosedView(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "feature":
+      panels.openFeature(ref, surface.featureSurfaceId);
+      break;
     default:
       panels.open(ref, surface.kind);
   }
