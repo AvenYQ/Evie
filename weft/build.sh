@@ -38,6 +38,11 @@ APP="$(find "$UNPACKED" -maxdepth 1 -name "$APP_NAME.app" -type d | head -1)"
 # 新格式图标（Assets.car + CFBundleIconName）缺了，macOS 会把扁平图自动玻璃化，边缘出白点。
 [[ -f "$APP/Contents/Resources/Assets.car" ]] && /usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$APP/Contents/Info.plist" >/dev/null \
   || { echo "✗ 包内没有 Icon Composer 图标（Assets.car / CFBundleIconName）" >&2; exit 1; }
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist" 2>/dev/null || true)"
+[[ "$BUNDLE_ID" == "app.evie.desktop" ]] \
+  || { echo "✗ 包内 CFBundleIdentifier 不正确：$BUNDLE_ID（期望 app.evie.desktop）" >&2; exit 1; }
+/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$APP/Contents/Info.plist" 2>/dev/null | grep -Fq "evie" \
+  || { echo "✗ 包内 CFBundleURLSchemes 缺少 evie" >&2; exit 1; }
 weft_verify_connect_in_app "$APP"
 
 # ps, not pgrep: pgrep can miss the running app from sandboxed shells.

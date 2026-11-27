@@ -1,3 +1,5 @@
+// Must stay first: applies EVIE_* environment aliases before other modules load.
+import "./weft/evieStartupEnvEffect.ts";
 import * as MacPermissions from "./permissions/MacPermissions.ts";
 import { handleStdioError } from "./app/stdioErrors.ts";
 

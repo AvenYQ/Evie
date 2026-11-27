@@ -8,6 +8,7 @@ import * as NodeProcess from "node:process";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 
+import { EVIE_BACKEND_RECOVERY_DIR_NAME } from "@t3tools/shared/evieIdentity";
 import {
   auditTokenPid,
   isProcessAuditToken,
@@ -17,7 +18,7 @@ import {
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
-const directoryName = "t3code-backend-recovery";
+const directoryName = EVIE_BACKEND_RECOVERY_DIR_NAME;
 const maxRecordBytes = 512;
 const isDarwin = NodeProcess.platform === "darwin";
 // Darwin sys/fcntl.h. Node accepts these open flags but does not export them. Linux has no

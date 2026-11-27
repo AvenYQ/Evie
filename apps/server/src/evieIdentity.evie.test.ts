@@ -1,0 +1,39 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import {
+  BOOT_SERVICE_LAUNCHD_LABEL,
+  BOOT_SERVICE_PLIST_FILE,
+  BOOT_SERVICE_UNIT_FILE,
+} from "./cloud/bootService.ts";
+import { DESKTOP_RENDERER_ORIGINS } from "./httpCors.ts";
+import { resolveBaseDir } from "./os-jank.ts";
+import { productName } from "./productName.ts";
+
+describe("Server Evie identity", () => {
+  it("uses Evie origins, product name, and boot service identifiers", () => {
+    assert.deepStrictEqual(DESKTOP_RENDERER_ORIGINS, ["evie://app", "evie-dev://app"]);
+    assert.equal(productName, "Evie");
+    assert.equal(BOOT_SERVICE_UNIT_FILE, "evie.service");
+    assert.equal(BOOT_SERVICE_LAUNCHD_LABEL, "app.evie.desktop.service");
+    assert.equal(BOOT_SERVICE_PLIST_FILE, "app.evie.desktop.service.plist");
+  });
+
+  it.effect("defaults baseDir to ~/.evie while honoring explicit overrides", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const defaultDir = yield* resolveBaseDir(undefined);
+      const overrideDir = yield* resolveBaseDir("/tmp/custom-home");
+      assert.equal(defaultDir, path.join("/Users/test", ".evie"));
+      assert.equal(overrideDir, path.resolve("/tmp/custom-home"));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, Layer.succeed(HostProcess.HomeDirectory, "/Users/test")),
+      ),
+    ),
+  );
+});

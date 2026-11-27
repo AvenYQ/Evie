@@ -5,6 +5,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
+import {
+  EVIE_HOME_DIRECTORY_NAME,
+  EVIE_LEGACY_T3_HOME_DIRECTORY_NAME,
+} from "@t3tools/shared/evieIdentity";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -391,22 +395,31 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
       Effect.map((info) => Option.map(info.ino, (ino) => `${info.dev}:${ino}`)),
       Effect.orElseSucceed(() => Option.none<string>()),
     );
-  const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".t3"));
-  const liveDatabase = path.join(sharedHome, "userdata", "statev2.sqlite");
-  const [target, live] = yield* Effect.all([resolve(databasePath), resolve(liveDatabase)]);
+  const protectedHomes =
+    options.sharedHome !== undefined
+      ? [path.resolve(options.sharedHome)]
+      : [
+          path.resolve(path.join(NodeOS.homedir(), EVIE_HOME_DIRECTORY_NAME)),
+          path.resolve(path.join(NodeOS.homedir(), EVIE_LEGACY_T3_HOME_DIRECTORY_NAME)),
+        ];
+  const target = yield* resolve(databasePath);
   const targetIdentity = yield* identity(target);
-  const liveIdentities = yield* Effect.forEach(
-    [liveDatabase, `${liveDatabase}-wal`, `${liveDatabase}-shm`],
-    identity,
-  );
-  if (
-    comparable(target) === comparable(live) ||
-    (Option.isSome(targetIdentity) &&
-      liveIdentities.some(
-        (candidate) => Option.isSome(candidate) && candidate.value === targetIdentity.value,
-      ))
-  ) {
-    return yield* new MigrateDevDbSharedHomeError();
+  for (const protectedHome of protectedHomes) {
+    const liveDatabase = path.join(protectedHome, "userdata", "statev2.sqlite");
+    const live = yield* resolve(liveDatabase);
+    const liveIdentities = yield* Effect.forEach(
+      [liveDatabase, `${liveDatabase}-wal`, `${liveDatabase}-shm`],
+      identity,
+    );
+    if (
+      comparable(target) === comparable(live) ||
+      (Option.isSome(targetIdentity) &&
+        liveIdentities.some(
+          (candidate) => Option.isSome(candidate) && candidate.value === targetIdentity.value,
+        ))
+    ) {
+      return yield* new MigrateDevDbSharedHomeError();
+    }
   }
   // Beside the real file, where a running server keeps its runtime state.
   yield* ensureNotInUse(target);
@@ -613,7 +626,13 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".t3"));
+  const sharedHome = path.resolve(
+    options.sharedHome ?? path.join(NodeOS.homedir(), EVIE_HOME_DIRECTORY_NAME),
+  );
+  const protectedHomes =
+    options.sharedHome !== undefined
+      ? [sharedHome]
+      : [sharedHome, path.resolve(path.join(NodeOS.homedir(), EVIE_LEGACY_T3_HOME_DIRECTORY_NAME))];
   const sourcePath = path.resolve(
     input.source ?? path.join(sharedHome, "userdata", "statev2.sqlite"),
   );
@@ -632,12 +651,14 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   if (!(yield* fs.exists(sourcePath))) {
     return yield* new MigrateDevDbSourceMissingError({ sourcePath });
   }
-  const [canonicalBaseDir, canonicalSharedHome] = yield* Effect.all([
-    fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir)),
-    fs.realPath(sharedHome).pipe(Effect.orElseSucceed(() => sharedHome)),
-  ]);
-  if (canonicalBaseDir === canonicalSharedHome) {
-    return yield* new MigrateDevDbSharedHomeError();
+  const canonicalBaseDir = yield* fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir));
+  for (const protectedHome of protectedHomes) {
+    const canonicalProtectedHome = yield* fs
+      .realPath(protectedHome)
+      .pipe(Effect.orElseSucceed(() => protectedHome));
+    if (canonicalBaseDir === canonicalProtectedHome) {
+      return yield* new MigrateDevDbSharedHomeError();
+    }
   }
   // Both destination and snapshot are deleted below; reject sources resolving to either.
   const canonicalSourcePath = yield* fs

@@ -3,6 +3,10 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 
 import {
+  EVIE_HOME_DIRECTORY_NAME,
+  EVIE_LEGACY_T3_HOME_DIRECTORY_NAME,
+} from "@t3tools/shared/evieIdentity";
+import {
   AgentSessionImportSource,
   AgentSessionScanError,
   ClaudeSettings,
@@ -879,7 +883,8 @@ function isT3ManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
-    normalized.includes("/.t3/worktrees/")
+    normalized.includes(`/${EVIE_HOME_DIRECTORY_NAME}/worktrees/`) ||
+    normalized.includes(`/${EVIE_LEGACY_T3_HOME_DIRECTORY_NAME}/worktrees/`)
   );
 }
 

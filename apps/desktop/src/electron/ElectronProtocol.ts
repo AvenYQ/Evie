@@ -10,11 +10,15 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import {
+  EVIE_DEVELOPMENT_PROTOCOL_SCHEME,
+  EVIE_PROTOCOL_SCHEME,
+} from "@t3tools/shared/evieIdentity";
 import * as Electron from "electron";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = "t3code";
-const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
+const DESKTOP_PRODUCTION_SCHEME = EVIE_PROTOCOL_SCHEME;
+const DESKTOP_DEVELOPMENT_SCHEME = EVIE_DEVELOPMENT_PROTOCOL_SCHEME;
 
 export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;

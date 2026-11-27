@@ -16,6 +16,11 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
+import {
+  EVIE_APP_ID,
+  EVIE_DEVELOPMENT_APP_ID,
+  EVIE_PRODUCT_NAME,
+} from "@t3tools/shared/evieIdentity";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
 
 export interface MakeDesktopEnvironmentInput {
@@ -88,7 +93,7 @@ export class DesktopEnvironment extends Context.Service<
 // Weft: the packaged personal build is named at build time so it never reads as official T3 Code.
 declare const __WEFT_APP_NAME__: string | undefined;
 export const APP_BASE_NAME =
-  (typeof __WEFT_APP_NAME__ === "undefined" ? "" : __WEFT_APP_NAME__) || "T3 Code";
+  (typeof __WEFT_APP_NAME__ === "undefined" ? "" : __WEFT_APP_NAME__) || EVIE_PRODUCT_NAME;
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -231,7 +236,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     branding,
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
+      isDevelopment ? EVIE_DEVELOPMENT_APP_ID : EVIE_APP_ID,
     ),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,

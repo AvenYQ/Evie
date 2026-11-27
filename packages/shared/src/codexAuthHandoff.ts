@@ -1,5 +1,6 @@
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { EVIE_DEVELOPMENT_PROTOCOL_SCHEME, EVIE_PROTOCOL_SCHEME } from "./evieIdentity.ts";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
@@ -65,7 +66,8 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
 }
 
 export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false) {
-  const url = new URL(`${development ? "t3code-dev" : "t3code"}://auth/codex`);
+  const scheme = development ? EVIE_DEVELOPMENT_PROTOCOL_SCHEME : EVIE_PROTOCOL_SCHEME;
+  const url = new URL(`${scheme}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }
@@ -73,9 +75,10 @@ export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false
 export function readCodexAuthHandoff(value: string, development: boolean) {
   try {
     const url = new URL(value);
+    const expectedProtocol = `${development ? EVIE_DEVELOPMENT_PROTOCOL_SCHEME : EVIE_PROTOCOL_SCHEME}:`;
     if (
       value.length > 32_768 ||
-      url.protocol !== (development ? "t3code-dev:" : "t3code:") ||
+      url.protocol !== expectedProtocol ||
       url.host !== "auth" ||
       url.pathname !== "/codex" ||
       url.username ||

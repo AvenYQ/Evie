@@ -1,4 +1,5 @@
 import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@t3tools/contracts";
+import { applyEvieEnvAliases } from "@t3tools/shared/evieEnv";
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
@@ -466,6 +467,7 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
         config.env[name] = profile[name];
       }
     }
+    applyEvieEnvAliases(config.env);
     return Boolean(noProfile.PATH && profile.PATH);
   },
 );
@@ -574,6 +576,7 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
         config.env[name] = shellEnvironment[name];
       }
     }
+    applyEvieEnvAliases(config.env);
 
     // The device host picks the Android SDK from ANDROID_HOME before ANDROID_SDK_ROOT,
     // so a profile-only ANDROID_HOME must not shadow an inherited ANDROID_SDK_ROOT.
