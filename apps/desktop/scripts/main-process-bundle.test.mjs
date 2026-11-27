@@ -12,18 +12,21 @@ import desktopConfig from "../vite.config.ts";
 it("keeps lazy Linux imports and worker bundles from executing desktop startup twice", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-bundle-"));
   try {
-    const workerEntries = [
-      "src/backend/DesktopBackendRecoveryWorker.ts",
-      "src/electron/WindowsForegroundFocusWorker.ts",
-      "src/snapShot/GlobalShiftShortcutWorker.ts",
-      "src/snapShot/RegionSnapShotWorker.ts",
-      "src/snapShot/SnapShotAccessibilityWorker.ts",
-    ];
-    await Promise.all([
-      NodeFSP.mkdir(NodePath.join(directory, "src/backend"), { recursive: true }),
-      NodeFSP.mkdir(NodePath.join(directory, "src/electron"), { recursive: true }),
-      NodeFSP.mkdir(NodePath.join(directory, "src/snapShot"), { recursive: true }),
-    ]);
+    assert.ok(Array.isArray(desktopConfig.pack));
+    // Derive the worker entries from the pack config: a hardcoded list silently breaks the
+    // fixture (and this build) whenever a new worker entry is added to the app.
+    const workerPack = desktopConfig.pack.find(
+      (packConfig) =>
+        Array.isArray(packConfig.entry) &&
+        packConfig.entry.includes("src/backend/DesktopBackendRecoveryWorker.ts"),
+    );
+    assert.ok(workerPack !== undefined && Array.isArray(workerPack.entry));
+    const workerEntries = workerPack.entry;
+    await Promise.all(
+      workerEntries.map((entry) =>
+        NodeFSP.mkdir(NodePath.dirname(NodePath.join(directory, entry)), { recursive: true }),
+      ),
+    );
     await Promise.all([
       NodeFSP.writeFile(
         NodePath.join(directory, "src/main.ts"),
@@ -39,14 +42,16 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
         NodePath.join(directory, "src/linux.ts"),
         'import { shared } from "./shared.ts"; export const result = shared.value + 1;',
       ),
-      ...workerEntries.map((entry) =>
-        NodeFSP.writeFile(
+      ...workerEntries.map((entry) => {
+        const sharedImport = NodePath.relative(NodePath.dirname(entry), "src/shared.ts")
+          .split(NodePath.sep)
+          .join("/");
+        return NodeFSP.writeFile(
           NodePath.join(directory, entry),
-          'import { shared } from "../shared.ts"; process.emit("worker", shared.value);',
-        ),
-      ),
+          `import { shared } from "${sharedImport.startsWith(".") ? sharedImport : `./${sharedImport}`}"; process.emit("worker", shared.value);`,
+        );
+      }),
     ]);
-    assert.ok(Array.isArray(desktopConfig.pack));
     const fixtureEntries = new Set(["src/main.ts", ...workerEntries]);
     for (const packConfig of desktopConfig.pack) {
       if (!Array.isArray(packConfig.entry)) continue;
