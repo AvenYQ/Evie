@@ -5,6 +5,8 @@
     "src/**/*.{ts,tsx}",
     "../../packages/client-runtime/src/**/*.{ts,tsx}",
     "../../packages/shared/src/**/*.{ts,tsx}",
+    "../../packages/tasks-web/src/ui/**/*.{ts,tsx}",
+    "../../packages/tasks-web/src/markdown/**/*.{ts,tsx}",
     "!**/*.test.{ts,tsx}"
   ],
   "files": {
