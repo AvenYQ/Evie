@@ -67,10 +67,14 @@ export interface RpcSession {
 }
 
 export interface RpcSessionOptions {
-  readonly makeClient?: typeof makeWsRpcProtocolClient;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly usageLimitsCommand?: boolean;
+  /**
+   * Builds the session's client. A product whose features add RPC groups
+   * passes a client for the core group merged with theirs.
+   */
+  readonly makeClient?: typeof makeWsRpcProtocolClient;
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;

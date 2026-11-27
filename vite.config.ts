@@ -378,6 +378,10 @@ export default defineConfig({
         rules: { "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }] },
       },
       {
+        files: ["apps/web/src/product/FeatureRpc.ts"],
+        rules: { "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }] },
+      },
+      {
         files: ["packages/client-runtime/src/connection/outdatedHostUpdate.ts"],
         rules: { "t3code/no-rpc-permission-bypass": "off" },
       },

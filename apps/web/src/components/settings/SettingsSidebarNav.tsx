@@ -65,6 +65,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { ProductSettingsNavItems } from "../../product/ProductSlots";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -424,6 +425,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                               </SidebarMenuItem>
                             );
                           })}
+                          {group.paths.includes("/settings/providers") ? (
+                            <ProductSettingsNavItems pathname={pathname} />
+                          ) : null}
                         </SidebarMenu>
                       </div>
                     </div>
