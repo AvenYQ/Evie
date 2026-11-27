@@ -282,7 +282,7 @@ export function freezeImportedDatabase(filename: string, now: string) {
   // (t2-facts.md §3.6 plus workflow/cluster runtime queues so nothing resumes or replays on first boot).
   for (const table of ["auth_sessions", "auth_connect_devices", "auth_pairing_links", "peer_environment_links",
     "provider_session_runtime", "orchestration_command_receipts", "orchestration_v2_thread_launch_workflows",
-    "workflow_waits", "workflow_pool_places", "workflow_triggers", "workflow_hooks", "workflow_mail",
+    "scheduled_task_webhook_pending", "workflow_waits", "workflow_pool_places", "workflow_triggers", "workflow_hooks", "workflow_mail",
     "cluster_replies", "cluster_messages"]) {
     if (tables.has(table)) db.exec(`DELETE FROM ${table}`);
   }

@@ -1,4 +1,9 @@
-import { importBeforeDesktopStartup } from "../weft/evieMigrationDialog.ts";
+import {
+  importBeforeDesktopStartup,
+  protectEvieStartup,
+  recoverBeforeClerk,
+  showStartupBlockedDialog,
+} from "../weft/evieMigrationDialog.ts";
 import { createClerkBridge } from "@clerk/electron";
 import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
@@ -105,6 +110,13 @@ export const make = Effect.gen(function* () {
   const shell = yield* ElectronShell.ElectronShell;
   const path = yield* Path.Path;
 
+  const stopBlockedStartup = (message: string) =>
+    Effect.sync(() => {
+      showStartupBlockedDialog(message);
+    }).pipe(Effect.andThen(electronApp.quit));
+
+  yield* protectEvieStartup(environment, undefined, stopBlockedStartup);
+
   // Must not yield: the bridge registers a scheme Electron rejects once ready.
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
   yield* electronApp.setPath("userData", userDataPath);
@@ -114,6 +126,7 @@ export const make = Effect.gen(function* () {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
+  yield* protectEvieStartup(environment, recoverBeforeClerk, stopBlockedStartup);
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,

@@ -198,15 +198,16 @@ it.effect("parks automatic pull until activation without delaying command readin
   }),
 );
 
-it.effect("skips both recovery and projects.auto-pull once when EVIE_FIRST_RECOVERY_MARKER is present", () =>
+it.effect("skips recovery once on EVIE_FIRST_RECOVERY_MARKER and respects imported per-project auto-pull disable", () =>
   Effect.gen(function* () {
     const activation = yield* Deferred.make<void>();
     const cwd = "/auto-pull-imported-first-launch";
     const updatedAt = "2026-01-01T00:00:00.000Z";
+    const importedProjectId = ProjectId.make("auto-pull-imported-project");
     const snapshot = {
       projects: [
         {
-          id: ProjectId.make("auto-pull-imported-project"),
+          id: importedProjectId,
           title: "Imported project",
           workspaceRoot: cwd,
           repositoryIdentity: null,
@@ -292,7 +293,16 @@ it.effect("skips both recovery and projects.auto-pull once when EVIE_FIRST_RECOV
       }),
       Layer.mock(ServerSettings.ServerSettingsService)({
         start: Effect.void,
-        getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true }),
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultAutoPull: true,
+          projectSettingsOverrides: {
+            [importedProjectId]: { defaultAutoPull: false },
+          },
+          projectAutoPullOverrides: {
+            [importedProjectId]: false,
+          },
+        }),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getDescriptor: Effect.succeed({

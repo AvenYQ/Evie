@@ -742,14 +742,30 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
           insertOutbox.run("eff-1", parentThreadId, "provider-runtime.continue", "running", pastIso, futureIso, pastIso, pastIso);
           insertOutbox.run("eff-2", parentThreadId, "provider-turn.start", "pending", pastIso, null, pastIso, pastIso);
 
-          // Due & running scheduled tasks
+          // Due & running scheduled tasks, plus a webhook task with queued pending delivery and delivery history.
           const insertTask = liveWriter.prepare(
             `INSERT INTO scheduled_tasks
              (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, next_run_at, last_run_at, last_run_status, last_run_error, run_count)
-             VALUES (?, ?, 'run check', 1, '{"type":"interval","everyMs":60000}', 'proj-1', NULL, '{"type":"root"}', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default', 'user', 'user', ?, ?, ?, ?, ?, NULL, 1)`,
+             VALUES (?, ?, 'run check', 1, ?, 'proj-1', NULL, '{"type":"root"}', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default', 'user', 'user', ?, ?, ?, ?, ?, NULL, 1)`,
           );
-          insertTask.run("task-due", "Due Task", pastIso, pastIso, pastIso, pastIso, "completed");
-          insertTask.run("task-running", "Running Task", pastIso, pastIso, futureIso, pastIso, "running");
+          insertTask.run("task-due", "Due Task", '{"type":"interval","everyMs":60000}', pastIso, pastIso, pastIso, pastIso, "completed");
+          insertTask.run("task-running", "Running Task", '{"type":"interval","everyMs":60000}', pastIso, pastIso, futureIso, pastIso, "running");
+          insertTask.run("task-webhook", "Webhook Task", '{"type":"webhook"}', pastIso, pastIso, null, pastIso, "completed");
+
+          liveWriter
+            .prepare(
+              `INSERT INTO scheduled_task_webhook_deliveries
+               (delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes, body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt, error)
+               VALUES ('deliv-1', 'task-webhook', ?, 'POST', '', '{}', '{"event":"push"}', 16, 0, 'accepted', 1, '[]', 'run check', NULL)`,
+            )
+            .run(pastIso);
+          liveWriter
+            .prepare(
+              `INSERT INTO scheduled_task_webhook_pending
+               (delivery_id, task_id, coalesce_key, due_at, state, task_json, request_json, delivery_ids_json)
+               VALUES ('deliv-pending-1', 'task-webhook', 'repo:main', 1700000000000, 'pending', '{}', '{}', '["deliv-pending-1"]')`,
+            )
+            .run();
 
           // Workflow runs, steps, waits, pool places, triggers, hooks, mail
           liveWriter
@@ -878,7 +894,17 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
             assert.deepStrictEqual(taskRows, [
               { task_id: "task-due", enabled: 0, next_run_at: null, last_run_status: "completed" },
               { task_id: "task-running", enabled: 0, next_run_at: null, last_run_status: "failed" },
+              { task_id: "task-webhook", enabled: 0, next_run_at: null, last_run_status: "completed" },
             ]);
+            // Queued webhook deliveries are cleared while webhook history is preserved.
+            assert.deepStrictEqual(
+              yield* sql`SELECT delivery_id FROM scheduled_task_webhook_pending`,
+              [],
+            );
+            assert.deepStrictEqual(
+              yield* sql<{ delivery_id: string }>`SELECT delivery_id FROM scheduled_task_webhook_deliveries`,
+              [{ delivery_id: "deliv-1" }],
+            );
 
             // Workflows must have zero active/pending/cancellable/wait items.
             assert.deepStrictEqual(yield* workflows.everyRun("running"), []);
@@ -1014,5 +1040,73 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
       assert.equal(invocations, 1);
       assert.equal(second.terminalizedRuns, 3);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "clears queued scheduled_task_webhook_pending rows while keeping webhook task definitions and delivery history",
+    () =>
+      Effect.gen(function* () {
+        const root = makeTempDir();
+        const dbPath = NodePath.join(root, "statev2.sqlite");
+        const nowIso = "2026-11-27T12:00:00.000Z";
+        const pastIso = "2026-11-27T10:00:00.000Z";
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              INSERT INTO scheduled_tasks (
+                task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+                workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+                created_by, creation_source, created_at, updated_at, next_run_at,
+                last_run_at, last_run_status, last_run_error, run_count
+              ) VALUES (
+                'wh-1', 'Deploy Hook', 'handle {{body.ref}}', 1, '{"type":"webhook"}', 'proj-1', NULL,
+                '{"type":"root"}', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+                'user', 'user', ${pastIso}, ${pastIso}, NULL, ${pastIso}, 'completed', NULL, 3
+              )
+            `;
+            yield* sql`
+              INSERT INTO scheduled_task_webhook_deliveries (
+                delivery_id, task_id, received_at, method, query, headers_json, body,
+                body_bytes, body_truncated, outcome, signature_verified, missing_fields_json,
+                rendered_prompt, error
+              ) VALUES (
+                'hist-1', 'wh-1', ${pastIso}, 'POST', '', '{}', '{"ref":"main"}',
+                14, 0, 'accepted', 1, '[]', 'handle main', NULL
+              )
+            `;
+            yield* sql`
+              INSERT INTO scheduled_task_webhook_pending (
+                delivery_id, task_id, coalesce_key, due_at, state, task_json, request_json, delivery_ids_json
+              ) VALUES
+                ('pend-1', 'wh-1', 'k1', 1700000000000, 'pending', '{}', '{}', '["pend-1"]'),
+                ('pend-2', 'wh-1', 'k2', 1700000000001, 'dispatching', '{}', '{}', '["pend-2"]')
+            `;
+          }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)))),
+        );
+
+        freezeImportedDatabase(dbPath, nowIso);
+
+        using db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        assert.deepStrictEqual(
+          db.prepare("SELECT delivery_id FROM scheduled_task_webhook_pending").all(),
+          [],
+        );
+        const task = db
+          .prepare("SELECT task_id, title, enabled, next_run_at, run_count FROM scheduled_tasks WHERE task_id='wh-1'")
+          .get() as { task_id: string; title: string; enabled: number; next_run_at: string | null; run_count: number };
+        assert.deepStrictEqual(
+          { ...task },
+          { task_id: "wh-1", title: "Deploy Hook", enabled: 0, next_run_at: null, run_count: 3 },
+        );
+        const history = db
+          .prepare("SELECT delivery_id, outcome FROM scheduled_task_webhook_deliveries")
+          .all() as Array<{ delivery_id: string; outcome: string }>;
+        assert.deepStrictEqual(
+          history.map((r) => ({ ...r })),
+          [{ delivery_id: "hist-1", outcome: "accepted" }],
+        );
+      }),
   );
 });

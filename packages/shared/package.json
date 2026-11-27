@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./attachmentFileName": {
+      "types": "./src/attachmentFileName.ts",
+      "import": "./src/attachmentFileName.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

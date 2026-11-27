@@ -314,6 +314,70 @@ describe("DesktopClerk", () => {
         assert.equal(storageMock.mock.calls.length, 0);
       }),
   );
+
+  it.effect(
+    "blocks packaged startup before Clerk or any write when ~/.evie symlinks into ~/.t3",
+    () =>
+      Effect.gen(function* () {
+        const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "evie-clerk-symlink-"));
+        try {
+          const official = NodePath.join(home, ".t3");
+          const officialUserdata = NodePath.join(official, "userdata");
+          NodeFS.mkdirSync(officialUserdata, { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(officialUserdata, "keep.txt"), "official");
+          const baseDir = NodePath.join(home, ".evie");
+          NodeFS.symlinkSync(official, baseDir);
+
+          const events: string[] = [];
+          const environment = DesktopEnvironment.DesktopEnvironment.of({
+            homeDirectory: home,
+            baseDir,
+            stateDir: NodePath.join(baseDir, "userdata"),
+            isDevelopment: false,
+            isPackaged: true,
+            appDataDirectory: "/tmp/app-data",
+            platform: "darwin",
+          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
+          const electronApp = {
+            setPath: (name: string, value: string) =>
+              Effect.sync(() => {
+                events.push(`setPath:${name}:${value}`);
+              }),
+            requestSingleInstanceLock: Effect.sync(() => {
+              events.push("requestSingleInstanceLock");
+              return true;
+            }),
+            quit: Effect.sync(() => {
+              events.push("quit");
+            }),
+            on: () => Effect.void,
+          } as unknown as ElectronApp.ElectronApp["Service"];
+          const clerkLayer = DesktopClerk.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                NodePathLayer.layerPosix,
+                Layer.succeed(DesktopEnvironment.DesktopEnvironment, environment),
+                Layer.succeed(ElectronApp.ElectronApp, electronApp),
+                Layer.succeed(ElectronShell.ElectronShell, {
+                  openExternal: () => Effect.succeed(true),
+                  openSystemSettings: () => Effect.succeed(false),
+                  copyText: () => Effect.void,
+                }),
+                FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+              ),
+            ),
+          );
+
+          const exit = yield* Effect.exit(Effect.scoped(Layer.build(clerkLayer)));
+          assert.isTrue(Exit.hasInterrupts(exit));
+          assert.deepEqual(events, ["quit"]);
+          assert.equal(createClerkBridgeMock.mock.calls.length, 0);
+          assert.deepEqual(NodeFS.readdirSync(officialUserdata), ["keep.txt"]);
+        } finally {
+          NodeFS.rmSync(home, { recursive: true, force: true });
+        }
+      }),
+  );
 });
 
 it.effect(

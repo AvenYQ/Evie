@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- First-launch migration runs in a dedicated worker before backend/observability open userdata.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import {
@@ -13,12 +14,15 @@ import {
   type SnapshotDatabaseOptions,
 } from "./evieImportDatabase.ts";
 
-export const EVIE_MIGRATION_COMPLETED_MARKER = ".migrated-from-t3.json";
+import { completionMarker, stageName, journalSwitch, ownerFile, checkDestinationPaths, finishStage, recoverMigration, lockUserdata } from "./evieMigrationTransaction.ts";
+import { disableImportedProjectPull, missingSnapshotAttachments } from "./evieImportReferences.ts";
+
+export const EVIE_MIGRATION_COMPLETED_MARKER = completionMarker;
 export const EVIE_MIGRATION_SKIPPED_MARKER = ".t3-migration-skipped.json";
 
 const dbName = "statev2.sqlite";
 const preferences = ["settings.json", "client-settings.json", "desktop-settings.json", "keybindings.json", "themes"];
-const otherData = ["attachments", "browser-artifacts", "keybindings-migrations", "providers", "theme-backups", "secrets"];
+const otherData = ["browser-artifacts", "keybindings-migrations", "theme-backups"];
 const stat = (path: string) => {
   try {
     return NodeFS.lstatSync(path, { throwIfNoEntry: false });
@@ -59,7 +63,6 @@ function uniqueEntryName(directory: string, baseName: string): string {
 
 function copyData(source: string, target: string) {
   if (!stat(source)) return;
-  const secrets = NodePath.basename(source) === "secrets";
   NodeFS.cpSync(source, target, {
     recursive: true,
     force: false,
@@ -67,24 +70,36 @@ function copyData(source: string, target: string) {
     mode: NodeFS.constants.COPYFILE_FICLONE,
     filter: (path) => {
       const info = NodeFS.lstatSync(path);
-      if (!info.isFile() && !info.isDirectory()) return false;
-      if (!secrets || source === path) return true;
-      const name = NodePath.relative(source, path).split(NodePath.sep)[0]!;
-      return (
-        name === "files" ||
-        name === "server-signing-key.bin" ||
-        name === "mcp-oauth-signing-key.bin" ||
-        name === "secret-request-salt.bin" ||
-        name.startsWith("provider-auth-") ||
-        name.startsWith("codex-chatgpt-")
-      );
+      return info.isFile() || info.isDirectory();
     },
   });
+}
+
+// Attachments can be removed by the source server while enumerating. Continue
+// copying siblings and let the snapshot determine exactly which missing files matter.
+function copyAttachments(source: string, target: string) {
+  const entry = stat(source);
+  if (!entry) return;
+  try {
+    if (entry.isDirectory()) {
+      NodeFS.mkdirSync(target, { recursive: true, mode: 0o700 });
+      for (const name of NodeFS.readdirSync(source)) {
+        copyAttachments(NodePath.join(source, name), NodePath.join(target, name));
+      }
+    } else if (entry.isFile()) {
+      if (stat(target)) NodeFS.rmSync(target, { force: true });
+      NodeFS.copyFileSync(source, target, NodeFS.constants.COPYFILE_FICLONE);
+      NodeFS.chmodSync(target, 0o600);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
 export interface EvieMigrationInput {
   readonly homeDirectory: string;
   readonly baseDir: string;
+  readonly stateDir?: string;
   readonly isDevelopment: boolean;
   readonly isPackaged: boolean;
 }
@@ -97,6 +112,7 @@ export interface EvieMigrationResult {
   readonly migrated: true;
   readonly databaseBackup: string;
   readonly preImportBackup?: string;
+  readonly missingAttachments: ReadonlyArray<string>;
   readonly warnings: ReadonlyArray<string>;
   readonly interruptedRuns: number;
   readonly cancelledRuns: number;
@@ -164,59 +180,26 @@ function isMigrationEligible(input: EvieMigrationInput, env: NodeJS.ProcessEnv):
   );
 }
 
-// Called with the desktop single-instance lock, before logging or the backend
-// opens userdata. Any recovery anomaly degrades to a warning and never blocks startup.
-function recoverStage(
-  defaultStage: string,
-  destination: string,
-  backupsRoot: string,
-  stamp: string,
-  warnings: Array<string>,
-): string {
-  const entry = stat(defaultStage);
-  if (!entry) return defaultStage;
-  try {
-    if (!entry.isDirectory() || !stat(NodePath.join(defaultStage, "owned"))) {
-      warnings.push(`Unrecognized migration staging path found at ${defaultStage}; moving aside instead of deleting.`);
-      NodeFS.mkdirSync(backupsRoot, { recursive: true, mode: 0o700 });
-      const aside = uniquePath(NodePath.join(backupsRoot, `unrecognized-staging-${stamp}`));
-      NodeFS.renameSync(defaultStage, aside);
-      return defaultStage;
+// Runs before Clerk, logs or the backend can create userdata, including settled launches.
+export function assertSafeEviePaths(input: EvieMigrationInput) {
+  if (input.isPackaged && input.baseDir && input.homeDirectory) {
+    checkDestinationPaths(input.baseDir, input.homeDirectory);
+    if (input.stateDir && input.stateDir !== NodePath.join(input.baseDir, "userdata")) {
+      checkDestinationPaths(input.stateDir, input.homeDirectory);
     }
-    const previous = NodePath.join(defaultStage, "previous");
-    if (stat(previous) && !stat(destination)) {
-      NodeFS.renameSync(previous, destination);
-    }
-    NodeFS.rmSync(defaultStage, { recursive: true, force: true });
-    return defaultStage;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    warnings.push(`Could not clean up previous migration staging at ${defaultStage}: ${reason}`);
-    return uniquePath(NodePath.join(NodePath.dirname(defaultStage), `.t3-import-staging-${stamp}`));
   }
 }
 
-/** Fast synchronous check used before awaiting app.whenReady() to avoid unnecessary startup delay. */
 export function needsFirstLaunchMigration(input: EvieMigrationInput, env: NodeJS.ProcessEnv): boolean {
   if (!isMigrationEligible(input, env)) return false;
   const { baseDir, homeDirectory } = input;
   const destination = NodePath.join(baseDir, "userdata");
-  const defaultStage = NodePath.join(baseDir, ".t3-import-staging");
-  const backupsRoot = NodePath.join(baseDir, "backups");
-
+  if (stat(NodePath.join(baseDir, stageName))) return true;
   const alreadySettled =
     Boolean(stat(NodePath.join(destination, EVIE_MIGRATION_COMPLETED_MARKER))) ||
     Boolean(stat(NodePath.join(destination, EVIE_MIGRATION_SKIPPED_MARKER)));
 
-  if (alreadySettled) {
-    if (stat(defaultStage)) {
-      const warnings: Array<string> = [];
-      const stamp = formatTimestampSlug(DateTime.formatIso(DateTime.nowUnsafe()));
-      recoverStage(defaultStage, destination, backupsRoot, stamp, warnings);
-      appendMigrationLog(baseDir, warnings.map((w) => `WARN: ${w}`));
-    }
-    return false;
-  }
+  if (alreadySettled) return false;
 
   const upstream = NodePath.join(homeDirectory, EVIE_LEGACY_T3_HOME_DIRECTORY_NAME);
   const source = NodePath.join(upstream, "userdata");
@@ -233,14 +216,15 @@ export function migrateFirstLaunch(
   const { baseDir, homeDirectory } = input;
   const destination = NodePath.join(baseDir, "userdata");
   const backupsRoot = NodePath.join(baseDir, "backups");
-  const defaultStage = NodePath.join(baseDir, ".t3-import-staging");
+  const stage = NodePath.join(baseDir, stageName);
   const warnings: Array<string> = [];
   const now = DateTime.formatIso(DateTime.nowUnsafe());
   const stamp = formatTimestampSlug(now);
 
-  requireDirectory(baseDir);
+  assertSafeEviePaths(input);
+  const recovered = recoverMigration(baseDir);
+  if (recovered) warnings.push(recovered);
   requireDirectory(destination);
-  const stage = recoverStage(defaultStage, destination, backupsRoot, stamp, warnings);
 
   // Trigger only on completion or skipped marker (never on statev2.sqlite existence),
   // so a pre-existing T1 empty DB or a crash between renames still migrates cleanly.
@@ -261,29 +245,32 @@ export function migrateFirstLaunch(
     return null;
   }
 
+  const hasExistingDestination = Boolean(stat(destination));
+  using originalLock = hasExistingDestination ? lockUserdata(destination) : null;
   NodeFS.mkdirSync(baseDir, { recursive: true, mode: 0o700 });
   NodeFS.mkdirSync(stage, { mode: 0o700 });
   const next = NodePath.join(stage, "userdata");
-  const previous = NodePath.join(stage, "previous");
   const stageBackup = NodePath.join(stage, "backup");
-  let databaseBackupCommitted: string | undefined;
-  let preImportBackupCommitted: string | undefined;
-  let destinationCommitted = false;
-  let databaseBackup: string;
-  let preImportBackup: string | undefined;
+  const id = NodeCrypto.randomUUID();
+  const databaseBackup = uniquePath(NodePath.join(backupsRoot, `t3-import-${stamp}`));
+  const preImportBackup = hasExistingDestination
+    ? uniquePath(NodePath.join(backupsRoot, `pre-import-${stamp}`))
+    : undefined;
   let counts: { interruptedRuns: number; cancelledRuns: number };
-
+  let missingAttachments: string[] = [];
+  let switchStarted = false;
   try {
-    NodeFS.writeFileSync(NodePath.join(stage, "owned"), "1");
+    NodeFS.writeFileSync(NodePath.join(stage, "owned"), id, { mode: 0o600 });
     NodeFS.mkdirSync(next, { mode: 0o700 });
-    NodeFS.mkdirSync(stageBackup, { recursive: true, mode: 0o700 });
-
-    snapshotDatabase(
-      NodePath.join(source, dbName),
-      stage,
-      NodePath.join(stageBackup, dbName),
-      options?.snapshotOptions,
-    );
+    NodeFS.mkdirSync(stageBackup, { mode: 0o700 });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const snapshot = NodePath.join(stageBackup, dbName);
+      snapshotDatabase(NodePath.join(source, dbName), stage, snapshot, options?.snapshotOptions);
+      const attachments = NodePath.join(next, "attachments");
+      copyAttachments(NodePath.join(source, "attachments"), attachments);
+      missingAttachments = missingSnapshotAttachments(snapshot, attachments);
+      if (missingAttachments.length === 0) break;
+    }
     NodeFS.chmodSync(NodePath.join(stageBackup, dbName), 0o600);
     NodeFS.copyFileSync(
       NodePath.join(stageBackup, dbName),
@@ -299,30 +286,18 @@ export function migrateFirstLaunch(
     // Keep inactive workflow definitions in ~/.evie/backups, outside active workflow discovery.
     copyData(NodePath.join(upstream, "workflows"), NodePath.join(stageBackup, "workflows"));
     for (const name of otherData) copyData(NodePath.join(source, name), NodePath.join(next, name));
-    if (stat(NodePath.join(next, "secrets"))) NodeFS.chmodSync(NodePath.join(next, "secrets"), 0o700);
-
+    disableImportedProjectPull(NodePath.join(next, dbName), NodePath.join(next, "settings.json"));
     NodeFS.mkdirSync(backupsRoot, { recursive: true, mode: 0o700 });
-    databaseBackup = uniquePath(NodePath.join(backupsRoot, `t3-import-${stamp}`));
-
-    const hasExistingDestination = Boolean(stat(destination));
-    const hasExistingDb = hasExistingDestination && Boolean(stat(NodePath.join(destination, dbName)));
-
-    if (hasExistingDb) {
-      // Existing DB without a completion marker (e.g. from a T1 build): preserve the whole
-      // existing userdata under ~/.evie/backups/pre-import-<timestamp>/ without deleting it.
-      preImportBackup = uniquePath(NodePath.join(backupsRoot, `pre-import-${stamp}`));
-      warnings.push(
-        `Existing Evie userdata with ${dbName} (no migration marker) moved to ${preImportBackup}.`,
-      );
-    } else if (hasExistingDestination) {
+    if (hasExistingDestination && !stat(NodePath.join(destination, dbName))) {
       // A CLI or earlier startup may already have created local files. Retain unrelated files
       // verbatim and rename colliding entries aside with a warning instead of aborting.
       for (const name of NodeFS.readdirSync(destination)) {
+        if (name === ownerFile || name.startsWith(`${ownerFile}-`)) continue;
         const sourceEntry = NodePath.join(destination, name);
         const collides =
           Boolean(stat(NodePath.join(next, name))) ||
           name.startsWith(dbName) ||
-          name.startsWith("server-owner.sqlite");
+          name === EVIE_FIRST_RECOVERY_MARKER;
         if (collides) {
           const preservedName = uniqueEntryName(next, `${name}.pre-import-${stamp}`);
           NodeFS.cpSync(sourceEntry, NodePath.join(next, preservedName), {
@@ -345,6 +320,8 @@ export function migrateFirstLaunch(
     NodeFS.writeFileSync(
       NodePath.join(next, EVIE_MIGRATION_COMPLETED_MARKER),
       JSON.stringify({
+        importId: id,
+        missingAttachments,
         importedAt: now,
         source,
         databaseBackup,
@@ -354,33 +331,30 @@ export function migrateFirstLaunch(
       { mode: 0o600 },
     );
 
+    using _publishedLock = lockUserdata(next);
+    const previous = preImportBackup ? NodePath.basename(preImportBackup) : null;
     NodeFS.renameSync(stageBackup, databaseBackup);
-    databaseBackupCommitted = databaseBackup;
-    if (hasExistingDb && preImportBackup !== undefined) {
-      NodeFS.renameSync(destination, preImportBackup);
-      preImportBackupCommitted = preImportBackup;
-    } else if (hasExistingDestination) {
-      NodeFS.renameSync(destination, previous);
-    }
+    switchStarted = true;
+    journalSwitch(stage, { id, previous, phase: "move-original" });
+    if (preImportBackup) NodeFS.renameSync(destination, preImportBackup);
+    journalSwitch(stage, { id, previous, phase: "publish" });
     NodeFS.renameSync(next, destination);
-    destinationCommitted = true;
-  } finally {
-    if (!destinationCommitted) {
-      if (preImportBackupCommitted && stat(preImportBackupCommitted) && !stat(destination)) {
-        NodeFS.renameSync(preImportBackupCommitted, destination);
-      } else if (stat(previous) && !stat(destination)) {
-        NodeFS.renameSync(previous, destination);
-      }
-      if (databaseBackupCommitted && stat(databaseBackupCommitted)) {
-        NodeFS.rmSync(databaseBackupCommitted, { recursive: true, force: true });
-      }
+    finishStage(stage, id);
+  } catch (error) {
+    // Close the original ownership handle before recovery reacquires it at its new path.
+    originalLock?.close();
+    try {
+      recoverMigration(baseDir);
+    } catch (recoveryError) {
+      if (switchStarted) throw recoveryError;
     }
-    NodeFS.rmSync(stage, { recursive: true, force: true });
+    throw error;
   }
 
   appendMigrationLog(baseDir, [
     `INFO: Imported T3 Code history from ${source}. Backup saved to ${databaseBackup}.`,
     ...warnings.map((w) => `WARN: ${w}`),
+    ...missingAttachments.map((file) => `WARN: Missing attachment: ${file}`),
   ]);
 
   return {
@@ -388,6 +362,7 @@ export function migrateFirstLaunch(
     databaseBackup,
     ...(preImportBackup !== undefined ? { preImportBackup } : {}),
     warnings,
+    missingAttachments,
     ...counts,
   };
 }

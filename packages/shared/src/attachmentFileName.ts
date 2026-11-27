@@ -1,0 +1,67 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Resolve stored attachment filenames identically in the server and desktop importer.
+import * as NodePath from "node:path";
+import * as Option from "effect/Option";
+import * as Mime from "effect/http/Mime";
+
+const IMAGE_EXTENSION_BY_MIME_TYPE: Record<string, string> = {
+  "image/avif": ".avif",
+  "image/bmp": ".bmp",
+  "image/gif": ".gif",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/png": ".png",
+  "image/svg+xml": ".svg",
+  "image/tiff": ".tiff",
+  "image/webp": ".webp",
+};
+
+export const SAFE_IMAGE_FILE_EXTENSIONS = new Set([
+  ".avif",
+  ".bmp",
+  ".gif",
+  ".heic",
+  ".heif",
+  ".ico",
+  ".jpeg",
+  ".jpg",
+  ".png",
+  ".svg",
+  ".tiff",
+  ".webp",
+]);
+
+export function inferImageExtension(input: { mimeType: string; fileName?: string }): string {
+  const key = input.mimeType.toLowerCase();
+  const fromMime = Object.hasOwn(IMAGE_EXTENSION_BY_MIME_TYPE, key)
+    ? IMAGE_EXTENSION_BY_MIME_TYPE[key]
+    : undefined;
+  if (fromMime) {
+    return fromMime;
+  }
+
+  const fromMimeExtension = Option.map(Mime.getExtension(input.mimeType), (ext) => `.${ext}`);
+  if (Option.isSome(fromMimeExtension) && SAFE_IMAGE_FILE_EXTENSIONS.has(fromMimeExtension.value)) {
+    return fromMimeExtension.value;
+  }
+
+  const fileName = input.fileName?.trim() ?? "";
+  const extensionMatch = /\.([a-z0-9]{1,8})$/i.exec(fileName);
+  const fileNameExtension = extensionMatch ? `.${extensionMatch[1]!.toLowerCase()}` : "";
+  if (SAFE_IMAGE_FILE_EXTENSIONS.has(fileNameExtension)) {
+    return fileNameExtension;
+  }
+
+  return ".bin";
+}
+
+export function attachmentFileExtension(fileName: string): string {
+  const extension = NodePath.extname(fileName).toLowerCase();
+  // .part is reserved for pending uploads; the stale-upload sweep would delete stored files.
+  if (extension === ".part" || !/^\.[a-z0-9]{1,10}$/.test(extension)) {
+    return ".bin";
+  }
+  return extension;
+}
+

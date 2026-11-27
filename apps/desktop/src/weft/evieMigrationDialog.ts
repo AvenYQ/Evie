@@ -13,6 +13,7 @@ import {
 } from "electron";
 import {
   appendMigrationLog,
+  assertSafeEviePaths,
   migrateFirstLaunch,
   migrationLogDir,
   migrationLogPath,
@@ -21,6 +22,7 @@ import {
   type EvieMigrationInput,
   type EvieMigrationResult,
 } from "./evieFirstLaunchMigration.ts";
+import { recoverMigration } from "./evieMigrationTransaction.ts";
 import type { EvieMigrationWorkerMessage } from "./evieFirstLaunchMigrationWorker.ts";
 
 export interface EvieMigrationProgressWindow {
@@ -173,12 +175,19 @@ function buildProgressHtml(zh: boolean): string {
 </html>`;
 }
 
+export function guardMigrationQuit(host: Pick<typeof app, "on" | "removeListener">) {
+  const hold = (event: { preventDefault: () => void }) => event.preventDefault();
+  host.on("before-quit", hold);
+  return () => host.removeListener("before-quit", hold);
+}
+
 function createProgressWindow(input: { readonly zh: boolean }): EvieMigrationProgressWindow {
   let allowClose = false;
   // DesktopLifecycle has not registered its window-all-closed handler yet; hold a temporary
   // listener so closing this progress window before the main window opens never quits Electron.
   const preventDefaultQuit = () => {};
   app.on("window-all-closed", preventDefaultQuit);
+  const releaseQuitGuard = guardMigrationQuit(app);
 
   const win = new BrowserWindow({
     width: 440,
@@ -211,6 +220,7 @@ function createProgressWindow(input: { readonly zh: boolean }): EvieMigrationPro
       new Promise<void>((resolve) => {
         const releaseGuard = () => {
           setImmediate(() => {
+            releaseQuitGuard();
             app.removeListener("window-all-closed", preventDefaultQuit);
             resolve();
           });
@@ -287,6 +297,44 @@ const defaultHost: EvieMigrationDialogHost = {
   quit: () => app.quit(),
 };
 
+export function showStartupBlockedDialog(message: string) {
+  dialog?.showErrorBox("Evie", message);
+}
+
+// Synchronous success path: Clerk must still register its protocol before Electron ready.
+export const protectEvieStartup = Effect.fn(function* (
+  input: EvieMigrationInput,
+  preflight: (input: EvieMigrationInput) => void = assertSafeEviePaths,
+  stop?: (message: string) => void | Effect.Effect<void>,
+) {
+  const blocked = yield* Effect.try({
+    try: () => {
+      preflight(input);
+      return undefined;
+    },
+    catch: (error) => (error instanceof Error ? error.message : String(error)),
+  }).pipe(Effect.catch((message) => Effect.succeed(message)));
+  if (blocked !== undefined) {
+    if (stop) {
+      const result = stop(blocked);
+      if (Effect.isEffect(result)) yield* result;
+    } else {
+      showStartupBlockedDialog(blocked);
+      app?.quit();
+    }
+    return yield* Effect.interrupt;
+  }
+});
+
+export function recoverBeforeClerk(
+  input: EvieMigrationInput,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (!needsFirstLaunchMigration(input, env)) return;
+  const warning = recoverMigration(input.baseDir);
+  if (warning) appendMigrationLog(input.baseDir, [`WARN: ${warning}`]);
+}
+
 export const importBeforeDesktopStartup = Effect.fn(function* (
   input: EvieMigrationInput,
   options?: {
@@ -316,6 +364,11 @@ export const importBeforeDesktopStartup = Effect.fn(function* (
     }
 
     if (migrationError !== undefined) {
+      if (migrationError.code === "EVIE_STARTUP_BLOCKED") {
+        await host.showMessageBox({ type: "error", title: "Evie", message: migrationError.message, buttons: [zh ? "退出" : "Quit"] });
+        host.quit();
+        return "interrupted" as const;
+      }
       const logPath = migrationLogPath(input.baseDir);
       const logDir = migrationLogDir(input.baseDir);
       appendMigrationLog(input.baseDir, [
@@ -323,7 +376,9 @@ export const importBeforeDesktopStartup = Effect.fn(function* (
         ...(migrationError.code ? [`ERROR: code=${migrationError.code}`] : []),
         ...(migrationError.stack ? [`STACK:\n${migrationError.stack}`] : []),
       ]);
-      const detail = formatMigrationError(migrationError, logPath, zh);
+      const detail = formatMigrationError(migrationError, logPath, zh) + (zh
+        ? "\n之后手动重新导入时，现有 Evie 数据会备份到 backups/pre-import-*。如果跳过标记写入失败，下次启动还会再次尝试导入。"
+        : "\nA later manual import backs up existing Evie data to backups/pre-import-*. If the skip marker cannot be saved, Evie will retry at next launch.");
       const buttons = zh
         ? ["重试", "跳过导入，以空白 Evie 启动", "打开日志所在文件夹", "退出"]
         : ["Retry", "Skip import and start blank Evie", "Open logs folder", "Quit"];
@@ -370,6 +425,8 @@ export const importBeforeDesktopStartup = Effect.fn(function* (
     if (migrationResult !== null) {
       const detailLines = zh
         ? [
+            "导入的项目已关闭自动拉取。",
+            "如果曾使用 Codex（ChatGPT 登录）、Antigravity 或 Cursor 的应用内登录，请在 Evie 重新登录；其他提供商及设置中保存的应用内凭据（如 API Key、代码托管/工单令牌）也需重新配置。",
             "请将手机和其他电脑与 Evie 重新配对，并重新添加已保存的远程连接。",
             `原始数据备份已保存至：${migrationResult.databaseBackup}`,
             ...(migrationResult.preImportBackup
@@ -377,12 +434,25 @@ export const importBeforeDesktopStartup = Effect.fn(function* (
               : []),
           ]
         : [
+            "Automatic pull is disabled for imported projects.",
+            "If you used in-app sign-in for Codex (ChatGPT), Antigravity, or Cursor, sign in again in Evie. Reconfigure other in-app provider or settings credentials (such as API keys and source-control/issue-tracker tokens) as needed.",
             "Pair your phone and other computers with Evie again, and add your saved remote connections again.",
             `Original backup saved to: ${migrationResult.databaseBackup}`,
             ...(migrationResult.preImportBackup
               ? [`Previous Evie data preserved at: ${migrationResult.preImportBackup}`]
               : []),
           ];
+      if (migrationResult.missingAttachments.length > 0) {
+        const preview = migrationResult.missingAttachments.slice(0, 10);
+        const overflow = migrationResult.missingAttachments.length - preview.length;
+        detailLines.push(
+          zh ? "以下附件缺失（完整清单已记录到迁移日志）：" : "Missing attachments (full list recorded in the import log):",
+          ...preview,
+          ...(overflow > 0
+            ? [zh ? `… 及另外 ${overflow} 个（见 ${migrationLogPath(input.baseDir)}）` : `… and ${overflow} more (see ${migrationLogPath(input.baseDir)})`]
+            : []),
+        );
+      }
       await host
         .showMessageBox({
           type: "info",

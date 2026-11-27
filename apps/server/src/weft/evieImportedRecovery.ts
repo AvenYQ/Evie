@@ -33,23 +33,14 @@ export function evieExcludeImportedRuns(
   );
 }
 
-// Consumes EVIE_FIRST_RECOVERY_MARKER once per imported startup so both runtime recovery
-// and projects.auto-pull are skipped on that first launch without altering user settings.
-export const consumeFirstImportedStartupMarker = Effect.fn(function* (stateDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const marker = (yield* Path.Path).join(stateDir, EVIE_FIRST_RECOVERY_MARKER);
-  if (!(yield* fs.exists(marker))) return false;
-  yield* fs.remove(marker, { force: true });
-  return true;
-});
-
-// Preserved helper for direct callers and unit tests.
+// Imported runs are frozen offline. Skip the first runtime recovery pass only.
 export const firstImportedRecovery = Effect.fn(function* <E, R>(
   stateDir: string,
   recover: Effect.Effect<ProviderRuntimeRecoverySummary, E, R>,
 ) {
-  if (yield* consumeFirstImportedStartupMarker(stateDir)) {
-    return EMPTY_IMPORTED_RECOVERY_SUMMARY;
-  }
-  return yield* recover;
+  const fs = yield* FileSystem.FileSystem;
+  const marker = (yield* Path.Path).join(stateDir, EVIE_FIRST_RECOVERY_MARKER);
+  if (!(yield* fs.exists(marker))) return yield* recover;
+  yield* fs.remove(marker, { force: true });
+  return EMPTY_IMPORTED_RECOVERY_SUMMARY;
 });

@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { attachmentFileExtension } from "@t3tools/shared/attachmentFileName";
+export { attachmentFileExtension };
 import type { ChatAttachment } from "@t3tools/contracts";
 import {
   htmlRenderFromToolItem,
@@ -43,15 +45,6 @@ export function toSafeThreadAttachmentSegment(threadId: string): string | null {
     return null;
   }
   return segment === PENDING_ATTACHMENT_THREAD_SEGMENT ? "_pending" : segment;
-}
-
-export function attachmentFileExtension(fileName: string): string {
-  const extension = NodePath.extname(fileName).toLowerCase();
-  // .part is reserved for pending uploads; the stale-upload sweep would delete stored files.
-  if (extension === ".part" || !/^\.[a-z0-9]{1,10}$/.test(extension)) {
-    return ".bin";
-  }
-  return extension;
 }
 
 function attachmentIdExtensionSuffix(extension: string | undefined): string {
