@@ -30,16 +30,43 @@ for arg in "$@"; do
   esac
 done
 
+if [[ -e "$(git rev-parse --git-path MERGE_HEAD)" ]]; then
+  echo "✗ 上一个合并还没结束（MERGE_HEAD 还在）：先 git commit 结束它，或 git merge --abort 放弃。" >&2
+  exit 1
+fi
+
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "✗ 有未提交的改动，先提交或 stash 再同步。" >&2
   git status --short >&2
   exit 1
 fi
+
+git remote get-url upstream >/dev/null 2>&1 \
+  || { echo "✗ 没有 upstream remote：git remote add upstream https://github.com/pingdotgg/t3code.git" >&2; exit 1; }
+
 git switch -q "$BRANCH"
 
-# tag 可能还没落在本地：先拉一次，离线就用手上已有的。
-git fetch -q --no-tags upstream 'refs/tags/v*-nightly.*:refs/tags/v*-nightly.*' 2>/dev/null \
-  || echo "! 拉取 upstream tag 失败（离线？），用本地已有的 tag 继续。"
+# 先和远端对齐：落后就快进，分叉就失败，别在过期基线上合上游。
+if ! git fetch -q origin; then
+  echo "✗ git fetch origin 失败（网络或权限？）。修好后重跑。" >&2
+  exit 1
+fi
+if git rev-parse -q --verify "refs/remotes/origin/${BRANCH}" >/dev/null; then
+  if ! git merge --ff-only "origin/${BRANCH}"; then
+    echo "✗ 本地 ${BRANCH} 和 origin/${BRANCH} 分叉了，不能快进。" >&2
+    echo "  先确认本地没有未推送的提交（git log origin/${BRANCH}..HEAD），再重跑。" >&2
+    exit 1
+  fi
+else
+  echo "! origin 上没有 ${BRANCH}，跳过快进（首次同步？）。" >&2
+fi
+
+# tag 可能还没落在本地：先拉一次；拉不到就停，不要在缺 tag 的情况下猜。
+# 一条 refspec 只允许一个 `*`，所以按 v* 拉再筛 nightly，别写 v*-nightly.*（git 会报 invalid refspec）。
+if ! git fetch -q --no-tags upstream '+refs/tags/v*:refs/tags/v*'; then
+  echo "✗ 从 upstream 拉 v*-nightly.* tag 失败（网络或权限？）。先 git fetch upstream --tags 再重跑。" >&2
+  exit 1
+fi
 if [[ -z "$TAG" ]]; then
   TAG="$(git tag -l 'v*-nightly.*' --sort=-v:refname | head -1)"
 fi
@@ -52,6 +79,8 @@ if git merge-base --is-ancestor "$TAG" HEAD; then
 else
   # 出问题时可 git reset --hard weft/backup-before-sync 回到合并前。
   git tag -f weft/backup-before-sync >/dev/null
+  # 合并前记下共同祖先：语义漂移要对比「这轮新进的部分」，而不是 tag 自己的最后一个提交。
+  MERGE_BASE="$(git merge-base HEAD "$TAG")"
   echo "官方：$(git describe --tags --abbrev=0 --match 'v*-nightly.*' HEAD 2>/dev/null || echo 未知) → $TAG"
   # 和 CI 一致：merge，不 rebase。rebase 会让每次同步都重写 Evie 的提交号，
   # 且冲突一条条落在每个提交上；merge 只在合并点处理一次。
@@ -78,7 +107,7 @@ GUIDE
     apps/web/src/components/chat/ComposerBannerStack.tsx
     apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
   )
-  DRIFT="$(git diff --name-only "$TAG^..$TAG" -- "${WATCHED_FILES[@]}" || true)"
+  DRIFT="$(git diff --name-only "$MERGE_BASE..$TAG" -- "${WATCHED_FILES[@]}" || true)"
   if [[ -n "$DRIFT" ]]; then
     echo
     echo "⚠ 上游这次改动了 Evie 替换/依赖的官方文件，检查是否需要同步逻辑："

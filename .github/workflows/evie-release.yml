@@ -100,6 +100,8 @@ jobs:
           # Sidebar motion tests time animation frames; a busy runner can miss one, so retry.
           (cd apps/web && vp test run src/weft --retry 2 && vp run typecheck)
           (cd apps/desktop && vp test run src/weft src/updates && vp run typecheck)
+          (cd apps/server && vp run typecheck)
+          (cd packages/shared && vp run typecheck)
 
       - name: Build
         if: steps.sync.outputs.build == 'true'
@@ -130,6 +132,8 @@ jobs:
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")" == "Evie" ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "app.evie.desktop" ]]
+          # Same assertion as weft/build.sh: the packaged Info.plist must advertise the evie scheme.
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$app/Contents/Info.plist")" == *evie* ]]
           [[ -f "$app/Contents/Resources/icon.icns" ]]
           [[ -f "$app/Contents/Resources/Assets.car" ]]
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist"

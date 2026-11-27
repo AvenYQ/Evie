@@ -57,7 +57,7 @@ Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天�
 
 ## 5. 每次合并官方都要复核的上游测试清单
 
-改名时我们直接改了一批上游测试的期望值（`T3 Code` → `Evie`、`~/.t3` → `~/.evie`、`app.t3code` → `app.evie.desktop` 等）。
+改名时我们直接改了一批上游测试的期望值（`T3 Code` → `Evie`、`~/.t3` → `~/.evie`、`com.t3tools.t3code` → `app.evie.desktop` 等）。
 这些文件属于上游，上游每次改动都该看一眼：**我们的期望值可能被上游改回去，或者上游把断言搬到了别的文件**。
 所以每次合完 nightly（`./weft/sync.sh --no-build` 之后、推送之前）逐个确认下列文件里 Evie 的期望值还在；
 不在就按上游结构补回来，然后 `node scripts/check-evie-identity.ts` + 对应包的 `vp test run <文件>` 必须绿。

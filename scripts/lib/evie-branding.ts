@@ -43,6 +43,8 @@ interface OfficialIdentityPattern {
 interface IdentityExemption {
   /** 命中的文件路径。 */
   readonly path: RegExp;
+  /** 只在该规则命中时豁免（`OFFICIAL_IDENTITY_PATTERNS` 的 id）；省略则对所有规则生效。 */
+  readonly rule?: string;
   /** 只在行内命中它时豁免；省略则整个文件豁免。 */
   readonly pattern?: RegExp;
   /** 为什么这里保留官方值是对的。必填：允许名单要能被审阅。 */
@@ -95,6 +97,11 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
     fix: "恢复 Evie 的身份值（appId、userData、scheme、home、CLI 名、更新源）",
   },
   {
+    path: "apps/desktop/src/main.ts",
+    requires: ["./weft/evieStartupEnvEffect.ts"],
+    fix: "保留 EVIE_* 环境别名的入口（必须是第一个 import，否则主进程读到的是官方变量名）",
+  },
+  {
     path: "apps/desktop/src/app/DesktopStatePaths.ts",
     requires: ["EVIE_HOME_DIRECTORY_NAME"],
     forbids: ['".t3"'],
@@ -105,6 +112,12 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
     requires: ["EVIE_USER_DATA_DIR_NAME", "EVIE_DEVELOPMENT_USER_DATA_DIR_NAME"],
     forbids: ['"t3code-v2"', '"t3code-dev"', '"T3 Code (Alpha)"'],
     fix: identityFix("EVIE_USER_DATA_DIR_NAME / EVIE_DEVELOPMENT_USER_DATA_DIR_NAME"),
+  },
+  {
+    path: "apps/desktop/src/app/DesktopLegacyLocalStorage.ts",
+    requires: ["const V1_PROFILE_NAMES: readonly string[] = [];"],
+    forbids: ['"t3code-v2"', '".t3"'],
+    fix: "保持 V1_PROFILE_NAMES 为空：Evie 用独立 profile，不导入官方 T3 Code 的 V1 Chromium 配置",
   },
   {
     path: "apps/desktop/src/electron/ElectronProtocol.ts",
@@ -146,6 +159,11 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
     path: "apps/desktop/src/compileCache.ts",
     requires: ["EVIE_COMPILE_CACHE_DIR_NAME"],
     fix: identityFix("EVIE_COMPILE_CACHE_DIR_NAME"),
+  },
+  {
+    path: "apps/server/src/bin.ts",
+    requires: ["applyEvieEnvAliases"],
+    fix: identityFix("applyEvieEnvAliases（server 启动前把官方 T3CODE_* 别名接过来）"),
   },
   {
     path: "apps/server/src/cliCompileCache.ts",
@@ -225,6 +243,14 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
     fix: "字面量要与 EVIE_PROTOCOL_SCHEME 一致（evie / evie-dev 都要收），并保留 t3code://pair 配对链接",
   },
   {
+    path: "scripts/dev-runner.ts",
+    requires: ["EVIE_HOME_DIRECTORY_NAME", "EVIE_LEGACY_T3_HOME_DIRECTORY_NAME"],
+    forbids: ['"~/.t3"', '".t3"'],
+    fix: identityFix(
+      "EVIE_HOME_DIRECTORY_NAME / EVIE_LEGACY_T3_HOME_DIRECTORY_NAME（worktree home 与活库判定）",
+    ),
+  },
+  {
     path: "scripts/build-desktop-artifact.ts",
     requires: ["DESKTOP_APP_ID = EVIE_APP_ID", "EVIE_EXECUTABLE_NAME", "EVIE_PROTOCOL_SCHEME"],
     forbids: ['DESKTOP_APP_ID = "com.t3tools.t3code"', 'schemes: ["t3code"'],
@@ -254,7 +280,7 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
   },
   {
     path: "weft/build.sh",
-    requires: ['"app.evie.desktop"', "evie"],
+    requires: ['"app.evie.desktop"', "CFBundleURLTypes", 'grep -Fq "evie"'],
     fix: identityFix("EVIE_APP_ID / EVIE_PROTOCOL_SCHEME（打包后必须校验 appId 与 evie://）"),
   },
   {
@@ -276,7 +302,9 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
 export const OFFICIAL_IDENTITY_PATTERNS: ReadonlyArray<OfficialIdentityPattern> = [
   {
     id: "official-home",
-    pattern: /(["'`])\.t3\1/,
+    // 路径里嵌着的 `.t3`（"~/.t3"、"/.t3/userdata"、`${home}/.t3`）都要算，而属性访问（`data?.t3`）、
+    // 扩展名（`.t3.json`）和带尾巴的名字（`.t3code-*`/`.t3-ghostty-*`）不算。
+    pattern: /(?<![?.\w-])\.t3(?![?.\w-])/,
     why: '本地 home 目录写死成官方的 ".t3"，与官方 T3 Code 共用一个库（双开会互相踢、续跑、覆盖）',
     fix: "改用 EVIE_HOME_DIRECTORY_NAME",
   },
@@ -321,9 +349,59 @@ export const IDENTITY_SCAN_ROOTS: ReadonlyArray<string> = [
 export const IDENTITY_EXEMPTIONS: ReadonlyArray<IdentityExemption> = [
   {
     path: /^apps\/server\/src\/device\/sshDeviceScript\.ts$/,
+    rule: "official-home",
     pattern: /\.t3/,
     reason:
       "这段脚本在远端 SSH 主机上执行，远端装的是官方 t3 服务，必须用远端自己的 ~/.t3（见 batch1-map 部分 A.2 第 4 条）。",
+  },
+  {
+    path: /^apps\/server\/src\/device\/SshDeviceHost\.ts$/,
+    rule: "official-home",
+    pattern: /HOME\/\.t3/,
+    reason:
+      "远端命令的 cwd 要落在官方 hub 的 ~/.t3/device/hosts 下，与远端那台机器上的官方服务保持一致。",
+  },
+  {
+    path: /^apps\/desktop\/src\/backend\/DesktopBackendConfiguration\.ts$/,
+    rule: "official-home",
+    pattern: /~\/\.t3/,
+    reason:
+      "WSL 后端故意继续用官方 ~/.t3：主进程的 Evie home 是 Windows 路径，而 distro 里的 runtime 缓存本来就在 ~/.t3；登录 shell 里的 T3CODE_HOME 仍然优先。",
+  },
+  {
+    path: /^apps\/desktop\/src\/wsl\/DesktopWslEnvironment\.ts$/,
+    rule: "official-home",
+    pattern: /\$HOME\/\.t3/,
+    reason:
+      "这段脚本在 WSL distro 里跑：没探到绝对 T3CODE_HOME 时 runtime 装到 distro 自己的 ~/.t3，和 DesktopBackendConfiguration 的 home 保持同一个。",
+  },
+  {
+    path: /^packages\/ssh\/src\/tunnel\.ts$/,
+    rule: "official-home",
+    pattern: /\.t3/,
+    reason:
+      "远端 SSH 主机上的官方 t3 runtime 布局（~/.t3/runtime/versions），远端跑的是官方 CLI，必须用官方 home。",
+  },
+  {
+    path: /^apps\/desktop\/src\/weft\/evieMigrationDialog\.ts$/,
+    rule: "official-home",
+    pattern: /~\/\.t3/,
+    reason:
+      "首启迁移弹窗的文案要写“读 ~/.t3、写 ~/.evie”：用户实际看到的就是官方 home，换成常量反而看不懂。",
+  },
+  {
+    path: /^scripts\/install\.sh$/,
+    rule: "official-home",
+    pattern: /\.t3/,
+    reason:
+      "上游 CLI 安装脚本（装的是官方 t3 命令，默认 ~/.t3），Evie 只发 macOS app，不发布也不运行这个脚本。",
+  },
+  {
+    path: /^scripts\/mobile-showcase(?:-[\w.-]+)?\.ts$/,
+    rule: "official-bundle-id",
+    pattern: /com\.t3tools\.t3code/,
+    reason:
+      "mobile-showcase 直接构建并驱动上游 apps/mobile（包名写在上游 app.json 里），Evie 不改 mobile，截图只能连官方包。",
   },
   {
     path: /^packages\/shared\/src\/evieIdentity\.ts$/,
@@ -343,8 +421,17 @@ export const IDENTITY_EXEMPTIONS: ReadonlyArray<IdentityExemption> = [
   },
   {
     path: /^scripts\/(?:e2e\.config\.ts|mobile-[\w.-]+(?:\/[\w.-]+)?|scenarios\/[\w.-]+)$/,
+    rule: "official-bundle-id",
+    pattern: /com\.t3tools\.t3code\.dev/,
     reason:
-      "跑在上游 apps/mobile 的 dev client 与 Expo 上（包名、scheme 都得跟着上游），Evie 不修改 mobile。",
+      "跑在上游 apps/mobile 的 dev client 上（包名写在上游 app 里），Evie 不修改 mobile，只能按官方包名连。",
+  },
+  {
+    path: /^scripts\/(?:e2e\.config\.ts|mobile-[\w.-]+(?:\/[\w.-]+)?|scenarios\/[\w.-]+)$/,
+    rule: "official-scheme",
+    pattern: /t3code-dev:\/\//,
+    reason:
+      "同上：上游 dev client 只声明 t3code-dev scheme，场景里的 openLink 必须用它才能把链接交给那个 app。",
   },
   {
     path: /^scripts\/lib\/evie-branding\.ts$/,
@@ -419,6 +506,12 @@ const SCANNED_EXTENSIONS = /\.(ts|tsx|mts|cts|mjs|cjs|js|jsx|sh)$/;
 const TEST_FILE = /\.(test|spec|testkit|browser\.test)\.(ts|tsx|mts|cts|mjs|cjs|js|jsx)$/;
 /** 注释描述上游代码，跟着上游原样留着，不算身份回退。 */
 const COMMENT_LINE = /^\s*(\/\/|\*|\/\*)/;
+// 只看行首的 `#`：行尾的 `#` 可能落在字符串里，放宽会把真路径一起漏掉。
+const SHELL_COMMENT_LINE = /^\s*#/;
+const SHELL_FILE = /\.(sh|bash)$/;
+
+const isCommentLine = (path: string, line: string): boolean =>
+  COMMENT_LINE.test(line) || (SHELL_FILE.test(path) && SHELL_COMMENT_LINE.test(line));
 
 const toPosix = (value: string): string => value.split(NodePath.sep).join("/");
 
@@ -486,9 +579,12 @@ const checkIdentityFile = (
   return problems;
 };
 
-const isExempt = (path: string, line: string): boolean =>
+const isExempt = (path: string, rule: string, line: string): boolean =>
   IDENTITY_EXEMPTIONS.some(
-    (exemption) => exemption.path.test(path) && (exemption.pattern?.test(line) ?? true),
+    (exemption) =>
+      exemption.path.test(path) &&
+      (exemption.rule === undefined || exemption.rule === rule) &&
+      (exemption.pattern?.test(line) ?? true),
   );
 
 const knownGap = (path: string, line: string): KnownIdentityGap | undefined =>
@@ -509,10 +605,11 @@ export const findEvieIdentityProblems = (
     if (!NodeFS.existsSync(absolute)) continue;
     const lines = NodeFS.readFileSync(absolute, "utf8").split("\n");
     lines.forEach((line, index) => {
-      if (COMMENT_LINE.test(line)) return;
+      if (isCommentLine(path, line)) return;
+      // 一行可能同时踩到多条规则：命中一条豁免/缺口后继续查这条行上的其它规则。
       for (const rule of OFFICIAL_IDENTITY_PATTERNS) {
         if (!rule.pattern.test(line)) continue;
-        if (isExempt(path, line)) return;
+        if (isExempt(path, rule.id, line)) continue;
         const problem: EvieIdentityProblem = {
           path,
           line: index + 1,
@@ -526,7 +623,6 @@ export const findEvieIdentityProblems = (
         } else {
           problems.push(problem);
         }
-        return;
       }
     });
   }

@@ -256,9 +256,11 @@ export function requiredScopeForRpcMethod(
   method: string,
   contributedScopes?: ReadonlyMap<string, AuthEnvironmentScope>,
 ): AuthEnvironmentScope {
-  const contributed = contributedScopes?.get(method);
-  if (contributed !== undefined) return contributed;
+  // Core scopes win over contributions: a feature that registers a core method name must not
+  // be able to lower that method's required scope.
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
+    const contributed = contributedScopes?.get(method);
+    if (contributed !== undefined) return contributed;
     throw new Error(`RPC method ${method} has no declared authorization scope.`);
   }
   const requiredScope = RPC_REQUIRED_SCOPES[method as WsRpcMethod];
