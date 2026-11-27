@@ -29,6 +29,7 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
+import { restartContinuationAdmitted } from "./RestartContinuationGate.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
@@ -987,12 +988,20 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
+      const candidateContinuationRun =
         continueAfterRestart && trigger === "startup"
           ? restartContinuationRun(
               { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
               now,
             )
+          : undefined;
+      const continuationRun =
+        candidateContinuationRun !== undefined &&
+        (yield* restartContinuationAdmitted({
+          threadId: projection.thread.id,
+          sourceRunId: candidateContinuationRun.id,
+        }))
+          ? candidateContinuationRun
           : undefined;
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
@@ -1208,7 +1217,8 @@ export const make = Effect.gen(function* () {
             yield* rewindUnacceptedRuns(projection),
             yield* DateTime.now,
           );
-          if (!run) return;
+          if (!run || !(yield* restartContinuationAdmitted({ threadId, sourceRunId: run.id })))
+            return;
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
             commandId,

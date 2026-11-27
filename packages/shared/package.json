@@ -702,6 +702,10 @@
     "./productFlags": {
       "types": "./src/productFlags.ts",
       "import": "./src/productFlags.ts"
+    },
+    "./taskAgentRunInterrupt": {
+      "types": "./src/taskAgentRunInterrupt.ts",
+      "import": "./src/taskAgentRunInterrupt.ts"
     }
   },
   "scripts": {

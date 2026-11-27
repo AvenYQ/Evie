@@ -8,6 +8,7 @@ export type { AnyProviderDriver, ProviderDriver } from "@t3tools/provider-core/s
 export type { BuiltInDriversEnv } from "./provider/builtInDrivers.ts";
 export { McpInvocationContext, hiddenFromOutsideClients } from "./mcp/McpInvocationContext.ts";
 export * as McpToolAccess from "./mcp/McpToolAccess.ts";
+export { resultToolkitRegistration } from "./mcp/McpHttpServer.ts";
 export { PreviewAutomationBroker } from "./mcp/PreviewAutomationBroker.ts";
 export { ServerEnvironment } from "./environment/ServerEnvironment.ts";
 export { ProjectStoreV2 } from "./orchestration-v2/ProjectStore.ts";
@@ -17,6 +18,20 @@ export {
   ThreadManagementService,
 } from "./orchestration-v2/ThreadManagementService.ts";
 export { ProviderRegistry } from "./provider/ProviderRegistry.ts";
+export {
+  namesOrchestrationTool,
+  registerOrchestrationInstructionsResolver,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
+export {
+  registerRestartContinuationGate,
+  type RestartContinuationGate,
+} from "./orchestration-v2/RestartContinuationGate.ts";
+export { registerTurnContextResolver, TurnContextRefusal } from "./orchestration-v2/TurnContext.ts";
+export { registerThreadProjectMoveGate } from "./orchestration-v2/ThreadProjectMoveGate.ts";
+export { registerToolCallHintsResolver, type ToolCallHint } from "./provider/ToolCallHints.ts";
+export { registerToolSearchFilter } from "./mcp/McpToolExposure.ts";
+export { makeFeatureProjects } from "./product/FeatureProjects.ts";
+export { BackgroundNotices } from "./background/BackgroundNotices.ts";
 export { ServerSettingsService } from "./serverSettings.ts";
 export { AnalyticsService } from "./telemetry/AnalyticsService.ts";
 export { forkParked } from "./serverActivation.ts";

@@ -15,11 +15,9 @@ import { TaskToolService } from "../tools/TaskToolServiceTag.ts";
 import type { TaskToolInvocationContext } from "../tools/TaskToolTypes.ts";
 
 /**
- * Builds the task tools' invocation context from the calling MCP session: its
- * thread, and the thread's active run, model and modes. Plan mode denies writes,
- * as the V1 fork's interaction-mode safety did. A client signed in from outside
- * a thread only reads. Tools that start or continue a run also check that the
- * caller is live and that the run stays within the caller's modes.
+ * The task tools' context from the calling MCP session: thread, active run, model and
+ * modes. Plan mode denies writes; a client signed in from outside a thread only reads.
+ * Tools that start or continue a run also check the caller is live and within these modes.
  */
 const invocationContext = Effect.gen(function* () {
   const invocation = yield* McpInvocationContext;
@@ -68,7 +66,32 @@ const taskTool = (spec: (typeof TASK_TOOL_SPECS)[number]) =>
     .addDependency(McpInvocationContext)
     .addDependency(ThreadManagementService);
 
-const TaskToolkit = Toolkit.make(...TASK_TOOL_SPECS.map(taskTool));
+const DEFERRED_TASK_TOOL_NAMES = new Set([
+  "task_schedule_get",
+  "task_schedule_add",
+  "task_schedule_update",
+  "task_schedule_move",
+  "task_schedule_delete",
+  "bot_create",
+  "bot_update",
+  "automation_get",
+  "automation_search",
+  "automation_create",
+  "automation_update",
+  "automation_delete",
+  "instruction_updates_get",
+  "instruction_update_decide",
+  "task_status_rename",
+  "task_list_settings_update",
+  "task_workflow_version_set",
+]);
+
+/** Batch 2 registers tasks, workers, runs, and shared instructions tools only. */
+const ACTIVE_TASK_TOOL_SPECS = TASK_TOOL_SPECS.filter(
+  (spec) => !DEFERRED_TASK_TOOL_NAMES.has(spec.name),
+);
+
+const TaskToolkit = Toolkit.make(...ACTIVE_TASK_TOOL_SPECS.map(taskTool));
 
 /**
  * Reads are open to every caller. Writes need a live calling run or a client
@@ -78,7 +101,7 @@ const TaskToolkitHandlersLive = McpToolAccess.toLayer(
   TaskToolkit,
   Effect.gen(function* () {
     const tools = yield* TaskToolService;
-    const handlers = TASK_TOOL_SPECS.map((spec) => {
+    const handlers = ACTIVE_TASK_TOOL_SPECS.map((spec) => {
       const declare = spec.mutation === "read" ? McpToolAccess.reads : McpToolAccess.writes;
       return [
         spec.name,

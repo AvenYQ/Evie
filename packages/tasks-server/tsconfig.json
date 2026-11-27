@@ -25,5 +25,17 @@
       }
     ]
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts"],
+  // Batch 2 wires tasks, workers, runs, and shared instructions. Bots (batch 3), the Inbox
+  // project (batch 4), and instruction updates (batch 4) stay in the package without being
+  // registered, so they also need notification kinds, a project-move command, and the bots
+  // service type that only those batches complete. Upstream test files stay out until T5
+  // repoints their direct `apps/server` imports; `vp test` still runs them.
+  "exclude": [
+    "src/bots",
+    "src/inbox",
+    "src/instructionUpdates",
+    "src/**/*.test.ts",
+    "src/**/*testkit*"
+  ]
 }

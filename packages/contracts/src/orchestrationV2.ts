@@ -518,6 +518,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  /** Hidden from the main sidebar (e.g. task-agent run threads). Defaults to false when absent. */
+  sidebarHidden: Schema.optional(Schema.Boolean),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
@@ -1506,6 +1508,20 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
+    // Evie task-agent runs that finished for tasks created in this thread.
+    Schema.Struct({
+      kind: Schema.Literal("task_agent_run"),
+      tasks: Schema.Array(
+        Schema.Struct({
+          id: TrimmedNonEmptyString,
+          title: Schema.String,
+          /** The task's status when the notification was recorded. */
+          status: Schema.optional(Schema.String),
+        }),
+      ),
+      /** The run's own thread, when the notification reports one run. */
+      childThreadId: Schema.optional(ThreadId),
+    }),
     Schema.Struct({ kind: Schema.Literal("system") }),
   ],
   (kind) => Schema.Struct({ kind }),
@@ -2433,6 +2449,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  /** Hidden from the main sidebar (e.g. task-agent run threads). Defaults to false when absent. */
+  sidebarHidden: Schema.optional(Schema.Boolean),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3340,6 +3358,8 @@ export const OrchestrationV2Command = Schema.Union([
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Hidden from the main sidebar (e.g. task-agent run threads). Defaults to false when absent. */
+    sidebarHidden: Schema.optional(Schema.Boolean),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3933,6 +3953,17 @@ const OrchestrationV2InternalCommand = Schema.Union([
         sections: Schema.optional(Schema.Array(PullRequestWakeSection)),
       }),
     ),
+  }),
+  /**
+   * Records a notification in the thread's timeline without a message or a run, so no
+   * provider turn starts. The agent is told on its next turn. The command id names the
+   * timeline item, so a retry records it once.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.notification.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    notification: OrchestrationV2Notification,
   }),
   /**
    * Records a delegated task that runs in a linked environment: the task, its

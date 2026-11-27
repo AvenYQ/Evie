@@ -940,6 +940,12 @@ importers:
       '@t3tools/source-control-tanstack-source':
         specifier: workspace:*
         version: link:../../packages/source-control-tanstack-source
+      '@t3tools/tasks-contracts':
+        specifier: workspace:*
+        version: link:../../packages/tasks-contracts
+      '@t3tools/tasks-server':
+        specifier: workspace:*
+        version: link:../../packages/tasks-server
       character-entities:
         specifier: 2.0.2
         version: 2.0.2

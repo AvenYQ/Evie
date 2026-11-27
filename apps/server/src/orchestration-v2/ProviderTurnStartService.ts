@@ -42,6 +42,7 @@ import {
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { turnContextFor } from "./TurnContext.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1202,6 +1203,37 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      // A product feature that owns the thread's conversation (a bot's chat) adds context
+      // or refuses the turn here. Without one this is empty text and nothing changes.
+      const turnContextResult = yield* Effect.result(
+        turnContextFor({
+          threadId: projection.thread.id,
+          projectId: projection.thread.projectId,
+          messageId: providerMessage.id,
+          text: providerMessage.text,
+          createdBy: providerMessage.createdBy,
+          ...(projection.thread.interactionMode === undefined
+            ? {}
+            : { interactionMode: projection.thread.interactionMode }),
+        }),
+      );
+      if (turnContextResult._tag === "Failure") {
+        const { refusal } = turnContextResult.failure;
+        // A retryable failure goes back to the queue; a refusal cannot be helped by resending.
+        if (refusal === undefined && input.willRetry === true) {
+          return yield* turnContextResult.failure;
+        }
+        yield* settleStartFailure({
+          signal: "turn-context-failure",
+          title: refusal?.title ?? "Message couldn't start",
+          error: turnContextResult.failure,
+          message:
+            refusal?.message ?? "Evie couldn't prepare this message for the agent. Send it again.",
+        });
+        return;
+      }
+      // Part of the provider-facing notes, so a command message (whose text is a command) skips it.
+      const turnContextText = slashCommand ? "" : turnContextResult.success.text;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -2307,7 +2339,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [turnContextText, delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

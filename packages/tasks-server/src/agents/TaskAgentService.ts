@@ -622,28 +622,11 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Releases the provider sessions of an ended task-agent run's thread now
-   * instead of after the provider idle timeout, so a finished run keeps no
-   * provider process. The orchestrator refuses while the thread still has
-   * active, queued or blocked work, and changes nothing else on the thread. A
-   * later message (a continuation) attaches a session again.
+   * Releases the provider sessions of an ended task-agent run's thread. Core has no
+   * release command yet, so ended runs rely on the provider idle timeout instead of
+   * risking a detach while native background work is still running.
    */
-  const releaseEndedRunSessions = Effect.fn("TaskAgentService.releaseEndedRunSessions")(
-    function* (threadId: ThreadId) {
-      yield* threads.dispatch({
-        type: "thread.provider-sessions.release-idle",
-        commandId: CommandId.make(yield* randomId("task-agent-session-release")),
-        threadId,
-        reason: "Task-agent run ended.",
-      });
-    },
-    (effect, threadId) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logDebug("Task-agent provider sessions not released", { threadId, cause }),
-        ),
-      ),
-  );
+  const releaseEndedRunSessions = (_threadId: ThreadId) => Effect.void;
 
   const finalizeRun = (input: {
     readonly run: {

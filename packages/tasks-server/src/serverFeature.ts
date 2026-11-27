@@ -7,16 +7,9 @@ import {
   forkParked,
 } from "../../../apps/server/src/extensionApi.ts";
 import { TaskAgentOrchestrationInstructionsLive } from "./agents/TaskAgentOrchestrationInstructions.ts";
-import { TaskChatToolHintsLive } from "./tools/TaskChatToolHints.ts";
 import { TaskAgentService, TaskAgentServiceLive } from "./agents/TaskAgentService.ts";
 import { TaskSourceWakeLive } from "./agents/TaskSourceWake.ts";
-import { TaskAutomationServiceLive } from "./automations/TaskAutomationService.ts";
 import { TaskToolContextResolverLive } from "./context/TaskToolContextResolver.ts";
-import { InboxProjectLive } from "./inbox/InboxProject.ts";
-import {
-  InstructionUpdatesService,
-  InstructionUpdatesServiceLive,
-} from "./instructionUpdates/InstructionUpdatesService.ts";
 import { TaskMcpToolsLive } from "./mcp/TaskMcpTools.ts";
 import {
   AllChatsInstructionsLive,
@@ -26,13 +19,8 @@ import {
 } from "./persistence/index.ts";
 import { retryOperational } from "./retryOperational.ts";
 import { TASK_RPC_CONTRIBUTIONS } from "./rpc/contributions.ts";
-import { TaskReminderSweeperLive } from "./schedule/TaskReminderSweeper.ts";
-import { TaskScheduleServiceLive } from "./schedule/TaskScheduleService.ts";
+import { TaskChatToolHintsLive } from "./tools/TaskChatToolHints.ts";
 import { TaskToolServiceLive } from "./tools/TaskToolService.ts";
-import * as Bots from "./bots/BotService.ts";
-import * as BotMentions from "./bots/BotMentions.ts";
-import { BotContextLive, BOTS_RPC_CONTRIBUTION } from "./bots/contributions.ts";
-import { BotMcpToolsLive } from "./bots/BotMcpTools.ts";
 
 const TASKS_FEATURE_ID = "evie.tasks";
 
@@ -42,17 +30,7 @@ const taskAgentsLive = TaskAgentServiceLive.pipe(
 );
 
 export const TaskServicesLive = TaskToolServiceLive.pipe(
-  Layer.provideMerge(
-    Layer.mergeAll(
-      TaskToolContextResolverLive,
-      TaskAutomationServiceLive,
-      TaskSourceWakeLive,
-      InboxProjectLive,
-      TaskScheduleServiceLive,
-      BotMentions.layer.pipe(Layer.provideMerge(Bots.layer)),
-      InstructionUpdatesServiceLive,
-    ),
-  ),
+  Layer.provideMerge(Layer.mergeAll(TaskToolContextResolverLive, TaskSourceWakeLive)),
   Layer.provideMerge(taskAgentsLive),
 );
 
@@ -64,15 +42,11 @@ const TaskRecoveryLive = Layer.effectDiscard(
   }),
 );
 
-/** After activation, records entries this build added and applies them when the install asks for that. */
-const InstructionUpdatesSyncLive = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const updates = yield* InstructionUpdatesService;
-    yield* forkParked(retryOperational(updates.sync, { operation: "sync-instruction-updates" }));
-  }),
-);
-
-/** Tasks, task agents, automations and instructions: the first Evie product feature. */
+/**
+ * Tasks and task agents (workers): Evie batch 2 product feature.
+ * Bots, automations, schedule, instruction updates, and inbox stay in the package
+ * but are intentionally not registered here until batches 3/4.
+ */
 export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
   id: TASKS_FEATURE_ID,
   version: 1,
@@ -85,11 +59,8 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
       layer: eraseExperimentalServerLayer(
         Layer.mergeAll(
           TaskRecoveryLive,
-          InstructionUpdatesSyncLive,
-          TaskReminderSweeperLive,
           TaskAgentOrchestrationInstructionsLive,
           TaskChatToolHintsLive,
-          BotContextLive,
         ).pipe(Layer.provideMerge(TaskServicesLive)),
       ),
     },
@@ -99,8 +70,8 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
       id: "task-tools",
       ownerId: TASKS_FEATURE_ID,
       version: 1,
-      layer: eraseExperimentalServerLayer(Layer.merge(TaskMcpToolsLive, BotMcpToolsLive)),
+      layer: eraseExperimentalServerLayer(TaskMcpToolsLive),
     },
   ],
-  rpc: [...TASK_RPC_CONTRIBUTIONS, BOTS_RPC_CONTRIBUTION],
+  rpc: [...TASK_RPC_CONTRIBUTIONS],
 });

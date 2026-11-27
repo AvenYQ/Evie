@@ -7,6 +7,15 @@ import type * as Effect from "effect/Effect";
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
 
+/**
+ * A `t3-code` MCP tool a product feature wants a thread's agent to call without
+ * an ALL_TOOLS lookup first, with a short argument shape such as `{id, status?}`.
+ */
+export interface ToolCallHint {
+  readonly name: string;
+  readonly args: string;
+}
+
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -16,10 +25,25 @@ export interface McpProviderSessionConfig {
   readonly authorizationHeader: string;
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
+  /**
+   * False when the session's agent should not get the orchestration block,
+   * as decided by `orchestrationInstructionsFor`. The tools stay callable;
+   * this only keeps their long guide out of every model call. Defaults to true.
+   */
+  readonly orchestrationInstructions?: boolean;
+  /** Tools the agent may call without a lookup, as decided by `toolCallHintsFor`. */
+  readonly toolCallHints?: ReadonlyArray<ToolCallHint>;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
+}
+
+/** Whether a session with this MCP config gets the orchestration block. */
+export function wantsOrchestrationInstructions(
+  config: Pick<McpProviderSessionConfig, "orchestrationInstructions"> | undefined,
+): boolean {
+  return config !== undefined && config.orchestrationInstructions !== false;
 }
 
 export function withAgentDeviceEnvironment(

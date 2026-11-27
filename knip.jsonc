@@ -69,8 +69,12 @@
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
-      // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      // The generated operations export every selection's class. `ThreadProjectMoveGate.ts` is the
+      // product seam for moving a thread to another project; the command it gates lands with bots.
+      "ignoreIssues": {
+        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
+        "src/orchestration-v2/ThreadProjectMoveGate.ts": ["exports"],
+      },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
@@ -170,6 +174,11 @@
     },
     "packages/*": {
       // These workspace packages are private to this monorepo.
+      "includeEntryExports": true,
+    },
+    "packages/tasks-server": {
+      // Bots stay in the package unregistered until batch 3, which wires their entry point.
+      "ignore": ["src/bots/contributions.ts"],
       "includeEntryExports": true,
     },
     "packages/effect-acp": {
