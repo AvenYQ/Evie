@@ -7,6 +7,11 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  EVIE_EXECUTABLE_NAME,
+  EVIE_PRODUCT_NAME,
+  EVIE_PROTOCOL_SCHEME,
+} from "@t3tools/shared/evieIdentity";
 
 import type * as Electron from "electron";
 
@@ -38,7 +43,7 @@ function layerElectronApp(
 
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    name: Effect.succeed("T3 Code"),
+    name: Effect.succeed(EVIE_PRODUCT_NAME),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
@@ -232,6 +237,7 @@ describe("DesktopLifecycle", () => {
   it.effect("relaunches without the app link that launched it", () =>
     Effect.gen(function* () {
       const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
+      const executablePath = `/opt/${EVIE_EXECUTABLE_NAME}/${EVIE_EXECUTABLE_NAME}`;
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "linux",
         isDevelopment: false,
@@ -260,16 +266,16 @@ describe("DesktopLifecycle", () => {
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
-        Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3code"),
+        Effect.provideService(HostProcess.ExecutablePath, executablePath),
         Effect.provideService(HostProcess.Arguments, [
-          "/opt/T3 Code/t3code",
+          executablePath,
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
-          "t3code://new?prompt=hello",
+          `${EVIE_PROTOCOL_SCHEME.toUpperCase()}://pair?token=spent`,
+          `${EVIE_PROTOCOL_SCHEME}://new?prompt=hello`,
         ]),
       );
 
-      assert.deepEqual(options, { execPath: "/opt/T3 Code/t3code", args: ["--no-sandbox"] });
+      assert.deepEqual(options, { execPath: executablePath, args: ["--no-sandbox"] });
     }),
   );
 

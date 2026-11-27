@@ -51,6 +51,10 @@ import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
+  EVIE_DEVELOPMENT_PROTOCOL_SCHEME,
+  EVIE_PROTOCOL_SCHEME,
+} from "@t3tools/shared/evieIdentity";
+import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
@@ -1591,9 +1595,9 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("will-navigate listener was not registered");
         }
         for (const [url, expectedPrevented] of [
-          ["t3code-dev://app/threads?id=1#latest", false],
-          ["t3code-dev://other/", true],
-          ["t3code://app/", true],
+          [`${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://app/threads?id=1#latest`, false],
+          [`${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://other/`, true],
+          [`${EVIE_PROTOCOL_SCHEME}://app/`, true],
         ] as const) {
           const preventDefault = vi.fn();
           willNavigate({ preventDefault }, url);
