@@ -1239,7 +1239,7 @@ describe("Evie Batch 2 T3: Hard Gates & Preset Workflow", () => {
   );
 
   it.live(
-    "Preset workflow: never auto-created, supports dryRun preview + RPC/MCP creation, uses verified readOnly provider (never antigravity), and satisfies Gate 3",
+    "Preset workflow: never auto-created, supports dryRun preview + RPC/MCP creation, defaults advisors to antigravity (never claudeAgent), and satisfies Gate 3",
     () =>
       withTempEnv(({ dbPath, cwd, turns }) =>
         Effect.gen(function* () {
@@ -1287,11 +1287,22 @@ describe("Evie Batch 2 T3: Hard Gates & Preset Workflow", () => {
           expect(escalation?.startRunStatuses).toEqual(["failed", "blocked"]);
           expect(escalation?.config.runtimeMode).toBe(chore?.config.runtimeMode);
 
-          // Gate 2 invariant: Reviewer & Architect are readOnly on claudeAgent (NOT antigravity).
-          expect(reviewer?.config.readOnly).toBe(true);
-          expect(reviewer?.config.modelSelection).toEqual(claudeModel);
-          expect(architect?.config.readOnly).toBe(true);
-          expect(architect?.config.modelSelection).toEqual(claudeModel);
+          // Advisor invariant: Reviewer & Architect default to antigravity/gemini-4-neon and are NOT
+          // marked readOnly (Antigravity cannot be enforced read-only server-side), so they never
+          // burn Claude quota.
+          expect(reviewer?.config.modelSelection).toEqual(antigravityModel);
+          expect(reviewer?.config.modelSelection).not.toEqual(claudeModel);
+          expect(reviewer?.config.readOnly).toBe(false);
+          expect(architect?.config.modelSelection).toEqual(antigravityModel);
+          expect(architect?.config.modelSelection).not.toEqual(claudeModel);
+          expect(architect?.config.readOnly).toBe(false);
+
+          // Advisors are told to only report findings/proposals, never to modify code.
+          for (const advisor of [reviewer, architect]) {
+            expect(advisor?.config.instructions).toContain("do not modify code");
+          }
+          expect(reviewer?.config.instructions).toContain("To Verify");
+          expect(architect?.config.instructions).toContain("Needs You");
 
           // Idempotent when invoked again via MCP tool `agent_preset_apply`.
           const mcpResult = yield* tools.call({
@@ -1314,7 +1325,7 @@ describe("Evie Batch 2 T3: Hard Gates & Preset Workflow", () => {
   );
 
   it.live(
-    "Preset workflow: falls back readOnly Reviewer/Architect to codex when claudeAgent is absent (never antigravity) and reports skipped workers when pi is absent",
+    "Preset workflow: falls back Reviewer/Architect to readOnly codex when antigravity is absent (never claudeAgent) and reports skipped workers when pi is absent",
     () =>
       withTempEnv(({ dbPath, cwd, turns }) =>
         Effect.gen(function* () {
@@ -1331,10 +1342,14 @@ describe("Evie Batch 2 T3: Hard Gates & Preset Workflow", () => {
           const byId = new Map(applied.agents.map((agent) => [agent.id, agent]));
           const reviewer = byId.get(EVIE_RECOMMENDED_PRESET_IDS.reviewer);
           const architect = byId.get(EVIE_RECOMMENDED_PRESET_IDS.architect);
-          expect(reviewer?.config.readOnly).toBe(true);
+          // Fallback order is antigravity -> codex: claudeAgent IS configured here and must still
+          // never be selected, so Claude quota stays reserved for implementation.
           expect(reviewer?.config.modelSelection).toEqual(codexModel);
-          expect(architect?.config.readOnly).toBe(true);
+          expect(reviewer?.config.modelSelection).not.toEqual(claudeModel);
+          expect(reviewer?.config.readOnly).toBe(true);
           expect(architect?.config.modelSelection).toEqual(codexModel);
+          expect(architect?.config.modelSelection).not.toEqual(claudeModel);
+          expect(architect?.config.readOnly).toBe(true);
         }).pipe(
           Effect.scoped,
           Effect.provide(
@@ -1344,7 +1359,7 @@ describe("Evie Batch 2 T3: Hard Gates & Preset Workflow", () => {
               turns,
               providers: [
                 makeProviderEntry(codexInstanceId, codexDriver, "gpt-6.2-astra"),
-                makeProviderEntry(antigravityInstanceId, antigravityDriver, "gemini-4-neon"),
+                makeProviderEntry(claudeInstanceId, claudeDriver, "claude-opus-5-5"),
               ],
             }),
           ),

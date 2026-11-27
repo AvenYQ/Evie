@@ -32,6 +32,13 @@ export const EVIE_RECOMMENDED_PRESET_IDS = {
 interface PresetProviderCandidate {
   readonly driver: string;
   readonly model: string;
+  /**
+   * Whether the worker is configured `readOnly: true` on this provider. Read-only is a property of
+   * the (worker, provider) pair, not of the worker alone: providers without server/sandbox-layer
+   * read-only enforcement cannot satisfy Gate 2, so they run the same worker as a non-readOnly
+   * advisor instead.
+   */
+  readonly readOnly?: boolean;
   readonly note?: string;
 }
 
@@ -43,7 +50,6 @@ interface PresetWorkerSpec {
   readonly startTags: ReadonlyArray<string>;
   readonly startRunStatuses: ReadonlyArray<"failed" | "interrupted" | "blocked">;
   readonly runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
-  readonly readOnly?: boolean;
   readonly releaseStatuses: ReadonlyArray<string>;
   readonly maxEscalationsPerTask?: number;
   readonly instructions: string;
@@ -51,8 +57,8 @@ interface PresetWorkerSpec {
   readonly providerCandidates: ReadonlyArray<PresetProviderCandidate>;
 }
 
-const READ_ONLY_FALLBACK_NOTE =
-  "Antigravity cannot enforce server/sandbox-layer read-only execution (client-boundary ACP permissions only; native auto mode can bypass permission prompts), so readOnly preset workers (Reviewer, Architect) use claudeAgent (or codex fallback) to satisfy Gate 2 fail-closed rules.";
+const ADVISOR_READ_ONLY_NOTE =
+  "Reviewer and Architect default to Antigravity (Gemini) because Claude quota is reserved for implementation. Antigravity cannot enforce server/sandbox-layer read-only execution (client-boundary ACP permissions only; native auto mode can bypass permission prompts), so those two workers are configured readOnly: false and are told in their instructions to only report findings or proposals and never modify code. When Antigravity is unavailable they fall back to codex with readOnly: true, which the server can enforce.";
 
 const PRESET_WORKER_SPECS: ReadonlyArray<PresetWorkerSpec> = [
   {
@@ -109,54 +115,60 @@ const PRESET_WORKER_SPECS: ReadonlyArray<PresetWorkerSpec> = [
   {
     id: EVIE_RECOMMENDED_PRESET_IDS.reviewer,
     name: "Reviewer",
-    role: "Read-only Reviewer",
+    role: "Reviewer advisor",
     startStatuses: ["In Review", "Needs Review"],
     startTags: ["review"],
     startRunStatuses: [],
     runtimeMode: "approval-required",
-    readOnly: true,
     releaseStatuses: ["To Verify", "Needs Review", "To Do", "Blocked", "Failed"],
     instructions: [
-      "Perform a strict read-only code review of the task output and workspace changes (never edit files or run mutating commands).",
+      "You are a review advisor, not an implementer: do not modify code, do not edit files, and do not run mutating commands.",
+      "Inspect the task output and workspace changes and report a strict review verdict with concrete file:line findings.",
       'Report your decision via a fenced task_agent_result block: if approved, set status to "To Verify" so the user/main thread can perform final acceptance; if rejecting, set status to "To Do" with concrete file:line findings (2 rejections automatically block the task and wake the originating chat).',
+      'Never push a task past acceptance: your status ceiling is "To Verify" / "Needs Review" (plus "To Do", "Blocked", "Failed") and never "Done".',
     ].join(" "),
     providerCandidates: [
       {
-        driver: "claudeAgent",
-        model: "claude-opus-5-5",
-        note: "Reviewer uses claudeAgent (claude-opus-5-5) with readOnly: true because Antigravity lacks server/sandbox-layer read-only enforcement.",
+        driver: "antigravity",
+        model: "gemini-4-neon",
+        readOnly: false,
+        note: "Reviewer uses antigravity (gemini-4-neon) as a non-readOnly advisor (readOnly: false) to preserve Claude quota; Antigravity lacks server-enforced read-only, so the no-code-change rule is enforced by its instructions.",
       },
       {
         driver: "codex",
         model: "gpt-6.2-astra",
-        note: "Reviewer fell back to codex (gpt-6.2-astra) with readOnly: true because claudeAgent was unavailable and Antigravity cannot enforce read-only.",
+        readOnly: true,
+        note: "Reviewer fell back to codex (gpt-6.2-astra) with readOnly: true because antigravity was unavailable; codex enforces read-only at the sandbox layer.",
       },
     ],
   },
   {
     id: EVIE_RECOMMENDED_PRESET_IDS.architect,
     name: "Architect",
-    role: "Read-only Architect",
+    role: "Architect advisor",
     startStatuses: ["Idea", "To Design"],
     startTags: ["design"],
     startRunStatuses: [],
     runtimeMode: "approval-required",
-    readOnly: true,
     releaseStatuses: ["Needs You", "Needs Input", "Blocked", "Failed"],
     instructions: [
-      "Produce an independent architecture/design proposal based on first-principles codebase inspection without modifying any files.",
+      "You are a design advisor, not an implementer: do not modify code, do not edit files, and do not run mutating commands.",
+      "Produce an independent architecture/design proposal based on first-principles codebase inspection and hand it to the user for the decision.",
       'Report the finished proposal in a fenced task_agent_result block with status "Needs You" so the user can review and make the final decision.',
+      'Never push a task past the decision point: your status ceiling is "Needs You" / "Needs Input" (plus "Blocked", "Failed") and never "Done".',
     ].join(" "),
     providerCandidates: [
       {
-        driver: "claudeAgent",
-        model: "claude-opus-5-5",
-        note: "Architect uses claudeAgent (claude-opus-5-5) with readOnly: true because Antigravity lacks server/sandbox-layer read-only enforcement.",
+        driver: "antigravity",
+        model: "gemini-4-neon",
+        readOnly: false,
+        note: "Architect uses antigravity (gemini-4-neon) as a non-readOnly advisor (readOnly: false) to preserve Claude quota; Antigravity lacks server-enforced read-only, so the no-code-change rule is enforced by its instructions.",
       },
       {
         driver: "codex",
         model: "gpt-6.2-astra",
-        note: "Architect fell back to codex (gpt-6.2-astra) with readOnly: true because claudeAgent was unavailable and Antigravity cannot enforce read-only.",
+        readOnly: true,
+        note: "Architect fell back to codex (gpt-6.2-astra) with readOnly: true because antigravity was unavailable; codex enforces read-only at the sandbox layer.",
       },
     ],
   },
@@ -173,7 +185,11 @@ function pickProvider(
 function resolvePresetSelection(
   providers: ReadonlyArray<ServerProvider>,
   candidates: ReadonlyArray<PresetProviderCandidate>,
-): { readonly modelSelection: ModelSelection; readonly note?: string } | null {
+): {
+  readonly modelSelection: ModelSelection;
+  readonly readOnly: boolean;
+  readonly note?: string;
+} | null {
   for (const candidate of candidates) {
     const provider = pickProvider(providers, candidate.driver);
     if (provider === undefined) continue;
@@ -182,6 +198,7 @@ function resolvePresetSelection(
         instanceId: provider.instanceId,
         model: candidate.model,
       },
+      readOnly: candidate.readOnly === true,
       ...(candidate.note === undefined ? {} : { note: candidate.note }),
     };
   }
@@ -204,7 +221,7 @@ export const applyRecommendedPreset = Effect.fn("EviePreset.applyRecommendedPres
     const existingAgents = [...(yield* input.repository.listAllAgents())];
     const createdOrUpdated: TaskAgent[] = [];
     const skipped: PresetSkippedWorker[] = [];
-    const notes: string[] = [READ_ONLY_FALLBACK_NOTE];
+    const notes: string[] = [ADVISOR_READ_ONLY_NOTE];
 
     for (const spec of PRESET_WORKER_SPECS) {
       const resolved = resolvePresetSelection(input.providers, spec.providerCandidates);
@@ -235,7 +252,7 @@ export const applyRecommendedPreset = Effect.fn("EviePreset.applyRecommendedPres
           modelSelection: resolved.modelSelection,
           runtimeMode: spec.runtimeMode,
           interactionMode: "default",
-          ...(spec.readOnly === true ? { readOnly: true } : {}),
+          readOnly: resolved.readOnly,
           releaseStatuses: [...spec.releaseStatuses],
           ...(spec.maxEscalationsPerTask !== undefined
             ? { maxEscalationsPerTask: spec.maxEscalationsPerTask }
