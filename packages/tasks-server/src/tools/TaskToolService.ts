@@ -9,16 +9,6 @@ import {
   AgentRunTranscriptInput,
   AgentSearchInput,
   AgentUpdateInput,
-  BotCreateInput,
-  BotUpdateInput,
-  AUTOMATION_DRAFT_LIMIT_PER_PROJECT,
-  AutomationCreateInput,
-  AutomationDeleteInput,
-  AutomationGetInput,
-  AutomationSearchInput,
-  AutomationUpdateInput,
-  DEFAULT_AUTOMATION_CATCH_UP_POLICY,
-  DEFAULT_AUTOMATION_TIMEZONE,
   InstructionsGetInput,
   InstructionsHistoryInput,
   InstructionsRevertInput,
@@ -33,13 +23,7 @@ import {
   TaskId,
   TaskAgentId,
   TaskAgentRunId,
-  TaskAutomationId,
   TaskReorderInput,
-  TaskScheduleAddInput,
-  TaskScheduleDeleteInput,
-  TaskScheduleMoveInput,
-  TaskScheduleToolGetInput,
-  TaskScheduleUpdateInput,
   TaskSearchInput,
   TASK_CREATE_BATCH_LIMIT,
   TaskToolContextInput,
@@ -49,12 +33,9 @@ import {
   TaskUpdateInput,
   type Task,
   type TaskActor,
-  type Bot,
-  type BotWriteInput,
   type TaskAgent,
   type TaskAgentRun,
   type TaskAudience,
-  type TaskAutomation,
   type InstructionsField,
   type TaskPromptSettingsChange,
   personTaskStatusError,
@@ -91,22 +72,11 @@ import {
   startsForTask,
   TaskAgentService,
 } from "../agents/TaskAgentService.ts";
-import { parseAutomationCron } from "../automations/automationSchedule.ts";
-import { automationToolWriteRefusal } from "../automations/automationToolPolicy.ts";
-import { normalizeAutomationTemplate } from "../automations/automationWrites.ts";
 import { projectAgentQueues } from "../context/AgentQueues.ts";
 import {
   compactTaskToolContext,
   TaskToolContextResolver,
 } from "../context/TaskToolContextResolver.ts";
-import { InboxProject } from "../inbox/InboxProject.ts";
-import { BotService } from "../bots/BotService.ts";
-import {
-  callInstructionUpdateTool,
-  isInstructionUpdateTool,
-} from "../instructionUpdates/InstructionUpdateTools.ts";
-import { InstructionUpdatesService } from "../instructionUpdates/InstructionUpdatesService.ts";
-import { TaskScheduleService } from "../schedule/TaskScheduleService.ts";
 import { TaskRepository, type PersistTaskInput } from "../persistence/TaskRepository.ts";
 import {
   composeTaskPromptSettings,
@@ -143,28 +113,16 @@ const decoders = {
   task_event_append: Schema.decodeUnknownEffect(TaskAppendEventInput),
   task_archive: Schema.decodeUnknownEffect(TaskArchiveInput),
   task_unarchive: Schema.decodeUnknownEffect(TaskArchiveInput),
-  task_schedule_get: Schema.decodeUnknownEffect(TaskScheduleToolGetInput),
-  task_schedule_add: Schema.decodeUnknownEffect(TaskScheduleAddInput),
-  task_schedule_update: Schema.decodeUnknownEffect(TaskScheduleUpdateInput),
-  task_schedule_move: Schema.decodeUnknownEffect(TaskScheduleMoveInput),
-  task_schedule_delete: Schema.decodeUnknownEffect(TaskScheduleDeleteInput),
   agent_get: Schema.decodeUnknownEffect(AgentGetInput),
   agent_search: Schema.decodeUnknownEffect(AgentSearchInput),
   agent_create: Schema.decodeUnknownEffect(AgentCreateInput),
   agent_update: Schema.decodeUnknownEffect(AgentUpdateInput),
   agent_delete: Schema.decodeUnknownEffect(AgentDeleteInput),
-  bot_create: Schema.decodeUnknownEffect(BotCreateInput),
-  bot_update: Schema.decodeUnknownEffect(BotUpdateInput),
   agent_run_get: Schema.decodeUnknownEffect(AgentRunGetInput),
   agent_run_search: Schema.decodeUnknownEffect(AgentRunSearchInput),
   agent_run_transcript: Schema.decodeUnknownEffect(AgentRunTranscriptInput),
   agent_run_stop: Schema.decodeUnknownEffect(AgentRunStopInput),
   agent_run_message: Schema.decodeUnknownEffect(AgentRunMessageInput),
-  automation_get: Schema.decodeUnknownEffect(AutomationGetInput),
-  automation_search: Schema.decodeUnknownEffect(AutomationSearchInput),
-  automation_create: Schema.decodeUnknownEffect(AutomationCreateInput),
-  automation_update: Schema.decodeUnknownEffect(AutomationUpdateInput),
-  automation_delete: Schema.decodeUnknownEffect(AutomationDeleteInput),
   instructions_get: Schema.decodeUnknownEffect(InstructionsGetInput),
   instructions_update: Schema.decodeUnknownEffect(InstructionsUpdateInput),
   instructions_history: Schema.decodeUnknownEffect(InstructionsHistoryInput),
@@ -354,11 +312,9 @@ function dryRun(context: TaskToolInvocationContext): boolean {
 }
 
 /**
- * Why the caller may not start or continue a run in these modes, or null. The
- * ceiling core puts on a thread sending to another thread (`resolveRuntimeMode`
- * in OrchestratorMcpService): the calling thread's run must be live, and the
- * run it starts may not have a broader runtime or interaction mode than the
- * caller's own. People acting in the app are not limited.
+ * Why the caller may not start or continue a run in these modes, or null: the calling thread's
+ * run must be live, and the run it starts may not have a broader runtime or interaction mode
+ * than the caller's own (`resolveRuntimeMode`). People acting in the app are not limited.
  */
 function runStartRefusal(
   context: TaskToolInvocationContext,
@@ -550,69 +506,14 @@ const make = Effect.gen(function* () {
   const taskAgents = yield* TaskAgentService;
   const projects = yield* ProjectStoreV2;
   const threads = yield* ThreadManagementService;
-  const inbox = yield* InboxProject;
-  const schedule = yield* TaskScheduleService;
-  const bots = yield* BotService;
-  const instructionUpdates = yield* InstructionUpdatesService;
   const crypto = yield* SecureRandom.SecureRandom;
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const randomId = (prefix: string) =>
     crypto.uuidV4().pipe(Effect.map((uuid) => `${prefix}-${uuid}`));
-  const notABot = (id: TaskAgentId) =>
-    repository
-      .getAgentById({ id })
-      .pipe(
-        Effect.map((agent) =>
-          Option.isSome(agent)
-            ? `${agent.value.name} is a worker, not a bot. Use agent_update for it.`
-            : `Bot '${id}' was not found.`,
-        ),
-      );
   /**
-   * Same rule as `instructionsWriteAccess`: unattended task-agent runs read
-   * untrusted content and cannot create or edit bots unless explicitly opted in.
-   */
-  const botWriteAccess = Effect.fn("TaskToolService.botWriteAccess")(function* (
-    name: string,
-    context: TaskToolInvocationContext,
-  ) {
-    const run = context.threadId
-      ? yield* repository.findLatestAgentRunByThreadId({ threadId: context.threadId })
-      : Option.none<TaskAgentRun>();
-    if (Option.isNone(run)) return null;
-    const agent = yield* repository.getAgentById({ id: run.value.agentId });
-    if (Option.isSome(agent) && (agent.value.config.tools ?? []).includes(name)) return null;
-    return `Task-agent run '${run.value.id}' cannot create or edit bots: a run may be acting on untrusted content. This also applies after the run ended. Put the suggested change in your task output instead. A person can allow this agent by adding '${name}' to its tools. This guards against accidental or injected writes; it is not a security boundary.`;
-  });
-  const botEditRefusal = Effect.fn("TaskToolService.botEditRefusal")(function* (
-    context: TaskToolInvocationContext,
-    existingBot: Bot,
-    existingConfig: TaskAgent["config"],
-    nextConfig: TaskAgent["config"],
-  ) {
-    // Check existing config, requested config, and the live chat's current modes (a mode
-    // picked in the bot chat's composer can exceed the saved config).
-    const botChat = yield* threads
-      .getThreadShell(existingBot.threadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    return (
-      runStartRefusal(context, agentRunModes(existingConfig), "Changing a bot") ??
-      runStartRefusal(context, agentRunModes(nextConfig), "Changing a bot") ??
-      runStartRefusal(
-        context,
-        botChat ?? { runtimeMode: "full-access", interactionMode: "default" },
-        "Changing a bot",
-      )
-    );
-  });
-  /**
-   * Task-agent runs read untrusted content, so an injected "add to the
-   * instructions" must not rewrite every agent's rules. A thread that any run
-   * used stays a run thread after the run ends: it writes only when the agent
-   * of its latest run lists the tool. Chats and the loopback MCP bridge may
-   * write. This guards against accidental or injected writes; it is not a
-   * security boundary, since a run with shell access can edit the settings
-   * files directly.
+   * A run thread writes instructions only when its latest run's agent lists the tool: runs read
+   * untrusted content, so an injected "add to the instructions" must not rewrite everyone's rules.
+   * Chats and the loopback bridge may write. This guards against accidents, not a boundary.
    */
   const instructionsWriteAccess = Effect.fn("TaskToolService.instructionsWriteAccess")(function* (
     name: string,
@@ -657,11 +558,9 @@ const make = Effect.gen(function* () {
         );
 
   /**
-   * Archived tasks an agent may not unarchive, with the reason: unarchiving
-   * would start an enabled agent that this caller may not start (see
-   * `runStartRefusal`). Checked as if notBefore had passed, since a postponed
-   * task starts its agents later without asking again. Outside a dry run it
-   * runs inside the unarchive's transaction (see `setTasksArchived`).
+   * Archived tasks an agent may not unarchive, with the reason: unarchiving would start an enabled
+   * agent this caller may not start (see `runStartRefusal`). Checked as if notBefore had passed,
+   * since a postponed task starts its agents later without asking again.
    */
   const unarchiveRefusals = Effect.fn("TaskToolService.unarchiveRefusals")(function* (
     ids: ReadonlyArray<TaskId>,
@@ -691,11 +590,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * task_create with a tasks list. Every item is checked before anything is
-   * written, then all tasks are stored in one transaction in list order, so
-   * each goes to the top above the one before it: the first ends lowest, and
-   * a queue, which runs from the bottom, takes them in list order. Agents
-   * are scheduled per task after the commit, as for single creates.
+   * task_create with a list: every item is checked before anything is written, then all are
+   * stored in one transaction in list order, so each lands above the one before it (a queue
+   * runs from the bottom, in list order). Agents start per task after the commit.
    */
   const createTasks = Effect.fn("TaskToolService.createTasks")(function* (
     args: Record<string, unknown>,
@@ -753,8 +650,7 @@ const make = Effect.gen(function* () {
       },
       invocationContext: context,
     });
-    // Person tasks without a project go to the Inbox, as in the planner.
-    if (!resolution.resolvedProject && items.some((item) => item.audience !== "person"))
+    if (!resolution.resolvedProject)
       return {
         isError: true,
         text: json({
@@ -763,11 +659,7 @@ const make = Effect.gen(function* () {
           resolution,
         }),
       };
-    if (!resolution.resolvedProject && dryRun(context))
-      return { isError: false, text: json({ dryRun: true, project: "Inbox", tasks: items }) };
-    const projectId = resolution.resolvedProject
-      ? resolution.resolvedProject.project.id
-      : yield* inbox.ensure;
+    const projectId = resolution.resolvedProject.project.id;
     const timestamp = yield* now;
     const tasks: PersistTaskInput[] = [];
     for (const item of items)
@@ -890,25 +782,18 @@ const make = Effect.gen(function* () {
             },
             invocationContext: context,
           });
-          if (!resolution.resolvedProject) {
-            // A person task without a project goes to the Inbox, as in the planner.
-            if (input.audience !== "person")
-              return {
-                isError: true,
-                text: json({
-                  error:
-                    "Couldn't tell which project this belongs to. Name the project, or start from a chat inside it.",
-                  resolution,
-                }),
-              };
-            if (isDryRun)
-              return { isError: false, text: json({ dryRun: true, project: "Inbox", input }) };
-          }
+          if (!resolution.resolvedProject)
+            return {
+              isError: true,
+              text: json({
+                error:
+                  "Couldn't tell which project this belongs to. Name the project, or start from a chat inside it.",
+                resolution,
+              }),
+            };
           const task = newTask(input, {
             id: input.id ?? TaskId.make(yield* randomId("task")),
-            projectId: resolution.resolvedProject
-              ? resolution.resolvedProject.project.id
-              : yield* inbox.ensure,
+            projectId: resolution.resolvedProject.project.id,
             timestamp: yield* now,
             context,
           });
@@ -1138,71 +1023,6 @@ const make = Effect.gen(function* () {
           );
           return { isError: false, text: json(changed) };
         }
-        case "task_schedule_get": {
-          const input = yield* decoders.task_schedule_get(args);
-          if (input.taskId !== undefined) {
-            if (input.from !== undefined || input.to !== undefined)
-              return { isError: true, text: "Pass either taskId or from and to, not both." };
-            if (Option.isNone(yield* repository.getById({ id: input.taskId })))
-              return { isError: true, text: `Task '${input.taskId}' was not found.` };
-            return {
-              isError: false,
-              text: json(
-                yield* schedule.forTask({
-                  taskId: input.taskId,
-                  ...(input.limit !== undefined ? { limit: input.limit } : {}),
-                  ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
-                }),
-              ),
-            };
-          }
-          if (input.from === undefined || input.to === undefined)
-            return { isError: true, text: "Pass from and to, or taskId." };
-          const range = yield* schedule.range({ from: input.from, to: input.to });
-          return {
-            isError: false,
-            // The tasks' identity and state only: their descriptions are for task_get.
-            text: json({
-              entries: range.entries,
-              tasks: range.tasks.map(
-                ({ id, title, status, audience, projectId, tags, archivedAt }) => ({
-                  id,
-                  title,
-                  status,
-                  audience,
-                  projectId,
-                  tags,
-                  archivedAt,
-                }),
-              ),
-            }),
-          };
-        }
-        // Schedule writes are not gated by run like the instructions: scheduling
-        // for the user is work a task may ask for. Read-only modes dry-run them.
-        case "task_schedule_add": {
-          const input = yield* decoders.task_schedule_add(args);
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, input }) };
-          return { isError: false, text: json(yield* schedule.add(input)) };
-        }
-        case "task_schedule_update": {
-          const input = yield* decoders.task_schedule_update(args);
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, input }) };
-          return { isError: false, text: json(yield* schedule.update(input)) };
-        }
-        case "task_schedule_move": {
-          const input = yield* decoders.task_schedule_move(args);
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, input }) };
-          return { isError: false, text: json(yield* schedule.move(input)) };
-        }
-        case "task_schedule_delete": {
-          const input = yield* decoders.task_schedule_delete(args);
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, input }) };
-          return {
-            isError: false,
-            text: json({ deleted: (yield* schedule.remove(input)).entries }),
-          };
-        }
         case "agent_get": {
           const input = yield* decoders.agent_get(args);
           const agent = yield* repository.getAgentById({ id: input.id });
@@ -1309,18 +1129,11 @@ const make = Effect.gen(function* () {
           const existing = yield* repository.getAgentById({ id: input.id });
           if (Option.isNone(existing))
             return { isError: true, text: `Agent '${input.id}' was not found.` };
-          const existingBot = (yield* bots.list).find(
-            (item) => item.agent.id === existing.value.id,
-          );
-          if (existingBot !== undefined) {
-            const writeRefusal = yield* botWriteAccess("agent_update", context);
-            if (writeRefusal !== null) return { isError: true, text: writeRefusal };
-          }
           const { startTags } = existing.value;
           if (
             input.archived === true &&
-            (existingBot !== undefined ||
-              (startTags.length === 1 && startTags[0] === `bot:${input.id}`))
+            startTags.length === 1 &&
+            startTags[0] === `bot:${input.id}`
           )
             return {
               isError: true,
@@ -1407,18 +1220,13 @@ const make = Effect.gen(function* () {
               }),
             };
           // Any edit of an enabled, unarchived agent lets it run again on its matching
-          // tasks (see runsAgain); disabling or archiving it starts nothing. A bot's permanent
-          // chat stays callable regardless of enabled, so bots always enforce the mode ceiling.
-          const updateRefusal =
-            existingBot !== undefined
-              ? yield* botEditRefusal(context, existingBot, existing.value.config, agent.config)
-              : agentWorks(agent)
-                ? runStartRefusal(context, agentRunModes(agent.config), "Changing an enabled agent")
-                : null;
+          // tasks (see runsAgain); disabling or archiving it starts nothing.
+          const updateRefusal = agentWorks(agent)
+            ? runStartRefusal(context, agentRunModes(agent.config), "Changing an enabled agent")
+            : null;
           if (updateRefusal !== null) return { isError: true, text: updateRefusal };
           const saved = yield* repository.upsertAgent(agent);
           yield* taskAgents.scheduleAgentChanged({ agent: saved, reason: "upserted" });
-          if (saved.name !== existing.value.name) yield* bots.nameChat(saved.id);
           return {
             isError: false,
             text: json({
@@ -1434,13 +1242,6 @@ const make = Effect.gen(function* () {
           const existing = yield* repository.getAgentById(input);
           if (Option.isNone(existing))
             return { isError: true, text: `Agent '${input.id}' was not found.` };
-          // Deleting a bot's agent would silently take its memory too; the person decides.
-          const bot = yield* bots.removal(existing.value.id);
-          if (bot !== null)
-            return {
-              isError: true,
-              text: `${bot.name} is a bot. Deleting it also deletes its ${bot.memories} ${bot.memories === 1 ? "memory" : "memories"}, and its chat becomes a normal chat. Ask the user to remove it in the bot's settings if they want that.`,
-            };
           if (isDryRun)
             return {
               isError: false,
@@ -1449,140 +1250,6 @@ const make = Effect.gen(function* () {
           yield* repository.deleteAgent(input);
           yield* taskAgents.scheduleAgentChanged({ agent: existing.value, reason: "deleted" });
           return { isError: false, text: json({ deleted: true, id: input.id }) };
-        }
-        case "bot_create": {
-          const input = yield* decoders.bot_create(args);
-          const writeRefusal = yield* botWriteAccess("bot_create", context);
-          if (writeRefusal !== null) return { isError: true, text: writeRefusal };
-          if (input.id !== undefined && (yield* bots.removal(input.id)) !== null)
-            return {
-              isError: true,
-              text: `Bot '${input.id}' already exists. Use bot_update to change it, or create a new bot.`,
-            };
-          const resolution = yield* resolver.resolve({
-            args: {
-              ...(input.projectId ? { projectId: input.projectId } : {}),
-              ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-              ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-              ...(input.modelAlias ? { modelAlias: input.modelAlias } : {}),
-            },
-            invocationContext: context,
-          });
-          const modelDecision = resolveAgentCreateModelDecision(
-            input,
-            resolution.resolvedModel?.modelSelection,
-          );
-          if (!modelDecision.ok)
-            return {
-              isError: true,
-              text: json({
-                error:
-                  modelDecision.reason === "missing-explicit-selection"
-                    ? "Bot creation requires an explicit model decision. Pass modelSelection or modelAlias (use modelAlias: 'project' to intentionally select the project default)."
-                    : "Unable to resolve the explicit bot model selection or alias.",
-                resolution,
-              }),
-            };
-          const projectId = input.projectId ?? resolution.resolvedProject?.project.id;
-          if (projectId === undefined)
-            return {
-              isError: true,
-              text: json({
-                error:
-                  "Couldn't tell which project this bot works in. Name the project, or start from a chat inside it.",
-                resolution,
-              }),
-            };
-          const bot: BotWriteInput = {
-            id: input.id ?? TaskAgentId.make(`bot:${yield* crypto.uuidV4()}`),
-            projectId,
-            allowedProjectIds: [projectId],
-            name: input.name,
-            config: buildAgentConfig({
-              name: input.name,
-              modelSelection: modelDecision.modelSelection,
-              patch: input,
-            }),
-            ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
-            ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
-          };
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, bot }) };
-          // The bot's own tag starts it on tasks right away, as an enabled agent's would.
-          const refusal = runStartRefusal(context, agentRunModes(bot.config), "Creating a bot");
-          if (refusal !== null) return { isError: true, text: refusal };
-          return { isError: false, text: json({ bot: yield* bots.save(bot) }) };
-        }
-        case "bot_update": {
-          const input = yield* decoders.bot_update(args);
-          const writeRefusal = yield* botWriteAccess("bot_update", context);
-          if (writeRefusal !== null) return { isError: true, text: writeRefusal };
-          const existing = (yield* bots.list).find((item) => item.agent.id === input.id);
-          if (existing === undefined) return { isError: true, text: yield* notABot(input.id) };
-          const resolution =
-            input.workspaceRoot !== undefined ||
-            input.modelSelection !== undefined ||
-            input.modelAlias !== undefined
-              ? yield* resolver.resolve({
-                  args: {
-                    ...(input.projectId ? { projectId: input.projectId } : {}),
-                    ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-                    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-                    ...(input.modelAlias ? { modelAlias: input.modelAlias } : {}),
-                  },
-                  invocationContext: context,
-                })
-              : null;
-          const projectId =
-            input.projectId ??
-            (input.workspaceRoot ? resolution?.resolvedProject?.project.id : existing.projectId);
-          if (projectId === undefined)
-            return {
-              isError: true,
-              text: json({
-                error:
-                  "Couldn't tell which project this bot works in. Name the project, or start from a chat inside it.",
-                resolution,
-              }),
-            };
-          const model = resolveAgentUpdateModelSelection(
-            input,
-            existing.agent.config.modelSelection,
-            resolution?.resolvedModel?.modelSelection,
-          );
-          if (model === undefined)
-            return {
-              isError: true,
-              text: json({
-                error: "Unable to resolve the explicit bot model selection or alias.",
-                resolution,
-              }),
-            };
-          const name = input.name ?? existing.agent.name;
-          const bot: BotWriteInput = {
-            id: existing.agent.id,
-            projectId,
-            allowedProjectIds: [projectId],
-            name,
-            config: hasAgentConfigPatch(input)
-              ? buildAgentConfig({
-                  name,
-                  existing: existing.agent.config,
-                  modelSelection: model,
-                  patch: input,
-                })
-              : existing.agent.config,
-            ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
-            ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
-          };
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, bot }) };
-          const refusal = yield* botEditRefusal(
-            context,
-            existing,
-            existing.agent.config,
-            bot.config,
-          );
-          if (refusal !== null) return { isError: true, text: refusal };
-          return { isError: false, text: json({ bot: yield* bots.save(bot) }) };
         }
         case "agent_run_get": {
           const input = yield* decoders.agent_run_get(args);
@@ -1689,144 +1356,6 @@ const make = Effect.gen(function* () {
                   ...(result.activeRunId !== undefined ? { activeRunId: result.activeRunId } : {}),
                 }),
               };
-        }
-        case "automation_get": {
-          const input = yield* decoders.automation_get(args);
-          const automation = yield* repository.getAutomationById(input);
-          return Option.isSome(automation)
-            ? { isError: false, text: json({ automation: automation.value }) }
-            : { isError: true, text: `Automation '${input.id}' was not found.` };
-        }
-        case "automation_search": {
-          return {
-            isError: false,
-            text: json({
-              automations: yield* repository.searchAutomations(
-                yield* decoders.automation_search(args),
-              ),
-            }),
-          };
-        }
-        case "automation_create": {
-          const input = yield* decoders.automation_create(args);
-          const resolution = yield* resolver.resolve({
-            args: {
-              ...(input.projectId ? { projectId: input.projectId } : {}),
-              ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-            },
-            invocationContext: context,
-          });
-          if (!resolution.resolvedProject)
-            return {
-              isError: true,
-              text: json({
-                error:
-                  "Couldn't tell which project this belongs to. Name the project, or start from a chat inside it.",
-                resolution,
-              }),
-            };
-          const projectId = resolution.resolvedProject.project.id;
-          const schedule = {
-            cron: input.cron,
-            timezone: input.timezone ?? DEFAULT_AUTOMATION_TIMEZONE,
-          };
-          const parsed = parseAutomationCron(schedule);
-          if (Result.isFailure(parsed)) return { isError: true, text: parsed.failure };
-          const drafts = yield* repository.countAutomationDrafts({ projectId });
-          if (drafts >= AUTOMATION_DRAFT_LIMIT_PER_PROJECT)
-            return {
-              isError: true,
-              text: `This project already has ${drafts} automation drafts awaiting review. Ask the user to review or delete some before proposing more.`,
-            };
-          const timestamp = yield* now;
-          const automation: TaskAutomation = {
-            id: TaskAutomationId.make(yield* randomId("task-automation")),
-            projectId,
-            name: input.name,
-            // Not derived from input: tools cannot arm an automation.
-            status: "draft",
-            schedule,
-            template: normalizeAutomationTemplate(input.template),
-            catchUpPolicy: input.catchUpPolicy ?? DEFAULT_AUTOMATION_CATCH_UP_POLICY,
-            skipIfOpen: input.skipIfOpen ?? true,
-            createdBy: "agent",
-            sourceThreadId: context.threadId ?? null,
-            nextRunAt: null,
-            lastFiredAt: null,
-            lastFiredSlot: null,
-            lastTaskId: null,
-            lastError: null,
-            failureCount: 0,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          };
-          if (isDryRun)
-            return {
-              isError: false,
-              text: json({
-                dryRun: true,
-                automation,
-                resolution: compactTaskToolContext(resolution),
-              }),
-            };
-          // A plain insert, not an upsert: the tool path must never be able to
-          // write over an automation a person has already reviewed.
-          const saved = yield* repository.insertAutomation(automation);
-          return {
-            isError: false,
-            text: json({
-              automation: saved,
-              review:
-                "Saved as a draft. It will not run until the user enables it in the Automations tab.",
-            }),
-          };
-        }
-        case "automation_update": {
-          const input = yield* decoders.automation_update(args);
-          const existing = yield* repository.getAutomationById({ id: input.id });
-          if (Option.isNone(existing))
-            return { isError: true, text: `Automation '${input.id}' was not found.` };
-          const refusal = automationToolWriteRefusal(existing.value);
-          if (refusal) return { isError: true, text: refusal };
-          const schedule = {
-            cron: input.cron ?? existing.value.schedule.cron,
-            timezone: input.timezone ?? existing.value.schedule.timezone,
-          };
-          const parsed = parseAutomationCron(schedule);
-          if (Result.isFailure(parsed)) return { isError: true, text: parsed.failure };
-          const automation: TaskAutomation = {
-            ...existing.value,
-            ...(input.name !== undefined ? { name: input.name } : {}),
-            schedule,
-            ...(input.template !== undefined
-              ? {
-                  template: normalizeAutomationTemplate(input.template, existing.value.template),
-                }
-              : {}),
-            ...(input.catchUpPolicy !== undefined ? { catchUpPolicy: input.catchUpPolicy } : {}),
-            ...(input.skipIfOpen !== undefined ? { skipIfOpen: input.skipIfOpen } : {}),
-            updatedAt: yield* now,
-          };
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, automation }) };
-          return {
-            isError: false,
-            text: json({ automation: yield* repository.upsertAutomation(automation) }),
-          };
-        }
-        case "automation_delete": {
-          const input = yield* decoders.automation_delete(args);
-          const existing = yield* repository.getAutomationById(input);
-          if (Option.isNone(existing))
-            return { isError: true, text: `Automation '${input.id}' was not found.` };
-          const refusal = automationToolWriteRefusal(existing.value);
-          if (refusal) return { isError: true, text: refusal };
-          if (isDryRun)
-            return {
-              isError: false,
-              text: json({ dryRun: true, deleted: true, automation: existing.value }),
-            };
-          yield* repository.deleteAutomation(input);
-          return { isError: false, text: json({ deleted: true, id: input.id }) };
         }
         case "instructions_get": {
           const input = yield* decoders.instructions_get(args);
@@ -2004,24 +1533,6 @@ const make = Effect.gen(function* () {
           };
         }
         default:
-          if (isInstructionUpdateTool(name))
-            return yield* callInstructionUpdateTool(
-              {
-                updates: instructionUpdates,
-                repository,
-                bots,
-                writeRefusal: (tool, caller) =>
-                  Effect.map(instructionsWriteAccess(tool, caller), ({ refusal }) => refusal),
-                actor: (caller) =>
-                  Effect.map(
-                    caller.threadId
-                      ? repository.findActiveAgentRunByThreadId({ threadId: caller.threadId })
-                      : Effect.succeed(Option.none<TaskAgentRun>()),
-                    (run) => toolActor(caller, Option.getOrNull(run)),
-                  ),
-              },
-              { name, args, context, dryRun: isDryRun },
-            );
           return { isError: true, text: `Unknown task tool: ${name}` };
       }
     },

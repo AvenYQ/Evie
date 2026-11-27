@@ -2542,6 +2542,8 @@ export function makeClaudeQueryOptions(input: {
   readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** False omits the orchestration block; see `orchestrationInstructionsFor`. */
+  readonly orchestrationInstructions?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2706,7 +2708,9 @@ export function makeClaudeQueryOptions(input: {
         }) +
           (input.mcpServers === undefined
             ? ""
-            : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+            : (input.orchestrationInstructions === false
+                ? ""
+                : T3_CODE_ORCHESTRATION_INSTRUCTIONS) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (deviceInstructions
@@ -2862,6 +2866,8 @@ export function claudeMcpQueryOverrides(input: {
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  /** False omits the orchestration block; see `orchestrationInstructionsFor`. */
+  readonly orchestrationInstructions?: boolean;
 } {
   const session = input.mcpSession;
   if (session === undefined) {
@@ -2882,6 +2888,10 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
     },
+    // Only when narrowed: the default needs no field, so live-query reuse is unchanged.
+    ...(McpProviderSession.wantsOrchestrationInstructions(session)
+      ? {}
+      : { orchestrationInstructions: false }),
   };
 }
 
@@ -3959,6 +3969,7 @@ export function claudeEffectiveQueryPolicyKey(
   mcpOverrides: {
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+    readonly orchestrationInstructions?: boolean;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
@@ -3972,6 +3983,7 @@ export function claudeEffectiveQueryPolicyKey(
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
     mcpServers: mcpOverrides.mcpServers,
+    orchestrationInstructions: mcpOverrides.orchestrationInstructions,
   });
 }
 
@@ -13808,6 +13820,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            ...(mcpOverrides.orchestrationInstructions === undefined
+              ? {}
+              : { orchestrationInstructions: mcpOverrides.orchestrationInstructions }),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

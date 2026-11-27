@@ -361,6 +361,18 @@ export type ServerProviders = typeof ServerProviders.Type;
 export const isProviderAvailable = (snapshot: ServerProvider): boolean =>
   snapshot.availability !== "unavailable";
 
+/**
+ * Whether a person or agent can start work on this instance now. Matches the
+ * composer's model picker, which only offers `ready` instances: `warning`
+ * covers disabled, not yet checked, and unverified sign-in states.
+ */
+export const isProviderReady = (snapshot: ServerProvider): boolean =>
+  snapshot.enabled &&
+  snapshot.installed &&
+  isProviderAvailable(snapshot) &&
+  snapshot.status === "ready" &&
+  snapshot.auth.status !== "unauthenticated";
+
 /** Legacy producers omit this field and support text generation. */
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.supportsTextGeneration !== false;
@@ -708,6 +720,38 @@ export const ServerFeatureFlags = Schema.Struct({
   tanstackSource: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
+
+/**
+ * A failure in background work that belongs to no thread: reminders,
+ * automations, scheduled runs, worktree cleanup, remote access. Clients list
+ * them in one notifications place instead of separate banners.
+ */
+export const BackgroundNotice = Schema.Struct({
+  /** Stable per problem, so a repeat updates the notice instead of adding one. */
+  id: TrimmedNonEmptyString,
+  area: Schema.Literals([
+    "reminders",
+    "automations",
+    "scheduled-tasks",
+    "worktrees",
+    "remote-access",
+    "updates",
+    "settings",
+    "tasks",
+    "bots",
+    "app",
+  ]),
+  severity: Schema.Literals(["info", "warning", "error"]),
+  title: TrimmedNonEmptyString,
+  message: TrimmedNonEmptyString,
+  detail: Schema.optionalKey(Schema.String),
+  /** An in-app path that fixes the problem; clients add the notice's environment. */
+  link: Schema.optionalKey(
+    Schema.Struct({ label: TrimmedNonEmptyString, path: TrimmedNonEmptyString }),
+  ),
+  occurredAt: IsoDateTime,
+});
+export type BackgroundNotice = typeof BackgroundNotice.Type;
 
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,

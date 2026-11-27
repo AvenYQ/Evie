@@ -1426,6 +1426,94 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
+/**
+ * For a product's toolkit whose handlers answer with their own `CallToolResult`
+ * (raw JSON Schema parameters, text or images). Access was declared as usual; a
+ * refusal answers as an error result with its message.
+ */
+export const resultToolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+) =>
+  Layer.effectDiscard(
+    withToolAnalytics(
+      withToolResultCapture(
+        withToolSpans(
+          Effect.gen(function* () {
+            const server = yield* McpServer.McpServer;
+            const built = yield* toolkit;
+            const services =
+              yield* Effect.context<
+                Exclude<
+                  Tool.HandlerServices<Tools[keyof Tools]>,
+                  McpInvocationContext.McpInvocationContext
+                >
+              >();
+            for (const tool of Object.values(toolkit.tools)) {
+              yield* server.addTool({
+                tool: new McpSchema.Tool({
+                  name: tool.name,
+                  description: Tool.getDescription(tool),
+                  inputSchema:
+                    Tool.isDynamic(tool) && tool.jsonSchema !== undefined
+                      ? (tool.jsonSchema as McpSchema.Tool["inputSchema"])
+                      : Tool.getJsonSchema(tool),
+                  annotations: {
+                    ...Context.getOption(tool.annotations, Tool.Title).pipe(
+                      Option.map((title) => ({ title })),
+                      Option.getOrUndefined,
+                    ),
+                    readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+                    destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+                    idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+                    openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+                  },
+                }),
+                annotations: tool.annotations,
+                handle: (payload) =>
+                  Effect.withFiber((fiber) => {
+                    const invocation = Context.getUnsafe(
+                      fiber.context,
+                      McpInvocationContext.McpInvocationContext,
+                    );
+                    return built.handle(tool.name as keyof Tools, payload ?? {}).pipe(
+                      Stream.unwrap,
+                      Stream.run(Sink.last()),
+                      Effect.flatMap(Effect.fromOption),
+                      Effect.map(({ result }) => result as McpSchema.CallToolResult),
+                      // Invalid arguments are the model's to fix, so it gets the schema's
+                      // explanation instead of an internal error.
+                      Effect.catch((error: unknown) =>
+                        isOrchestratorMcpFailure(error) ||
+                        (AiError.isAiError(error) &&
+                          error.reason._tag === "ToolParameterValidationError")
+                          ? Effect.succeed(
+                              new McpSchema.CallToolResult({
+                                isError: true,
+                                content: [{ type: "text", text: error.message }],
+                              }),
+                            )
+                          : Effect.die(error),
+                      ),
+                      // Schema services of a generic toolkit stay unresolved for the checker;
+                      // `services` holds every service the handlers declared.
+                      Effect.provideContext(
+                        Context.add(
+                          services,
+                          McpInvocationContext.McpInvocationContext,
+                          invocation,
+                        ) as Context.Context<unknown>,
+                      ),
+                    );
+                  }),
+              });
+            }
+          }),
+        ),
+      ),
+    ),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)));
+
 export const layerHtmlToolkit = Layer.mergeAll(
   toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),

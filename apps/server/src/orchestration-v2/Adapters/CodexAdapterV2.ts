@@ -921,6 +921,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
+    /** False leaves the orchestration block out; see `orchestrationInstructionsFor`. */
+    readonly orchestrationInstructions?: boolean;
+    /** Tools to name with their exec call shape; see `toolCallHintsFor`. */
+    readonly toolCallHints?: ReadonlyArray<McpProviderSession.ToolCallHint>;
     /** ChatGPT token sharing does not accept service tiers. */
     readonly omitServiceTier?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
@@ -983,6 +987,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             {
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
+              orchestration: input.orchestrationInstructions ?? true,
+              ...(input.toolCallHints === undefined ? {} : { toolCallHints: input.toolCallHints }),
             },
           )
         : undefined;
@@ -8081,6 +8087,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+              orchestrationInstructions:
+                McpProviderSession.wantsOrchestrationInstructions(mcpSession),
+              ...(mcpSession?.toolCallHints === undefined
+                ? {}
+                : { toolCallHints: mcpSession.toolCallHints }),
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),

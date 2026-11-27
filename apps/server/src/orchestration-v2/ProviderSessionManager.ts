@@ -55,6 +55,8 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { orchestrationInstructionsFor } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { sameToolCallHints, toolCallHintsFor } from "../provider/ToolCallHints.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -639,6 +641,8 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
+                const orchestrationInstructions = yield* orchestrationInstructionsFor(threadId);
+                const toolCallHints = yield* toolCallHintsFor(threadId);
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -670,6 +674,16 @@ export const layerWithOptions = (
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent
                   ) {
+                    if (
+                      existing.orchestrationInstructions !== orchestrationInstructions ||
+                      !sameToolCallHints(existing.toolCallHints ?? [], toolCallHints)
+                    ) {
+                      yield* mcpSessions.set({
+                        ...existing,
+                        orchestrationInstructions,
+                        toolCallHints,
+                      });
+                    }
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
@@ -684,6 +698,8 @@ export const layerWithOptions = (
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
+                  orchestrationInstructions,
+                  toolCallHints,
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(

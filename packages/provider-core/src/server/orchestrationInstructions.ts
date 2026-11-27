@@ -1,4 +1,5 @@
-import type { ProviderInteractionMode } from "@t3tools/contracts";
+import type { ProviderInteractionMode, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [
@@ -28,6 +29,76 @@ export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
 
 ${T3_CODE_ORCHESTRATION_SECTIONS.join("\n\n")}
 `;
+
+/** Tools the orchestration block teaches; `*` ends a prefix. */
+const T3_CODE_ORCHESTRATION_TOOLS = [
+  "orchestrator_capabilities",
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+  "create_threads",
+  "schedule_task",
+  "t3_thread_*",
+  "t3_worktree_*",
+  "html_preview",
+  "html_render",
+];
+
+/**
+ * Whether a configured tool list names a tool the orchestration block
+ * teaches. Names may carry a harness MCP prefix such as `mcp__t3-code__`.
+ */
+export function namesOrchestrationTool(tools: ReadonlyArray<string>): boolean {
+  return tools.some((tool) => {
+    const prefixEnd = tool.lastIndexOf("__");
+    const name = prefixEnd < 0 ? tool : tool.slice(prefixEnd + 2);
+    return T3_CODE_ORCHESTRATION_TOOLS.some((pattern) =>
+      pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern,
+    );
+  });
+}
+
+/**
+ * Decides whether a thread's agent gets the orchestration block. `undefined`
+ * keeps the default, which every session with the T3 MCP server gets. A
+ * product feature that starts agents with a narrower job (task agents)
+ * registers one at activation; chats are never narrowed.
+ */
+export type OrchestrationInstructionsResolver = (
+  threadId: ThreadId,
+) => Effect.Effect<boolean | undefined>;
+
+let orchestrationInstructionsResolver: OrchestrationInstructionsResolver | undefined;
+
+/** Registers the resolver for the lifetime of the calling scope. */
+export const registerOrchestrationInstructionsResolver = (
+  resolver: OrchestrationInstructionsResolver,
+) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      orchestrationInstructionsResolver = resolver;
+    }),
+    () =>
+      Effect.sync(() => {
+        if (orchestrationInstructionsResolver === resolver) {
+          orchestrationInstructionsResolver = undefined;
+        }
+      }),
+  );
+
+/** Read when a thread's MCP session is prepared; a failing resolver keeps the block. */
+export const orchestrationInstructionsFor = (threadId: ThreadId): Effect.Effect<boolean> =>
+  orchestrationInstructionsResolver === undefined
+    ? Effect.succeed(true)
+    : orchestrationInstructionsResolver(threadId).pipe(
+        Effect.map((wanted) => wanted ?? true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not resolve orchestration instructions; keeping them.", {
+            threadId,
+            cause,
+          }).pipe(Effect.as(true)),
+        ),
+      );
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 

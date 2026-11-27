@@ -1,22 +1,16 @@
 import {
-  DEFAULT_AUTOMATION_CATCH_UP_POLICY,
   TASK_AGENTS_RPC_METHODS,
   TASK_AGENTS_RPC_NAMESPACE,
-  TASK_AUTOMATIONS_RPC_METHODS,
-  TASK_AUTOMATIONS_RPC_NAMESPACE,
   TASKS_RPC_METHODS,
   TASKS_RPC_NAMESPACE,
   TaskAgentId,
   TaskAgentsRpcGroup,
-  TaskAutomationId,
-  TaskAutomationsRpcGroup,
   TaskError,
   TaskEventId,
   TaskId,
   TasksRpcGroup,
   personTaskStatusError,
   taskKindAudienceError,
-  type TaskAutomation,
 } from "@t3tools/tasks-contracts/v1";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -24,7 +18,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 
 import { defineNamespacedRpcContribution } from "../../../../apps/server/src/extensionApi.ts";
 import {
@@ -32,15 +25,7 @@ import {
   releasedRunId,
   TaskAgentService,
 } from "../agents/TaskAgentService.ts";
-import {
-  armAutomationSchedule,
-  normalizeAutomationTemplate,
-} from "../automations/automationWrites.ts";
-import { BotService } from "../bots/BotService.ts";
-import { InboxProject } from "../inbox/InboxProject.ts";
-import { InstructionUpdatesService } from "../instructionUpdates/InstructionUpdatesService.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
-import { TaskScheduleService } from "../schedule/TaskScheduleService.ts";
 import { TaskPromptSettingsStore } from "../persistence/TaskPromptSettingsStore.ts";
 import { setTasksArchived } from "../taskArchive.ts";
 
@@ -124,7 +109,10 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
                 taskKindAudienceError(input.kind ?? "task", input.audience ?? "agent") ??
                 personTaskStatusError(input.audience ?? "agent", input.status);
               if (invalid !== null) return yield* taskError(invalid);
-              const projectId = input.projectId ?? (yield* (yield* InboxProject).ensure);
+              if (input.projectId === undefined) {
+                return yield* taskError("Project is required to create a task.");
+              }
+              const projectId = input.projectId;
               const timestamp = yield* now;
               const id = input.id ?? TaskId.make(`task-${yield* crypto.uuidV4()}`);
               const upsert = repository.upsert({
@@ -369,30 +357,30 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
               return yield* (yield* TaskPromptSettingsStore).update(input);
             }),
           ),
-        [TASKS_RPC_METHODS.scheduleRange]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.range(input))),
-        [TASKS_RPC_METHODS.scheduleForTask]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.forTask(input))),
-        [TASKS_RPC_METHODS.scheduleProgress]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.progress(input))),
-        [TASKS_RPC_METHODS.scheduleAdd]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.add(input))),
-        [TASKS_RPC_METHODS.scheduleUpdate]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.update(input))),
-        [TASKS_RPC_METHODS.scheduleMove]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.move(input))),
-        [TASKS_RPC_METHODS.scheduleCopy]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.copy(input))),
-        [TASKS_RPC_METHODS.scheduleDelete]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.remove(input))),
-        [TASKS_RPC_METHODS.scheduleMoveOpen]: (input) =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.moveOpen(input))),
+        // Schedule and instruction-update RPCs are deferred to batch 4; kept in TasksRpcGroup
+        // contract so schema compatibility is preserved without wiring their services yet.
+        [TASKS_RPC_METHODS.scheduleRange]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleForTask]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleProgress]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleAdd]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleUpdate]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleMove]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleCopy]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleDelete]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.scheduleMoveOpen]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
         [TASKS_RPC_METHODS.getScheduleSettings]: () =>
-          asTaskRpc(Effect.flatMap(TaskScheduleService, (schedule) => schedule.settings())),
-        [TASKS_RPC_METHODS.updateScheduleSettings]: (input) =>
-          asTaskRpc(
-            Effect.flatMap(TaskScheduleService, (schedule) => schedule.updateSettings(input)),
-          ),
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
+        [TASKS_RPC_METHODS.updateScheduleSettings]: () =>
+          Effect.fail(taskError("Task scheduling is not enabled in this build.")),
         [TASKS_RPC_METHODS.getListSettings]: () =>
           asTaskRpc(Effect.flatMap(TaskRepository, (repository) => repository.listSettings())),
         [TASKS_RPC_METHODS.updateListSettings]: (input) =>
@@ -400,9 +388,9 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
             Effect.flatMap(TaskRepository, (repository) => repository.updateListSettings(input)),
           ),
         [TASKS_RPC_METHODS.getInstructionUpdates]: () =>
-          asTaskRpc(Effect.flatMap(InstructionUpdatesService, (updates) => updates.get)),
-        [TASKS_RPC_METHODS.updateInstructionUpdates]: (input) =>
-          asTaskRpc(Effect.flatMap(InstructionUpdatesService, (updates) => updates.update(input))),
+          Effect.fail(taskError("Instruction updates are not enabled in this build.")),
+        [TASKS_RPC_METHODS.updateInstructionUpdates]: () =>
+          Effect.fail(taskError("Instruction updates are not enabled in this build.")),
       }),
     ),
 });
@@ -449,8 +437,6 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
                 ),
               });
               yield* taskAgents.scheduleAgentChanged({ agent, reason: "upserted" });
-              if (Option.isSome(existing) && existing.value.name !== agent.name)
-                yield* (yield* BotService).nameChat(agent.id);
               return agent;
             }),
           ),
@@ -487,133 +473,7 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     ),
 });
 
-const TASK_AUTOMATIONS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
-  id: "task-automations-rpc-v1",
-  ownerId: OWNER_ID,
-  version: 1,
-  namespace: TASK_AUTOMATIONS_RPC_NAMESPACE,
-  group: TaskAutomationsRpcGroup,
-  requiredScopes: {
-    [TASK_AUTOMATIONS_RPC_METHODS.upsert]: operate,
-    [TASK_AUTOMATIONS_RPC_METHODS.search]: read,
-    [TASK_AUTOMATIONS_RPC_METHODS.setStatus]: operate,
-    [TASK_AUTOMATIONS_RPC_METHODS.delete]: operate,
-    [TASK_AUTOMATIONS_RPC_METHODS.searchRuns]: read,
-    [TASK_AUTOMATIONS_RPC_METHODS.reorder]: operate,
-  },
-  handlers: () =>
-    TaskAutomationsRpcGroup.toLayer(
-      TaskAutomationsRpcGroup.of({
-        [TASK_AUTOMATIONS_RPC_METHODS.upsert]: (input) =>
-          asTaskRpc(
-            Effect.gen(function* () {
-              const status = input.status ?? "draft";
-              const repository = yield* TaskRepository;
-              const crypto = yield* SecureRandom.SecureRandom;
-              const timestamp = yield* now;
-              const id =
-                input.id ?? TaskAutomationId.make(`task-automation-${yield* crypto.uuidV4()}`);
-              const existing = yield* repository.getAutomationById({ id });
-              const armed = armAutomationSchedule(input.schedule, status, new Date(timestamp));
-              if (Result.isFailure(armed)) return yield* taskError(armed.failure);
-              const automation = yield* repository.upsertAutomation({
-                id,
-                projectId: input.projectId,
-                name: input.name,
-                status,
-                schedule: input.schedule,
-                template: normalizeAutomationTemplate(
-                  input.template,
-                  Option.isSome(existing) ? existing.value.template : undefined,
-                ),
-                catchUpPolicy: input.catchUpPolicy ?? DEFAULT_AUTOMATION_CATCH_UP_POLICY,
-                skipIfOpen: input.skipIfOpen ?? true,
-                createdBy:
-                  input.createdBy ?? (Option.isSome(existing) ? existing.value.createdBy : "user"),
-                sourceThreadId:
-                  input.sourceThreadId ??
-                  (Option.isSome(existing) ? existing.value.sourceThreadId : null),
-                nextRunAt: armed.success,
-                lastFiredAt: Option.isSome(existing) ? existing.value.lastFiredAt : null,
-                lastFiredSlot: Option.isSome(existing) ? existing.value.lastFiredSlot : null,
-                lastTaskId: Option.isSome(existing) ? existing.value.lastTaskId : null,
-                lastError: null,
-                failureCount: 0,
-                createdAt: Option.isSome(existing) ? existing.value.createdAt : timestamp,
-                updatedAt: timestamp,
-              });
-              return automation;
-            }),
-          ),
-        [TASK_AUTOMATIONS_RPC_METHODS.setStatus]: (input) =>
-          asTaskRpc(
-            Effect.gen(function* () {
-              const repository = yield* TaskRepository;
-              const existing = yield* repository.getAutomationById({ id: input.id });
-              if (Option.isNone(existing)) {
-                return yield* taskError(`Automation '${input.id}' was not found.`);
-              }
-              const timestamp = yield* now;
-              const armed = armAutomationSchedule(
-                existing.value.schedule,
-                input.status,
-                new Date(timestamp),
-              );
-              if (Result.isFailure(armed)) return yield* taskError(armed.failure);
-              const next: TaskAutomation = {
-                ...existing.value,
-                status: input.status,
-                nextRunAt: armed.success,
-                lastError: null,
-                failureCount: 0,
-                updatedAt: timestamp,
-              };
-              return yield* repository.upsertAutomation(next);
-            }),
-          ),
-        [TASK_AUTOMATIONS_RPC_METHODS.search]: (input) =>
-          asTaskRpc(
-            Effect.gen(function* () {
-              const repository = yield* TaskRepository;
-              const automations = yield* repository.searchAutomations(input);
-              const counts = yield* repository.countAutomationTasks({
-                ids: automations.map(({ id }) => id),
-              });
-              return {
-                automations: automations.map((automation) => ({
-                  ...automation,
-                  taskCount: counts.get(automation.id) ?? 0,
-                })),
-              };
-            }),
-          ),
-        [TASK_AUTOMATIONS_RPC_METHODS.delete]: (input) =>
-          asTaskRpc(
-            Effect.gen(function* () {
-              const repository = yield* TaskRepository;
-              yield* repository.deleteAutomation(input);
-            }),
-          ),
-        [TASK_AUTOMATIONS_RPC_METHODS.searchRuns]: (input) =>
-          asTaskRpc(
-            Effect.gen(function* () {
-              const repository = yield* TaskRepository;
-              return { runs: yield* repository.searchAutomationRuns(input) };
-            }),
-          ),
-        [TASK_AUTOMATIONS_RPC_METHODS.reorder]: (input) =>
-          asTaskRpc(
-            Effect.gen(function* () {
-              const repository = yield* TaskRepository;
-              return yield* repository.reorderAutomation(input);
-            }),
-          ),
-      }),
-    ),
-});
-
 export const TASK_RPC_CONTRIBUTIONS = [
   TASKS_RPC_CONTRIBUTION,
   TASK_AGENTS_RPC_CONTRIBUTION,
-  TASK_AUTOMATIONS_RPC_CONTRIBUTION,
 ] as const;

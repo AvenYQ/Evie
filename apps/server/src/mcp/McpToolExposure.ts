@@ -20,6 +20,34 @@ export interface ListedTool {
   readonly description: string;
 }
 
+/** Whether the calling session may list and call a tool; runs in the `tool_search` call. */
+export type ToolSearchFilter = (tool: string) => Effect.Effect<boolean>;
+
+const searchFilters = new Set<ToolSearchFilter>();
+
+/**
+ * For tools a feature registers on an `McpServer.visibility` that `tool_search`
+ * cannot see: the feature registers the same check here for the lifetime of the
+ * calling scope, so a search never lists a tool the caller cannot use.
+ */
+export const registerToolSearchFilter = (filter: ToolSearchFilter) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      searchFilters.add(filter);
+    }),
+    () =>
+      Effect.sync(() => {
+        searchFilters.delete(filter);
+      }),
+  );
+
+const visibleToSearch = Effect.fnUntraced(function* (tool: ListedTool) {
+  for (const filter of searchFilters) {
+    if (!(yield* filter(tool.name))) return false;
+  }
+  return true;
+});
+
 export class McpToolExposure extends Context.Service<
   McpToolExposure,
   {
@@ -65,8 +93,11 @@ export const make = (
         .toLowerCase()
         .split(/[^a-z0-9_]+/u)
         .filter(Boolean);
-      const found = tools()
-        .filter((tool) => tool.name !== TOOL_SEARCH)
+      const candidates: Array<ListedTool> = [];
+      for (const tool of tools()) {
+        if (tool.name !== TOOL_SEARCH && (yield* visibleToSearch(tool))) candidates.push(tool);
+      }
+      const found = candidates
         .map((tool) => ({ tool, score: score(tool, terms) }))
         .filter((match) => match.score > 0)
         .sort((a, b) => b.score - a.score)

@@ -1407,7 +1407,21 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+/** Max characters for Evie's global `customInstructions` ("All chats") setting. */
+export const CUSTOM_INSTRUCTIONS_MAX_CHARS = 20_000;
+
 export const ServerSettings = Schema.Struct({
+  /**
+   * Evie extension: the shared "all chats" instructions. Core has no global instructions
+   * setting (`sourceControlWritingStyle.customInstructions` is commit text only), so the tasks
+   * instructions tools keep theirs here; every task-agent prompt includes it.
+   */
+  customInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /**
+   * Evie extension: whether a chat's model takes a turn when the runs of tasks it created all
+   * complete. Off records them as a card in the chat instead of waking it.
+   */
+  wakeChatOnTaskCompletion: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -1857,6 +1871,10 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  customInstructions: Schema.optionalKey(
+    TrimmedString.check(Schema.isMaxLength(CUSTOM_INSTRUCTIONS_MAX_CHARS)),
+  ),
+  wakeChatOnTaskCompletion: Schema.optionalKey(Schema.Boolean),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
