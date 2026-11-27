@@ -14,6 +14,7 @@ import { isGuestPage } from "../guestPage";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
+import { WEB_PRODUCT } from "../product/productEntry";
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
@@ -38,6 +39,8 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       environmentThemes: true,
       usageLimitSources: true,
       usageLimitsCommand: true,
+      // Read at connect time: feature modules import this runtime.
+      makeClient: Effect.suspend(() => WEB_PRODUCT.makeRpcClient),
     }),
   ),
   Layer.provideMerge(

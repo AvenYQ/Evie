@@ -70,6 +70,11 @@ export interface RpcSessionOptions {
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly usageLimitsCommand?: boolean;
+  /**
+   * Builds the session's client. A product whose features add RPC groups
+   * passes a client for the core group merged with theirs.
+   */
+  readonly makeClient?: typeof makeWsRpcProtocolClient;
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
@@ -303,7 +308,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.ignore,
       Effect.forkScoped,
     );
-    const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const protocolClient = yield* (options.makeClient ?? makeWsRpcProtocolClient).pipe(
+      Effect.provide(protocolContext),
+    );
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
       void,
