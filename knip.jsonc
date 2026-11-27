@@ -64,6 +64,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // Evie's product build imports the build-time extension API by path.
+        "src/extensionApi.ts!",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],

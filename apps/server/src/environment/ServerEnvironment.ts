@@ -1,3 +1,5 @@
+import { hiddenProductCapabilities } from "@t3tools/shared/productFlags";
+import { ServerProduct } from "../product/ServerProduct.ts";
 import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -307,6 +309,7 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       agentFeedback: true,
+      ...hiddenProductCapabilities((yield* ServerProduct).flags),
     },
   };
 

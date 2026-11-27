@@ -1,3 +1,4 @@
+import { ServerProduct, CORE_SERVER_PRODUCT_COMPOSITION } from "./product/ServerProduct.ts";
 import { doctorCommand } from "./cli/doctor.ts";
 import { policyCommand } from "./cli/policy.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -72,7 +73,7 @@ const connectUnavailableCommand = Command.make("connect", {
   ),
 );
 
-export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
+export const makeCli = ({ triage = true, cloudEnabled = hasCloudPublicConfig } = {}) =>
   Command.make("t3", { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
       `Run ${productName} in this terminal and open it in your browser. To use it from your other devices, run \`t3 up\`.`,
@@ -119,14 +120,14 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       traceCommand,
       doctorCommand,
       policyCommand,
-      triageCommand,
+      triage ? triageCommand : triageCommand.pipe(Command.unlisted),
       cloudEnabled ? connectCommand : connectUnavailableCommand,
     ]),
   );
 
 export const cli = makeCli();
 
-export function runCli() {
+export function runCli(product = CORE_SERVER_PRODUCT_COMPOSITION) {
   applyEvieEnvAliases(process.env);
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
@@ -141,13 +142,14 @@ export function runCli() {
     Effect.catchDefect(() => Effect.succeed(true)),
     Effect.flatMap((proceed) =>
       proceed
-        ? Command.run(cli, { version: packageJson.version })
+        ? Command.run(makeCli({ triage: product.flags.triage }), { version: packageJson.version })
         : Effect.sync(() => {
             process.exitCode = 130;
           }),
     ),
     Effect.scoped,
     Effect.provide(layerCliRuntime),
+    Effect.provideService(ServerProduct, product),
     NodeRuntime.runMain,
   );
 }
