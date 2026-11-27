@@ -1,5 +1,9 @@
 # T3 Code
 
+> Evie fork: our own rules are in [docs/evie/AGENTS.md](docs/evie/AGENTS.md)（身份、测试命名、三道门禁、冲突策略），先读它。
+> Evie 身份与数据目录：[docs/evie/internals/evie-identity.md](docs/evie/internals/evie-identity.md)；发布与同步：[docs/evie/operations/evie-release-and-sync.md](docs/evie/operations/evie-release-and-sync.md)。
+> 下面的上游规则照常生效，被 docs/evie/AGENTS.md 覆盖时才以那份为准。
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
