@@ -690,6 +690,18 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./evieIdentity": {
+      "types": "./src/evieIdentity.ts",
+      "import": "./src/evieIdentity.ts"
+    },
+    "./evieEnv": {
+      "types": "./src/evieEnv.ts",
+      "import": "./src/evieEnv.ts"
+    },
+    "./productFlags": {
+      "types": "./src/productFlags.ts",
+      "import": "./src/productFlags.ts"
     }
   },
   "scripts": {
