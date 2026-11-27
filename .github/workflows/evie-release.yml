@@ -97,6 +97,8 @@ jobs:
           node scripts/check-evie-identity.ts
           # Evie 自己的回归用例（*.evie.test.*），与上游 *.test.ts 分开命名，上游删改不受影响。
           vp test run .evie.test
+          # The tasks packages' own suites: workers, task tools and the tasks web surfaces.
+          vp run --filter @t3tools/tasks-contracts --filter @t3tools/tasks-server --filter @t3tools/tasks-web test
           # Sidebar motion tests time animation frames; a busy runner can miss one, so retry.
           (cd apps/web && vp test run src/weft --retry 2 && vp run typecheck)
           (cd apps/desktop && vp test run src/weft src/updates && vp run typecheck)
