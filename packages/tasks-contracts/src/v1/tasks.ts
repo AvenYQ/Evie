@@ -169,6 +169,10 @@ export const Task = Schema.Struct({
   audience: TaskAudience.pipe(Schema.withDecodingDefaultKey(Effect.succeed("agent" as const))),
   /** Absent from tasks RPC version 12 and older: such tasks are plain tasks. */
   kind: TaskKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("task" as const))),
+  /** Number of times this task was sent back from review/verification to work. */
+  reviewRejections: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(0)),
+  ),
 });
 export type Task = typeof Task.Type;
 

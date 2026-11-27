@@ -48,6 +48,21 @@ const seedAgentRow = Effect.gen(function* () {
   )`;
 });
 
+/** The task row as the schema before the upgrade stores it, without later columns. */
+const seedTaskRow = (id: string, root: ThreadId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO tasks (
+      id, rank, project_id, title, description, output, status, priority, created_by,
+      assignee_worker_id, source_thread_id, source_run_id, root_thread_id, metadata_json,
+      created_at, updated_at, archived_at, trigger_changed_at, audience, kind
+    ) VALUES (
+      ${id}, ${"0000000100000000"}, ${project}, ${id}, '', NULL, 'To Do', NULL, 'test',
+      NULL, ${root}, NULL, ${root}, 'null',
+      ${at(0)}, ${at(0)}, NULL, ${at(0)}, 'agent', 'task'
+    )`;
+  });
+
 const seedTask = (id: string, root: ThreadId) =>
   Effect.gen(function* () {
     yield* (yield* TaskRepository).upsert({
@@ -184,7 +199,7 @@ it.layer(TaskRepositoryLive.pipe(Layer.provideMerge(database())))("Thread run co
 it.effect("the upgrade marks runs that finished before it as seen", () =>
   Effect.gen(function* () {
     yield* seedAgentRow;
-    yield* seedTask("old", ThreadId.make("old-chat"));
+    yield* seedTaskRow("old", ThreadId.make("old-chat"));
     yield* seedRun("old-done", "old", "completed", at(0), at(1));
     yield* seedRun("old-failed", "old", "failed", at(0), at(2));
     yield* seedRun("old-running", "old", "running", at(3), null);

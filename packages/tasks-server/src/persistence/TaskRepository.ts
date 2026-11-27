@@ -75,6 +75,8 @@ export const PersistTaskInput = Schema.Struct({
   /** Kept on existing tasks when absent; new tasks default to agent and task. */
   audience: Schema.optional(TaskAudience),
   kind: Schema.optional(TaskKind),
+  /** Kept on existing tasks when absent; new tasks default to 0. */
+  reviewRejections: Schema.optional(Task.fields.reviewRejections),
   /** Kept on existing tasks: only setArchived changes it. */
   archivedAt: Schema.optional(Task.fields.archivedAt),
   /** Server-computed on every write; any supplied value is ignored. */
@@ -87,7 +89,10 @@ export const PersistTaskInput = Schema.Struct({
 export type PersistTaskInput = typeof PersistTaskInput.Type;
 
 /** A task update from a trusted caller, who is recorded on a status change. */
-export type UpdateTaskInput = TaskUpdateInput & { readonly actor: TaskActor };
+export type UpdateTaskInput = TaskUpdateInput & {
+  readonly actor: TaskActor;
+  readonly reviewRejections?: number | undefined;
+};
 
 export interface SetTasksArchivedInput {
   readonly ids: ReadonlyArray<TaskId>;
@@ -191,6 +196,7 @@ export interface FinalizeTaskAgentRunInput {
    */
   readonly heldTaskStatus?: Task["status"];
   readonly taskOutput?: string | null;
+  readonly reviewRejections?: number;
   readonly releaseAssignment: boolean;
   readonly events: ReadonlyArray<PersistTaskEventInput>;
 }
@@ -454,6 +460,10 @@ export interface TaskRepositoryShape {
   readonly findRunStatusTriggers: (
     input: FindRunStatusTriggerInput,
   ) => Effect.Effect<ReadonlyArray<TaskAgentRun>, TaskRepositoryError>;
+  /** Total automatic escalation runs (those with triggerRunId set) ever started for a task. */
+  readonly countEscalationRunsForTask: (input: {
+    readonly taskId: TaskId;
+  }) => Effect.Effect<number, TaskRepositoryError>;
   readonly upsertAutomation: (
     input: PersistTaskAutomationInput,
   ) => Effect.Effect<TaskAutomation, TaskRepositoryError>;

@@ -3,6 +3,8 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
+  ApplyRecommendedPresetInput,
+  ApplyRecommendedPresetResult,
   TaskAgent,
   TaskAgentDeleteInput,
   TaskAgentRunSearchInput,
@@ -167,6 +169,7 @@ export const TASK_AGENTS_RPC_METHODS = {
   search: `${TASK_AGENTS_RPC_NAMESPACE}.search`,
   delete: `${TASK_AGENTS_RPC_NAMESPACE}.delete`,
   searchRuns: `${TASK_AGENTS_RPC_NAMESPACE}.searchRuns`,
+  applyRecommendedPreset: `${TASK_AGENTS_RPC_NAMESPACE}.applyRecommendedPreset`,
 } as const;
 
 export const TASK_AUTOMATIONS_RPC_METHODS = {
@@ -440,12 +443,21 @@ export const TaskAgentsSearchRunsRpc = Rpc.make(TASK_AGENTS_RPC_METHODS.searchRu
   success: TaskAgentRunSearchResult,
   error: TaskError,
 });
+export const TaskAgentsApplyRecommendedPresetRpc = Rpc.make(
+  TASK_AGENTS_RPC_METHODS.applyRecommendedPreset,
+  {
+    payload: ApplyRecommendedPresetInput,
+    success: ApplyRecommendedPresetResult,
+    error: TaskError,
+  },
+);
 
 export const TaskAgentsRpcGroup = RpcGroup.make(
   TaskAgentsUpsertRpc,
   TaskAgentsSearchRpc,
   TaskAgentsDeleteRpc,
   TaskAgentsSearchRunsRpc,
+  TaskAgentsApplyRecommendedPresetRpc,
 );
 
 export const TaskAutomationsUpsertRpc = Rpc.make(TASK_AUTOMATIONS_RPC_METHODS.upsert, {

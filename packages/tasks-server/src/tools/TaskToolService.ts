@@ -9,6 +9,7 @@ import {
   AgentRunTranscriptInput,
   AgentSearchInput,
   AgentUpdateInput,
+  ApplyRecommendedPresetInput,
   InstructionsGetInput,
   InstructionsHistoryInput,
   InstructionsRevertInput,
@@ -50,20 +51,34 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import {
+  CommandId,
   CUSTOM_INSTRUCTIONS_MAX_CHARS,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  MessageId,
   ProjectId,
   type ModelSelection,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 
 import {
+  isReadOnlyThread,
   ProjectStoreV2,
+  ProviderRegistry,
   ThreadManagementService,
 } from "../../../../apps/server/src/extensionApi.ts";
 import type { TaskToolInvocationContext } from "./TaskToolTypes.ts";
 
+import { validateEscalationAgentConfig } from "../agents/escalationGate.ts";
+import { readOnlyWriteToolRefusal, validateReadOnlyAgentConfig } from "../agents/readOnlyGate.ts";
+import { applyRecommendedPreset } from "../agents/recommendedPreset.ts";
 import { agentRunModes, broaderRunMode, type RunModes } from "../agents/runModes.ts";
+import {
+  BLOCKED_STATUS,
+  evaluateReviewRejection,
+  REVIEW_REJECTION_BLOCK_LIMIT,
+  validateAgentReleaseStatuses,
+  validateWorkerStatusTransition,
+} from "../agents/statusGates.ts";
 import {
   agentWorks,
   nextAgentArchivedAt,
@@ -72,6 +87,7 @@ import {
   startsForTask,
   TaskAgentService,
 } from "../agents/TaskAgentService.ts";
+import { TaskSourceWake, type WakeTaskBlockedInput } from "../agents/TaskSourceWake.ts";
 import { projectAgentQueues } from "../context/AgentQueues.ts";
 import {
   compactTaskToolContext,
@@ -86,6 +102,7 @@ import {
 import {
   PROMPT_GUIDANCE_EDITING,
   PROMPT_GUIDANCE_SCHEDULING,
+  TASK_TOOL_SPECS,
   TASK_TRIGGER_RULES,
 } from "./TaskToolDefinitions.ts";
 import {
@@ -118,6 +135,7 @@ const decoders = {
   agent_create: Schema.decodeUnknownEffect(AgentCreateInput),
   agent_update: Schema.decodeUnknownEffect(AgentUpdateInput),
   agent_delete: Schema.decodeUnknownEffect(AgentDeleteInput),
+  agent_preset_apply: Schema.decodeUnknownEffect(ApplyRecommendedPresetInput),
   agent_run_get: Schema.decodeUnknownEffect(AgentRunGetInput),
   agent_run_search: Schema.decodeUnknownEffect(AgentRunSearchInput),
   agent_run_transcript: Schema.decodeUnknownEffect(AgentRunTranscriptInput),
@@ -460,6 +478,10 @@ function resolveAgentUpdateModelSelection(
   return input.modelAlias !== undefined ? resolvedModel : existing;
 }
 
+const WRITE_TASK_TOOL_NAMES = new Set(
+  TASK_TOOL_SPECS.filter((spec) => spec.mutation === "write").map((spec) => spec.name),
+);
+
 function hasAgentConfigPatch(input: AgentCreateInput | AgentUpdateInput) {
   return (
     input.config !== undefined ||
@@ -468,6 +490,9 @@ function hasAgentConfigPatch(input: AgentCreateInput | AgentUpdateInput) {
     input.role !== undefined ||
     input.runtimeMode !== undefined ||
     input.interactionMode !== undefined ||
+    input.readOnly !== undefined ||
+    input.releaseStatuses !== undefined ||
+    input.maxEscalationsPerTask !== undefined ||
     input.tools !== undefined ||
     input.skills !== undefined ||
     input.instructions !== undefined
@@ -483,6 +508,9 @@ function buildAgentConfig(input: {
   const base = input.patch.config ?? input.existing;
   const runtimeMode = input.patch.runtimeMode ?? base?.runtimeMode;
   const interactionMode = input.patch.interactionMode ?? base?.interactionMode;
+  const readOnly = input.patch.readOnly ?? base?.readOnly;
+  const releaseStatuses = input.patch.releaseStatuses ?? base?.releaseStatuses;
+  const maxEscalationsPerTask = input.patch.maxEscalationsPerTask ?? base?.maxEscalationsPerTask;
   const tools = input.patch.tools ?? base?.tools;
   const skills = input.patch.skills ?? base?.skills;
   return {
@@ -494,6 +522,9 @@ function buildAgentConfig(input: {
       `Run tasks assigned to the "${input.name}" agent. Update task status and append an outcome note.`,
     ...(runtimeMode !== undefined ? { runtimeMode } : {}),
     ...(interactionMode !== undefined ? { interactionMode } : {}),
+    ...(readOnly !== undefined ? { readOnly } : {}),
+    ...(releaseStatuses !== undefined ? { releaseStatuses } : {}),
+    ...(maxEscalationsPerTask !== undefined ? { maxEscalationsPerTask } : {}),
     ...(tools !== undefined ? { tools } : {}),
     ...(skills !== undefined ? { skills } : {}),
   };
@@ -507,9 +538,67 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStoreV2;
   const threads = yield* ThreadManagementService;
   const crypto = yield* SecureRandom.SecureRandom;
+  const sourceWake = yield* Effect.serviceOption(TaskSourceWake);
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry);
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const randomId = (prefix: string) =>
     crypto.uuidV4().pipe(Effect.map((uuid) => `${prefix}-${uuid}`));
+
+  const wakeBlocked = (input: WakeTaskBlockedInput): Effect.Effect<boolean> => {
+    if (Option.isSome(sourceWake)) {
+      return sourceWake.value.wakeTaskBlocked(input);
+    }
+    const targetThreadId = input.task.rootThreadId ?? input.task.sourceThreadId;
+    if (targetThreadId === null) return Effect.succeed(false);
+    return threads
+      .dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make(`task-gate-wake:${input.commandKey}`),
+        threadId: targetThreadId,
+        messageId: MessageId.make(`message:task-gate-wake:${input.commandKey}`),
+        ...(input.senderThreadId != null ? { senderThreadId: input.senderThreadId } : {}),
+        text: [
+          `Task "${input.task.title}" (${input.task.id}) is now ${input.task.status}:`,
+          input.reason,
+          "Read the task with task_get to inspect its history and decide the next step.",
+        ].join("\n"),
+        attachments: [],
+        notification: {
+          source: {
+            kind: "task_agent_run",
+            tasks: [{ id: input.task.id, title: input.task.title, status: input.task.status }],
+          },
+          outcome: "updated",
+          summary: input.summary.slice(0, 120),
+        },
+        dispatchMode: { type: "queue_after_active" },
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.catchCause(() => Effect.succeed(false)),
+      );
+  };
+
+  const validateAgentGates = Effect.fn("TaskToolService.validateAgentGates")(function* (
+    candidate: TaskAgent,
+  ) {
+    const releaseError = validateAgentReleaseStatuses(candidate.config.releaseStatuses);
+    if (releaseError !== null) return releaseError;
+    if (candidate.config.readOnly === true) {
+      const providers = Option.isSome(providerRegistry)
+        ? yield* providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const readOnlyError = validateReadOnlyAgentConfig({
+        config: candidate.config,
+        providers,
+      });
+      if (readOnlyError !== null) return readOnlyError;
+    }
+    const existingAgents = yield* repository.listAllAgents();
+    return validateEscalationAgentConfig({ candidate, existingAgents });
+  });
   /**
    * A run thread writes instructions only when its latest run's agent lists the tool: runs read
    * untrusted content, so an injected "add to the instructions" must not rewrite everyone's rules.
@@ -707,6 +796,23 @@ const make = Effect.gen(function* () {
 
   const call: TaskToolServiceShape["call"] = Effect.fn("TaskToolService.call")(
     function* ({ name, args: rawArgs, context }) {
+      // Gate 2: read-only worker threads are refused every write MCP tool at the server boundary.
+      if (WRITE_TASK_TOOL_NAMES.has(name) && context.threadId !== undefined) {
+        const flagged = yield* isReadOnlyThread(context.threadId);
+        const latestRun = Option.getOrNull(
+          yield* repository.findLatestAgentRunByThreadId({ threadId: context.threadId }),
+        );
+        const latestAgent =
+          latestRun !== null
+            ? Option.getOrNull(yield* repository.getAgentById({ id: latestRun.agentId }))
+            : null;
+        if (flagged || latestAgent?.config.readOnly === true) {
+          return {
+            isError: true,
+            text: readOnlyWriteToolRefusal(name, latestRun?.id),
+          };
+        }
+      }
       const isDryRun = dryRun(context);
       // Not a field of any input: it only picks the reply's shape.
       const { verbose, ...args } = rawArgs;
@@ -877,6 +983,40 @@ const make = Effect.gen(function* () {
                 yield* repository.findActiveAgentRunByThreadId({ threadId: context.threadId }),
               )
             : null;
+          const callerAgent =
+            callerRun !== null
+              ? Option.getOrNull(yield* repository.getAgentById({ id: callerRun.agentId }))
+              : null;
+          // Gate 1 (worker status ceiling): workers cannot mark tasks Done / Cancelled or exceed releaseStatuses.
+          if (callerRun !== null && input.status !== undefined) {
+            const workflowVersion = yield* repository.workflowVersion();
+            const statusRefusal = validateWorkerStatusTransition({
+              task: before.value,
+              nextStatus: input.status,
+              callerRun,
+              agent: callerAgent,
+              workflowVersion,
+            });
+            if (statusRefusal !== null) {
+              return { isError: true, text: statusRefusal };
+            }
+          }
+          // Gate 1 (2-rejection circuit breaker): 2nd rejection from review auto-blocks and wakes source chat.
+          const rejection =
+            input.status !== undefined
+              ? evaluateReviewRejection({
+                  beforeStatus: before.value.status,
+                  nextStatus: input.status,
+                  currentRejections: before.value.reviewRejections,
+                  ...(callerAgent?.config.releaseStatuses !== undefined
+                    ? { extraReviewStatuses: callerAgent.config.releaseStatuses }
+                    : {}),
+                })
+              : null;
+          const autoBlockedReason =
+            rejection?.autoBlocked === true
+              ? `Task was rejected from review ${rejection.reviewRejections} times (limit ${REVIEW_REJECTION_BLOCK_LIMIT}) and automatically moved to ${BLOCKED_STATUS}.`
+              : null;
           // A run a person's message continued was told only the earlier runs'
           // ids of its thread; claiming with one of them claims for itself.
           const requestedRun =
@@ -889,14 +1029,65 @@ const make = Effect.gen(function* () {
                   }),
                 )
               : null;
-          const update =
+          const claimedUpdate =
             callerRun !== null && requestedRun?.threadId === callerRun.threadId
               ? { ...input, assigneeAgentRunId: callerRun.id }
               : input;
+          const nextOutput =
+            autoBlockedReason !== null
+              ? (() => {
+                  const base = (claimedUpdate.output ?? before.value.output)?.trim() ?? "";
+                  return base.includes(autoBlockedReason)
+                    ? base
+                    : base
+                      ? `${base}\n\n${autoBlockedReason}`
+                      : autoBlockedReason;
+                })()
+              : undefined;
+          const update =
+            rejection?.autoBlocked === true
+              ? {
+                  ...claimedUpdate,
+                  status: rejection.effectiveStatus,
+                  assigneeAgentRunId: null,
+                  ...(nextOutput !== undefined ? { output: nextOutput } : {}),
+                }
+              : claimedUpdate;
+          const actor = toolActor(context, callerRun);
           const task = yield* repository.update({
             ...update,
-            actor: toolActor(context, callerRun),
+            ...(rejection?.rejected === true
+              ? { reviewRejections: rejection.reviewRejections }
+              : {}),
+            actor,
           });
+          if (rejection?.rejected === true) {
+            yield* repository.appendEvent({
+              id: TaskEventId.make(yield* randomId("task-event")),
+              taskId: task.id,
+              kind: rejection.autoBlocked
+                ? "task.review-rejection-blocked"
+                : "task.review-rejected",
+              payload: {
+                from: before.value.status,
+                requestedStatus: rejection.requestedStatus,
+                effectiveStatus: rejection.effectiveStatus,
+                count: rejection.reviewRejections,
+                limit: REVIEW_REJECTION_BLOCK_LIMIT,
+                actor,
+              },
+              createdAt: yield* now,
+            });
+            if (rejection.autoBlocked && autoBlockedReason !== null) {
+              yield* wakeBlocked({
+                task,
+                summary: `Task "${task.title}" blocked after ${rejection.reviewRejections} review rejections`,
+                reason: autoBlockedReason,
+                commandKey: `review-blocked:${task.id}:${rejection.reviewRejections}`,
+                senderThreadId: context.threadId ?? null,
+              });
+            }
+          }
           yield* taskAgents.scheduleTaskChanged({
             task,
             reason: "updated",
@@ -910,7 +1101,19 @@ const make = Effect.gen(function* () {
           return {
             isError: false,
             text: json(
-              full ? { task } : shortTaskReply(task, changedTaskFields(before.value, task)),
+              full
+                ? {
+                    task,
+                    ...(rejection?.autoBlocked === true
+                      ? { autoBlocked: true, reviewRejections: rejection.reviewRejections }
+                      : {}),
+                  }
+                : {
+                    ...shortTaskReply(task, changedTaskFields(before.value, task)),
+                    ...(rejection?.autoBlocked === true
+                      ? { autoBlocked: true, reviewRejections: rejection.reviewRejections }
+                      : {}),
+                  },
             ),
           };
         }
@@ -1100,6 +1303,8 @@ const make = Effect.gen(function* () {
             updatedAt: timestamp,
             archivedAt: null,
           };
+          const gateError = yield* validateAgentGates(agent);
+          if (gateError !== null) return { isError: true, text: gateError };
           if (isDryRun)
             return {
               isError: false,
@@ -1208,6 +1413,8 @@ const make = Effect.gen(function* () {
             updatedAt: timestamp,
             archivedAt: nextAgentArchivedAt(existing.value.archivedAt, input.archived, timestamp),
           };
+          const gateError = yield* validateAgentGates(agent);
+          if (gateError !== null) return { isError: true, text: gateError };
           if (isDryRun)
             return {
               isError: false,
@@ -1250,6 +1457,24 @@ const make = Effect.gen(function* () {
           yield* repository.deleteAgent(input);
           yield* taskAgents.scheduleAgentChanged({ agent: existing.value, reason: "deleted" });
           return { isError: false, text: json({ deleted: true, id: input.id }) };
+        }
+        case "agent_preset_apply": {
+          const input = yield* decoders.agent_preset_apply(args);
+          const providers = Option.isSome(providerRegistry)
+            ? yield* providerRegistry.value.getProviders
+            : [];
+          const effectiveDryRun = isDryRun || input.dryRun === true;
+          const result = yield* applyRecommendedPreset({
+            repository,
+            providers,
+            projectId: input.projectId ?? null,
+            dryRun: effectiveDryRun,
+            onUpserted: (agent) => taskAgents.scheduleAgentChanged({ agent, reason: "upserted" }),
+          });
+          return {
+            isError: false,
+            text: json(result),
+          };
         }
         case "agent_run_get": {
           const input = yield* decoders.agent_run_get(args);

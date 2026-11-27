@@ -26,6 +26,13 @@ export {
   registerRestartContinuationGate,
   type RestartContinuationGate,
 } from "./orchestration-v2/RestartContinuationGate.ts";
+export {
+  isReadOnlyThread,
+  markReadOnlyThread,
+  registerReadOnlyThreadResolver,
+  unmarkReadOnlyThread,
+  type ReadOnlyThreadResolver,
+} from "./orchestration-v2/ReadOnlyThreads.ts";
 export { registerTurnContextResolver, TurnContextRefusal } from "./orchestration-v2/TurnContext.ts";
 export { registerThreadProjectMoveGate } from "./orchestration-v2/ThreadProjectMoveGate.ts";
 export { registerToolCallHintsResolver, type ToolCallHint } from "./provider/ToolCallHints.ts";

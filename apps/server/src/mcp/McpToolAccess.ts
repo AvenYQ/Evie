@@ -22,6 +22,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import { isReadOnlyThread } from "../orchestration-v2/ReadOnlyThreads.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import {
   assertFullAccessNamingLink,
@@ -120,17 +121,31 @@ export class Declaration<out Handler> {
 }
 
 const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
-  Effect.flatMap((scope) =>
-    scope.client?.access === "read-only"
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message:
-              "This tool changes the environment, and this MCP client was approved for read-only access.",
-          }),
-        )
-      : Effect.void,
-  ),
+  Effect.flatMap((scope) => {
+    if (scope.client?.access === "read-only") {
+      return Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "This tool changes the environment, and this MCP client was approved for read-only access.",
+        }),
+      );
+    }
+    if (scope.thread === undefined) return Effect.void;
+    return isReadOnlyThread(scope.thread.threadId).pipe(
+      Effect.flatMap((readOnly) =>
+        readOnly
+          ? Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message:
+                  "This tool changes state, and this thread belongs to a read-only worker. Report your findings and requested status in a fenced task_agent_result block instead.",
+              }),
+            )
+          : Effect.void,
+      ),
+    );
+  }),
 );
 
 const writingCaller = refuseReadOnlyClient.pipe(

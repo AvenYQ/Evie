@@ -25,12 +25,14 @@ import { TaskToolServiceLive } from "./tools/TaskToolService.ts";
 const TASKS_FEATURE_ID = "evie.tasks";
 
 const taskAgentsLive = TaskAgentServiceLive.pipe(
-  Layer.provideMerge(Layer.mergeAll(TaskRepositoryLive, TaskPromptSettingsStoreLive)),
+  Layer.provideMerge(
+    Layer.mergeAll(TaskRepositoryLive, TaskPromptSettingsStoreLive, TaskSourceWakeLive),
+  ),
   Layer.provide(AllChatsInstructionsLive),
 );
 
 export const TaskServicesLive = TaskToolServiceLive.pipe(
-  Layer.provideMerge(Layer.mergeAll(TaskToolContextResolverLive, TaskSourceWakeLive)),
+  Layer.provideMerge(TaskToolContextResolverLive),
   Layer.provideMerge(taskAgentsLive),
 );
 

@@ -19,12 +19,25 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
-import { defineNamespacedRpcContribution } from "../../../../apps/server/src/extensionApi.ts";
+import {
+  defineNamespacedRpcContribution,
+  ProviderRegistry,
+} from "../../../../apps/server/src/extensionApi.ts";
+import { validateEscalationAgentConfig } from "../agents/escalationGate.ts";
+import { validateReadOnlyAgentConfig } from "../agents/readOnlyGate.ts";
+import { applyRecommendedPreset } from "../agents/recommendedPreset.ts";
+import {
+  BLOCKED_STATUS,
+  evaluateReviewRejection,
+  REVIEW_REJECTION_BLOCK_LIMIT,
+  validateAgentReleaseStatuses,
+} from "../agents/statusGates.ts";
 import {
   nextAgentArchivedAt,
   releasedRunId,
   TaskAgentService,
 } from "../agents/TaskAgentService.ts";
+import { TaskSourceWake } from "../agents/TaskSourceWake.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
 import { TaskPromptSettingsStore } from "../persistence/TaskPromptSettingsStore.ts";
 import { setTasksArchived } from "../taskArchive.ts";
@@ -226,6 +239,8 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
             Effect.gen(function* () {
               const repository = yield* TaskRepository;
               const agents = yield* TaskAgentService;
+              const sourceWake = yield* Effect.serviceOption(TaskSourceWake);
+              const crypto = yield* SecureRandom.SecureRandom;
               const before = yield* repository.getById({ id: input.id });
               if (Option.isSome(before)) {
                 const invalid =
@@ -238,7 +253,73 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
                     : null);
                 if (invalid !== null) return yield* taskError(invalid);
               }
-              const task = yield* repository.update({ ...input, actor: { type: "person" } });
+              const rejection =
+                Option.isSome(before) && input.status !== undefined
+                  ? evaluateReviewRejection({
+                      beforeStatus: before.value.status,
+                      nextStatus: input.status,
+                      currentRejections: before.value.reviewRejections,
+                    })
+                  : null;
+              const autoBlockedReason =
+                rejection?.autoBlocked === true
+                  ? `Task was rejected from review ${rejection.reviewRejections} times (limit ${REVIEW_REJECTION_BLOCK_LIMIT}) and automatically moved to ${BLOCKED_STATUS}.`
+                  : null;
+              const nextOutput =
+                autoBlockedReason !== null && Option.isSome(before)
+                  ? (() => {
+                      const base = (input.output ?? before.value.output)?.trim() ?? "";
+                      return base.includes(autoBlockedReason)
+                        ? base
+                        : base
+                          ? `${base}\n\n${autoBlockedReason}`
+                          : autoBlockedReason;
+                    })()
+                  : undefined;
+              const task = yield* repository.update({
+                ...input,
+                ...(rejection?.autoBlocked === true
+                  ? {
+                      status: rejection.effectiveStatus,
+                      assigneeAgentRunId: null,
+                      ...(nextOutput !== undefined ? { output: nextOutput } : {}),
+                    }
+                  : {}),
+                ...(rejection?.rejected === true
+                  ? { reviewRejections: rejection.reviewRejections }
+                  : {}),
+                actor: { type: "person" },
+              });
+              if (rejection?.rejected === true && Option.isSome(before)) {
+                yield* repository.appendEvent({
+                  id: TaskEventId.make(`task-event-${yield* crypto.uuidV4()}`),
+                  taskId: task.id,
+                  kind: rejection.autoBlocked
+                    ? "task.review-rejection-blocked"
+                    : "task.review-rejected",
+                  payload: {
+                    from: before.value.status,
+                    requestedStatus: rejection.requestedStatus,
+                    effectiveStatus: rejection.effectiveStatus,
+                    count: rejection.reviewRejections,
+                    limit: REVIEW_REJECTION_BLOCK_LIMIT,
+                    actor: { type: "person" },
+                  },
+                  createdAt: yield* now,
+                });
+                if (
+                  rejection.autoBlocked &&
+                  autoBlockedReason !== null &&
+                  Option.isSome(sourceWake)
+                ) {
+                  yield* sourceWake.value.wakeTaskBlocked({
+                    task,
+                    summary: `Task "${task.title}" blocked after ${rejection.reviewRejections} review rejections`,
+                    reason: autoBlockedReason,
+                    commandKey: `review-blocked:${task.id}:${rejection.reviewRejections}`,
+                  });
+                }
+              }
               yield* agents.scheduleTaskChanged({
                 task,
                 reason: "updated",
@@ -246,7 +327,8 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
                   ? releasedRunId({
                       before: before.value,
                       after: task,
-                      requestedAssignee: input.assigneeAgentRunId,
+                      requestedAssignee:
+                        rejection?.autoBlocked === true ? null : input.assigneeAgentRunId,
                       callerRun: null,
                     })
                   : null,
@@ -406,6 +488,7 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [TASK_AGENTS_RPC_METHODS.search]: read,
     [TASK_AGENTS_RPC_METHODS.delete]: operate,
     [TASK_AGENTS_RPC_METHODS.searchRuns]: read,
+    [TASK_AGENTS_RPC_METHODS.applyRecommendedPreset]: operate,
   },
   handlers: () =>
     TaskAgentsRpcGroup.toLayer(
@@ -415,11 +498,12 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
             Effect.gen(function* () {
               const repository = yield* TaskRepository;
               const taskAgents = yield* TaskAgentService;
+              const providerRegistry = yield* Effect.serviceOption(ProviderRegistry);
               const crypto = yield* SecureRandom.SecureRandom;
               const timestamp = yield* now;
               const id = input.id ?? TaskAgentId.make(`task-agent-${yield* crypto.uuidV4()}`);
               const existing = yield* repository.getAgentById({ id });
-              const agent = yield* repository.upsertAgent({
+              const candidate = {
                 id,
                 projectId: input.projectId ?? null,
                 name: input.name,
@@ -435,7 +519,21 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
                   input.archived,
                   timestamp,
                 ),
-              });
+              };
+              const providers = Option.isSome(providerRegistry)
+                ? yield* providerRegistry.value.getProviders.pipe(
+                    Effect.orElseSucceed(() => undefined),
+                  )
+                : undefined;
+              const gateError =
+                validateAgentReleaseStatuses(candidate.config.releaseStatuses) ??
+                validateReadOnlyAgentConfig({ config: candidate.config, providers }) ??
+                validateEscalationAgentConfig({
+                  candidate,
+                  existingAgents: yield* repository.listAllAgents(),
+                });
+              if (gateError !== null) return yield* taskError(gateError);
+              const agent = yield* repository.upsertAgent(candidate);
               yield* taskAgents.scheduleAgentChanged({ agent, reason: "upserted" });
               return agent;
             }),
@@ -467,6 +565,23 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
             Effect.gen(function* () {
               const repository = yield* TaskRepository;
               return { runs: yield* repository.searchAgentRuns(input) };
+            }),
+          ),
+        [TASK_AGENTS_RPC_METHODS.applyRecommendedPreset]: (input) =>
+          asTaskRpc(
+            Effect.gen(function* () {
+              const repository = yield* TaskRepository;
+              const taskAgents = yield* TaskAgentService;
+              const providerRegistry = yield* ProviderRegistry;
+              const providers = yield* providerRegistry.getProviders;
+              return yield* applyRecommendedPreset({
+                repository,
+                providers,
+                projectId: input.projectId ?? null,
+                dryRun: input.dryRun === true,
+                onUpserted: (agent) =>
+                  taskAgents.scheduleAgentChanged({ agent, reason: "upserted" }),
+              });
             }),
           ),
       }),

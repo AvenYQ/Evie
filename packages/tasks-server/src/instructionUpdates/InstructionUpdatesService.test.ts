@@ -82,7 +82,7 @@ const existingInstall = (texts = LEGACY_TASK_PROMPT_SETTINGS) =>
         task_execution = ${texts.taskExecution}
       WHERE id = 1
     `;
-    yield* migrateThrough(44);
+    yield* runExperimentalFeatureMigrations([TASK_MIGRATION_CONTRIBUTION]);
   });
 
 const task = (id: string, status: string): PersistTaskInput => ({
@@ -129,7 +129,7 @@ const entryOf = Effect.gen(function* () {
 
 it.effect("a new install starts with every entry applied, so nothing waits", () =>
   Effect.gen(function* () {
-    yield* migrateThrough(44);
+    yield* runExperimentalFeatureMigrations([TASK_MIGRATION_CONTRIBUTION]);
     const entry = yield* entryOf;
     assert.strictEqual(entry?.state, "applied");
     // Applied at install: no decision to show.

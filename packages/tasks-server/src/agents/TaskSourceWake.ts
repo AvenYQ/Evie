@@ -236,9 +236,28 @@ export function sourceWakeMessage(
   };
 }
 
+export interface WakeTaskBlockedInput {
+  readonly task: {
+    readonly id: string;
+    readonly title: string;
+    readonly status: string;
+    readonly rootThreadId: ThreadId | null;
+    readonly sourceThreadId: ThreadId | null;
+  };
+  readonly summary: string;
+  readonly reason: string;
+  readonly commandKey: string;
+  readonly senderThreadId?: ThreadId | null;
+}
+
 export interface TaskSourceWakeShape {
   /** Tells each source chat about its finished runs that are due, once. */
   readonly sweep: Effect.Effect<void>;
+  /**
+   * Immediately wakes the originating chat (`rootThreadId ?? sourceThreadId`) when a server
+   * gate blocks a task (e.g. 2 review rejections or escalation failure/limit).
+   */
+  readonly wakeTaskBlocked: (input: WakeTaskBlockedInput) => Effect.Effect<boolean>;
 }
 
 export class TaskSourceWake extends Context.Service<TaskSourceWake, TaskSourceWakeShape>()(
@@ -608,9 +627,69 @@ export const makeTaskSourceWake = Effect.gen(function* () {
     Effect.withSpan("TaskSourceWake.sweep"),
   );
 
+  const wakeTaskBlocked: TaskSourceWakeShape["wakeTaskBlocked"] = Effect.fn(
+    "TaskSourceWake.wakeTaskBlocked",
+  )(function* (input: WakeTaskBlockedInput) {
+    const targetThreadId = input.task.rootThreadId ?? input.task.sourceThreadId;
+    if (targetThreadId === null) return false;
+    const isRunThreadRows = yield* sql<{ readonly isRunThread: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM task_agent_runs
+        WHERE thread_id = ${targetThreadId}
+      ) AS "isRunThread"
+    `.pipe(Effect.orElseSucceed(() => [{ isRunThread: 0 }]));
+    if (isRunThreadRows[0]?.isRunThread === 1) return false;
+
+    const commandId = CommandId.make(`task-gate-wake:${input.commandKey}`);
+    const messageId = MessageId.make(`message:task-gate-wake:${input.commandKey}`);
+    const text = [
+      `Task "${input.task.title}" (${input.task.id}) is now ${input.task.status}:`,
+      input.reason,
+      "Read the task with task_get to inspect its history and decide the next step.",
+    ].join("\n");
+    const notification: OrchestrationV2Notification = {
+      source: {
+        kind: "task_agent_run",
+        tasks: [
+          {
+            id: input.task.id,
+            title: input.task.title,
+            status: input.task.status,
+          },
+        ],
+      },
+      outcome: "updated",
+      summary: clip(input.summary, 120),
+    };
+    const sent = yield* Effect.exit(
+      threads.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId,
+        threadId: targetThreadId,
+        messageId,
+        ...(input.senderThreadId != null ? { senderThreadId: input.senderThreadId } : {}),
+        text,
+        attachments: [],
+        notification,
+        dispatchMode: { type: "queue_after_active" },
+      }),
+    );
+    if (sent._tag === "Failure") {
+      yield* Effect.logWarning("Failed to wake source chat for blocked task gate", {
+        taskId: input.task.id,
+        targetThreadId,
+        cause: sent.cause,
+      });
+      return false;
+    }
+    return true;
+  });
+
   yield* forkParked(sweep.pipe(Effect.repeat(Schedule.spaced(SWEEP_INTERVAL)), Effect.asVoid));
 
-  return { sweep } satisfies TaskSourceWakeShape;
+  return { sweep, wakeTaskBlocked } satisfies TaskSourceWakeShape;
 });
 
 export const TaskSourceWakeLive = Layer.effect(TaskSourceWake, makeTaskSourceWake);

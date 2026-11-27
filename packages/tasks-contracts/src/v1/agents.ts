@@ -31,6 +31,12 @@ export const TaskAgentConfig = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  /** Server-enforced read-only execution: blocks file writes, mutating commands, and write MCP tools. */
+  readOnly: Schema.optional(Schema.Boolean),
+  /** Non-terminal statuses a worker run may transition a task into when finishing. */
+  releaseStatuses: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Maximum automatic failure/blocked escalations allowed on a single task before blocking. */
+  maxEscalationsPerTask: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(10))),
   tools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   skills: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   instructions: TrimmedNonEmptyString,
@@ -108,6 +114,9 @@ export const AgentCreateInput = Schema.Struct({
   role: Schema.optional(TrimmedNonEmptyString),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  readOnly: Schema.optional(Schema.Boolean),
+  releaseStatuses: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  maxEscalationsPerTask: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(10))),
   tools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   skills: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   instructions: Schema.optional(TrimmedNonEmptyString),
@@ -129,6 +138,9 @@ export const AgentUpdateInput = Schema.Struct({
   role: Schema.optional(TrimmedNonEmptyString),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  readOnly: Schema.optional(Schema.Boolean),
+  releaseStatuses: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  maxEscalationsPerTask: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(10))),
   tools: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   skills: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   instructions: Schema.optional(TrimmedNonEmptyString),
@@ -193,3 +205,26 @@ export type AgentRunTranscriptInput = typeof AgentRunTranscriptInput.Type;
 
 export const TaskAgentRunSearchResult = Schema.Struct({ runs: Schema.Array(TaskAgentRun) });
 export type TaskAgentRunSearchResult = typeof TaskAgentRunSearchResult.Type;
+
+export const ApplyRecommendedPresetInput = Schema.Struct({
+  /** null (default): cross-project workers; pass a projectId to scope them to one project. */
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+  /** true: preview which workers would be created or skipped without saving. */
+  dryRun: Schema.optional(Schema.Boolean),
+});
+export type ApplyRecommendedPresetInput = typeof ApplyRecommendedPresetInput.Type;
+
+export const PresetSkippedWorker = Schema.Struct({
+  id: TaskAgentId,
+  name: TrimmedNonEmptyString,
+  reason: Schema.String,
+});
+export type PresetSkippedWorker = typeof PresetSkippedWorker.Type;
+
+export const ApplyRecommendedPresetResult = Schema.Struct({
+  dryRun: Schema.Boolean,
+  agents: Schema.Array(TaskAgent),
+  skipped: Schema.Array(PresetSkippedWorker),
+  notes: Schema.Array(Schema.String),
+});
+export type ApplyRecommendedPresetResult = typeof ApplyRecommendedPresetResult.Type;

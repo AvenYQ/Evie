@@ -485,6 +485,23 @@ export const TASK_TOOL_SPECS: ReadonlyArray<TaskToolSpec> = [
             "Leave it out for full-access, the default. A run in another mode waits for the user's approval of tool calls.",
         },
         interactionMode: id,
+        readOnly: {
+          type: "boolean",
+          description:
+            "true: enforce read-only sandbox and block write MCP tools (only supported on verified providers: codex, claudeAgent).",
+        },
+        releaseStatuses: {
+          ...tags,
+          description:
+            "Non-terminal statuses this worker may set when releasing a task (cannot include Done or Cancelled).",
+        },
+        maxEscalationsPerTask: {
+          type: "integer",
+          minimum: 1,
+          maximum: 10,
+          description:
+            "Maximum automatic escalation runs permitted on a single task before blocking (default 2).",
+        },
         tools: tags,
         skills: tags,
         instructions: id,
@@ -517,6 +534,23 @@ export const TASK_TOOL_SPECS: ReadonlyArray<TaskToolSpec> = [
           enum: ["approval-required", "auto-accept-edits", "full-access"],
         },
         interactionMode: id,
+        readOnly: {
+          type: "boolean",
+          description:
+            "true: enforce read-only sandbox and block write MCP tools (only supported on verified providers: codex, claudeAgent).",
+        },
+        releaseStatuses: {
+          ...tags,
+          description:
+            "Non-terminal statuses this worker may set when releasing a task (cannot include Done or Cancelled).",
+        },
+        maxEscalationsPerTask: {
+          type: "integer",
+          minimum: 1,
+          maximum: 10,
+          description:
+            "Maximum automatic escalation runs permitted on a single task before blocking (default 2).",
+        },
         tools: tags,
         skills: tags,
         instructions: id,
@@ -536,6 +570,24 @@ export const TASK_TOOL_SPECS: ReadonlyArray<TaskToolSpec> = [
     name: "agent_delete",
     description: "Delete one task-agent definition.",
     inputSchema: object({ id }, ["id"]),
+  },
+  {
+    type: "function",
+    mutation: "write",
+    name: "agent_preset_apply",
+    description:
+      "Install Evie's recommended multi-model worker preset (Builder, Chore, Builder Escalation, read-only Reviewer, read-only Architect). Only call when the user explicitly asks to use Evie's recommended workflow. Pass dryRun: true to preview without creating workers.",
+    inputSchema: object({
+      projectId: {
+        type: ["string", "null"],
+        description:
+          "Optional project id to scope the preset workers; omit or pass null for cross-project workers.",
+      },
+      dryRun: {
+        type: "boolean",
+        description: "true previews the preset workers and skipped items without saving.",
+      },
+    }),
   },
   {
     type: "function",

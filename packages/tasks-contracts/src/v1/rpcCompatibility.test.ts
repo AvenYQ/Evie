@@ -94,6 +94,7 @@ const task: Task = {
   triggerChangedAt: "2026-10-07T10:30:00.000Z",
   audience: "agent",
   kind: "task",
+  reviewRejections: 0,
 };
 const listItem = { ...task, runCounts: [], latestRunStatus: null };
 

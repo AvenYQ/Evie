@@ -471,7 +471,7 @@ it.effect("a result never overwrites the status its run set", () => {
   const { layer, call } = harness();
   return Effect.gen(function* () {
     const repository = yield* TaskRepository;
-    yield* repository.upsert(task("t", { status: "Needs Review" }));
+    yield* repository.upsert(task("t", { status: "In Progress" }));
     const runId = TaskAgentRunId.make("run");
     const runThread = ThreadId.make("thread-run");
     yield* repository.createAgentRun({
@@ -486,24 +486,24 @@ it.effect("a result never overwrites the status its run set", () => {
       triggerRunId: null,
       continuesRunId: null,
     });
-    // The reviewer approves with task_update, then reports a lowercase status,
-    // and then an unrelated one: the status it set stays.
-    yield* call("task_update", { id: "t", status: "Done" }, { ...chat, threadId: runThread });
+    // The worker moves the task to To Verify with task_update, then reports a lowercase status
+    // in its result block: the status it set stays.
+    yield* call("task_update", { id: "t", status: "To Verify" }, { ...chat, threadId: runThread });
     const consumed = yield* makeTaskAgentResultConsumer({
       repository,
       scheduleTaskChanged: () => Effect.void,
     })({
       threadId: runThread,
-      markdown: '~~~task_agent_result\n{"status":"done","summary":"Approved."}\n~~~',
+      markdown: '~~~task_agent_result\n{"status":"to verify","summary":"Ready to verify."}\n~~~',
       createdAt: "2026-10-07T11:00:00.000Z",
     });
     assert.isTrue(consumed);
     const saved = yield* repository.getById({ id: TaskId.make("t") });
-    assert.equal(Option.getOrThrow(saved).status, "Done");
-    assert.equal(Option.getOrThrow(saved).output, "Approved.");
+    assert.equal(Option.getOrThrow(saved).status, "To Verify");
+    assert.equal(Option.getOrThrow(saved).output, "Ready to verify.");
     assert.deepStrictEqual(
       (yield* historyOf("t")).map(({ payload }) => payload),
-      [{ from: "Needs Review", to: "Done", actor: { type: "agent-run", agentRunId: runId } }],
+      [{ from: "In Progress", to: "To Verify", actor: { type: "agent-run", agentRunId: runId } }],
     );
   }).pipe(Effect.provide(layer));
 });

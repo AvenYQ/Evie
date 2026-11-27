@@ -136,6 +136,7 @@ const TaskDbRow = Schema.Struct({
   triggerChangedAt: Task.fields.triggerChangedAt,
   audience: TaskAudience,
   kind: TaskKind,
+  reviewRejections: Task.fields.reviewRejections,
 });
 
 const TaskTagDbRow = Schema.Struct({
@@ -439,7 +440,8 @@ const makeTaskRepository = Effect.gen(function* () {
     not_before AS "notBefore",
     trigger_changed_at AS "triggerChangedAt",
     audience,
-    kind
+    kind,
+    review_rejections AS "reviewRejections"
   `;
   const schedule = makeScheduleQueries(sql);
 
@@ -813,7 +815,8 @@ const makeTaskRepository = Effect.gen(function* () {
           not_before,
           trigger_changed_at,
           audience,
-          kind
+          kind,
+          review_rejections
         )
         VALUES (
           ${task.id},
@@ -838,7 +841,8 @@ const makeTaskRepository = Effect.gen(function* () {
           ${task.notBefore},
           ${task.triggerChangedAt},
           ${task.audience},
-          ${task.kind}
+          ${task.kind},
+          ${task.reviewRejections}
         )
         ON CONFLICT (id)
         DO UPDATE SET
@@ -860,7 +864,8 @@ const makeTaskRepository = Effect.gen(function* () {
           not_before = excluded.not_before,
           trigger_changed_at = excluded.trigger_changed_at,
           audience = excluded.audience,
-          kind = excluded.kind
+          kind = excluded.kind,
+          review_rejections = excluded.review_rejections
       `,
   });
 
@@ -2026,6 +2031,7 @@ const makeTaskRepository = Effect.gen(function* () {
           const archivedAt = previous ? previous.archivedAt : (task.archivedAt ?? null);
           const audience = task.audience ?? previous?.audience ?? "agent";
           const kind = task.kind ?? previous?.kind ?? "task";
+          const reviewRejections = task.reviewRejections ?? previous?.reviewRejections ?? 0;
           const invalid = taskKindAudienceError(kind, audience);
           if (invalid !== null)
             return yield* new TaskPersistenceSqlError({
@@ -2056,6 +2062,7 @@ const makeTaskRepository = Effect.gen(function* () {
             archivedAt,
             audience,
             kind,
+            reviewRejections,
             sourceRunId:
               Option.isNone(existing) && origin.parentRunId ? origin.parentRunId : task.sourceRunId,
             triggerChangedAt: !previous
@@ -2406,6 +2413,9 @@ const makeTaskRepository = Effect.gen(function* () {
                   ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
                   ...(input.tags !== undefined ? { tags: input.tags } : {}),
                   ...(input.notBefore !== undefined ? { notBefore: input.notBefore } : {}),
+                  ...(input.reviewRejections !== undefined
+                    ? { reviewRejections: input.reviewRejections }
+                    : {}),
                   updatedAt,
                 } satisfies Task;
                 return upsert({ ...next, actor: input.actor });
@@ -3576,6 +3586,7 @@ const makeTaskRepository = Effect.gen(function* () {
           if (
             taskStatus !== undefined ||
             input.taskOutput !== undefined ||
+            input.reviewRejections !== undefined ||
             input.releaseAssignment
           ) {
             yield* sql`
@@ -3587,6 +3598,10 @@ const makeTaskRepository = Effect.gen(function* () {
               output = CASE
                 WHEN ${input.taskOutput === undefined ? 0 : 1} = 0 THEN output
                 ELSE ${input.taskOutput ?? null}
+              END,
+              review_rejections = CASE
+                WHEN ${input.reviewRejections === undefined ? 0 : 1} = 0 THEN review_rejections
+                ELSE ${input.reviewRejections ?? 0}
               END,
               assignee_worker_id = CASE
                 WHEN ${input.releaseAssignment ? 1 : 0} = 1
@@ -3679,6 +3694,17 @@ const makeTaskRepository = Effect.gen(function* () {
           "TaskRepository.findRunStatusTriggers:decodeRows",
         ),
       ),
+    );
+
+  const countEscalationRunsForTask: TaskRepositoryShape["countEscalationRunsForTask"] = (input) =>
+    sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count
+      FROM task_agent_runs
+      WHERE task_id = ${input.taskId}
+        AND trigger_run_id IS NOT NULL
+    `.pipe(
+      Effect.map((rows) => Number(rows[0]?.count ?? 0)),
+      Effect.mapError(toTaskPersistenceSqlError("TaskRepository.countEscalationRunsForTask:query")),
     );
 
   const listTasksReachingNotBefore: TaskRepositoryShape["listTasksReachingNotBefore"] = (input) =>
@@ -4101,6 +4127,7 @@ const makeTaskRepository = Effect.gen(function* () {
       withChanges(finalizeAgentRun(input), (changed) => (changed ? [input.taskId] : []), true),
     searchAgentRuns,
     findRunStatusTriggers,
+    countEscalationRunsForTask,
     upsertAutomation,
     insertAutomation,
     reorderAutomation,

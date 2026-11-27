@@ -19,6 +19,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { isReadOnlyThread } from "./ReadOnlyThreads.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -122,7 +123,15 @@ export const layerEnforcingCeiling: Layer.Layer<
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolveWithinCeiling")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
-        return yield* base.resolve(input);
+        const resolved = yield* base.resolve(input);
+        const readOnly = yield* isReadOnlyThread(input.thread.id);
+        return readOnly
+          ? ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              ...resolved,
+              approvalPolicy: "never",
+              sandboxPolicy: { type: "readOnly" },
+            })
+          : resolved;
       }),
     });
   }),
@@ -190,10 +199,17 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const readOnly = yield* isReadOnlyThread(input.thread.id);
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
+          ...(readOnly
+            ? {
+                approvalPolicy: "never",
+                sandboxPolicy: { type: "readOnly" },
+              }
+            : {}),
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });

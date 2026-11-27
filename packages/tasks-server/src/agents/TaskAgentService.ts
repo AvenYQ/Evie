@@ -27,13 +27,24 @@ import * as Stream from "effect/Stream";
 import {
   forkParked,
   isActiveRun,
+  markReadOnlyThread,
   ProjectStoreV2,
+  ProviderRegistry,
+  registerReadOnlyThreadResolver,
   registerRestartContinuationGate,
   ThreadManagementService,
+  unmarkReadOnlyThread,
   type RestartContinuationGate,
 } from "../../../../apps/server/src/extensionApi.ts";
 import { retryOperational } from "../retryOperational.ts";
+import {
+  escalationLimitFor,
+  formatEscalationLimitRefusal,
+  formatEscalationPermissionRefusal,
+} from "./escalationGate.ts";
+import { validateReadOnlyAgentConfig } from "./readOnlyGate.ts";
 import { agentRunModes, broaderRunMode, type RunModes } from "./runModes.ts";
+import { TaskSourceWake, type WakeTaskBlockedInput } from "./TaskSourceWake.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
 import {
   composeTaskPromptSettings,
@@ -458,12 +469,17 @@ ${triggerSection(trigger)}
 Task system protocol:
 - Work only on the assigned task. The task above, its output and its recent events are current as of this run's start, so do not call task_get at the start. Call it only right before changing the task, when another run may have changed it since.
 ${claimLine(task, runId)}
-- Update task status and append concise findings as work proceeds.
+${
+  agent.config.readOnly === true
+    ? `- This worker runs in server-enforced read-only mode: file edits, mutating commands, and write MCP tools are blocked. Finish with a fenced task_agent_result JSON block naming the requested non-terminal status (for example "To Verify", "Needs You", "To Do", or "${BLOCKED_TASK_STATUS}") and your summary.`
+    : `- Update task status and append concise findings as work proceeds.
 - Keep task output synchronized with the latest concise result when explicitly continuing work in this thread.
 - Downstream task ancestry is recorded automatically from this thread by the server.
 - Set the task's final status yourself with task_update, as your last call and with assigneeAgentRunId null in the same update. Releasing the task ends this run at once, so do everything else first; nothing is needed after it.
+- Workers may only advance tasks up to review/verification (never Done or Cancelled).
 - If you cannot continue, make that final update with status "${BLOCKED_TASK_STATUS}" and the blocker and what you need in the output. The run then ends as blocked, which reports it to the chat that created the task and to agents that handle blocked runs.
-- If you end without releasing the task, finish with a fenced task_agent_result JSON block. Its "status" never overrides a status you set during this run; add it, with an existing status name, only if you did not set one.
+- If you end without releasing the task, finish with a fenced task_agent_result JSON block. Its "status" never overrides a status you set during this run; add it, with an existing status name, only if you did not set one.`
+}
 
 ~~~task_agent_result
 {"summary":"Outcome summary.","blocked":false,"events":[]}
@@ -526,7 +542,60 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
   const projects = yield* ProjectStoreV2;
   const crypto = yield* SecureRandom.SecureRandom;
+  const sourceWake = yield* Effect.serviceOption(TaskSourceWake);
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry);
   const jobs = yield* Queue.bounded<ReconciliationJob>(RECONCILIATION_QUEUE_CAPACITY);
+
+  // Persistent read-only resolver so read-only worker enforcement survives server restarts.
+  yield* registerReadOnlyThreadResolver((threadId) =>
+    Effect.gen(function* () {
+      const latest = yield* repository
+        .findLatestAgentRunByThreadId({ threadId })
+        .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()));
+      if (Option.isNone(latest)) return false;
+      const agent = yield* repository
+        .getAgentById({ id: latest.value.agentId })
+        .pipe(Effect.orElseSucceed(() => Option.none<TaskAgent>()));
+      return Option.isSome(agent) && agent.value.config.readOnly === true;
+    }),
+  );
+
+  const wakeBlocked = (input: WakeTaskBlockedInput): Effect.Effect<boolean> => {
+    if (Option.isSome(sourceWake)) {
+      return sourceWake.value.wakeTaskBlocked(input);
+    }
+    const targetThreadId = input.task.rootThreadId ?? input.task.sourceThreadId;
+    if (targetThreadId === null) return Effect.succeed(false);
+    return threads
+      .dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make(`task-gate-wake:${input.commandKey}`),
+        threadId: targetThreadId,
+        messageId: MessageId.make(`message:task-gate-wake:${input.commandKey}`),
+        ...(input.senderThreadId != null ? { senderThreadId: input.senderThreadId } : {}),
+        text: [
+          `Task "${input.task.title}" (${input.task.id}) is now ${input.task.status}:`,
+          input.reason,
+          "Read the task with task_get to inspect its history and decide the next step.",
+        ].join("\n"),
+        attachments: [],
+        notification: {
+          source: {
+            kind: "task_agent_run",
+            tasks: [{ id: input.task.id, title: input.task.title, status: input.task.status }],
+          },
+          outcome: "updated",
+          summary: input.summary.slice(0, 120),
+        },
+        dispatchMode: { type: "queue_after_active" },
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.catchCause(() => Effect.succeed(false)),
+      );
+  };
 
   /**
    * The global task texts plus the task's project additions. A deleted
@@ -566,6 +635,7 @@ const make = Effect.gen(function* () {
   const consumeResult = makeTaskAgentResultConsumer({
     repository,
     scheduleTaskChanged,
+    wakeTaskBlocked: wakeBlocked,
   });
 
   const randomId = (prefix: string) =>
@@ -698,7 +768,11 @@ const make = Effect.gen(function* () {
     ).pipe(
       // A run stopped mid-turn releases from its v2 run's terminal event instead.
       Effect.tap((finalized) =>
-        finalized ? releaseEndedRunSessions(input.run.threadId) : Effect.void,
+        finalized
+          ? unmarkReadOnlyThread(input.run.threadId).pipe(
+              Effect.andThen(releaseEndedRunSessions(input.run.threadId)),
+            )
+          : Effect.void,
       ),
     );
 
@@ -1066,6 +1140,18 @@ const make = Effect.gen(function* () {
     )
       return;
 
+    // Gate 2 runtime defense-in-depth (fail closed): never launch a readOnly worker on an unverified provider.
+    if (agent.config.readOnly === true) {
+      const providers = Option.isSome(providerRegistry)
+        ? yield* providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+      const readOnlyRefusal = validateReadOnlyAgentConfig({ config: agent.config, providers });
+      if (readOnlyRefusal !== null) {
+        yield* recordNotStarted(task, agent, readOnlyRefusal);
+        return;
+      }
+    }
+
     const [previousRun] = yield* repository.searchAgentRuns({
       taskId: task.id,
       agentId: agent.id,
@@ -1079,6 +1165,46 @@ const make = Effect.gen(function* () {
         statuses: agent.startRunStatuses,
         completedAfter: agent.createdAt,
       });
+      if (triggerRuns.length > 0) {
+        // Gate 3: enforce per-task escalation chain cap to prevent retry/escalation loops.
+        const escalationCount = yield* repository.countEscalationRunsForTask({ taskId: task.id });
+        const limit = escalationLimitFor(agent);
+        if (escalationCount >= limit) {
+          const reason = formatEscalationLimitRefusal({
+            escalatorName: agent.name,
+            taskId: task.id,
+            count: escalationCount,
+            limit,
+          });
+          yield* recordNotStarted(task, agent, reason);
+          yield* appendEvent(
+            task,
+            "task.escalation-limit-reached",
+            { agentId: agent.id, agentName: agent.name, count: escalationCount, limit, reason },
+            TaskEventId.make(`${task.id}:escalation-limit:${escalationCount}:${limit}`),
+          );
+          const existingOutput = task.output?.trim() ?? "";
+          const nextOutput = existingOutput.includes(reason)
+            ? existingOutput
+            : existingOutput
+              ? `${existingOutput}\n\n${reason}`
+              : reason;
+          const blockedTask = yield* repository.update({
+            id: task.id,
+            status: BLOCKED_TASK_STATUS,
+            output: nextOutput,
+            assigneeAgentRunId: null,
+            actor: { type: "server" },
+          });
+          yield* wakeBlocked({
+            task: blockedTask,
+            summary: `Task "${blockedTask.title}" reached escalation limit (${escalationCount}/${limit})`,
+            reason,
+            commandKey: `escalation-limit:${task.id}:${escalationCount}`,
+          });
+          return;
+        }
+      }
       for (const triggerRun of triggerRuns) {
         const triggerShell =
           triggerRun.status === "failed" || triggerRun.status === "blocked"
@@ -1097,11 +1223,34 @@ const make = Effect.gen(function* () {
               interactionMode: triggerShell.interactionMode,
             }) !== null)
         ) {
-          yield* recordNotStarted(
+          const refusal = formatEscalationPermissionRefusal({
+            escalatorName: agent.name,
+            escalatorModes: agentRunModes(agent.config),
+            triggerModes:
+              triggerShell === null
+                ? null
+                : {
+                    runtimeMode: triggerShell.runtimeMode,
+                    interactionMode: triggerShell.interactionMode,
+                  },
+          });
+          yield* recordNotStarted(task, agent, refusal);
+          const existingOutput = task.output?.trim() ?? "";
+          if (!existingOutput.includes(refusal)) {
+            yield* repository
+              .update({
+                id: task.id,
+                output: existingOutput ? `${existingOutput}\n\n${refusal}` : refusal,
+                actor: { type: "server" },
+              })
+              .pipe(Effect.ignore);
+          }
+          yield* wakeBlocked({
             task,
-            agent,
-            `${agent.name} didn't pick up this blocked task: it needs more permissions than the run that got blocked. Start it yourself from Tasks.`,
-          );
+            summary: `Escalation to "${agent.name}" refused (permission mismatch)`,
+            reason: refusal,
+            commandKey: `escalation-refused:${task.id}:${agent.id}:${triggerRun.id}`,
+          });
           continue;
         }
         const triggerAgent = yield* repository.getAgentById({ id: triggerRun.agentId });
@@ -1207,6 +1356,10 @@ const make = Effect.gen(function* () {
         taskId: task.id,
         limit: RECENT_EVENTS_READ_LIMIT,
       });
+      // Mark read-only before creating the thread or starting the turn so RuntimePolicy and MCP enforce it immediately.
+      if (agent.config.readOnly === true) {
+        yield* markReadOnlyThread(threadId);
+      }
       // Task-agent threads run in the project root and stay out of thread
       // lists; the task UI links to them.
       yield* threads.dispatch({
