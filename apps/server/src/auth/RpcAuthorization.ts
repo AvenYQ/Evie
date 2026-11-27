@@ -252,7 +252,12 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
-export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
+export function requiredScopeForRpcMethod(
+  method: string,
+  contributedScopes?: ReadonlyMap<string, AuthEnvironmentScope>,
+): AuthEnvironmentScope {
+  const contributed = contributedScopes?.get(method);
+  if (contributed !== undefined) return contributed;
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
     throw new Error(`RPC method ${method} has no declared authorization scope.`);
   }
@@ -318,6 +323,7 @@ const sendsProviderSignOutPrompt = (method: string, payload: unknown): boolean =
 const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
+  contributedScopes?: ReadonlyMap<string, AuthEnvironmentScope>,
 ): ReadonlyArray<AuthEnvironmentScope> => {
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
@@ -355,7 +361,8 @@ const requiredScopesForRpcCall = (
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
   }
   const guarded = clientRpcRequiredScopes(method, payload);
-  const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
+  const scopes =
+    guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method, contributedScopes)];
   return sendsProviderSignOutPrompt(method, payload)
     ? [...scopes, AuthProvidersManageScope]
     : scopes;
@@ -369,9 +376,10 @@ const requiredScopesForRpcCall = (
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+  contributedScopes?: ReadonlyMap<string, AuthEnvironmentScope>,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
-    const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
+    const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload, contributedScopes);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
     return onAuthorized === undefined

@@ -1,4 +1,5 @@
 export * from "./client.ts";
 export * from "./http.ts";
-export type { WsRpcProtocolClient } from "./protocol.ts";
+/** @public -- a product build replaces the session's protocol client with its own. */
+export { makeWsRpcProtocolClient, type WsRpcProtocolClient } from "./protocol.ts";
 export { type RpcSession } from "./session.ts";

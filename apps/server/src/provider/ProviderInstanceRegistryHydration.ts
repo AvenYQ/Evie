@@ -1,4 +1,9 @@
 import {
+  ServerProduct,
+  withProductDefaultInstances,
+  withProductProviderDrivers,
+} from "../product/ServerProduct.ts";
+import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -142,6 +147,7 @@ export const layerSettingsWatcher = (
   Layer.effectDiscard(
     Effect.gen(function* () {
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
+      const product = yield* ServerProduct;
       const serverSettings = yield* Settings.ServerSettingsService;
       let secretProviders = initialSettings && vaultConfigs(initialSettings);
       yield* settingsChanges.pipe(
@@ -151,7 +157,9 @@ export const layerSettingsWatcher = (
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
               Effect.gen(function* () {
-                yield* mutator.reconcile(deriveProviderInstanceConfigMap(current));
+                yield* mutator.reconcile(
+                  withProductDefaultInstances(deriveProviderInstanceConfigMap(current), product),
+                );
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
                 const next = vaultConfigs(current);
@@ -178,6 +186,7 @@ export const layer: Layer.Layer<
   ProviderInstanceRegistryHydrationEnv
 > = Layer.unwrap(
   Effect.gen(function* () {
+    const product = yield* ServerProduct;
     const serverSettings = yield* Settings.ServerSettingsService;
     yield* seedDevReplayInstance().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
@@ -200,8 +209,8 @@ export const layer: Layer.Layer<
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
     const layerMutable = ProviderInstanceRegistry.layer({
-      drivers: BUILT_IN_DRIVERS,
-      configMap: initialConfigMap,
+      drivers: withProductProviderDrivers(BUILT_IN_DRIVERS, product),
+      configMap: withProductDefaultInstances(initialConfigMap, product),
       blockedReason: (driver) =>
         ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver),
     }).pipe(

@@ -46,6 +46,7 @@ export async function runCliCommand() {
     if (process.env.T3CODE_STARTUP_PROFILE_DIR) {
       performance.measure("server.import.binCli", { start: importStart });
     }
-    runCli();
+    const { PUBLIC_SERVER_PRODUCT } = await import("./product/publicProduct.ts");
+    runCli(PUBLIC_SERVER_PRODUCT);
   }
 }

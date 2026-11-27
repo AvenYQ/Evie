@@ -67,6 +67,7 @@ export interface RpcSession {
 }
 
 export interface RpcSessionOptions {
+  readonly makeClient?: typeof makeWsRpcProtocolClient;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -303,7 +304,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.ignore,
       Effect.forkScoped,
     );
-    const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const protocolClient = yield* (options.makeClient ?? makeWsRpcProtocolClient).pipe(
+      Effect.provide(protocolContext),
+    );
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
       void,

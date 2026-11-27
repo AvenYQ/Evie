@@ -1,3 +1,4 @@
+import { whenProductFeature, productMcpToolsLayer } from "../product/ServerProduct.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1556,9 +1557,9 @@ export const layerTools = Layer.mergeAll(
   layerThemeToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
-  layerPullRequestsToolkit,
+  whenProductFeature("pullRequestAgentTools", layerPullRequestsToolkit),
   layerIssuesToolkit,
-  layerDeviceToolkit,
+  whenProductFeature("devices", layerDeviceToolkit),
   layerHtmlToolkit,
   layerMessageToolkit,
 );
@@ -1673,5 +1674,9 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(
+    productMcpToolsLayer.pipe(Layer.provideMerge(layerTools)),
+    layerToolSearch,
+    layerMilestoneEvents,
+  ),
 );
