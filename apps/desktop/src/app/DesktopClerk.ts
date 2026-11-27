@@ -1,3 +1,4 @@
+import { importBeforeDesktopStartup } from "../weft/evieMigrationDialog.ts";
 import { createClerkBridge } from "@clerk/electron";
 import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
@@ -161,6 +162,10 @@ export const make = Effect.gen(function* () {
           }),
       }).pipe(Effect.orDie),
   );
+
+  // Clerk's scheme is now registered pre-ready, and no application runtime layer has opened
+  // userdata yet. First-launch migration can safely await app.whenReady() to show progress UI.
+  yield* importBeforeDesktopStartup(environment);
 
   return DesktopClerk.of({
     configure: Effect.gen(function* () {

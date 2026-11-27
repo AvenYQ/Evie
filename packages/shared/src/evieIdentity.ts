@@ -50,3 +50,6 @@ export const EVIE_BOOT_SERVICE_LAUNCHD_LABEL = "app.evie.desktop.service";
 /** GitHub repository whose releases carry the desktop update feed. */
 export const EVIE_UPDATE_REPOSITORY = "AvenYQ/Evie";
 export const EVIE_RELEASES_URL = `https://github.com/${EVIE_UPDATE_REPOSITORY}/releases/latest`;
+
+/** Consumed by the first local backend to start the newly imported state. */
+export const EVIE_FIRST_RECOVERY_MARKER = ".evie-first-recovery";

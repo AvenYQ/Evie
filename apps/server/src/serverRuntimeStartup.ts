@@ -1,4 +1,8 @@
 import {
+  consumeFirstImportedStartupMarker,
+  EMPTY_IMPORTED_RECOVERY_SUMMARY,
+} from "./weft/evieImportedRecovery.ts";
+import {
   CommandId,
   DEFAULT_MODEL,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -541,6 +545,9 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         },
       });
     }
+    const skipImportedFirstStartup = yield* consumeFirstImportedStartupMarker(
+      serverConfig.stateDir,
+    );
     const { recovery, bootstrap: bootstrapTargets } = yield* runOrderedV2StartupPhases({
       importLegacyShells: runStartupPhase(
         "orchestration-v2.legacy-v1.import-shells",
@@ -552,7 +559,12 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ),
-      recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
+      recover: runStartupPhase(
+        "orchestration-v2.recovery",
+        skipImportedFirstStartup
+          ? Effect.succeed(EMPTY_IMPORTED_RECOVERY_SUMMARY)
+          : providerRuntimeRecovery.recover,
+      ),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
         orchestrator.recoverDelegatedTasks,
@@ -578,19 +590,21 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
-    yield* runStartupPhase(
-      "projects.auto-pull",
-      Effect.gen(function* () {
-        const projects = yield* (yield* ProjectStore.ProjectStoreV2).listShells();
-        const settings = yield* serverSettings.getSettings;
-        yield* autoPullProjects(projects, settings);
-      }),
-    ).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Failed to load projects for automatic pull", { cause }),
-      ),
-      forkParked,
-    );
+    if (!skipImportedFirstStartup) {
+      yield* runStartupPhase(
+        "projects.auto-pull",
+        Effect.gen(function* () {
+          const projects = yield* (yield* ProjectStore.ProjectStoreV2).listShells();
+          const settings = yield* serverSettings.getSettings;
+          yield* autoPullProjects(projects, settings);
+        }),
+      ).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to load projects for automatic pull", { cause }),
+        ),
+        forkParked,
+      );
+    }
 
     const importPendingTranscripts = legacyV1ThreadImporter.importPendingTranscripts.pipe(
       Effect.tap((summary) =>
