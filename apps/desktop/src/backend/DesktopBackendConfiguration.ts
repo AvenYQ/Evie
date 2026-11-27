@@ -623,7 +623,11 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     mode: "desktop" as const,
     noBrowser: true,
     port: input.port,
-    // Omit t3Home to keep the Linux backend from sharing the primary's Windows SQLite file.
+    // The Linux backend keeps the official ~/.t3 home: the primary's Evie home is a Windows path,
+    // and the distro's runtime cache already lives under ~/.t3. `~` is expanded by the server
+    // against the Linux home, and a login-shell T3CODE_HOME still outranks this envelope value.
+    // Passing --base-dir instead would mark the home explicit and move dev state to userdata.
+    t3Home: "~/.t3",
     host: wslBindHost,
     desktopBootstrapToken: input.bootstrapToken,
     desktopBootstrapSecret: input.bootstrapSecret,
