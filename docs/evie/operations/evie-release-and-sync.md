@@ -1,0 +1,56 @@
+# Evie 的发布与同步
+
+Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天自动把官方 nightly tag 合进来，
+测完就打包发 release；已装的 Evie 通过 `AvenYQ/Evie` 的 release 自更新。规则见 [../AGENTS.md](../AGENTS.md)，
+身份清单见 [../internals/evie-identity.md](../internals/evie-identity.md)。
+
+## 1. CI 每天做什么（`evie-release.yml`）
+
+1. **合 nightly**：`git fetch` 官方 tag，取最大的 `v*-nightly.*`；已包含就跳过发布；
+   否则 `git merge --no-edit -m "Merge official <tag> into Evie" <tag>`。冲突就 `git merge --abort` 并开
+   Issue「同步官方 <tag> 时有冲突」，本次不发版。
+2. **Check Evie**：`node scripts/check-evie-identity.ts` → `vp test run .evie.test` →
+   `apps/web` 的 `src/weft` 动效测试 + `apps/desktop` 的 `src/weft`、`src/updates`，各自再 `typecheck`。
+3. **Build**：`weft/version.sh` 按 `v<core>-nightly.<UTC 日期>.<当天秒数>` 算版本号（本机包和 CI 包可直接比新旧），
+   `scripts/build-desktop-artifact.ts` 打 arm64 zip，产出 `release-evie/`。
+4. **Verify**：解包检查 `CFBundleDisplayName == Evie`、`CFBundleIdentifier == app.evie.desktop`、
+   `Assets.car`、Connect 配置，再跑 `scripts/smoke-desktop-app.ts --brand Evie`。
+5. **Publish**：`git push origin HEAD:weft/main`，`gh release create v<version>`。
+   失败则开 Issue「Evie 打包失败」。
+
+`workflow_dispatch` 的 `build_only` 只打包当前 `weft/main`，不合上游（推 `weft/main` 走的就是这条）。
+
+## 2. 本地同步：`weft/sync.sh`
+
+和 CI 走同一条 `git merge`，所以本地能提前撞出 CI 会撞的冲突：
+
+```bash
+./weft/sync.sh                  # 合最新 v*-nightly.* tag，跑守卫和测试，然后打包安装到 /Applications
+./weft/sync.sh --no-build       # 只同步 + 守卫 + 测试（无新 tag 时幂等退出 0）
+./weft/sync.sh v0.1.14-nightly.20261127.1   # 合指定 tag
+```
+
+它做的事：确认工作区干净 → `git switch weft/main` → 拉上游 tag → 打 `weft/backup-before-sync` 备份 tag →
+`git merge --no-edit` → 跑 `node scripts/check-evie-identity.ts` 与 `vp test run .evie.test` → `weft/build.sh`。
+不 rebase（rebase 会重写 Evie 提交号，并且把冲突拆到每个提交上）。
+
+`weft/build.sh` 自己的门禁：`CFBundleIdentifier == app.evie.desktop`、`CFBundleURLSchemes` 含 `evie`、
+`Assets.car` / `CFBundleIconName`、`app-update.yml`、Connect 配置齐全，缺一个就退出。
+
+## 3. 冲突处理
+
+冲突时脚本会列出文件并退出 2（合并停在中间状态）。按 [../AGENTS.md](../AGENTS.md) 第 6 节的策略表改，
+`git add` + `git commit` 结束这次合并，然后重跑 `./weft/sync.sh --no-build`：
+
+- 身份文件：取上游结构，把 `evieIdentity` 的常量引用贴回去，然后 `node scripts/check-evie-identity.ts`
+  必须绿。
+- 上游文件里的 1~2 行钩子：以上游代码为主，钩子重新贴回；上游把逻辑搬走就把钩子搬过去。
+- Evie 自有目录、`*.evie.test.*`、`paths-ignore` 的文档：取我方。
+- `apps/mobile`、`apps/marketing`、`infra/relay`：取上游。
+- 合并完重新生成 `apps/web/src/routeTree.gen.ts`；`pnpm-lock.yaml` 冲突就重新 `pnpm install`，别手拼。
+
+## 4. 发版前
+
+- 确认 `node scripts/check-evie-identity.ts`、`vp test run .evie.test`、受影响包 `typecheck` 全绿。
+- 动到打包/身份点时本地跑一次 `./weft/build.sh`，确认装上的包 bundle id 与 scheme 正确。
+- 推送 `weft/main` 会立刻发版：**先问用户**，不要自行 push。

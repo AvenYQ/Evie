@@ -93,6 +93,10 @@ jobs:
         if: steps.sync.outputs.build == 'true'
         run: |
           node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          # 身份守卫先跑：合并把 appId / scheme / ~/.evie 改回官方时立刻失败，不发版。
+          node scripts/check-evie-identity.ts
+          # Evie 自己的回归用例（*.evie.test.*），与上游 *.test.ts 分开命名，上游删改不受影响。
+          vp test run .evie.test
           # Sidebar motion tests time animation frames; a busy runner can miss one, so retry.
           (cd apps/web && vp test run src/weft --retry 2 && vp run typecheck)
           (cd apps/desktop && vp test run src/weft src/updates && vp run typecheck)
@@ -125,6 +129,7 @@ jobs:
           app="$launch_dir/Evie.app"
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Contents/Info.plist")" == "Evie" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "app.evie.desktop" ]]
           [[ -f "$app/Contents/Resources/icon.icns" ]]
           [[ -f "$app/Contents/Resources/Assets.car" ]]
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$app/Contents/Info.plist"
