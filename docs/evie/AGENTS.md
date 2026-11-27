@@ -11,7 +11,7 @@ Evie 是 T3 Code 的 fork：官方是 `pingdotgg/t3code`，本仓是 `AvenYQ/Evi
 ## 1. 自己的代码放自己的目录
 
 - Evie 自有目录：`weft/`、`apps/desktop/src/weft/`、`apps/web/src/weft/`、`apps/*/src/product/`、
-  `docs/evie/`，将来还有 `packages/tasks-*`（第 2 批）。这些目录里的东西随便改，上游碰不到。
+  `docs/evie/`、`packages/tasks-*`（第 2 批起）。这些目录里的东西随便改，上游碰不到。
 - 上游文件只有在必须接线时才动，一次 1~2 行（见下条）。
 - `apps/mobile`、`apps/marketing`、`infra/relay` 一律整块取上游，Evie 不修改。官方 workflow 也不要改。
 
@@ -56,6 +56,11 @@ Evie 是 T3 Code 的 fork：官方是 `pingdotgg/t3code`，本仓是 `AvenYQ/Evi
 3. 受影响包的 `pnpm run typecheck`；动到打包/身份时再跑 `./weft/build.sh`（它自带
    `CFBundleIdentifier == app.evie.desktop`、`evie://`、`Assets.car`、Connect 配置检查）。
 
+第 2 批搬入的 `packages/tasks-*` 里有一部分代码写在上游这些规则到位之前。根 `vite.config.ts` 的
+`EVIE_TASKS_SOURCE_BURN_DOWN` / `EVIE_TASKS_TEST_BURN_DOWN` / `EVIE_TASKS_DOM_TEST_ALLOWLIST`
+登记了这些文件，对应的注释长度、effect 同步、React Compiler 依赖、测试时序、DOM 测试环境规则暂时
+对它们关闭。规则是**只减不增**：文件改好后从数组里删掉，新文件一律不许加入，新代码必须直接达标。
+
 ## 6. 同步冲突策略（每日 CI 合 nightly 版）
 
 `weft/sync.sh` 和 CI 用同一条命令：`git merge --no-edit <tag>`（不 rebase）。
@@ -70,7 +75,7 @@ Evie 是 T3 Code 的 fork：官方是 `pingdotgg/t3code`，本仓是 `AvenYQ/Evi
 | `apps/mobile`、`apps/marketing`、`infra/relay`                                                                                                                                                    | 整块取上游（theirs）。                                                                                                                                                                |
 | 上游删/重写了某个 `*.test.ts`                                                                                                                                                                     | 接受删除或重写；Evie 的回归用例在 `*.evie.test.ts` 里，不受影响。                                                                                                                     |
 | `apps/web/src/routeTree.gen.ts`、`pnpm-lock.yaml`                                                                                                                                                 | 合并后重新生成（`pnpm install` / web build），不手工拼。                                                                                                                              |
-| 上游新增的 lint / Effect 诊断报在 Evie 代码上                                                                                                                                                     | 直接改代码达标，不建豁免表。                                                                                                                                                          |
+| 上游新增的 lint / Effect 诊断报在 Evie 代码上                                                                                                                                                     | 直接改代码达标，不建豁免表（`packages/tasks-*` 搬入的存量代码只走上面那三份 burn-down 列表，只减不增）。                                                                              |
 | 官方正在迭代、将来会和第 2~4 批重叠的功能（Workflows、multi-repo projects 等）                                                                                                                    | 保持官方功能默认可用，不删代码；新功能走独立命名空间/路由，避免表名与路由名碰撞。                                                                                                     |
 
 ## 7. 发布前问用户

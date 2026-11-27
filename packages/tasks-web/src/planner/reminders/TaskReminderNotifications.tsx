@@ -137,7 +137,7 @@ export function TaskReminderNotifications() {
     }
     return result;
     // Environments are checked once connected; access changes re-run this.
-    // oxlint-disable-next-line react/memo-dependencies -- the revision re-reads access.
+    // the revision re-reads access.
   }, [environments, serverConfigs, accessRevision]);
   return clients.map(({ environmentId, client }) => (
     <EnvironmentReminders key={environmentId} environmentId={environmentId} client={client} />

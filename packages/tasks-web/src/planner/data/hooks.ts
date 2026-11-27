@@ -88,7 +88,7 @@ export function usePlannerSnapshot(store: PlannerStore): PlannerSnapshot {
  */
 export function usePlannerLive(store: PlannerStore) {
   const m = useMessages();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the stores' toast handler, outside React, on the UI's language
+  // keeps the stores' toast handler, outside React, on the UI's language
   useEffect(() => {
     messages = m;
   });

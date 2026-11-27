@@ -197,7 +197,7 @@ export function useTaskPages(
   const countLoaders = useRef(new Map<string, LiveLane<TaskStatusCountsLoader>>());
   const taskCache = useRef<readonly ScopedTaskListItem[]>([]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps one counts request lane per query lane, held until it goes
+  // keeps one counts request lane per query lane, held until it goes
   useEffect(() => {
     syncLoaders(countLoaders.current, countLanes, (lane) => {
       const cached = recentCounts(lane);
@@ -215,7 +215,7 @@ export function useTaskPages(
     });
   }, [countLanes]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps one page request lane per query lane, held until it goes
+  // keeps one page request lane per query lane, held until it goes
   useEffect(() => {
     const live = loaders.current;
     const cached = new Map<string, TaskPageState>();
@@ -279,7 +279,7 @@ export function useTaskPages(
     );
   }, [lanes]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document's visibility, and the lanes' teardown on unmount
+  // the document's visibility, and the lanes' teardown on unmount
   useEffect(() => {
     // Foreground is a recovery boundary, not a recurring polling interval.
     const foreground = () => {

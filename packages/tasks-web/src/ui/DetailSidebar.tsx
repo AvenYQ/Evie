@@ -59,7 +59,7 @@ export function DetailSidebarSection({
   const expanded = open && (settledOpen || contentReady);
   if (expanded && !settledOpen) setSettledOpen(true);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the first-open readiness gate after 300ms if an async child stalls
+  // releases the first-open readiness gate after 300ms if an async child stalls
   useEffect(() => {
     if (!open || settledOpen || contentReady) return;
     const timer = setTimeout(() => setSettledOpen(true), DETAIL_SECTION_READY_FALLBACK_MS);

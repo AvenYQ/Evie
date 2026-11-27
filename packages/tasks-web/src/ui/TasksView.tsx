@@ -426,7 +426,7 @@ function TaskDescriptionSection(props: {
     if (editorReady) setEditorReady(false);
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules post-paint chunk preload for a collapsed description editor
+  // schedules post-paint chunk preload for a collapsed description editor
   useEffect(() => {
     if (!startedCollapsed || !usesEditor) return;
     const timer = setTimeout(() => preloadMarkdownEditor(), 0);
@@ -526,7 +526,7 @@ export function TasksView(props: TasksViewProps) {
   const [listElement, setListElement] = useState<HTMLDivElement | null>(null);
   // Before the list is measured the page shows the table; the right panel always shows cards.
   const [listLayout, setListLayout] = useState<TaskListLayout>("table");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the list element's DOM width
+  // follows the list element's DOM width
   useLayoutEffect(() => {
     if (!listElement) return;
     const measure = (width: number) => setListLayout((shown) => taskListLayout(width, shown));

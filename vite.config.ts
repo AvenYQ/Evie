@@ -29,6 +29,88 @@ const TEST_CONFIG_PACKAGES = [
 // from their own directory, as CI does, so they keep one plain project.
 const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 
+// Evie lint burn-down (docs/evie/AGENTS.md): the moved-in tasks source, exempt until each
+// file is brought up to standard. Remove a file when it passes; never add one.
+const EVIE_TASKS_SOURCE_BURN_DOWN: Array<string> = [
+  "packages/tasks-contracts/src/v1/automations.ts",
+  "packages/tasks-contracts/src/v1/tasks.ts",
+  "packages/tasks-server/src/agents/TaskSourceWake.ts",
+  "packages/tasks-server/src/context/AgentQueues.ts",
+  "packages/tasks-server/src/persistence/TaskRepository.ts",
+  "packages/tasks-server/src/persistence/migrations/012_TaskTriggerSemantics.ts",
+  "packages/tasks-server/src/persistence/migrations/020_TaskAudienceAndKind.ts",
+  "packages/tasks-server/src/persistence/migrations/021_TaskScheduleEntries.ts",
+  "packages/tasks-server/src/persistence/migrations/024_TaskAutomationRank.ts",
+  "packages/tasks-server/src/persistence/migrations/031_TasksNewestFirst.ts",
+  "packages/tasks-server/src/schedule/followTaskState.ts",
+  "packages/tasks-web/src/bots/botAutosave.ts",
+  "packages/tasks-web/src/bots/portraits/botPortraits.ts",
+  "packages/tasks-web/src/markdown/MarkdownEditor.tsx",
+  "packages/tasks-web/src/markdown/markdownEditorCore.ts",
+  "packages/tasks-web/src/markdown/markdownFormat.ts",
+  "packages/tasks-web/src/planner/data/automationStore.ts",
+  "packages/tasks-web/src/planner/data/hooks.ts",
+  "packages/tasks-web/src/planner/data/pendingOps.ts",
+  "packages/tasks-web/src/planner/data/plannerStore.ts",
+  "packages/tasks-web/src/planner/logic/dndPlanning.ts",
+  "packages/tasks-web/src/planner/logic/handOff.ts",
+  "packages/tasks-web/src/planner/reminders/TaskReminderNotifications.tsx",
+  "packages/tasks-web/src/planner/ui/AutomationWindow.tsx",
+  "packages/tasks-web/src/planner/ui/FloatingWindow.tsx",
+  "packages/tasks-web/src/planner/ui/PlannerLayout.tsx",
+  "packages/tasks-web/src/planner/ui/PlannerView.tsx",
+  "packages/tasks-web/src/planner/ui/ReminderSettings.tsx",
+  "packages/tasks-web/src/planner/ui/RunSummary.tsx",
+  "packages/tasks-web/src/planner/ui/TaskList.tsx",
+  "packages/tasks-web/src/planner/ui/TaskRow.tsx",
+  "packages/tasks-web/src/planner/ui/WeekCalendar.tsx",
+  "packages/tasks-web/src/planner/ui/plannerContext.ts",
+  "packages/tasks-web/src/planner/ui/tasksViewGate.ts",
+  "packages/tasks-web/src/planner/windows/windowStore.ts",
+  "packages/tasks-web/src/ui/AgentsView.tsx",
+  "packages/tasks-web/src/ui/AutomationsRoute.tsx",
+  "packages/tasks-web/src/ui/DetailSidebar.tsx",
+  "packages/tasks-web/src/ui/TagChipsField.tsx",
+  "packages/tasks-web/src/ui/TaskNavigationRunCounts.tsx",
+  "packages/tasks-web/src/ui/TaskThreadRunCounts.tsx",
+  "packages/tasks-web/src/ui/TasksRoute.tsx",
+  "packages/tasks-web/src/ui/TasksView.tsx",
+  "packages/tasks-web/src/ui/WorkspaceViewLayout.tsx",
+  "packages/tasks-web/src/ui/projectFilter.ts",
+  "packages/tasks-web/src/ui/usePagesProjectFilter.ts",
+  "packages/tasks-web/src/ui/useTaskPages.ts",
+  "packages/tasks-web/src/ui/useWorkspaceData.ts",
+];
+
+// Evie burn-down list: the tests moved into packages/tasks-* wait on real time (and carry
+// long comments) instead of awaiting the milestone. Same rule: remove a file when it passes,
+// never add one.
+const EVIE_TASKS_TEST_BURN_DOWN: Array<string> = [
+  "packages/tasks-server/src/agents/TaskAgentService.v2.integration.test.ts",
+  "packages/tasks-server/src/agents/TaskTriggerSemantics.test.ts",
+  "packages/tasks-server/src/inbox/InboxProject.test.ts",
+  "packages/tasks-server/src/instructionUpdates/InstructionUpdateTools.test.ts",
+  "packages/tasks-server/src/mcp/McpToolSchemas.test.ts",
+  "packages/tasks-server/src/tools/ScheduleTools.test.ts",
+  "packages/tasks-server/src/tools/TaskCreateBatch.test.ts",
+  "packages/tasks-server/src/tools/InstructionsTools.test.ts",
+  "packages/tasks-web/src/bots/botAutosave.test.ts",
+  "packages/tasks-web/src/environmentApi.test.ts",
+  "packages/tasks-web/src/planner/data/automationStore.test.ts",
+  "packages/tasks-web/src/planner/data/plannerStore.test.ts",
+  "packages/tasks-web/src/settings/InstructionsSettingsPage.test.ts",
+  "packages/tasks-web/src/ui/environmentRunCounts.test.ts",
+  "packages/tasks-web/src/ui/taskLiveUpdates.test.ts",
+  "packages/tasks-web/src/ui/tasksPanelCache.test.ts",
+  "packages/tasks-web/src/ui/threadRunCounts.test.ts",
+];
+
+// Evie burn-down list: this test sets a DOM environment per file instead of living in a
+// browser project. Same rule: it leaves the list when the test moves.
+const EVIE_TASKS_DOM_TEST_ALLOWLIST: Array<string> = [
+  "packages/tasks-web/src/markdown/markdownEditorSession.test.ts",
+];
+
 const RESTRICTED_IMPORT_PATHS = [
   {
     name: "react-native",
@@ -350,6 +432,7 @@ export default defineConfig({
       },
       {
         files: ["apps/**/src/**", "packages/**/src/**"],
+        excludeFiles: EVIE_TASKS_DOM_TEST_ALLOWLIST,
         rules: { "t3code/no-dom-test-environment": "error" },
       },
       {
@@ -692,6 +775,32 @@ export default defineConfig({
         ],
         rules: {
           "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
+        },
+      },
+      {
+        // Evie lint burn-down (docs/evie/AGENTS.md): the moved-in tasks source, exempt until
+        // each file is brought up to standard. Never add a file here.
+        files: EVIE_TASKS_SOURCE_BURN_DOWN,
+        rules: {
+          "t3code/no-low-value-comments": "off",
+          "t3code/no-unreasoned-state-sync": "off",
+          "react/exhaustive-effect-dependencies": "off",
+          "react/memo-dependencies": "off",
+          "react/refs": "off",
+          "react/set-state-in-effect": "off",
+        },
+      },
+      {
+        // Evie lint burn-down (docs/evie/AGENTS.md): the moved-in tasks tests, which wait on
+        // wall-clock milestones instead of awaiting the event that marks them, and whose skips
+        // name the batch that restores them instead of a tracking issue. Never add a file.
+        files: EVIE_TASKS_TEST_BURN_DOWN,
+        rules: {
+          "t3code/no-low-value-comments": "off",
+          "t3code/no-polling-loop-in-tests": "off",
+          "t3code/no-real-time-wait-in-tests": "off",
+          "t3code/no-test-timeout-or-unreasoned-skip": "off",
+          "t3code/no-wall-clock-in-tests": "off",
         },
       },
     ],
