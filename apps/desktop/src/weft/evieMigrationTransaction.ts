@@ -8,9 +8,9 @@ export const completionMarker = ".migrated-from-t3.json";
 export const stageName = ".t3-import-staging";
 export const ownerFile = "server-owner.sqlite";
 const journalName = "switch.json";
-export const exists = (path: string) => NodeFS.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+const exists = (path: string) => NodeFS.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
-export function startupBlocked(message: string) {
+function startupBlocked(message: string) {
   return Object.assign(new Error(message), { code: "EVIE_STARTUP_BLOCKED" });
 }
 
@@ -21,11 +21,15 @@ function canonical(path: string, seen = new Set<string>()): string {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ELOOP") {
-      throw startupBlocked(`Evie 数据路径存在循环软链接，请先修复后再启动。\nSymlink cycle at ${path}`);
+      throw startupBlocked(
+        `Evie 数据路径存在循环软链接，请先修复后再启动。\nSymlink cycle at ${path}`,
+      );
     }
     if (code !== "ENOENT") throw error;
     if (seen.has(path)) {
-      throw startupBlocked(`Evie 数据路径存在循环软链接，请先修复后再启动。\nSymlink cycle at ${path}`);
+      throw startupBlocked(
+        `Evie 数据路径存在循环软链接，请先修复后再启动。\nSymlink cycle at ${path}`,
+      );
     }
     seen.add(path);
     if (NodeFS.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
@@ -39,7 +43,12 @@ function canonical(path: string, seen = new Set<string>()): string {
 
 function within(root: string, path: string) {
   const relative = NodePath.relative(root, path);
-  return relative === "" || (relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative));
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${NodePath.sep}`) &&
+      !NodePath.isAbsolute(relative))
+  );
 }
 
 // Never walk large user repositories or downloaded tool trees on every launch,
@@ -52,7 +61,9 @@ export function checkDestinationPaths(baseDir: string, homeDirectory: string) {
   function visit(path: string, depth: number) {
     const resolved = canonical(path);
     if (within(official, resolved) || within(resolved, official)) {
-      throw startupBlocked(`Evie 数据路径指向 T3 Code 数据目录。请先调整链接，再启动 Evie。\nEvie data path overlaps T3 Code data: ${path} → ${resolved}`);
+      throw startupBlocked(
+        `Evie 数据路径指向 T3 Code 数据目录。请先调整链接，再启动 Evie。\nEvie data path overlaps T3 Code data: ${path} → ${resolved}`,
+      );
     }
     if (seen.has(resolved)) return;
     seen.add(resolved);
@@ -63,7 +74,9 @@ export function checkDestinationPaths(baseDir: string, homeDirectory: string) {
       if (depth === 0 && nonRecursiveRootEntries.has(entry.name)) {
         const childResolved = canonical(child);
         if (within(official, childResolved) || within(childResolved, official)) {
-          throw startupBlocked(`Evie 数据路径指向 T3 Code 数据目录。请先调整链接，再启动 Evie。\nEvie data path overlaps T3 Code data: ${child} → ${childResolved}`);
+          throw startupBlocked(
+            `Evie 数据路径指向 T3 Code 数据目录。请先调整链接，再启动 Evie。\nEvie data path overlaps T3 Code data: ${child} → ${childResolved}`,
+          );
         }
         continue;
       }
@@ -84,7 +97,9 @@ export function lockUserdata(directory: string) {
     return db;
   } catch (error) {
     db?.close();
-    throw startupBlocked(`无法独占 Evie 数据目录，请关闭使用它的 Evie 命令行服务并检查目录权限，再重新启动。\nClose the Evie server using ${directory} and retry.\n${String(error)}`);
+    throw startupBlocked(
+      `无法独占 Evie 数据目录，请关闭使用它的 Evie 命令行服务并检查目录权限，再重新启动。\nClose the Evie server using ${directory} and retry.\n${String(error)}`,
+    );
   }
 }
 
@@ -136,11 +151,18 @@ export function recoverMigration(baseDir: string): string | undefined {
       const id = NodeFS.readFileSync(owner, "utf8");
       const journal = readMarker(NodePath.join(stage, journalName)) as Journal | undefined;
       if (journal !== undefined) {
-        if (!journal.id || journal.id !== id || !["move-original", "publish"].includes(journal.phase)) {
+        if (
+          !journal.id ||
+          journal.id !== id ||
+          !["move-original", "publish"].includes(journal.phase)
+        ) {
           throw new Error("Invalid migration journal");
         }
         if (journal.previous !== null) previous = backupPath(baseDir, journal.previous);
-        if (journal.phase === "publish" && readMarker(NodePath.join(destination, completionMarker))?.importId === id) {
+        if (
+          journal.phase === "publish" &&
+          readMarker(NodePath.join(destination, completionMarker))?.importId === id
+        ) {
           finishStage(stage, id);
           return;
         }
@@ -151,23 +173,35 @@ export function recoverMigration(baseDir: string): string | undefined {
         // Upgrade recovery for releases that predate the journal.
         previous = NodePath.join(stage, "previous");
         if (!exists(previous)) {
-          const oldBackup = readMarker(NodePath.join(stage, "userdata", completionMarker))?.preImportBackup;
-          if (typeof oldBackup === "string" && backupPath(baseDir, NodePath.basename(oldBackup)) === oldBackup) {
+          const oldBackup = readMarker(
+            NodePath.join(stage, "userdata", completionMarker),
+          )?.preImportBackup;
+          if (
+            typeof oldBackup === "string" &&
+            backupPath(baseDir, NodePath.basename(oldBackup)) === oldBackup
+          ) {
             previous = oldBackup;
           }
         }
       }
       if (previous && exists(previous)) {
-        if (exists(destination)) throw new Error(`Both directories contain Evie data. 请先核对并保留两个目录：\n${destination}\n${previous}`);
+        if (exists(destination))
+          throw new Error(
+            `Both directories contain Evie data. 请先核对并保留两个目录：\n${destination}\n${previous}`,
+          );
         using _lock = lockUserdata(previous);
         NodeFS.renameSync(previous, destination);
       }
     }
     NodeFS.mkdirSync(backups, { recursive: true, mode: 0o700 });
-    const aside = NodeFS.mkdtempSync(NodePath.join(backups, owned ? "interrupted-import-" : "unrecognized-staging-"));
+    const aside = NodeFS.mkdtempSync(
+      NodePath.join(backups, owned ? "interrupted-import-" : "unrecognized-staging-"),
+    );
     NodeFS.renameSync(stage, NodePath.join(aside, "staging"));
     return `${owned ? "Interrupted import" : "Unrecognized migration staging"} preserved at ${aside}.`;
   } catch (error) {
-    throw startupBlocked(`无法恢复上次导入。请保留现有目录并检查以下路径后重启。\nCannot recover import at ${stage}.\n${String(error)}`);
+    throw startupBlocked(
+      `无法恢复上次导入。请保留现有目录并检查以下路径后重启。\nCannot recover import at ${stage}.\n${String(error)}`,
+    );
   }
 }

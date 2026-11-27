@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProviderRuntimeRecoverySummary } from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 
-export const EMPTY_IMPORTED_RECOVERY_SUMMARY: ProviderRuntimeRecoverySummary = {
+const EMPTY_IMPORTED_RECOVERY_SUMMARY: ProviderRuntimeRecoverySummary = {
   terminalizedRuns: 0,
   stoppedSessions: 0,
   closedRequests: 0,
@@ -17,7 +17,8 @@ export const EMPTY_IMPORTED_RECOVERY_SUMMARY: ProviderRuntimeRecoverySummary = {
 // stay visible with their original IDs, lineage and results in every UI read, without
 // wrapping orchestration_v2_projection_runs in a SELECT * subquery or persistent VIEW.
 export const hasEvieImportedRunsTable = Effect.fn(function* (sql: SqlClient.SqlClient) {
-  const table = yield* sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='evie_imported_runs'`;
+  const table =
+    yield* sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name='evie_imported_runs'`;
   return table.length > 0;
 });
 
@@ -27,9 +28,7 @@ export function evieExcludeImportedRuns(
   runIdColumn: string,
 ) {
   return sql.literal(
-    hasImportedRunsTable
-      ? `AND ${runIdColumn} NOT IN (SELECT run_id FROM evie_imported_runs)`
-      : "",
+    hasImportedRunsTable ? `AND ${runIdColumn} NOT IN (SELECT run_id FROM evie_imported_runs)` : "",
   );
 }
 

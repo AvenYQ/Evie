@@ -1,4 +1,8 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  isTaskOutputCitation,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
@@ -39,6 +43,8 @@ export function AssistantCitationSheet(props: {
   const openLinkedThread = useOpenLinkedThread();
   const insets = useSafeAreaInsets();
   const citation = props.citation;
+  // A task output has no message to jump to; it only copies.
+  const messageCitation = isTaskOutputCitation(citation) ? null : citation;
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -101,16 +107,21 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : null}
         <ListSection>
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt("Go to message")}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
-            }}
-          />
+          {messageCitation === null ? null : (
+            <ListActionRow
+              icon="arrow.up.right"
+              label={gt("Go to message")}
+              onPress={() => {
+                if (commentTooLong) return;
+                close();
+                requestThreadMessageJump(
+                  scopedThreadKey(messageCitation),
+                  messageCitation.messageId,
+                );
+                openLinkedThread(messageCitation);
+              }}
+            />
+          )}
           <ListActionRow
             icon="doc.on.doc"
             label={gt("Copy quote")}

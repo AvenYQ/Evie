@@ -99,7 +99,7 @@ export const makeTaskAgentResultConsumer =
       if (!claimed) return true;
       const taskOption = yield* repository.getById({ id: run.taskId });
       if (Option.isNone(taskOption)) {
-        const finalized = yield* repository.finalizeAgentRun({
+        yield* repository.finalizeAgentRun({
           id: run.id,
           finalizingStatus,
           status: "failed",
