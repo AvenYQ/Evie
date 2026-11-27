@@ -1,3 +1,4 @@
+import { firstImportedRecovery } from "./weft/evieImportedRecovery.ts";
 import {
   CommandId,
   DEFAULT_MODEL,
@@ -552,7 +553,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ),
-      recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
+      recover: runStartupPhase("orchestration-v2.recovery", firstImportedRecovery(serverConfig.stateDir, providerRuntimeRecovery.recover)),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
         orchestrator.recoverDelegatedTasks,
