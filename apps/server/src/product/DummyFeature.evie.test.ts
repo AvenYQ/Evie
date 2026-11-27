@@ -7,6 +7,8 @@ import {
 import * as SQLite from "@t3tools/shared/nodeSqliteClient";
 import { EVIE_PRODUCT_FLAGS } from "@t3tools/shared/productFlags";
 import * as Effect from "effect/Effect";
+import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
+import { toolkitRegistration } from "../mcp/McpHttpServer.ts";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -14,6 +16,9 @@ import { Rpc, RpcGroup, RpcTest } from "effect/rpc";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import {
+  McpToolAccess,
+  productMcpToolsLayer,
+  eraseExperimentalServerLayer,
   defineHttpRouteContribution,
   defineNamespacedRpcContribution,
   composeExperimentalServerFeatures,
@@ -26,6 +31,19 @@ import {
   ServerProduct,
 } from "../extensionApi.ts";
 
+const mcpClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  clientCapabilities: {},
+  clientInfo: { name: "mcp-test", version: "1.0.0" },
+  protocolVersion: "2025-06-18",
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "mcp-test", version: "1.0.0" },
+  },
+  getClient: Effect.die("unused"),
+});
+const toolkit = Toolkit.make(Tool.make("dummy_ping", { success: Schema.String }));
 const ping = Rpc.make("dummy.ping", { success: Schema.String });
 const group = RpcGroup.make(ping);
 const path = "/api/extensions/dummy/ping";
@@ -61,6 +79,21 @@ it.effect("boots the dummy product twice, calls its authorized RPC and gates its
           handlers: () => group.toLayerHandler("dummy.ping", () => Effect.succeed("pong")),
         }),
       ],
+      mcpTools: [
+        {
+          id: "ping",
+          ownerId: "dummy",
+          version: 1,
+          layer: eraseExperimentalServerLayer(
+            toolkitRegistration(
+              toolkit,
+              McpToolAccess.toLayer(toolkit, {
+                dummy_ping: McpToolAccess.reads(() => Effect.succeed("pong")),
+              }),
+            ),
+          ),
+        },
+      ],
       httpRoutes: [
         defineHttpRouteContribution({
           id: "ping",
@@ -80,6 +113,19 @@ it.effect("boots the dummy product twice, calls its authorized RPC and gates its
       });
       const runtime = Layer.succeed(ServerProduct, product);
       yield* Layer.build(productFeatureLayer.pipe(Layer.provide(runtime))).pipe(Effect.scoped);
+      const result = yield* Effect.gen(function* () {
+        return yield* (yield* McpServer.McpServer).callTool({ name: "dummy_ping", arguments: {} });
+      }).pipe(
+        Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        Effect.provide(
+          productMcpToolsLayer.pipe(
+            Layer.provideMerge(McpServer.McpServer.layer),
+            Layer.provide(runtime),
+          ),
+        ),
+      );
+      expect(result.isError).toBe(false);
+      expect(JSON.stringify(result.content)).toContain("pong");
       const web = HttpRouter.toWebHandler(
         productHttpRoutesLayer.pipe(Layer.provideMerge(runtime)),
         { disableLogger: true },
