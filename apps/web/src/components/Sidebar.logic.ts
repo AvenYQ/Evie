@@ -595,7 +595,10 @@ export async function deleteSelectedThreadEntries<
  * the sidebar lists, by thread key; they show under that thread, as subagents do.
  */
 export function filterSidebarV2VisibleThreads<
-  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
+  T extends Pick<
+    SidebarThreadSummary,
+    "archivedAt" | "environmentId" | "id" | "lineage" | "sidebarHidden"
+  > & {
     projectId: string;
   },
 >(
@@ -605,6 +608,8 @@ export function filterSidebarV2VisibleThreads<
 ): T[] {
   return threads.filter(
     (thread) =>
+      // A worker run thread belongs to its task, not the thread lists; the task UI links to it.
+      thread.sidebarHidden !== true &&
       thread.archivedAt === null &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },

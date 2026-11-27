@@ -439,7 +439,12 @@ export type BuildThreadActionItemsThread = Pick<
   Partial<
     Pick<
       SidebarThreadSummary,
-      "pullRequests" | "linkedPullRequest" | "branchPullRequest" | "opens" | "latestUserMessageAt"
+      | "pullRequests"
+      | "linkedPullRequest"
+      | "branchPullRequest"
+      | "opens"
+      | "latestUserMessageAt"
+      | "sidebarHidden"
     >
   > & {
     updatedAt: string;
@@ -466,6 +471,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   // Callers order these: recents by last use, search results by rank.
   const visibleThreads = input.threads.filter(
     (thread) =>
+      // A worker run thread belongs to its task, not the thread search; the task UI links to it.
+      thread.sidebarHidden !== true &&
       thread.archivedAt === null &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
