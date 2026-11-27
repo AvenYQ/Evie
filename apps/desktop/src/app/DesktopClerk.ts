@@ -114,7 +114,6 @@ export const make = Effect.gen(function* () {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
-  yield* importBeforeDesktopStartup(environment);
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
@@ -163,6 +162,10 @@ export const make = Effect.gen(function* () {
           }),
       }).pipe(Effect.orDie),
   );
+
+  // Clerk's scheme is now registered pre-ready, and no application runtime layer has opened
+  // userdata yet. First-launch migration can safely await app.whenReady() to show progress UI.
+  yield* importBeforeDesktopStartup(environment);
 
   return DesktopClerk.of({
     configure: Effect.gen(function* () {

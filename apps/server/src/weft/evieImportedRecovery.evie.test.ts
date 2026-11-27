@@ -573,7 +573,8 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
               }),
             );
 
-          // Active runless root_turn node
+          // Active runless root_turn node (must be interrupted) AND a node belonging to a
+          // cancelled run / non-root_turn (must NOT be rewritten to interrupted).
           liveWriter
             .prepare(
               `INSERT INTO orchestration_v2_projection_nodes
@@ -591,6 +592,33 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
                 rootNodeId: "node-runless",
                 kind: "root_turn",
                 status: "running",
+                countsForRun: true,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: pastIso,
+                completedAt: null,
+              }),
+            );
+          liveWriter
+            .prepare(
+              `INSERT INTO orchestration_v2_projection_nodes
+               (node_id, thread_id, run_id, parent_node_id, root_node_id, kind, status, provider_thread_id, provider_turn_id, runtime_request_id, checkpoint_scope_id, started_at, completed_at, payload_json)
+               VALUES ('node-cancelled-run', ?, 'run-queued', NULL, 'node-cancelled-run', 'root_turn', 'pending', NULL, NULL, NULL, NULL, ?, NULL, ?)`,
+            )
+            .run(
+              parentThreadId,
+              pastIso,
+              JSON.stringify({
+                id: "node-cancelled-run",
+                threadId: parentThreadId,
+                runId: "run-queued",
+                parentNodeId: null,
+                rootNodeId: "node-cancelled-run",
+                kind: "root_turn",
+                status: "pending",
                 countsForRun: true,
                 providerThreadId: null,
                 providerTurnId: null,
@@ -883,6 +911,41 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
             const childProj = yield* projections.getThreadProjection(ThreadId.make(childThreadId));
             assert.equal(childProj.thread.lineage.relationshipToParent, "subagent");
             assert.equal(childProj.thread.lineage.parentThreadId, parentThreadId);
+
+            // Narrowed freeze scope: runless root_turn node was interrupted, while a node
+            // belonging to a cancelled run (non-null run_id) was left untouched.
+            const nodeStatuses = yield* sql<{ node_id: string; status: string }>`
+              SELECT node_id, status FROM orchestration_v2_projection_nodes
+              WHERE node_id IN ('node-runless', 'node-cancelled-run')
+              ORDER BY node_id
+            `;
+            assert.deepStrictEqual(nodeStatuses, [
+              { node_id: "node-cancelled-run", status: "pending" },
+              { node_id: "node-runless", status: "interrupted" },
+            ]);
+
+            // Verify EXPLAIN QUERY PLAN for NOT IN filter keeps primary-key / index lookup on both tables.
+            const planRows = yield* sql<{ detail: string }>`
+              EXPLAIN QUERY PLAN
+              SELECT t.payload_json, r.run_id, r.completed_at
+              FROM orchestration_v2_projection_threads t
+              INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+                SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+                WHERE latest.thread_id = t.thread_id
+                  AND latest.status <> 'queued'
+                ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+                  latest.ordinal DESC, latest.run_id DESC
+                LIMIT 1
+              ) AND r.status = 'failed'
+                AND r.run_id NOT IN (SELECT run_id FROM evie_imported_runs)
+              WHERE t.deleted_at IS NULL
+            `;
+            const planText = planRows.map((row) => row.detail).join("\n");
+            assert.match(planText, /SEARCH r USING (?:COVERING )?INDEX .*run_id=\?/);
+            assert.include(
+              planText,
+              "USING INDEX sqlite_autoindex_evie_imported_runs_1 FOR IN-OPERATOR",
+            );
 
             // A NEW run created later in Evie on the same child thread still participates in subagent-results recovery.
             yield* sql`
