@@ -904,6 +904,13 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   startedModes: Schema.optional(
     Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
   ),
+  /**
+   * Run-less notifications (`thread.notification.record`) whose note this attempt's prompt
+   * carried. A completed provider turn of the attempt delivers them.
+   */
+  promptedNotificationIds: Schema.optional(Schema.Array(TurnItemId)),
+  /** Opaque marker of the turn context this attempt's prompt carried, for sending only changes. */
+  turnContextMarker: Schema.optional(Schema.String),
 });
 export type OrchestrationV2RunAttempt = typeof OrchestrationV2RunAttempt.Type;
 
@@ -1523,6 +1530,18 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       childThreadId: Schema.optional(ThreadId),
     }),
     Schema.Struct({ kind: Schema.Literal("system") }),
+    // A change to an agent's memory, shown to the user. The model learns memory changes from
+    // its turn context, so these are not repeated to it as notifications.
+    Schema.Struct({ kind: Schema.Literal("memory") }),
+    // A bot the person addressed with `@` from this thread: their message, a question the bot
+    // asks in its own chat, and its reply. Recording these starts no turn here.
+    Schema.Struct({
+      kind: Schema.Literal("bot_mention"),
+      agentId: TrimmedNonEmptyString,
+      name: TrimmedNonEmptyString,
+      botThreadId: ThreadId,
+      step: Schema.Literals(["sent", "request", "reply"]),
+    }),
   ],
   (kind) => Schema.Struct({ kind }),
   () => ({ kind: "background_task" }),
@@ -3519,6 +3538,18 @@ export const OrchestrationV2Command = Schema.Union([
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  }),
+  /**
+   * Moves an idle thread without a worktree to another project of this environment. Clears what
+   * belonged to the old project: branch, project and pull request links, and provider sessions
+   * started in its directory. The timeline notes the move, and the agent hears of it next turn.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.project.move"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    title: Schema.optional(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),

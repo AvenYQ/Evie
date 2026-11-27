@@ -195,14 +195,15 @@
       "includeEntryExports": true,
     },
     "packages/tasks-server": {
-      // Bots stay in the package unregistered until batch 3, which wires their entry point.
-      "ignore": ["src/bots/contributions.ts"],
       "includeEntryExports": true,
+      // Bots contribute their own RPC group; the host composes it in batch 3's own wiring.
+      "entry": ["src/bots/contributions.ts"],
     },
     "packages/tasks-web": {
       "includeEntryExports": true,
-      // Batch 3 (bots) and Batch 4 (automations, reminders) register these from feature.tsx.
-      // Batch 2 leaves them unregistered on purpose, so nothing imports them yet.
+      // Batch 2 leaves these unregistered on purpose, so nothing imports them yet. The bots
+      // entries leave with `feature.tsx`'s route and notification-card registration; the batch 4
+      // entries leave with the automations and reminders wiring.
       "ignore": [
         "src/bots/BotMentionNotificationCard.tsx",
         "src/bots/BotPage.tsx",

@@ -565,6 +565,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       case "subagent":
       case "delegated_task":
       case "task_agent_run":
+      case "bot_mention":
         return "hammer";
       case "command":
         return "command";
@@ -572,6 +573,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
         return "eye";
       case "background_task":
       case "system":
+      case "memory":
         return "zap";
       default:
         source satisfies never;
