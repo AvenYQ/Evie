@@ -54,3 +54,43 @@ Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天�
 - 确认 `node scripts/check-evie-identity.ts`、`vp test run .evie.test`、受影响包 `typecheck` 全绿。
 - 动到打包/身份点时本地跑一次 `./weft/build.sh`，确认装上的包 bundle id 与 scheme 正确。
 - 推送 `weft/main` 会立刻发版：**先问用户**，不要自行 push。
+
+## 5. 每次合并官方都要复核的上游测试清单
+
+改名时我们直接改了一批上游测试的期望值（`T3 Code` → `Evie`、`~/.t3` → `~/.evie`、`app.t3code` → `app.evie.desktop` 等）。
+这些文件属于上游，上游每次改动都该看一眼：**我们的期望值可能被上游改回去，或者上游把断言搬到了别的文件**。
+所以每次合完 nightly（`./weft/sync.sh --no-build` 之后、推送之前）逐个确认下列文件里 Evie 的期望值还在；
+不在就按上游结构补回来，然后 `node scripts/check-evie-identity.ts` + 对应包的 `vp test run <文件>` 必须绿。
+
+清单来源（新增改动的上游测试后同步刷新本表）：
+
+```bash
+git diff --name-only weft/main HEAD -- '*.test.ts' '*.test.tsx' | grep -v '\.evie\.test\.'
+```
+
+- `apps/desktop/src/app/DesktopAppIdentity.test.ts`
+- `apps/desktop/src/app/DesktopClerk.test.ts`
+- `apps/desktop/src/app/DesktopCliCommand.test.ts`
+- `apps/desktop/src/app/DesktopEnvironment.test.ts`
+- `apps/desktop/src/app/DesktopLifecycle.test.ts`
+- `apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts`
+- `apps/desktop/src/app/DesktopPreReadyFileSystem.test.ts`
+- `apps/desktop/src/app/DesktopPreReadyPlatform.test.ts`
+- `apps/desktop/src/app/DesktopUserData.test.ts`
+- `apps/desktop/src/backend/DesktopBackendRecovery.test.ts`
+- `apps/desktop/src/window/DesktopWindow.test.ts`
+- `apps/server/src/auth/EnvironmentAuth.test.ts`
+- `apps/server/src/cli/app.test.ts`
+- `apps/server/src/cli/config.test.ts`
+- `apps/server/src/cli/theme.test.ts`
+- `apps/server/src/cliCompileCache.test.ts`
+- `apps/server/src/cloud/bootService.test.ts`
+- `apps/server/src/cloud/selfUpdate.test.ts`
+- `apps/server/src/serverRuntimeState.test.ts`
+- `apps/server/src/storageCleanup.test.ts`
+- `apps/web/src/components/desktopUpdate.logic.test.ts`
+- `packages/shared/src/devHome.test.ts`
+- `packages/shared/src/promptLinks.test.ts`
+- `packages/shared/src/providerAuthReturnUrl.test.ts`
+- `scripts/build-desktop-artifact.test.ts`
+- `scripts/dev-runner.test.ts`
