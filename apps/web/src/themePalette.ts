@@ -1740,6 +1740,29 @@ export function applyThemeColorPreview(
   setThemePreviewAppearance(appearance);
 }
 
+/**
+ * Error and warning text sits on the page surface and on its own tinted surface. A theme may
+ * store a foreground meant for text on a solid red (such as white), which is unreadable there,
+ * so such a value is replaced by the theme's own status hue at a readable lightness.
+ */
+export function withReadableStatusText(colors: ThemeColors): ThemeColors {
+  const page = parseThemeRgbColor(colors.surface, THEME_WHITE_FOREGROUND);
+  const direction = themeRelativeLuminance(page) < 0.179 ? "lighter" : "darker";
+  const readable = (foreground: string, hue: string, surfaceValue: string) => {
+    const surfaces = [page, parseThemeRgbColor(surfaceValue, page)];
+    const current = parseThemeRgbColor(foreground, page);
+    if (Math.min(...surfaces.map((surface) => themeContrastRatio(current, surface))) >= 4.5)
+      return foreground;
+    const base = themeRgbToOklch(parseThemeRgbColor(hue, current));
+    return themeOklchToThemeColor(solveOklchLightness(base, surfaces, 4.6, direction));
+  };
+  return {
+    ...colors,
+    errorForeground: readable(colors.errorForeground, colors.error, colors.errorSurface),
+    warningForeground: readable(colors.warningForeground, colors.warning, colors.warningSurface),
+  };
+}
+
 export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppearance): void {
   if (typeof document === "undefined") return;
 
@@ -1754,7 +1777,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   if (palette) {
     root.dataset.themeId = palette.id;
     const mode = appearance ?? legacyThemeMode(theme) ?? palette.appearance;
-    const colors = getThemeColorsForMode(palette, mode) ?? palette.colors;
+    const colors = withReadableStatusText(getThemeColorsForMode(palette, mode) ?? palette.colors);
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
