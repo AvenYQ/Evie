@@ -49,7 +49,11 @@ export const clearStaleGpuCaches = Effect.fn("desktop.userData.clearStaleGpuCach
       yield* fs.remove(path.join(input.userDataPath, name), { recursive: true, force: true });
     }
     yield* fs.makeDirectory(input.userDataPath, { recursive: true });
-    yield* fs.writeFileString(markerPath, input.electronVersion);
+    // Write a fresh file and rename it over the marker: rename replaces the directory entry, so a
+    // marker that is a hard link or symlink into another profile is never written through.
+    const tempPath = `${markerPath}.${process.pid}.tmp`;
+    yield* fs.writeFileString(tempPath, input.electronVersion);
+    yield* fs.rename(tempPath, markerPath);
   },
   (effect, input) =>
     effect.pipe(
