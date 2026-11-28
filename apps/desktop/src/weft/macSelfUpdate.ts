@@ -1,23 +1,20 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Weft-only installer: runs a detached shell after the app quits, outside any Effect fiber.
-// @effect-diagnostics globalDate:off -- Download speed and the backup name only need wall time.
-// @effect-diagnostics globalTimers:off globalFetch:off -- Called from electron-updater's promise API, outside any Effect fiber.
+// @effect-diagnostics globalDate:off -- The backup name only needs wall time.
 // Weft: Evie is signed ad hoc and Squirrel.Mac only installs Developer ID builds, so on macOS
 // Evie installs its own updates. electron-updater still checks the feed; this module emits the
 // download-progress / update-downloaded events it would, so the update state machine is unchanged.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import type * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeStream from "node:stream";
-import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeUtil from "node:util";
+import { CancellationToken, type Provider, type UpdateInfo } from "electron-updater";
+import type { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
 
 declare const __WEFT_APP_NAME__: string | undefined;
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
-const STALL_MS = 60_000;
 
 export const isWeftMacSelfUpdate =
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Fixed at load, outside the Effect runtime.
@@ -76,9 +73,11 @@ interface ResolvedFile {
 
 interface UpdaterInternals {
   readonly updateInfoAndProvider: {
-    readonly info: { readonly version: string };
-    readonly provider: { resolveFiles: (info: unknown) => ReadonlyArray<ResolvedFile> };
+    readonly info: UpdateInfo;
+    readonly provider: Provider<UpdateInfo>;
   } | null;
+  readonly httpExecutor: ElectronHttpExecutor;
+  readonly computeRequestHeaders: (provider: Provider<UpdateInfo>) => NodeHttp.OutgoingHttpHeaders;
   emit: (event: string, ...args: ReadonlyArray<unknown>) => boolean;
 }
 
@@ -126,53 +125,16 @@ export async function downloadMacUpdate(updater: unknown): Promise<void> {
   const work = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "evie-update-"));
   try {
     const zip = NodePath.join(work, "update.zip");
-    const abort = new AbortController();
-    let stall = setTimeout(() => abort.abort(new Error("the download stopped")), STALL_MS);
-    const hash = NodeCrypto.createHash("sha512");
-    try {
-      const response = await fetch(file.url, { redirect: "follow", signal: abort.signal });
-      if (!response.ok || response.body === null) {
-        throw new Error(`download failed: HTTP ${response.status}`);
-      }
-      const total = Number(response.headers.get("content-length")) || file.info.size || 0;
-      let received = 0;
-      const startedAt = Date.now();
-      const counter = new NodeStream.Transform({
-        transform(chunk: Buffer, _encoding, done) {
-          clearTimeout(stall);
-          stall = setTimeout(() => abort.abort(new Error("the download stopped")), STALL_MS);
-          hash.update(chunk);
-          received += chunk.length;
-          if (total > 0) {
-            const seconds = Math.max((Date.now() - startedAt) / 1000, 0.001);
-            internals.emit("download-progress", {
-              percent: Math.min((received / total) * 100, 100),
-              total,
-              transferred: received,
-              bytesPerSecond: received / seconds,
-            });
-          }
-          done(null, chunk);
-        },
-      });
-      await NodeStreamPromises.pipeline(
-        NodeStream.Readable.fromWeb(
-          response.body as Parameters<typeof NodeStream.Readable.fromWeb>[0],
-        ),
-        counter,
-        NodeFS.createWriteStream(zip),
-        { signal: abort.signal },
-      );
-    } catch (error) {
-      throw abort.signal.aborted && abort.signal.reason instanceof Error
-        ? abort.signal.reason
-        : error;
-    } finally {
-      clearTimeout(stall);
-    }
-    if (file.info.sha512 !== undefined && hash.digest("base64") !== file.info.sha512) {
-      throw new Error("the download does not match its release");
-    }
+    // Use the same Electron session as update checks. The patched executor resumes stalled
+    // downloads from the bytes already on disk and verifies the complete archive.
+    const sha512 = file.info.sha512;
+    if (!sha512) throw new Error("the release has no macOS zip checksum");
+    await internals.httpExecutor.download(file.url, zip, {
+      headers: internals.computeRequestHeaders(provider),
+      cancellationToken: new CancellationToken(),
+      sha512,
+      onProgress: (progress) => internals.emit("download-progress", progress),
+    });
 
     const unpacked = NodePath.join(work, "unpacked");
     await NodeFSP.mkdir(unpacked);
