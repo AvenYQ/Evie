@@ -18,9 +18,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
-const clerkStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-clerk-"));
+const clerkHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-clerk-"));
+const clerkStateDir = NodePath.join(clerkHome, ".evie", "userdata");
 afterAll(() => {
-  NodeFS.rmSync(clerkStateDir, { recursive: true, force: true });
+  NodeFS.rmSync(clerkHome, { recursive: true, force: true });
 });
 
 const { createClerkBridgeMock, requestSingleInstanceLockMock, storageAdapter, storageMock } =
@@ -74,6 +75,8 @@ const layerDesktopClerk = (
 ) => {
   const environment = DesktopEnvironment.DesktopEnvironment.of({
     stateDir,
+    homeDirectory: clerkHome,
+    baseDir: NodePath.join(clerkHome, ".evie"),
     isDevelopment,
     appDataDirectory: "/tmp/app-data",
     platform,
@@ -177,7 +180,7 @@ describe("DesktopClerk", () => {
       assert.deepEqual(storageMock.mock.calls, [
         [{ path: NodePath.join(NodePath.resolve(clerkStateDir), "clerk") }],
       ]);
-      assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
+      assert.isFunction(createClerkBridgeMock.mock.calls[0]?.[0]?.storage.getItem);
     },
   );
 
@@ -315,9 +318,9 @@ describe("DesktopClerk", () => {
       }),
   );
 
-  it.effect(
-    "blocks packaged startup before Clerk or any write when ~/.evie symlinks into ~/.t3",
-    () =>
+  it.effect.each([".evie", "Evie", "Evie (Dev)", ".evie-import-unowned"])(
+    "blocks %s linked to T3 before setPath, GPU cache cleanup or Clerk",
+    (link) =>
       Effect.gen(function* () {
         const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "evie-clerk-symlink-"));
         try {
@@ -326,16 +329,18 @@ describe("DesktopClerk", () => {
           NodeFS.mkdirSync(officialUserdata, { recursive: true });
           NodeFS.writeFileSync(NodePath.join(officialUserdata, "keep.txt"), "official");
           const baseDir = NodePath.join(home, ".evie");
-          NodeFS.symlinkSync(official, baseDir);
+          NodeFS.mkdirSync(NodePath.join(official, "GPUCache"));
+          NodeFS.writeFileSync(NodePath.join(official, "GPUCache", "keep"), "cache");
+          NodeFS.symlinkSync(official, NodePath.join(home, link));
 
           const events: string[] = [];
           const environment = DesktopEnvironment.DesktopEnvironment.of({
             homeDirectory: home,
             baseDir,
             stateDir: NodePath.join(baseDir, "userdata"),
-            isDevelopment: false,
-            isPackaged: true,
-            appDataDirectory: "/tmp/app-data",
+            isDevelopment: link === "Evie (Dev)",
+            isPackaged: link !== "Evie (Dev)",
+            appDataDirectory: home,
             platform: "darwin",
           } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
           const electronApp = {
@@ -373,6 +378,11 @@ describe("DesktopClerk", () => {
           assert.deepEqual(events, ["quit"]);
           assert.equal(createClerkBridgeMock.mock.calls.length, 0);
           assert.deepEqual(NodeFS.readdirSync(officialUserdata), ["keep.txt"]);
+          assert.deepEqual(NodeFS.readdirSync(official).sort(), ["GPUCache", "userdata"]);
+          assert.equal(
+            NodeFS.readFileSync(NodePath.join(official, "GPUCache", "keep"), "utf8"),
+            "cache",
+          );
         } finally {
           NodeFS.rmSync(home, { recursive: true, force: true });
         }

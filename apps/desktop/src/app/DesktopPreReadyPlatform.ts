@@ -52,6 +52,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
   {
     readonly linux: DesktopEarlyElectronStartup.EarlyLinuxElectronOptions | null;
     readonly linuxPasswordStoreCommandLine: string | null;
+    readonly persistScale?: () => void;
   }
 >()("@t3tools/desktop/app/DesktopPreReadyPlatform/DesktopPreReadyElectronOptions") {}
 
@@ -76,6 +77,7 @@ export const make = Effect.gen(function* () {
     const linux =
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
+    let persistScale: (() => void) | undefined;
     if (linux !== null) {
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
@@ -84,8 +86,15 @@ export const make = Effect.gen(function* () {
         commandLine: Electron.app.commandLine,
         readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
         writeFileString: (path, value) => {
-          NodeFS.mkdirSync(NodePath.posix.dirname(path), { recursive: true });
-          NodeFS.writeFileSync(path, value, "utf8");
+          // Creating userdata here would suppress a first-launch import.
+          persistScale = () => {
+            try {
+              NodeFS.mkdirSync(NodePath.posix.dirname(path), { recursive: true });
+              NodeFS.writeFileSync(path, value, "utf8");
+            } catch {
+              /* The explicit switch still works on a read-only home. */
+            }
+          };
         },
       });
       // The portal also requires a valid desktop entry. An AppImage update may
@@ -183,7 +192,7 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    return { linux, linuxPasswordStoreCommandLine };
+    return { linux, linuxPasswordStoreCommandLine, ...(persistScale ? { persistScale } : {}) };
   });
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
 
