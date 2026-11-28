@@ -141,6 +141,27 @@ describe("Evie sidebar sections", () => {
     await expect.element(screen.getByText("Beta thread").first()).toBeVisible();
     await expect.element(screen.getByText("Scratch chat").first()).toBeVisible();
 
+    // Chats rows share the exact folder row markup & weft parent contract with project folder rows.
+    const scratchRow = screen
+      .getByText("Scratch chat")
+      .first()
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]");
+    expect(scratchRow?.dataset.testid).toBe("sidebar-row-folder");
+    expect(scratchRow?.dataset.sidebarParent).toBe("folder:chats");
+    expect(scratchRow?.querySelector('[data-testid="project-favicon"]')).toBeNull();
+
+    // Projects and Chats headers both hide their collapse chevron by default (hover-only).
+    const projectsChevronClass =
+      projectsHeader.element().querySelector("svg.lucide-chevron-down")?.getAttribute("class") ??
+      "";
+    const chatsChevronClass =
+      chatsHeader.element().querySelector("svg.lucide-chevron-down")?.getAttribute("class") ?? "";
+    expect(projectsChevronClass).toContain("opacity-0");
+    expect(chatsChevronClass).toContain("opacity-0");
+    expect(projectsChevronClass).not.toContain("group-focus-within");
+    expect(chatsChevronClass).not.toContain("group-focus-within");
+
     // Filter icon on Projects header opens the project scope Combobox and filters threads.
     await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
     await userEvent.click(screen.getByRole("option", { name: "Alpha" }));
@@ -182,7 +203,7 @@ describe("Evie sidebar sections", () => {
     await expect.element(screen.getByRole("option", { name: /Alpha thread/ })).toBeVisible();
   });
 
-  it("renders flat mode with only a top Chats header and no Projects header", async () => {
+  it("renders flat mode with only a top Chats header, project filter before new chat, and no Projects header", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -193,15 +214,22 @@ describe("Evie sidebar sections", () => {
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
 
     const alpha = makeProject("alpha", "Alpha");
+    const beta = makeProject("beta", "Beta");
     const scratch = makeProject("scratch", "Scratch", { isScratch: true });
     const envId = EnvironmentId.make("local");
-    vi.mocked(useProjects).mockReturnValue([alpha, scratch]);
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, scratch]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
       makeThreadFixture({
         environmentId: envId,
         id: ThreadId.make("t-alpha"),
         projectId: alpha.id,
         title: "Alpha flat thread",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("t-beta"),
+        projectId: beta.id,
+        title: "Beta flat thread",
       }),
       makeThreadFixture({
         environmentId: envId,
@@ -230,9 +258,27 @@ describe("Evie sidebar sections", () => {
     expect(
       screen.container.querySelector('[data-testid="sidebar-projects-group-header"]'),
     ).toBeNull();
-    await expect.element(screen.getByTestId("sidebar-chats-header")).toBeVisible();
+    const chatsHeader = screen.getByTestId("sidebar-chats-header");
+    await expect.element(chatsHeader).toBeVisible();
     await expect.element(screen.getByText("Alpha flat thread").first()).toBeVisible();
+    await expect.element(screen.getByText("Beta flat thread").first()).toBeVisible();
     await expect.element(screen.getByText("Scratch flat thread").first()).toBeVisible();
+
+    // Filter icon comes before New chat icon on the flat-mode Chats header.
+    const actionTestIds = Array.from(
+      chatsHeader
+        .element()
+        .querySelectorAll<HTMLElement>(
+          '[data-testid="sidebar-projects-filter-button"], [data-testid="sidebar-chats-new-button"]',
+        ),
+    ).map((el) => el.dataset.testid);
+    expect(actionTestIds).toEqual(["sidebar-projects-filter-button", "sidebar-chats-new-button"]);
+
+    // Filtering works in flat mode via the same project scope Combobox.
+    await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
+    await userEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    await expect.element(screen.getByText("Alpha flat thread").first()).toBeVisible();
+    await expect.element(screen.getByText("Beta flat thread")).not.toBeInTheDocument();
   });
 
   it("hides claimed threads from the sidebar thread list immediately", async () => {

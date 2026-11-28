@@ -3610,27 +3610,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )}
                   >
                     {(() => {
+                      const CHATS_FOLDER_ROW_ID = "folder:chats";
                       const renderThreadRow = (
                         thread: EnvironmentThreadShell,
                         section: SidebarSection,
-                        // The tree row of the project folder this row sits in.
+                        // The tree row of the project folder (or Chats group) this row sits in.
                         folderRow?: string,
-                        variantOverride?: "slim",
                       ) => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
                         );
                         const isCard =
                           section === "active" || section === "pinned" || section === "working";
-                        const rowVariant =
-                          variantOverride ??
-                          (folderRow
-                            ? folderRowsMultiline
-                              ? "folder-multiline"
-                              : "folder"
-                            : isCard
-                              ? "card"
-                              : "slim");
+                        const rowVariant = folderRow
+                          ? folderRowsMultiline
+                            ? "folder-multiline"
+                            : "folder"
+                          : isCard
+                            ? "card"
+                            : "slim";
                         return (
                           <SortableThreadRow
                             key={threadKey}
@@ -3769,7 +3767,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             label={gt("Chats")}
                             expanded={chatsOpen}
                             onToggle={() => toggleSectionOpen("chats", !chatsOpen)}
-                            actions={newChatAction}
+                            actions={
+                              <>
+                                {projectScopeFilterControl}
+                                {newChatAction}
+                              </>
+                            }
                           />,
                         );
                       }
@@ -3851,7 +3854,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           if (chatsOpen) {
                             for (const thread of scratchActiveThreads) {
-                              items.push(renderThreadRow(thread, "active", undefined, "slim"));
+                              items.push(renderThreadRow(thread, "active", CHATS_FOLDER_ROW_ID));
                             }
                           }
                           for (const featureId of populatedFeatureSectionIds) {
