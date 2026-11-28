@@ -1,23 +1,23 @@
 name: Evie sync and release
 
-# Keeps Evie (branch weft/main) on top of official T3 Code Nightly: once a day it merges the
+# Keeps Evie (branch evie/main) on top of official T3 Code Nightly: once a day it merges the
 # newest official nightly tag, runs Evie's tests, builds the macOS app (Apple silicon) and
 # publishes it as a release here. The installed Evie checks these releases and offers the
 # update in its sidebar. A merge that conflicts or a failing check opens an issue instead and
-# publishes nothing. A push to weft/main is built and released without merging upstream.
+# publishes nothing. A push to evie/main is built and released without merging upstream.
 #
 # Pushes made with GITHUB_TOKEN start no other workflow, so the release commit never loops.
 
 on:
   push:
-    branches: [weft/main]
+    branches: [evie/main]
     paths-ignore: ["**/*.md", "weft/themes/**"]
   schedule:
     - cron: "40 20 * * *" # 04:40 in Asia/Taipei
   workflow_dispatch:
     inputs:
       build_only:
-        description: Build and release the current weft/main without merging upstream
+        description: Build and release the current evie/main without merging upstream
         type: boolean
         default: false
 
@@ -31,7 +31,7 @@ concurrency:
 
 env:
   UPSTREAM: https://github.com/pingdotgg/t3code.git
-  BRANCH: weft/main
+  BRANCH: evie/main
 
 jobs:
   release:
@@ -57,7 +57,7 @@ jobs:
           tag="$(git tag -l 'v*-nightly.*' --sort=-v:refname | head -1)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [[ "$BUILD_ONLY" == "true" ]]; then
-            echo "Building weft/main as it is (official base $(git describe --tags --abbrev=0 --match 'v*-nightly.*' 2>/dev/null || echo unknown))."
+            echo "Building evie/main as it is (official base $(git describe --tags --abbrev=0 --match 'v*-nightly.*' 2>/dev/null || echo unknown))."
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -70,7 +70,7 @@ jobs:
             files="$(git diff --name-only --diff-filter=U)"
             git merge --abort
             title="同步官方 $tag 时有冲突"
-            body="$(printf '合并官方 %s 到 weft/main 时出现冲突，本次没有发布。\n\n冲突文件：\n```\n%s\n```\n\n在本地运行 `./weft/sync.sh %s` 处理冲突后推送到 weft/main，会自动重新打包发布。' "$tag" "$files" "$tag")"
+            body="$(printf '合并官方 %s 到 evie/main 时出现冲突，本次没有发布。\n\n冲突文件：\n```\n%s\n```\n\n在本地运行 `./weft/sync.sh %s` 处理冲突后推送到 evie/main，会自动重新打包发布。' "$tag" "$files" "$tag")"
             if ! gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number --jq '.[0].number' | grep -q .; then
               gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" > /dev/null
             fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Evie：把最新的官方 nightly tag 合进 weft/main，跑身份守卫与 Evie 测试，然后打包安装。
+# Evie：把最新的官方 nightly tag 合进 evie/main，跑身份守卫与 Evie 测试，然后打包安装。
 # 和 .github/workflows/evie-release.yml 走同一条路（git merge --no-edit <tag>），本地跑一遍
 # 就能提前撞出 CI 会撞的冲突，而不是等它开 Issue。
 #   ./weft/sync.sh                 合最新 v*-nightly.* tag + 打包 + 安装
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-BRANCH="weft/main"
+BRANCH="evie/main"
 APP_NAME="Evie"
 cd "$REPO"
 export PATH="$REPO/node_modules/.bin:$PATH"
@@ -75,7 +75,7 @@ git rev-parse -q --verify "refs/tags/$TAG" >/dev/null \
   || { echo "✗ 本地没有 tag ${TAG}：先 git fetch upstream 'refs/tags/${TAG}:refs/tags/${TAG}'。" >&2; exit 1; }
 
 if git merge-base --is-ancestor "$TAG" HEAD; then
-  echo "✓ weft/main 已经包含 ${TAG}，不需要合并。"
+  echo "✓ evie/main 已经包含 ${TAG}，不需要合并。"
 else
   # 出问题时可 git reset --hard weft/backup-before-sync 回到合并前。
   git tag -f weft/backup-before-sync >/dev/null
@@ -98,7 +98,7 @@ else
 GUIDE
     exit 2
   fi
-  echo "✓ 已把官方 $TAG 合进 weft/main"
+  echo "✓ 已把官方 $TAG 合进 evie/main"
 
   # 上游改了 Evie 替换或深度依赖的关键官方文件时，提示语义漂移风险。
   WATCHED_FILES=(

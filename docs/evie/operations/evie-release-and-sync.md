@@ -15,10 +15,10 @@ Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天�
    `scripts/build-desktop-artifact.ts` 打 arm64 zip，产出 `release-evie/`。
 4. **Verify**：解包检查 `CFBundleDisplayName == Evie`、`CFBundleIdentifier == app.evie.desktop`、
    `Assets.car`、Connect 配置，再跑 `scripts/smoke-desktop-app.ts --brand Evie`。
-5. **Publish**：`git push origin HEAD:weft/main`，`gh release create v<version>`。
+5. **Publish**：`git push origin HEAD:evie/main`，`gh release create v<version>`。
    失败则开 Issue「Evie 打包失败」。
 
-`workflow_dispatch` 的 `build_only` 只打包当前 `weft/main`，不合上游（推 `weft/main` 走的就是这条）。
+`workflow_dispatch` 的 `build_only` 只打包当前 `evie/main`，不合上游（推 `evie/main` 走的就是这条）。
 
 ## 2. 本地同步：`weft/sync.sh`
 
@@ -30,7 +30,7 @@ Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天�
 ./weft/sync.sh v0.1.14-nightly.20261127.1   # 合指定 tag
 ```
 
-它做的事：确认工作区干净 → `git switch weft/main` → 拉上游 tag → 打 `weft/backup-before-sync` 备份 tag →
+它做的事：确认工作区干净 → `git switch evie/main` → 拉上游 tag → 打 `weft/backup-before-sync` 备份 tag →
 `git merge --no-edit` → 跑 `node scripts/check-evie-identity.ts` 与 `vp test run .evie.test` → `weft/build.sh`。
 不 rebase（rebase 会重写 Evie 提交号，并且把冲突拆到每个提交上）。
 
@@ -53,7 +53,7 @@ Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天�
 
 - 确认 `node scripts/check-evie-identity.ts`、`vp test run .evie.test`、受影响包 `typecheck` 全绿。
 - 动到打包/身份点时本地跑一次 `./weft/build.sh`，确认装上的包 bundle id 与 scheme 正确。
-- 推送 `weft/main` 会立刻发版：**先问用户**，不要自行 push。
+- 推送 `evie/main` 会立刻发版：**先问用户**，不要自行 push。
 
 ## 5. 每次合并官方都要复核的上游测试清单
 
@@ -65,7 +65,7 @@ Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天�
 清单来源（新增改动的上游测试后同步刷新本表）：
 
 ```bash
-git diff --name-only weft/main HEAD -- '*.test.ts' '*.test.tsx' | grep -v '\.evie\.test\.'
+git diff --name-only evie/main HEAD -- '*.test.ts' '*.test.tsx' | grep -v '\.evie\.test\.'
 ```
 
 - `apps/desktop/src/app/DesktopAppIdentity.test.ts`
