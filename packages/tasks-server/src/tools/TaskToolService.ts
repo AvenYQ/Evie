@@ -988,13 +988,26 @@ const make = Effect.gen(function* () {
               ? Option.getOrNull(yield* repository.getAgentById({ id: callerRun.agentId }))
               : null;
           // Gate 1 (worker status ceiling): workers cannot mark tasks Done / Cancelled or exceed releaseStatuses.
-          if (callerRun !== null && input.status !== undefined) {
+          // A worker thread stays a worker after its run ends: releasing the task ends the run while the
+          // provider turn can still call tools, so the gate keys on the thread's latest run, not an active one.
+          const gateRun =
+            callerRun ??
+            (context.threadId
+              ? Option.getOrNull(
+                  yield* repository.findLatestAgentRunByThreadId({ threadId: context.threadId }),
+                )
+              : null);
+          if (gateRun !== null && input.status !== undefined) {
+            const gateAgent =
+              gateRun === callerRun
+                ? callerAgent
+                : Option.getOrNull(yield* repository.getAgentById({ id: gateRun.agentId }));
             const workflowVersion = yield* repository.workflowVersion();
             const statusRefusal = validateWorkerStatusTransition({
               task: before.value,
               nextStatus: input.status,
-              callerRun,
-              agent: callerAgent,
+              callerRun: gateRun,
+              agent: gateAgent,
               workflowVersion,
             });
             if (statusRefusal !== null) {

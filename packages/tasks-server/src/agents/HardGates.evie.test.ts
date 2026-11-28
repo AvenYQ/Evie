@@ -608,6 +608,22 @@ describe("Evie Batch 2 T3: Hard Gates & Preset Workflow", () => {
             ),
           );
 
+          // The worker's turn can keep calling tools after releasing ended its run: still refused.
+          const afterReleaseDone = yield* tools.call({
+            name: "task_update",
+            args: { id: taskId, status: "Done" },
+            context: {
+              source: "provider",
+              live: true,
+              mutationPolicy: "allow",
+              threadId: activeRun.threadId,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            },
+          });
+          expect(afterReleaseDone.isError).toBe(true);
+          expect((yield* rpc[TASKS_RPC_METHODS.get]({ id: taskId }))?.status).toBe("To Verify");
+
           // Disable builder temporarily so rejection 1 & 2 can be asserted deterministically.
           yield* rpc[TASK_AGENTS_RPC_METHODS.upsert]({
             id: builder.id,
