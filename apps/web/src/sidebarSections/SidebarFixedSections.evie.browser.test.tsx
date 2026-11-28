@@ -1,6 +1,8 @@
 /**
- * Evie B6: verifies the mounted fixed sidebar sections (navigation, Projects collapse/scope/overflow,
- * sectionOpenStore persistence, weft attribute isolation, and live thread claims).
+ * Evie B6: verifies the redesigned sidebar structure (top navigation without duplicate Projects
+ * list, in-list Projects & Chats section markers inside the single thread `<ul>`, project filter
+ * Combobox moved to the Projects header, flat mode, search hiding, sectionOpenStore persistence,
+ * weft attribute isolation, and live thread claims).
  */
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -30,12 +32,13 @@ vi.mock("../components/sidebar/SidebarChrome", () => ({
   SidebarChromeFooter: () => null,
 }));
 
-function makeProject(id: string, title = id): Project {
+function makeProject(id: string, title = id, options?: { isScratch?: true }): Project {
   return {
     id: ProjectId.make(id),
     environmentId: EnvironmentId.make("local"),
     title,
     workspaceRoot: `/projects/${id}`,
+    ...(options?.isScratch ? { isScratch: true as const } : {}),
     repositoryIdentity: null,
     defaultModelSelection: null,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -44,8 +47,8 @@ function makeProject(id: string, title = id): Project {
   };
 }
 
-describe("Evie fixed sidebar sections", () => {
-  it("renders navigation, collapsible Projects with overflow & scope filtering, without weft row attributes", async () => {
+describe("Evie sidebar sections", () => {
+  it("renders boring mode with top navigation, in-list Projects & Chats markers, scope filter, collapse persistence, and search hiding", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -53,35 +56,39 @@ describe("Evie fixed sidebar sections", () => {
       window.localStorage.removeItem("evie:sidebar:sections-open");
       useUiStateStore.getState().setSidebarProjectScopeKeys([]);
     });
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
 
-    const projects = [
-      makeProject("alpha", "Alpha"),
-      makeProject("beta", "Beta"),
-      makeProject("gamma", "Gamma"),
-      makeProject("delta", "Delta"),
-    ];
+    const alpha = makeProject("alpha", "Alpha");
+    const beta = makeProject("beta", "Beta");
+    const scratch = makeProject("scratch", "Scratch", { isScratch: true });
+    const envId = EnvironmentId.make("local");
     const threads = [
       makeThreadFixture({
-        environmentId: EnvironmentId.make("local"),
+        environmentId: envId,
         id: ThreadId.make("t-alpha"),
-        projectId: projects[0]!.id,
+        projectId: alpha.id,
         title: "Alpha thread",
       }),
       makeThreadFixture({
-        environmentId: EnvironmentId.make("local"),
+        environmentId: envId,
         id: ThreadId.make("t-beta"),
-        projectId: projects[1]!.id,
+        projectId: beta.id,
         title: "Beta thread",
       }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("t-scratch"),
+        projectId: scratch.id,
+        title: "Scratch chat",
+      }),
     ];
-    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, scratch]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
-      defaultProjectRef: { environmentId: projects[0]!.environmentId, projectId: projects[0]!.id },
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
       defaultProjectFallbackReady: true,
       handleNewThread: vi.fn().mockResolvedValue(null),
       routeDraftId: null,
@@ -95,52 +102,137 @@ describe("Evie fixed sidebar sections", () => {
       { router: "/tasks" },
     );
 
+    // Top fixed section contains navigation only (no duplicate Projects filter list).
     const fixed = screen.getByTestId("sidebar-fixed-sections");
     await expect.element(fixed).toBeInTheDocument();
+    expect(screen.container.querySelector('[data-testid="sidebar-projects-section"]')).toBeNull();
 
-    // Navigation lists both Tasks (active on /tasks) and Workers.
     const nav = screen.getByTestId("sidebar-nav-section");
-    await expect
-      .element(nav.getByRole("button", { name: "Tasks" }))
-      .toHaveAttribute("data-active", "true");
+    const tasksButton = nav.getByRole("button", { name: "Tasks" });
+    await expect.element(tasksButton).toHaveAttribute("data-active", "true");
+    // Neutral active styling: no text-primary on active nav icon.
+    expect(tasksButton.element().querySelector(".text-primary")).toBeNull();
     await expect
       .element(nav.getByRole("button", { name: "Workers" }))
       .toHaveAttribute("data-active", "false");
 
-    // Weft isolation: no fixed section element carries data-sidebar-row or data-sidebar-parent.
+    // In-list Projects and Chats headers live inside the same thread `<ul>` without folder parent attributes.
+    const projectsHeader = screen.getByTestId("sidebar-projects-group-header");
+    const chatsHeader = screen.getByTestId("sidebar-chats-header");
+    await expect.element(projectsHeader).toBeVisible();
+    await expect.element(chatsHeader).toBeVisible();
+    expect(projectsHeader.element().parentElement).toBe(chatsHeader.element().parentElement);
+    expect(projectsHeader.element().parentElement?.tagName).toBe("UL");
     expect(
-      fixed.element().querySelectorAll("[data-sidebar-row], [data-sidebar-parent]"),
+      projectsHeader.element().querySelectorAll('[data-sidebar-parent^="folder:"]'),
     ).toHaveLength(0);
+    expect(chatsHeader.element().querySelectorAll('[data-sidebar-parent^="folder:"]')).toHaveLength(
+      0,
+    );
 
-    // Projects shows preview (All projects + 2 projects) and a More toggle for the remaining 2.
-    const projectsSection = screen.getByTestId("sidebar-projects-section");
-    await expect
-      .element(projectsSection.getByRole("button", { name: "All projects" }))
-      .toBeVisible();
-    await expect.element(projectsSection.getByRole("button", { name: "Alpha" })).toBeVisible();
-    const overflowToggle = screen.getByTestId("sidebar-projects-overflow-toggle");
-    await expect.element(overflowToggle).toBeVisible();
+    // Real projects show as folders under Projects; Scratch is NOT a folder and its thread renders flat under Chats.
+    const folderHeaders = Array.from(
+      screen.container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-project-folder"] span.truncate',
+      ),
+    ).map((el) => el.textContent?.trim());
+    expect(folderHeaders).toEqual(["Alpha", "Beta"]);
+    await expect.element(screen.getByText("Alpha thread").first()).toBeVisible();
+    await expect.element(screen.getByText("Beta thread").first()).toBeVisible();
+    await expect.element(screen.getByText("Scratch chat").first()).toBeVisible();
 
-    // Expanding overflow reveals hidden projects and swaps to Show less.
-    await userEvent.click(overflowToggle);
-    await expect.element(projectsSection.getByRole("button", { name: "Delta" })).toBeVisible();
-    await expect.element(projectsSection.getByRole("button", { name: "Show less" })).toBeVisible();
-
-    // Selecting Alpha filters threads to Alpha only.
-    await userEvent.click(projectsSection.getByRole("button", { name: "Alpha" }));
+    // Filter icon on Projects header opens the project scope Combobox and filters threads.
+    await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
+    await userEvent.click(screen.getByRole("option", { name: "Alpha" }));
     await expect.element(screen.getByText("Alpha thread").first()).toBeVisible();
     await expect.element(screen.getByText("Beta thread")).not.toBeInTheDocument();
 
-    // Collapsing Projects hides its rows, shows selected project summary, and persists open=false.
-    const projectsToggle = screen.getByTestId("sidebar-projects-section-toggle");
+    // Reset filter to All projects.
+    await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
+    await userEvent.click(screen.getByRole("option", { name: "All projects" }));
+    await expect.element(screen.getByText("Beta thread").first()).toBeVisible();
+    await expect.element(screen.getByText("Scratch chat").first()).toBeVisible();
+
+    // Collapsing Chats hides scratch threads and persists to sectionOpenStore.
+    const chatsToggle = screen.getByTestId("sidebar-chats-toggle");
+    await userEvent.click(chatsToggle);
+    await expect.element(chatsToggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("Scratch chat")).not.toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem("evie:sidebar:sections-open") ?? "{}")).toEqual({
+      chats: false,
+    });
+
+    // Collapsing Projects hides project folders and persists.
+    const projectsToggle = screen.getByTestId("sidebar-projects-group-toggle");
     await userEvent.click(projectsToggle);
     await expect.element(projectsToggle).toHaveAttribute("aria-expanded", "false");
-    await expect
-      .element(projectsSection.getByRole("button", { name: "All projects" }))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("Alpha thread")).not.toBeInTheDocument();
     expect(JSON.parse(window.localStorage.getItem("evie:sidebar:sections-open") ?? "{}")).toEqual({
-      projects: false,
+      chats: false,
+      "projects-group": false,
     });
+
+    // Searching hides top navigation and section headers so results start at the top.
+    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "Alpha");
+    await expect.element(screen.getByTestId("sidebar-fixed-sections")).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByTestId("sidebar-projects-group-header"))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("sidebar-chats-header")).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("option", { name: /Alpha thread/ })).toBeVisible();
+  });
+
+  it("renders flat mode with only a top Chats header and no Projects header", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      window.localStorage.removeItem("evie:sidebar:sections-open");
+      useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+    });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+
+    const alpha = makeProject("alpha", "Alpha");
+    const scratch = makeProject("scratch", "Scratch", { isScratch: true });
+    const envId = EnvironmentId.make("local");
+    vi.mocked(useProjects).mockReturnValue([alpha, scratch]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("t-alpha"),
+        projectId: alpha.id,
+        title: "Alpha flat thread",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("t-scratch"),
+        projectId: scratch.id,
+        title: "Scratch flat thread",
+      }),
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-projects-group-header"]'),
+    ).toBeNull();
+    await expect.element(screen.getByTestId("sidebar-chats-header")).toBeVisible();
+    await expect.element(screen.getByText("Alpha flat thread").first()).toBeVisible();
+    await expect.element(screen.getByText("Scratch flat thread").first()).toBeVisible();
   });
 
   it("hides claimed threads from the sidebar thread list immediately", async () => {

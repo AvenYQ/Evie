@@ -3370,7 +3370,6 @@
   "189cb97125af21c1": "Dölj detaljer",
   "fef9808b6993c529": "Copied details",
   "4825d2a18a5fc093": "Copy details",
-  "02155a6c2ff34c49": "{count} selected",
   "da7d2d5def438189": "Visa mindre",
   "bda5af471ef547e0": "Mer",
   "e7c18f33bc1326f7": "Konfigurerar",
@@ -13297,5 +13296,8 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "8e50d611ae86352d": "Filtrera projekt",
+  "4a00305dda1a153e": "Ny chatt",
+  "175257f0e58a0e31": "Chattar"
 }

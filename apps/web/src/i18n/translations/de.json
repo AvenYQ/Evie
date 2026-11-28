@@ -3371,7 +3371,6 @@
   "189cb97125af21c1": "Details ausblenden",
   "fef9808b6993c529": "Copied details",
   "4825d2a18a5fc093": "Copy details",
-  "02155a6c2ff34c49": "{count} selected",
   "da7d2d5def438189": "Weniger anzeigen",
   "bda5af471ef547e0": "Mehr",
   "e7c18f33bc1326f7": "Wird eingerichtet",
@@ -13290,5 +13289,8 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "8e50d611ae86352d": "Projekte filtern",
+  "4a00305dda1a153e": "Neuer Chat",
+  "175257f0e58a0e31": "Chats"
 }

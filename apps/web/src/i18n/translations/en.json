@@ -3370,7 +3370,6 @@
   "189cb97125af21c1": "Hide details",
   "fef9808b6993c529": "Copied details",
   "4825d2a18a5fc093": "Copy details",
-  "02155a6c2ff34c49": "{count} selected",
   "da7d2d5def438189": "Show less",
   "bda5af471ef547e0": "More",
   "e7c18f33bc1326f7": "Setting up",
@@ -13299,5 +13298,8 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "8e50d611ae86352d": "Filter projects",
+  "4a00305dda1a153e": "New chat",
+  "175257f0e58a0e31": "Chats"
 }

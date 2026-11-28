@@ -1,7 +1,8 @@
 /**
  * Evie B6: the sidebar's section plan. The plan says which sections show, in what order, whether
  * each is open and which rows it lists; the sidebar keeps its own markup, motion and drop targets.
- * These tests fix that contract, including the claim that keeps a bot's chat out of Threads.
+ * These tests fix that contract, including the split between real project folders (`projects-group`)
+ * and scratch/flat chats (`chats`), and the claim that keeps a bot's chat out of thread lists.
  */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -9,7 +10,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { allSidebarThreadsClaimKey } from "../product/sidebarThreadClaims";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
-import { ALL_PROJECTS_ROW_KEY } from "../sidebarProjects/sidebarProjects.logic";
 import { planSidebarSections, type SidebarSectionPlan, type SidebarThreadRow } from "./plan";
 import {
   readSidebarSectionsOpen,
@@ -57,8 +57,7 @@ function baseInput(): Parameters<typeof planSidebarSections<SidebarThreadRow>>[0
     navigation: [],
     computers: [],
     projects: [],
-    isScratch: () => false,
-    isPrimary: () => true,
+    isScratch: (project) => project.isScratch === true,
     threads: {
       pinnedThreads: [],
       activeThreads: [],
@@ -82,7 +81,13 @@ function section<TKind extends SidebarSectionPlan["kind"]>(
 const sectionIds = (sections: ReadonlyArray<SidebarSectionPlan>) => sections.map((it) => it.id);
 
 describe("planSidebarSections", () => {
-  it("lists the fixed region before the thread region, in the sidebar's order", () => {
+  it("lists navigation before the thread sections in boring mode: projects-group, chats, then features and shelves", () => {
+    const alpha = projectGroup({ projectKey: "project-alpha", displayName: "Alpha" });
+    const scratch = projectGroup({
+      projectKey: "project-scratch",
+      displayName: "Scratch",
+      isScratch: true,
+    });
     const sections = planSidebarSections({
       ...baseInput(),
       navigation: [
@@ -108,25 +113,29 @@ describe("planSidebarSections", () => {
           active: false,
         },
       ],
-      projects: [projectGroup({ projectKey: "project-alpha" })],
+      projects: [alpha, scratch],
+      folderGroups: [alpha, scratch],
       features: [{ id: "bots", rows: [{ key: "bot-1" }] }],
       threads: {
         pinnedThreads: [thread("thread-pinned")],
-        activeThreads: [thread("thread-active")],
+        activeThreads: [
+          thread("thread-alpha", "project-alpha"),
+          thread("thread-scratch", "project-scratch"),
+        ],
         workingThreads: [thread("thread-working")],
         snoozedThreads: [thread("thread-snoozed")],
         settledThreads: [thread("thread-settled")],
       },
-      mode: { workingShelf: true },
+      mode: { boringSidebar: true, workingShelf: true },
     });
 
     expect(sectionIds(sections)).toEqual([
       "navigation",
       "computers",
-      "projects",
-      "feature:bots",
       "pinned",
-      "threads",
+      "projects-group",
+      "chats",
+      "feature:bots",
       "working",
       "snoozed",
       "settled",
@@ -137,10 +146,48 @@ describe("planSidebarSections", () => {
       "environment-local",
       "environment-vps",
     ]);
+    expect(section(sections, "projects-group").folders).toEqual([
+      {
+        key: "project-alpha",
+        displayName: "Alpha",
+        open: true,
+        threadKeys: [threadKey("thread-alpha")],
+      },
+    ]);
+    expect(section(sections, "chats").threadKeys).toEqual([threadKey("thread-scratch")]);
+  });
+
+  it("omits projects-group in flat mode and lists every active thread under chats", () => {
+    const alpha = projectGroup({ projectKey: "project-alpha", displayName: "Alpha" });
+    const scratch = projectGroup({
+      projectKey: "project-scratch",
+      displayName: "Scratch",
+      isScratch: true,
+    });
+    const sections = planSidebarSections({
+      ...baseInput(),
+      projects: [alpha, scratch],
+      folderGroups: null,
+      mode: { boringSidebar: false },
+      threads: {
+        ...baseInput().threads,
+        activeThreads: [
+          thread("thread-alpha", "project-alpha"),
+          thread("thread-scratch", "project-scratch"),
+        ],
+      },
+    });
+
+    expect(sectionIds(sections)).toEqual(["chats", "settled"]);
+    expect(section(sections, "chats").threadKeys).toEqual([
+      threadKey("thread-alpha"),
+      threadKey("thread-scratch"),
+    ]);
+    expect(section(sections, "chats").count).toBe(2);
   });
 
   it("keeps the navigation and computers sections away when there is nothing to switch to", () => {
-    expect(sectionIds(planSidebarSections(baseInput()))).toEqual(["threads", "settled"]);
+    expect(sectionIds(planSidebarSections(baseInput()))).toEqual(["chats", "settled"]);
 
     const oneMachine = planSidebarSections({
       ...baseInput(),
@@ -159,9 +206,11 @@ describe("planSidebarSections", () => {
   });
 
   it("reads each section's open flag from the stored state, falling back to its default", () => {
+    const alpha = projectGroup({ projectKey: "project-alpha" });
     const sections = planSidebarSections({
       ...baseInput(),
-      projects: [projectGroup({ projectKey: "project-alpha" })],
+      projects: [alpha],
+      folderGroups: [alpha],
       features: [{ id: "bots", rows: [{ key: "bot-1" }] }],
       threads: {
         pinnedThreads: [thread("thread-pinned")],
@@ -171,68 +220,23 @@ describe("planSidebarSections", () => {
         settledThreads: [thread("thread-settled")],
       },
       open: {
-        projects: false,
-        threads: false,
+        "projects-group": false,
+        chats: false,
         working: true,
         settled: true,
         "feature:bots": false,
       },
-      mode: { workingShelf: true },
+      mode: { boringSidebar: true, workingShelf: true },
     });
 
-    expect(section(sections, "projects").open).toBe(false);
+    expect(section(sections, "projects-group").open).toBe(false);
+    expect(section(sections, "chats").open).toBe(false);
     expect(section(sections, "feature").open).toBe(false);
-    expect(section(sections, "threads").open).toBe(false);
     expect(section(sections, "working").open).toBe(true);
     expect(section(sections, "settled").open).toBe(true);
     // Untouched sections keep their defaults: Pinned open, Snoozed closed with the other shelves.
     expect(section(sections, "pinned").open).toBe(true);
     expect(section(sections, "snoozed").open).toBe(false);
-  });
-
-  it("selects the project row the scope names, and All projects for a key it cannot place", () => {
-    const projects = [
-      projectGroup({ projectKey: "project-alpha" }),
-      projectGroup({ projectKey: "project-beta" }),
-      projectGroup({ projectKey: "project-archived", archived: true }),
-    ];
-    const selected = (scopeKeys: ReadonlyArray<string>) =>
-      section(planSidebarSections({ ...baseInput(), projects, scopeKeys }), "projects").selectedKey;
-
-    expect(selected([])).toBe(ALL_PROJECTS_ROW_KEY);
-    expect(selected(["project-beta"])).toBe("project-beta");
-    // An archived project reads as All projects, as Threads does.
-    expect(selected(["project-archived"])).toBe(ALL_PROJECTS_ROW_KEY);
-    expect(selected(["project-gone"])).toBe(ALL_PROJECTS_ROW_KEY);
-
-    const listedKeys = section(
-      planSidebarSections({ ...baseInput(), projects, scopeKeys: ["project-beta"] }),
-      "projects",
-    );
-    expect([...listedKeys.preview, ...listedKeys.overflow].map((row) => row.key)).toEqual([
-      ALL_PROJECTS_ROW_KEY,
-      "project-alpha",
-      "project-beta",
-    ]);
-  });
-
-  it("places All projects in a manual project order", () => {
-    const sections = planSidebarSections({
-      ...baseInput(),
-      // A manual order arrives as groups already in it; All projects' index counts those before it.
-      projects: [
-        projectGroup({ projectKey: "project-beta" }),
-        projectGroup({ projectKey: "project-alpha" }),
-      ],
-      projectSortOrder: "manual",
-      projectOrder: ["project-beta", ALL_PROJECTS_ROW_KEY, "project-alpha"],
-    });
-
-    expect(
-      [...section(sections, "projects").preview, ...section(sections, "projects").overflow].map(
-        (row) => row.key,
-      ),
-    ).toEqual(["project-beta", ALL_PROJECTS_ROW_KEY, "project-alpha"]);
   });
 
   it("keeps a feature's claimed threads out of the thread lists", () => {
@@ -248,9 +252,9 @@ describe("planSidebarSections", () => {
       claimedThreadKeys: new Set([threadKey("thread-bot"), threadKey("thread-pinned")]),
     });
 
-    expect(section(sections, "threads").threadKeys).toEqual([threadKey("thread-active")]);
-    expect(section(sections, "threads").count).toBe(1);
-    expect(section(sections, "threads").pending).toBe(false);
+    expect(section(sections, "chats").threadKeys).toEqual([threadKey("thread-active")]);
+    expect(section(sections, "chats").count).toBe(1);
+    expect(section(sections, "chats").pending).toBe(false);
     expect(section(sections, "settled").threadKeys).toEqual([]);
     expect(section(sections, "settled").count).toBe(0);
     // A claim that empties Pinned takes the section away, as no pins does.
@@ -264,8 +268,8 @@ describe("planSidebarSections", () => {
       claimedThreadKeys: new Set([allSidebarThreadsClaimKey(environmentId)]),
     });
 
-    expect(section(sections, "threads").threadKeys).toEqual([]);
-    expect(section(sections, "threads").pending).toBe(true);
+    expect(section(sections, "chats").threadKeys).toEqual([]);
+    expect(section(sections, "chats").pending).toBe(true);
   });
 
   it("shows the Bots section only while a feature has rows to list", () => {
@@ -283,27 +287,34 @@ describe("planSidebarSections", () => {
     ).toContain("feature:bots");
   });
 
-  it("folds boring mode's Active threads into project folders, claims first", () => {
+  it("folds boring mode's real project threads into projects-group and routes scratch threads to chats, claims first", () => {
     const alpha = projectGroup({ projectKey: "project-alpha", displayName: "Alpha" });
     const beta = projectGroup({ projectKey: "project-beta", displayName: "Beta" });
+    const scratch = projectGroup({
+      projectKey: "project-scratch",
+      displayName: "Scratch",
+      isScratch: true,
+    });
     const sections = planSidebarSections({
       ...baseInput(),
-      projects: [alpha, beta],
-      folderGroups: [alpha, beta],
+      projects: [alpha, beta, scratch],
+      folderGroups: [alpha, beta, scratch],
       isFolderOpen: (project) => project.projectKey !== "project-alpha",
       mode: { boringSidebar: true },
       threads: {
         ...baseInput().threads,
         activeThreads: [
-          thread("thread-alpha"),
-          thread("thread-bot"),
+          thread("thread-alpha", "project-alpha"),
+          thread("thread-bot", "project-alpha"),
           thread("thread-beta", "project-beta"),
+          thread("thread-scratch-1", "project-scratch"),
+          thread("thread-scratch-2", "project-scratch"),
         ],
       },
       claimedThreadKeys: new Set([threadKey("thread-bot")]),
     });
 
-    expect(section(sections, "threads").folders).toEqual([
+    expect(section(sections, "projects-group").folders).toEqual([
       {
         key: "project-alpha",
         displayName: "Alpha",
@@ -317,37 +328,41 @@ describe("planSidebarSections", () => {
         threadKeys: [threadKey("thread-beta")],
       },
     ]);
+    expect(section(sections, "chats").threadKeys).toEqual([
+      threadKey("thread-scratch-1"),
+      threadKey("thread-scratch-2"),
+    ]);
   });
 
-  it("opens into an icon rail when compact: nothing collapses, every project row shows", () => {
-    const projects = Array.from({ length: 5 }, (_, index) =>
-      projectGroup({ projectKey: `project-${index}` }),
-    );
+  it("opens every section when compact", () => {
+    const alpha = projectGroup({ projectKey: "project-alpha" });
     const input = {
       ...baseInput(),
-      projects,
+      projects: [alpha],
+      folderGroups: [alpha],
       threads: { ...baseInput().threads, activeThreads: [thread("thread-active")] },
-      open: { projects: false, threads: false },
+      open: { "projects-group": false, chats: false },
+      mode: { boringSidebar: true },
     } satisfies Parameters<typeof planSidebarSections<SidebarThreadRow>>[0];
 
     const wide = planSidebarSections(input);
-    expect(section(wide, "projects").preview).toHaveLength(3);
-    expect(section(wide, "projects").overflow).toHaveLength(3);
-    expect(section(wide, "threads").open).toBe(false);
+    expect(section(wide, "projects-group").open).toBe(false);
+    expect(section(wide, "chats").open).toBe(false);
 
-    const compact = planSidebarSections({ ...input, mode: { compact: true } });
-    expect(section(compact, "projects").open).toBe(true);
-    expect(section(compact, "projects").preview).toHaveLength(6);
-    expect(section(compact, "projects").overflow).toEqual([]);
-    expect(section(compact, "threads").open).toBe(true);
+    const compact = planSidebarSections({
+      ...input,
+      mode: { boringSidebar: true, compact: true },
+    });
+    expect(section(compact, "projects-group").open).toBe(true);
+    expect(section(compact, "chats").open).toBe(true);
   });
 });
 
 describe("sidebar section open state", () => {
   it("has nothing stored without a window", () => {
     expect(readSidebarSectionsOpen()).toEqual({});
-    expect(() => writeSidebarSectionsOpen({ projects: false })).not.toThrow();
-    expect(() => setSidebarSectionOpen("threads", false)).not.toThrow();
+    expect(() => writeSidebarSectionsOpen({ "projects-group": false })).not.toThrow();
+    expect(() => setSidebarSectionOpen("chats", false)).not.toThrow();
   });
 
   it("round-trips booleans and drops what it cannot read", () => {
@@ -359,13 +374,19 @@ describe("sidebar section open state", () => {
       },
     });
     try {
-      expect(setSidebarSectionOpen("projects", false)).toEqual({ projects: false });
-      expect(setSidebarSectionOpen("threads", true)).toEqual({ projects: false, threads: true });
-      expect(readSidebarSectionsOpen()).toEqual({ projects: false, threads: true });
+      expect(setSidebarSectionOpen("projects-group", false)).toEqual({ "projects-group": false });
+      expect(setSidebarSectionOpen("chats", true)).toEqual({
+        "projects-group": false,
+        chats: true,
+      });
+      expect(readSidebarSectionsOpen()).toEqual({ "projects-group": false, chats: true });
 
       store.set("evie:sidebar:sections-open", "{not json");
       expect(readSidebarSectionsOpen()).toEqual({});
-      store.set("evie:sidebar:sections-open", JSON.stringify({ projects: "no", settled: true }));
+      store.set(
+        "evie:sidebar:sections-open",
+        JSON.stringify({ "projects-group": "no", settled: true }),
+      );
       expect(readSidebarSectionsOpen()).toEqual({ settled: true });
     } finally {
       vi.unstubAllGlobals();

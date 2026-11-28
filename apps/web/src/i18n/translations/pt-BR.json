@@ -3370,7 +3370,6 @@
   "189cb97125af21c1": "Ocultar detalhes",
   "fef9808b6993c529": "Copied details",
   "4825d2a18a5fc093": "Copy details",
-  "02155a6c2ff34c49": "{count} selected",
   "da7d2d5def438189": "Mostrar menos",
   "bda5af471ef547e0": "Mais",
   "e7c18f33bc1326f7": "Configurando",
@@ -13290,5 +13289,8 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "8e50d611ae86352d": "Filtrar projetos",
+  "4a00305dda1a153e": "Novo chat",
+  "175257f0e58a0e31": "Chats"
 }

@@ -90,6 +90,7 @@ export function ProductSidebarNavigation(props?: {
           <SidebarMenuItem key={item.id}>
             <SidebarMenuButton
               type="button"
+              size="sm"
               tooltip={m(item.label)}
               data-track={`nav.${item.id}`}
               isActive={active}
@@ -99,8 +100,8 @@ export function ProductSidebarNavigation(props?: {
               }}
             >
               {Icon ? (
-                <span className={cn("flex shrink-0", active && "text-primary")}>
-                  <Icon className="size-4 shrink-0" />
+                <span className={cn("flex shrink-0", active && "text-sidebar-foreground")}>
+                  <Icon className="size-3.5 shrink-0" />
                 </span>
               ) : null}
               <span className="flex-1 truncate">{m(item.label)}</span>

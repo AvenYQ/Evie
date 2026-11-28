@@ -3370,7 +3370,6 @@
   "189cb97125af21c1": "Masquer les détails",
   "fef9808b6993c529": "Copied details",
   "4825d2a18a5fc093": "Copy details",
-  "02155a6c2ff34c49": "{count} selected",
   "da7d2d5def438189": "Afficher moins",
   "bda5af471ef547e0": "Plus",
   "e7c18f33bc1326f7": "Configuration",
@@ -13290,5 +13289,8 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "8e50d611ae86352d": "Filtrer les projets",
+  "4a00305dda1a153e": "Nouvelle discussion",
+  "175257f0e58a0e31": "Discussions"
 }
