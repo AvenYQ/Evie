@@ -129,3 +129,26 @@ it.effect("retries on the next launch when a GPU cache cannot be removed", () =>
     assert.deepStrictEqual(writes, []);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("replaces a hard-linked GPU marker instead of writing into the linked profile", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const appData = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-gpu-link-" });
+    const official = path.join(appData, "t3code");
+    const userDataPath = path.join(appData, "Evie");
+    yield* fs.makeDirectory(official, { recursive: true });
+    yield* fs.makeDirectory(userDataPath, { recursive: true });
+    const officialMarker = path.join(official, "gpu-cache-electron-version");
+    yield* fs.writeFileString(officialMarker, "44.10.0");
+    yield* fs.link(officialMarker, path.join(userDataPath, "gpu-cache-electron-version"));
+
+    yield* clearStaleGpuCaches({ userDataPath, electronVersion: "44.10.1" });
+
+    assert.equal(yield* fs.readFileString(officialMarker), "44.10.0");
+    assert.equal(
+      yield* fs.readFileString(path.join(userDataPath, "gpu-cache-electron-version")),
+      "44.10.1",
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

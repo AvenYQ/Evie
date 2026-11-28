@@ -132,9 +132,13 @@ function officialServerActive(source: string, platform: NodeJS.Platform) {
           "-Command",
           "try { [IO.File]::Open($env:EVIE_LOCK_PROBE, 'Open', 'Read', 'None').Dispose(); exit 1 } catch [IO.IOException] { exit 0 }",
         ],
-        { env: { ...process.env, EVIE_LOCK_PROBE: lock }, encoding: "utf8", timeout: 5000 },
+        { env: { ...process.env, EVIE_LOCK_PROBE: lock }, encoding: "utf8", timeout: 20000 },
       )
-    : NodeChildProcess.spawnSync("lsof", ["-t", "--", lock], { encoding: "utf8", timeout: 5000 });
+    : // -n/-P skip DNS and port-name lookups, which made lsof slow enough to time out under load.
+      NodeChildProcess.spawnSync("lsof", ["-n", "-P", "-w", "-t", "--", lock], {
+        encoding: "utf8",
+        timeout: 20000,
+      });
   if (probe.status === 0) return true;
   if (probe.status === 1 && !probe.stderr.trim()) return false;
   throw new Error(`Could not verify T3 Code ownership of ${lock}: ${probe.error ?? probe.stderr}`);
