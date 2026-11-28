@@ -105,7 +105,17 @@ describe("DesktopPreReadyPlatform", () => {
     });
     const launch = Effect.gen(function* () {
       const startup = Promise.resolve().then(() => commandLine.get("force-device-scale-factor"));
-      yield* DesktopPreReadyPlatform.make;
+      const writesBeforeReady = writeFileSyncMock.mock.calls.filter(([file]) =>
+        file.endsWith?.("/linux-device-scale-factor"),
+      ).length;
+      const options = yield* DesktopPreReadyPlatform.make;
+      assert.lengthOf(
+        writeFileSyncMock.mock.calls.filter(([file]) =>
+          file.endsWith?.("/linux-device-scale-factor"),
+        ),
+        writesBeforeReady,
+      );
+      options.persistScale?.();
       return yield* Effect.promise(() => startup);
     });
 

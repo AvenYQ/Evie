@@ -17,9 +17,7 @@ export type EvieMigrationWorkerMessage =
       readonly ok: false;
       readonly error: {
         readonly message: string;
-        readonly stack?: string;
         readonly code?: string;
-        readonly errcode?: number;
       };
     };
 
@@ -30,22 +28,12 @@ try {
   const message: EvieMigrationWorkerMessage = { ok: true, result };
   NodeWorkerThreads.parentPort?.postMessage(message);
 } catch (cause) {
-  const err = cause instanceof Error ? cause : new Error(String(cause));
-  const code =
-    typeof (cause as { code?: unknown } | null)?.code === "string"
-      ? (cause as { code: string }).code
-      : undefined;
-  const errcode =
-    typeof (cause as { errcode?: unknown } | null)?.errcode === "number"
-      ? (cause as { errcode: number }).errcode
-      : undefined;
+  const code = (cause as NodeJS.ErrnoException | null)?.code;
   const message: EvieMigrationWorkerMessage = {
     ok: false,
     error: {
-      message: err.message,
-      ...(err.stack !== undefined ? { stack: err.stack } : {}),
-      ...(code !== undefined ? { code } : {}),
-      ...(errcode !== undefined ? { errcode } : {}),
+      message: cause instanceof Error ? cause.message : String(cause),
+      ...(typeof code === "string" ? { code } : {}),
     },
   };
   NodeWorkerThreads.parentPort?.postMessage(message);

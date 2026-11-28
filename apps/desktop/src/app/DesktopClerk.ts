@@ -1,7 +1,6 @@
 import {
   importBeforeDesktopStartup,
   protectEvieStartup,
-  recoverBeforeClerk,
   showStartupBlockedDialog,
 } from "../weft/evieMigrationDialog.ts";
 import { createClerkBridge } from "@clerk/electron";
@@ -91,9 +90,16 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 
-function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
+function createDesktopClerkBridge(
+  tokens: Promise<ReturnType<typeof storage>>,
+  isDevelopment: boolean,
+) {
   return createClerkBridge({
-    storage: storage({ path: tokenDirectory }),
+    storage: {
+      getItem: async (key) => (await tokens).getItem(key),
+      setItem: async (key, value) => (await tokens).setItem(key, value),
+      removeItem: async (key) => (await tokens).removeItem(key),
+    },
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
@@ -103,19 +109,26 @@ function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean
   });
 }
 
+// Shared by the Clerk and pre-ready platform layers so every disk write follows this check.
+export const layerSafePaths = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const electronApp = yield* ElectronApp.ElectronApp;
+    const stopBlockedStartup = (message: string) =>
+      Effect.sync(() => {
+        showStartupBlockedDialog(message);
+      }).pipe(Effect.andThen(electronApp.quit));
+
+    yield* protectEvieStartup(environment, undefined, stopBlockedStartup);
+  }),
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const shell = yield* ElectronShell.ElectronShell;
   const path = yield* Path.Path;
-
-  const stopBlockedStartup = (message: string) =>
-    Effect.sync(() => {
-      showStartupBlockedDialog(message);
-    }).pipe(Effect.andThen(electronApp.quit));
-
-  yield* protectEvieStartup(environment, undefined, stopBlockedStartup);
 
   // Must not yield: the bridge registers a scheme Electron rejects once ready.
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
@@ -126,7 +139,6 @@ export const make = Effect.gen(function* () {
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
-  yield* protectEvieStartup(environment, recoverBeforeClerk, stopBlockedStartup);
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
@@ -150,13 +162,10 @@ export const make = Effect.gen(function* () {
     if (handleOpenUrl(url)) event.preventDefault();
   });
 
+  const tokens = Promise.withResolvers<ReturnType<typeof storage>>();
   yield* Effect.acquireRelease(
     Effect.try({
-      try: () =>
-        createDesktopClerkBridge(
-          path.resolve(environment.stateDir, "clerk"),
-          environment.isDevelopment,
-        ),
+      try: () => createDesktopClerkBridge(tokens.promise, environment.isDevelopment),
       catch: (cause) =>
         new DesktopClerkBridgeInitializationError({
           stateDir: environment.stateDir,
@@ -179,6 +188,7 @@ export const make = Effect.gen(function* () {
   // Clerk's scheme is now registered pre-ready, and no application runtime layer has opened
   // userdata yet. First-launch migration can safely await app.whenReady() to show progress UI.
   yield* importBeforeDesktopStartup(environment);
+  tokens.resolve(storage({ path: path.resolve(environment.stateDir, "clerk") }));
 
   return DesktopClerk.of({
     configure: Effect.gen(function* () {
@@ -277,4 +287,4 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(DesktopClerk, make);
+export const layer = Layer.effect(DesktopClerk, make).pipe(Layer.provide(layerSafePaths));
