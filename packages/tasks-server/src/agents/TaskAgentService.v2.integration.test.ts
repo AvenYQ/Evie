@@ -2675,8 +2675,7 @@ it.live.skip(
     ),
 );
 
-// Skip until B3 (thread.project.move) lands: saving a bot into another project dispatches it.
-it.live.skip(
+it.live(
   "bot appearance roundtrips through RPC without changing identity, memory or permissions",
   () =>
     runSlice("bots-appearance", ({ threads, repository, cwd }) =>
