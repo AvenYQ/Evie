@@ -1156,6 +1156,57 @@ describe("deriveMessagesTimelineRows", () => {
     expect(userRow?.revertTurnCount).toBe(0);
   });
 
+  it("keeps a long explanation written between tool calls visible and folds only the tools", () => {
+    const longText = "Here is the full reasoning the person needs to read. ".repeat(8);
+    const at = (seconds: number) => `2026-01-01T00:00:${String(seconds).padStart(2, "0")}Z`;
+    const message = (id: string, role: "user" | "assistant", text: string, seconds: number) => ({
+      id: `${id}-entry`,
+      kind: "message" as const,
+      createdAt: at(seconds),
+      message: {
+        id: id as never,
+        role,
+        text,
+        runId: role === "user" ? null : ("turn-1" as never),
+        createdAt: at(seconds),
+        updatedAt: at(seconds + 1),
+        streaming: false,
+      },
+    });
+    const work = (id: string, seconds: number) => ({
+      id: `${id}-entry`,
+      kind: "work" as const,
+      createdAt: at(seconds),
+      entry: {
+        id,
+        createdAt: at(seconds),
+        runId: "turn-1" as never,
+        label: "Ran command",
+        tone: "tool" as const,
+      },
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        message("user-1", "user", "Explain it", 0),
+        message("assistant-long", "assistant", longText, 5),
+        work("work-1", 8),
+        message("assistant-short", "assistant", "Checking.", 10),
+        work("work-2", 12),
+        message("assistant-final", "assistant", "Done", 20),
+      ],
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.map((row) => row.id)).toEqual([
+      "user-1-entry",
+      "turn-fold:turn-1",
+      "assistant-long-entry",
+      "assistant-final-entry",
+    ]);
+  });
+
   it("folds the first assistant message and settled work before the terminal response", () => {
     const timelineEntries = [
       {
