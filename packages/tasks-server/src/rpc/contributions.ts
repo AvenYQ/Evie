@@ -38,6 +38,7 @@ import {
   TaskAgentService,
 } from "../agents/TaskAgentService.ts";
 import { TaskSourceWake } from "../agents/TaskSourceWake.ts";
+import { BotService } from "../bots/BotService.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
 import { TaskPromptSettingsStore } from "../persistence/TaskPromptSettingsStore.ts";
 import { setTasksArchived } from "../taskArchive.ts";
@@ -535,6 +536,9 @@ const TASK_AGENTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
               if (gateError !== null) return yield* taskError(gateError);
               const agent = yield* repository.upsertAgent(candidate);
               yield* taskAgents.scheduleAgentChanged({ agent, reason: "upserted" });
+              // A bot's permanent chat carries its name.
+              if (Option.isSome(existing) && existing.value.name !== agent.name)
+                yield* (yield* BotService).nameChat(agent.id);
               return agent;
             }),
           ),

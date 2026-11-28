@@ -713,8 +713,7 @@ const seedBotAndAgent = Effect.gen(function* () {
     VALUES ('bot:named', 'bot-chat:named', ${project}, ${JSON.stringify([project])}, 0)`;
 });
 
-// Skip until batch 3 registers BotService.
-it.effect.skip("agent_update renaming a bot renames its chat and tells clients", () => {
+it.effect("agent_update renaming a bot renames its chat and tells clients", () => {
   const { layer, dispatched } = harness();
   return Effect.gen(function* () {
     yield* seedBotAndAgent;
@@ -761,8 +760,7 @@ it.effect("agent_update renaming a task agent leaves every chat alone", () => {
   }).pipe(Effect.provide(layer));
 });
 
-// Skip until batch 3 registers BotService.
-it.effect.skip("agent_delete leaves a bot to the user and says what deleting it would take", () => {
+it.effect("agent_delete leaves a bot to the user and says what deleting it would take", () => {
   const { layer } = harness();
   return Effect.gen(function* () {
     yield* seedBotAndAgent;
@@ -788,8 +786,7 @@ it.effect.skip("agent_delete leaves a bot to the user and says what deleting it 
   }).pipe(Effect.provide(layer));
 });
 
-// Skip until batch 3 registers BotService.
-it.effect.skip(
+it.effect(
   "bot_create and bot_update enforce mode ceilings, duplicate IDs, chat sync, and run-thread limits",
   () => {
     const { layer, dispatched, threadModes } = harness();

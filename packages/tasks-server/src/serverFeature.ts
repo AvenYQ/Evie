@@ -9,6 +9,10 @@ import {
 import { TaskAgentOrchestrationInstructionsLive } from "./agents/TaskAgentOrchestrationInstructions.ts";
 import { TaskAgentService, TaskAgentServiceLive } from "./agents/TaskAgentService.ts";
 import { TaskSourceWakeLive } from "./agents/TaskSourceWake.ts";
+import * as BotMentions from "./bots/BotMentions.ts";
+import { BotMcpToolsLive } from "./bots/BotMcpTools.ts";
+import * as Bots from "./bots/BotService.ts";
+import { BotContextLive, BOTS_RPC_CONTRIBUTION } from "./bots/contributions.ts";
 import { TaskToolContextResolverLive } from "./context/TaskToolContextResolver.ts";
 import { TaskMcpToolsLive } from "./mcp/TaskMcpTools.ts";
 import {
@@ -32,7 +36,12 @@ const taskAgentsLive = TaskAgentServiceLive.pipe(
 );
 
 export const TaskServicesLive = TaskToolServiceLive.pipe(
-  Layer.provideMerge(TaskToolContextResolverLive),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      TaskToolContextResolverLive,
+      BotMentions.layer.pipe(Layer.provideMerge(Bots.layer)),
+    ),
+  ),
   Layer.provideMerge(taskAgentsLive),
 );
 
@@ -45,9 +54,9 @@ const TaskRecoveryLive = Layer.effectDiscard(
 );
 
 /**
- * Tasks and task agents (workers): Evie batch 2 product feature.
- * Bots, automations, schedule, instruction updates, and inbox stay in the package
- * but are intentionally not registered here until batches 3/4.
+ * Tasks, task agents (workers) and bots: Evie batch 3 product feature.
+ * Automations, schedule, instruction updates, and inbox stay in the package
+ * but are intentionally not registered here until batch 4.
  */
 export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
   id: TASKS_FEATURE_ID,
@@ -63,6 +72,7 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
           TaskRecoveryLive,
           TaskAgentOrchestrationInstructionsLive,
           TaskChatToolHintsLive,
+          BotContextLive,
         ).pipe(Layer.provideMerge(TaskServicesLive)),
       ),
     },
@@ -72,8 +82,8 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
       id: "task-tools",
       ownerId: TASKS_FEATURE_ID,
       version: 1,
-      layer: eraseExperimentalServerLayer(TaskMcpToolsLive),
+      layer: eraseExperimentalServerLayer(Layer.merge(TaskMcpToolsLive, BotMcpToolsLive)),
     },
   ],
-  rpc: [...TASK_RPC_CONTRIBUTIONS],
+  rpc: [...TASK_RPC_CONTRIBUTIONS, BOTS_RPC_CONTRIBUTION],
 });

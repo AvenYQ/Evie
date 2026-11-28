@@ -196,8 +196,6 @@
     },
     "packages/tasks-server": {
       "includeEntryExports": true,
-      // Bots contribute their own RPC group; the host composes it in batch 3's own wiring.
-      "entry": ["src/bots/contributions.ts"],
     },
     "packages/tasks-web": {
       "includeEntryExports": true,

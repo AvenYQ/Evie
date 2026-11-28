@@ -361,7 +361,10 @@ describe("Evie tasks server wiring", () => {
           expect(toolNames).toContain("task_update");
           expect(toolNames).toContain("agent_create");
           expect(toolNames).toContain("agent_preset_apply");
-          expect(toolNames).not.toContain("bot_create");
+          // Batch 3 registers the bots: their tools and memory tools are listed.
+          expect(toolNames).toContain("bot_create");
+          expect(toolNames).toContain("bot_update");
+          expect(toolNames).toContain("bot_memory");
           expect(toolNames).not.toContain("automation_create");
           expect(toolNames).not.toContain("task_schedule_add");
           expect(toolNames).not.toContain("instruction_updates_get");
