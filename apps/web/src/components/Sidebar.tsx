@@ -142,6 +142,7 @@ import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { WEB_PRODUCT } from "../product/productEntry";
 import { ProductSidebarSections } from "../product/ProductSlots";
+import { productThreadActions, runProductThreadAction } from "../product/threadActions";
 import {
   holdsAllSidebarThreads,
   isSidebarThreadClaimed,
@@ -2809,6 +2810,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           timestampFormat,
           thread.environmentId,
         );
+        const featureActions = productThreadActions(threadRef, messages);
         const threadProjectGroup =
           projectGroupsRef.current.find((project) =>
             project.memberProjectRefs.some(
@@ -2855,6 +2857,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
+              featureActions,
             }),
             position,
             source,
@@ -2866,6 +2869,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
+        if (clicked.value.startsWith("feature:")) {
+          runProductThreadAction(featureActions, clicked.value, {
+            navigate: (options) => router.navigate(options),
+          });
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3384,16 +3393,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       </Combobox>
     ) : null;
 
-  // Placeholder slot for future peer sections (e.g. Bots); hidden until a feature supplies rows.
-  const registeredSidebarFeatureSections: ReadonlyArray<{
-    readonly id: string;
-    readonly rows: ReadonlyArray<{ readonly key: string }>;
-  }> = WEB_PRODUCT.features.flatMap((feature) =>
-    feature.sidebarSection ? [{ id: feature.id, rows: [] }] : [],
+  const hasSidebarFeatureSections = WEB_PRODUCT.features.some(
+    (feature) => feature.sidebarSection !== undefined,
   );
-  const populatedFeatureSectionIds = registeredSidebarFeatureSections
-    .filter((feature) => feature.rows.length > 0)
-    .map((feature) => feature.id);
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
@@ -3758,6 +3760,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       ];
                       // Flat mode: no Projects header; a single Chats header sits at the top above
                       // `pinned-header` so dnd-kit's sortable item geometry stays untouched.
+                      let featureSectionsInserted = false;
+                      const appendFeatureSections = () => {
+                        if (!hasSidebarFeatureSections || featureSectionsInserted) return;
+                        featureSectionsInserted = true;
+                        items.push(<ProductSidebarSections key="product-sidebar-sections" />);
+                      };
                       if (projectFolders === null && sidebarListItems.length > 0) {
                         items.push(
                           <SidebarListSectionHeader
@@ -3857,19 +3865,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               items.push(renderThreadRow(thread, "active", CHATS_FOLDER_ROW_ID));
                             }
                           }
-                          for (const featureId of populatedFeatureSectionIds) {
-                            items.push(
-                              <li
-                                key={`feature-section:${featureId}`}
-                                data-thread-selection-safe=""
-                                data-testid={`sidebar-feature-section-${featureId}`}
-                                className="mt-2 list-none"
-                              >
-                                <ProductSidebarSections featureId={featureId} />
-                              </li>,
-                            );
-                          }
+                          appendFeatureSections();
                           continue;
+                        }
+                        if (
+                          projectFolders === null &&
+                          (item.marker === "working-header" ||
+                            item.marker === "snoozed-header" ||
+                            item.marker === "settled-header")
+                        ) {
+                          appendFeatureSections();
                         }
                         switch (item.marker) {
                           case "pinned-header":
@@ -3981,6 +3986,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             break;
                         }
                       }
+                      appendFeatureSections();
                       return items;
                     })()}
                     {settledShelfExpanded && hiddenSettledCount > 0 ? (

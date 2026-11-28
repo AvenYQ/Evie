@@ -30,7 +30,8 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
-  | "delete";
+  | "delete"
+  | `feature:${string}`;
 
 export type DraftActionMenuId =
   | "copy"
@@ -123,6 +124,13 @@ export interface ThreadActionMenuState {
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
+  /** Entries product features add, such as turning a chat into a bot. */
+  readonly featureActions?: ReadonlyArray<{
+    readonly id: `feature:${string}`;
+    readonly label: string;
+    readonly icon?: string;
+    readonly children?: ReadonlyArray<ContextMenuItem<`feature:${string}`>>;
+  }>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
@@ -281,6 +289,13 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.featureActions ?? []).map((action, index) => ({
+      id: action.id,
+      label: action.label,
+      ...(action.icon === undefined ? {} : { icon: action.icon }),
+      ...(action.children === undefined ? {} : { children: action.children }),
+      ...(index === 0 ? { separatorBefore: true } : {}),
+    })),
     {
       id: "copy",
       label: resolve(msg("Copy", { $context: "submenu of things to copy" })),

@@ -1,26 +1,23 @@
 import {
-  createContext,
-  useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from "react";
-import {
-  closestCenter,
-  DndContext,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
-import { PlusIcon, SettingsIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotDashedIcon,
+  MessageCircleQuestionIcon,
+  PlusIcon,
+  SettingsIcon,
+  ShieldQuestionIcon,
+  UserRoundIcon,
+} from "lucide-react";
 import { useGT, useMessages } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -36,46 +33,35 @@ import { BOTS_RPC_METHODS, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Schema from "effect/Schema";
 import {
   useConnectedEnvironmentIds,
+  useEnvironmentProviders,
   usePrimaryEnvironmentId,
 } from "../../../../apps/web/src/state/environments.ts";
 import { useLocalStorage } from "../../../../apps/web/src/hooks/useLocalStorage.ts";
-import {
-  Collapsible,
-  CollapsiblePanel,
-} from "../../../../apps/web/src/components/ui/collapsible.tsx";
 import { MenuItem, MenuPopup } from "../../../../apps/web/src/components/ui/menu.tsx";
 import {
   SidebarRowContextMenu,
   SidebarRowContextMenuTrigger,
 } from "../../../../apps/web/src/sidebarThreadRow/SidebarRowContextMenu.ts";
-import { SidebarMenu, SidebarMenuItem } from "../../../../apps/web/src/components/ui/sidebar.tsx";
-import { SidebarEmptyRow } from "../../../../apps/web/src/sidebarProjects/SidebarEmptyRow.tsx";
 import { useSidebarProjectScope } from "../../../../apps/web/src/sidebarProjects/sidebarProjectScope.ts";
 import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
 } from "../../../../apps/web/src/components/ui/tooltip.tsx";
+import { SidebarHeaderIconButton } from "../../../../apps/web/src/components/sidebar/SidebarThreadHeader.tsx";
+import { SidebarListSectionHeader } from "../../../../apps/web/src/sidebarSections/SidebarListSectionHeader.tsx";
 import {
-  SidebarSectionHeader,
-  SidebarSectionHeaderAction,
-} from "../../../../apps/web/src/sidebarProjects/SidebarSectionHeader.tsx";
+  readSidebarSectionsOpen,
+  setSidebarSectionOpen,
+} from "../../../../apps/web/src/sidebarSections/sectionOpenStore.ts";
+import { ProviderInstanceIcon } from "../../../../apps/web/src/components/chat/ProviderInstanceIcon.tsx";
 import {
-  SIDEBAR_BOT_FACE_SLOT,
-  SIDEBAR_MENU_SCOPE,
-  SIDEBAR_SECTION_GAP,
-  SIDEBAR_SECTION_HEADER_GAP,
-} from "../../../../apps/web/src/sidebarMetrics/sidebarMetrics.ts";
-import {
-  SIDEBAR_LIST_ROW,
-  SIDEBAR_LIST_ROW_ACTIVE,
-  SIDEBAR_LIST_ROW_REST,
-  SidebarListRowEnd,
-  sidebarListRowActionClassName,
-  sidebarListRowExtraActionClassName,
-  sidebarListRowTitleClassName,
-} from "../../../../apps/web/src/sidebarThreadRow/sidebarListRow.tsx";
+  deriveProviderInstanceEntries,
+  shouldShowInstanceBadge,
+} from "../../../../apps/web/src/providerInstances.ts";
+import type { ThreadStatusLabelKind } from "../../../../apps/web/src/sidebarThreadRow/ThreadStatusLabel.tsx";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
+import { textDirection } from "../../../../apps/web/src/textDirection.ts";
 import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { errorToastDescription } from "../../../../apps/web/src/components/errors/ErrorDetails.tsx";
 import { useEnvironmentScope } from "../../../../apps/web/src/state/session.ts";
@@ -85,10 +71,7 @@ import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/ex
 import { claimSidebarThreads } from "../../../../apps/web/src/product/sidebarThreadClaims.ts";
 import { useTimelineMinimapByDay } from "../../../../apps/web/src/timelineMinimapDays/timelineMinimapDays.ts";
 import { useCompactComposerChat } from "../../../../apps/web/src/composerFooter/compactComposer.ts";
-import {
-  SidebarCompactTooltip,
-  useSidebarCompact,
-} from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
+import { useSidebarCompact } from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
 import {
   readTasksWebAccess,
   useTasksWebAccess,
@@ -99,15 +82,13 @@ import { filterIdsToComputerScope } from "../../../../apps/web/src/sidebarComput
 import { useComputerName } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import {
   TaskThreadRunCounts,
-  TaskThreadRunPill,
   TaskThreadTasksButton,
   TaskThreadTasksSubmenu,
 } from "../ui/TaskThreadRunCounts.tsx";
 import { botRowMenuEntries } from "./botMenu.ts";
-import { BOTS_ORDER_STORAGE_KEY, botOrderKey, moveBotInOrder, orderBots } from "./botOrder.ts";
+import { BOTS_ORDER_STORAGE_KEY, botOrderKey, orderBots } from "./botOrder.ts";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
-  BotAvatar,
   botPage,
   errorReason,
   readBotsUnsupported,
@@ -121,6 +102,26 @@ import {
 } from "./botData.tsx";
 
 export { BOTS_ORDER_STORAGE_KEY, botOrderKey };
+
+const BOTS_SECTION_ID = "feature:bots" as const;
+const BOTS_FOLDER_ROW_ID = "folder:bots";
+
+const BOT_STATUS_ICONS: Record<ThreadStatusLabelKind, typeof CircleDashedIcon> = {
+  preparing: CircleDashedIcon,
+  working: CircleDashedIcon,
+  waiting: CircleDotDashedIcon,
+  approval: ShieldQuestionIcon,
+  input: MessageCircleQuestionIcon,
+  request: UserRoundIcon,
+  done: CircleCheckIcon,
+  failed: CircleAlertIcon,
+  limited: CircleAlertIcon,
+};
+
+function BotStatusIcon(props: { readonly kind: ThreadStatusLabelKind }) {
+  const Icon = BOT_STATUS_ICONS[props.kind];
+  return <Icon aria-hidden className="size-3 shrink-0" />;
+}
 
 /**
  * The bot lists the one Bots section merges: this computer first, then each connected one, as
@@ -154,8 +155,7 @@ function useShownBots(lists: ReadonlyArray<BotSectionList>) {
 }
 
 /**
- * The Bots section's order, which the user sets by dragging. It is this browser's, as the
- * Projects section's manual order is: one list across every computer's bots.
+ * The Bots section's order, preserved across reloads.
  */
 function useBotOrder() {
   return useLocalStorage(BOTS_ORDER_STORAGE_KEY, NO_ORDER, botOrderSchema);
@@ -191,6 +191,18 @@ function openBotChat(
   });
 }
 
+function useBotsSectionOpen() {
+  const [open, setOpenState] = useState<boolean>(
+    () => readSidebarSectionsOpen()[BOTS_SECTION_ID] ?? true,
+  );
+  const toggle = () => {
+    const next = !open;
+    setSidebarSectionOpen(BOTS_SECTION_ID, next);
+    setOpenState(next);
+  };
+  return { open, toggle };
+}
+
 export function SidebarBots() {
   const { lists, rememberedCount } = useBotLists();
   const computerScope = useSidebarComputerScope();
@@ -203,57 +215,54 @@ export function SidebarBots() {
 }
 
 /**
- * The Bots section's room while its lists load, as many rows as they last had, so Threads
- * below it does not jump when they arrive.
+ * The Bots section's header while its lists load, keeping section position stable inside the
+ * thread `<ul>` without rendering placeholder avatars.
  */
 function LoadingBotsSection({ rows }: { readonly rows: number }) {
   const gt = useGT();
-  const [open] = useLocalStorage(BOTS_OPEN_STORAGE_KEY, true, Schema.Boolean);
+  const [open] = useState<boolean>(() => readSidebarSectionsOpen()[BOTS_SECTION_ID] ?? true);
   return (
-    <div aria-hidden inert data-bots-loading="">
-      <div className={SIDEBAR_SECTION_GAP}>
-        <SidebarSectionHeader
-          title={gt("Bots")}
-          open={open}
-          onToggle={() => {}}
-          action={
-            <SidebarSectionHeaderAction
-              label={gt("New bot")}
-              track="bots.create"
-              onClick={() => {}}
+    <>
+      <SidebarListSectionHeader
+        testId="sidebar-bots-header"
+        toggleTestId="sidebar-bots-toggle"
+        className="mt-2"
+        label={gt("Bots")}
+        expanded={open}
+        onToggle={() => {}}
+        actions={
+          <SidebarHeaderIconButton
+            data-testid="sidebar-bots-new-button"
+            data-track="bots.create"
+            label={gt("New bot")}
+            className="size-6"
+            disabled
+            onClick={() => {}}
+          >
+            <PlusIcon aria-hidden className="size-3.5" />
+          </SidebarHeaderIconButton>
+        }
+      />
+      {open && rows > 0
+        ? Array.from({ length: rows }, (_, index) => (
+            <li
+              key={`bot-loading-${index}`}
+              aria-hidden
+              data-bots-loading=""
+              data-thread-selection-safe=""
+              className="list-none"
             >
-              <PlusIcon />
-            </SidebarSectionHeaderAction>
-          }
-        />
-      </div>
-      {open ? (
-        <div className={`${SIDEBAR_SECTION_HEADER_GAP} ${SIDEBAR_MENU_SCOPE}`}>
-          <SidebarMenu>
-            {rows === 0 ? (
-              <SidebarEmptyRow label={gt("New bot")} disabled onClick={() => {}} />
-            ) : (
-              Array.from({ length: rows }, (_, index) => (
-                <SidebarMenuItem key={index}>
-                  <div className={cn(SIDEBAR_LIST_ROW, SIDEBAR_LIST_ROW_REST)}>
-                    <span className={SIDEBAR_BOT_FACE_SLOT} />
-                  </div>
-                </SidebarMenuItem>
-              ))
-            )}
-          </SidebarMenu>
-        </div>
-      ) : null}
-    </div>
+              <div className="flex h-9 items-center px-2.5 ps-9" />
+            </li>
+          ))
+        : null}
+    </>
   );
 }
 
-const BOTS_OPEN_STORAGE_KEY = "evie:bots-open";
-
 /**
- * The Bots section of a picked computer that shows none: offline, its last known bots dimmed
- * (its info popover in the Computers section says why); connected but too old for bots, a note
- * saying so. Nothing while it still loads, or while offline with no bots seen yet.
+ * The Bots section of a picked computer that shows none: offline, its last known bots dimmed;
+ * connected but too old for bots, a note saying so.
  */
 function UnavailableComputerBots({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -273,68 +282,59 @@ function UnavailableComputerBots({ environmentId }: { readonly environmentId: En
       ).map(({ bot }) => bot);
   if (!connected && lastBots.length === 0) return null;
   return (
-    <div className={SIDEBAR_SECTION_GAP} data-computer-bots={connected ? "unsupported" : "offline"}>
-      <SidebarSectionHeader title={gt("Bots")} open onToggle={() => {}} />
-      <div className={`${SIDEBAR_SECTION_HEADER_GAP} ${SIDEBAR_MENU_SCOPE}`}>
-        {connected ? (
-          <p className="px-3 pt-1 text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
-            {name
-              ? gt("Bots need a newer Evie on {name}.", { name })
-              : gt("Bots need a newer Evie on this computer.")}
-          </p>
-        ) : (
-          <div className="opacity-55" aria-disabled>
-            <SidebarMenu>
-              {lastBots.map((bot) => (
-                <SidebarMenuItem key={bot.agent.id}>
-                  <div className={cn(SIDEBAR_LIST_ROW, "text-sidebar-foreground")}>
-                    <span className={SIDEBAR_BOT_FACE_SLOT}>
-                      <BotAvatar
-                        id={bot.agent.id}
-                        appearance={bot.appearance}
-                        state="idle"
-                        size={20}
-                      />
-                    </span>
-                    <span className={sidebarListRowTitleClassName(false)}>{bot.agent.name}</span>
-                  </div>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </div>
-        )}
-      </div>
-    </div>
+    <>
+      <SidebarListSectionHeader
+        testId="sidebar-bots-header"
+        toggleTestId="sidebar-bots-toggle"
+        className="mt-2"
+        label={gt("Bots")}
+        expanded
+        onToggle={() => {}}
+      />
+      {connected ? (
+        <li
+          data-computer-bots="unsupported"
+          data-thread-selection-safe=""
+          className="list-none px-3 py-1 text-xs text-sidebar-muted-foreground"
+        >
+          {name
+            ? gt("Bots need a newer Evie on {name}.", { name })
+            : gt("Bots need a newer Evie on this computer.")}
+        </li>
+      ) : (
+        lastBots.map((bot) => (
+          <li
+            key={bot.agent.id}
+            data-computer-bots="offline"
+            data-thread-selection-safe=""
+            aria-disabled
+            className="list-none opacity-55"
+          >
+            <div className="flex h-9 items-center gap-2.5 px-2.5 ps-9 text-sm text-sidebar-foreground">
+              <span className="min-w-0 flex-1 truncate">{bot.agent.name}</span>
+            </div>
+          </li>
+        ))
+      )}
+    </>
   );
 }
 
-// useSensor memoizes on its options' identity; fresh ones rebuild the DndContext.
-const DRAG_SENSOR_OPTIONS = { activationConstraint: { distance: 6 } };
-const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToParentElement];
-
-/** The one Bots section over the computers' lists, in the order the user dragged. */
+/**
+ * Evie's in-list Bots section: renders `<SidebarListSectionHeader>` and each bot `<li>` directly
+ * into the sidebar's single `<ul>` with `data-sidebar-parent="folder:bots"` so weft selection and
+ * hover capsules work identically to Projects and Chats rows.
+ */
 export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectionList> }) {
   const gt = useGT();
-  const [order, setOrder] = useBotOrder();
+  const [order] = useBotOrder();
   const shown = orderBots(useShownBots(lists), order);
-  const sensors = useSensors(useSensor(PointerSensor, DRAG_SENSOR_OPTIONS));
-  const handleDragEnd = (event: DragEndEvent) => {
-    if (event.over === null) return;
-    setOrder(
-      moveBotInOrder({
-        order,
-        lists,
-        activeKey: String(event.active.id),
-        overKey: String(event.over.id),
-      }),
-    );
-  };
   // New bots go to the first computer shown: this one in All computers.
   const createOn = lists[0]!.environmentId;
   const canWrite = useExperimentalFeatureRpcPermission(createOn, BOTS_RPC_METHODS.save);
   const navigate = useNavigate();
   const isActive = useIsBotActive();
-  const [open, setOpen] = useLocalStorage(BOTS_OPEN_STORAGE_KEY, true, Schema.Boolean);
+  const { open, toggle } = useBotsSectionOpen();
   // Each bot's chat belongs here, so Threads leaves it out, even while the
   // Projects filter hides its bot; a removed bot's chat returns there with the next list.
   const chatKeys = lists
@@ -348,99 +348,93 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     if (canWrite) void navigate(botPage(createOn));
   };
   return (
-    <Collapsible open={open}>
-      <div className={SIDEBAR_SECTION_GAP}>
-        <SidebarSectionHeader
-          title={gt("Bots")}
-          open={open}
-          onToggle={() => setOpen(!open)}
-          action={
-            <SidebarSectionHeaderAction label={gt("New bot")} track="bots.create" onClick={create}>
-              <PlusIcon />
-            </SidebarSectionHeaderAction>
-          }
-        />
-      </div>
-      {/* Each bot's run pill rises above its compact target, over the panel's top edge. */}
-      <CollapsiblePanel className="[[data-sidebar-compact=true]_&]:overflow-visible">
-        <div className={`${SIDEBAR_SECTION_HEADER_GAP} ${SIDEBAR_MENU_SCOPE}`}>
-          <SidebarMenu>
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              modifiers={DRAG_MODIFIERS}
-              onDragEnd={handleDragEnd}
+    <>
+      <SidebarListSectionHeader
+        testId="sidebar-bots-header"
+        toggleTestId="sidebar-bots-toggle"
+        className="mt-2"
+        label={gt("Bots")}
+        expanded={open}
+        onToggle={toggle}
+        actions={
+          <SidebarHeaderIconButton
+            data-testid="sidebar-bots-new-button"
+            data-track="bots.create"
+            label={gt("New bot")}
+            className="size-6"
+            disabled={!canWrite}
+            onClick={create}
+          >
+            <PlusIcon aria-hidden className="size-3.5" />
+          </SidebarHeaderIconButton>
+        }
+      />
+      {open ? (
+        <>
+          {shown.map(({ environmentId, bot }) => (
+            <BotRow
+              key={botOrderKey(environmentId, bot)}
+              environmentId={environmentId}
+              bot={bot}
+              active={isActive(environmentId, bot)}
+              onOpen={() => openBotChat(navigate, environmentId, bot)}
+              onSettings={() => {
+                void navigate(botPage(environmentId, { bot: bot.agent.id }));
+              }}
+            />
+          ))}
+          {shown.length === 0 && lists.some((list) => list.bots.length > 0) ? (
+            <li
+              data-thread-selection-safe=""
+              className="list-none px-9 py-1.5 text-xs text-sidebar-muted-foreground"
             >
-              <SortableContext
-                items={shown.map(({ environmentId, bot }) => botOrderKey(environmentId, bot))}
-                strategy={verticalListSortingStrategy}
-              >
-                {shown.map(({ environmentId, bot }) => (
-                  <SortableBotItem
-                    key={botOrderKey(environmentId, bot)}
-                    id={botOrderKey(environmentId, bot)}
-                  >
-                    <BotRow
-                      environmentId={environmentId}
-                      bot={bot}
-                      active={isActive(environmentId, bot)}
-                      onOpen={() => openBotChat(navigate, environmentId, bot)}
-                      onSettings={() => {
-                        void navigate(botPage(environmentId, { bot: bot.agent.id }));
-                      }}
-                    />
-                  </SortableBotItem>
-                ))}
-              </SortableContext>
-            </DndContext>
-            {/* The section always shows; the Projects filter only picks its rows. */}
-            {shown.length > 0 ? null : lists.some((list) => list.bots.length > 0) ? (
-              <li className="px-3 py-1 text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
-                {gt("No bots in this project")}
-              </li>
-            ) : (
-              <SidebarEmptyRow label={gt("New bot")} disabled={!canWrite} onClick={create} />
-            )}
-          </SidebarMenu>
-        </div>
-      </CollapsiblePanel>
-    </Collapsible>
+              {gt("No bots in this project")}
+            </li>
+          ) : null}
+        </>
+      ) : null}
+    </>
   );
 }
 
-/** Whether the row's bot is lifted under the pointer, which keeps its tooltips closed. */
-const BotDragging = createContext(false);
+function BotProviderIcon(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
+  const providersByEnvironment = useEnvironmentProviders();
+  const instanceId = props.bot.agent.config.modelSelection?.instanceId;
+  const entry = useMemo(() => {
+    if (!instanceId) return null;
+    const entries = deriveProviderInstanceEntries(
+      providersByEnvironment.get(props.environmentId) ?? [],
+    );
+    const current = entries.find((candidate) => candidate.instanceId === instanceId) ?? null;
+    if (current === null) return null;
+    return {
+      current,
+      showBadge: shouldShowInstanceBadge(current, entries),
+    };
+  }, [instanceId, props.environmentId, providersByEnvironment]);
 
-/**
- * A Bots row the pointer drags, in both the full sidebar and its icon column. The rename
- * field keeps the pointer for selecting text. Its row is a stable child, so a pointer move
- * re-renders only this item.
- */
-function SortableBotItem(props: { readonly id: string; readonly children: ReactNode }) {
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: props.id,
-  });
-  // dnd-kit's sensor swallows the click that ends a drag, so a drop never opens the bot.
+  if (entry === null) return null;
   return (
-    <SidebarMenuItem
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(isDragging && "relative z-20")}
-      data-dragging={isDragging || undefined}
-      onPointerDown={(event) => {
-        if ((event.target as Element).closest("input") === null) listeners?.onPointerDown?.(event);
-      }}
-    >
-      <BotDragging.Provider value={isDragging}>{props.children}</BotDragging.Provider>
-    </SidebarMenuItem>
+    <span aria-hidden className="inline-flex shrink-0 items-center">
+      <ProviderInstanceIcon
+        driverKind={entry.current.driverKind}
+        displayName={entry.current.displayName}
+        accentColor={entry.current.accentColor}
+        acpRegistryAgentId={entry.current.acpRegistryAgentId}
+        acpRegistryIconUrl={entry.current.acpRegistryIconUrl}
+        showBadge={entry.showBadge}
+        size="compact"
+        iconClassName="size-3 opacity-60"
+      />
+    </span>
   );
 }
 
 /**
- * A bot's sidebar row from the compact thread row's parts: face (its state, which the name's
- * tooltip says), name, run counts, and settings where a thread row has "…". A chat with tasks
- * but no counts offers its tasks menu from an icon next to settings. Double-click renames it.
- * A right-click offers settings and tasks, which the compact sidebar shows no button for.
+ * A bot's sidebar row matching Evie's folder-style thread row (`data-sidebar-parent="folder:bots"`):
+ * no leading avatar or colored icon; trailing slot shows existing status indicators or model icon,
+ * and reveals the settings button on hover/focus. Double-click renames; right-click opens Settings
+ * and Tasks.
  */
 export function BotRow({
   environmentId,
@@ -458,8 +452,7 @@ export function BotRow({
   const gt = useGT();
   const m = useMessages();
   const status = useBotStatus(environmentId, bot);
-  const detail = m(status.detail);
-  const dragging = useContext(BotDragging);
+  const detail = status.detail ? m(status.detail) : null;
   const compact = useSidebarCompact();
   const canRename = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && !compact;
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -470,6 +463,8 @@ export function BotRow({
   useTasksWebAccessRevision();
   const menuEntries = botRowMenuEntries(readTasksWebAccess(environmentId).canReadTasks);
   const renameDone = useRef(false);
+  const threadKey = scopedThreadKey(scopeThreadRef(environmentId, bot.threadId));
+
   const commitRename = (title: string) => {
     renameDone.current = true;
     setRenaming(null);
@@ -501,122 +496,191 @@ export function BotRow({
       }
     });
   };
+
   const isRowEvent = (event: ReactMouseEvent | ReactKeyboardEvent) =>
     (event.target as Element).closest("button, input") === null;
-  const nameClassName = sidebarListRowTitleClassName(active);
-  return (
-    <>
-      <SidebarRowContextMenu disabled={renaming !== null}>
-        <SidebarCompactTooltip
-          label={detail ? `${bot.agent.name}: ${detail}` : bot.agent.name}
-          disabled={dragging}
-        >
-          <SidebarRowContextMenuTrigger
-            render={
-              <div
-                role="button"
-                tabIndex={0}
-                aria-current={active ? "page" : undefined}
-                data-sidebar-list-row=""
-                className={cn(
-                  SIDEBAR_LIST_ROW,
-                  active ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
-                  // Lifted under the pointer, as a dragged thread row is.
-                  "group-data-[dragging]/menu-item:bg-sidebar group-data-[dragging]/menu-item:bg-linear-to-b group-data-[dragging]/menu-item:from-sidebar-row-active group-data-[dragging]/menu-item:to-sidebar-row-active group-data-[dragging]/menu-item:opacity-100 group-data-[dragging]/menu-item:shadow-lg",
-                )}
-                onClick={(event) => {
-                  if (isRowEvent(event)) onOpen();
-                }}
-                onDoubleClick={(event) => {
-                  if (!canRename || renaming !== null || !isRowEvent(event)) return;
-                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                  event.preventDefault();
-                  renameDone.current = false;
-                  setRenaming(bot.agent.name);
-                }}
-                onKeyDown={(event) => {
-                  if (event.target !== event.currentTarget) return;
-                  if (event.key !== "Enter" && event.key !== " ") return;
-                  event.preventDefault();
-                  onOpen();
-                }}
-              >
-                {/* Switching styles moves nothing: the slot keeps the icon size. */}
-                <span className={SIDEBAR_BOT_FACE_SLOT}>
-                  <BotAvatar
-                    id={bot.agent.id}
-                    appearance={bot.appearance}
-                    state={status.state}
-                    size={20}
-                  />
-                </span>
-                {renaming !== null ? (
-                  <input
-                    autoFocus
-                    value={renaming}
-                    aria-label={gt("Bot name")}
-                    onChange={(event) => setRenaming(event.target.value)}
-                    onFocus={(event) => event.currentTarget.select()}
-                    onKeyDown={(event) => {
-                      event.stopPropagation();
-                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        commitRename(renaming);
-                      } else if (event.key === "Escape") {
-                        event.preventDefault();
-                        renameDone.current = true;
-                        setRenaming(null);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (!renameDone.current) commitRename(renaming);
-                    }}
-                    className="min-w-0 flex-1 rounded-sm border border-input bg-card px-1 text-sm text-card-foreground outline-none focus:border-foreground"
-                  />
-                ) : detail ? (
-                  <Tooltip disabled={dragging}>
-                    <TooltipTrigger render={<span className={nameClassName} />}>
-                      {bot.agent.name}
-                    </TooltipTrigger>
-                    <TooltipPopup side="top">{detail}</TooltipPopup>
-                  </Tooltip>
-                ) : (
-                  <span className={nameClassName}>{bot.agent.name}</span>
-                )}
-                <SidebarListRowEnd
-                  pinned={tasksMenuOpen}
-                  action={
-                    <button
-                      type="button"
-                      aria-label={gt("Settings for {name}", { name: bot.agent.name })}
-                      className={sidebarListRowActionClassName(tasksMenuOpen)}
-                      onClick={onSettings}
-                    >
-                      <SettingsIcon />
-                    </button>
-                  }
-                >
-                  <TaskThreadRunCounts
-                    environmentId={environmentId}
-                    threadId={bot.threadId}
-                    fallback={
-                      bot.chatHasTasks ? (
-                        <TaskThreadTasksButton
-                          environmentId={environmentId}
-                          threadId={bot.threadId}
-                          label={gt("Tasks for {name}", { name: bot.agent.name })}
-                          className={sidebarListRowExtraActionClassName(tasksMenuOpen)}
-                          onOpenChange={setTasksMenuOpen}
-                        />
-                      ) : null
-                    }
-                  />
-                </SidebarListRowEnd>
-              </div>
-            }
+
+  const trailingStatus =
+    status.label !== null && status.label.kind !== "draft" ? (
+      <span
+        role="status"
+        data-testid="sidebar-row-status"
+        data-status={status.label.kind}
+        className={cn(
+          "inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap",
+          status.label.className,
+        )}
+      >
+        <BotStatusIcon kind={status.label.kind} />
+        {m(status.label.label)}
+      </span>
+    ) : (
+      <TaskThreadRunCounts
+        environmentId={environmentId}
+        threadId={bot.threadId}
+        fallback={<BotProviderIcon environmentId={environmentId} bot={bot} />}
+      />
+    );
+
+  const rowSurface = (
+    <div
+      role="button"
+      tabIndex={0}
+      data-sidebar-row={threadKey}
+      data-sidebar-parent={BOTS_FOLDER_ROW_ID}
+      data-testid="sidebar-row-folder"
+      data-bot-id={bot.agent.id}
+      aria-label={
+        status.label !== null ? `${bot.agent.name}, ${m(status.label.label)}` : bot.agent.name
+      }
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "group/sidebar-row relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-md px-2.5 ps-9 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        active
+          ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+          : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+      )}
+      onClick={(event) => {
+        if (isRowEvent(event)) onOpen();
+      }}
+      onDoubleClick={(event) => {
+        if (!canRename || renaming !== null || !isRowEvent(event)) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        renameDone.current = false;
+        setRenaming(bot.agent.name);
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onOpen();
+      }}
+    >
+      {/* First child div enables weft.css hover nudge identically to folder thread rows. */}
+      <div className="flex h-6 min-w-0 flex-1 items-center gap-2.5">
+        {renaming !== null ? (
+          <input
+            autoFocus
+            value={renaming}
+            dir="auto"
+            aria-label={gt("Bot name")}
+            onChange={(event) => setRenaming(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitRename(renaming);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                renameDone.current = true;
+                setRenaming(null);
+              }
+            }}
+            onBlur={() => {
+              if (!renameDone.current) commitRename(renaming);
+            }}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            className="-mx-1 min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
           />
-        </SidebarCompactTooltip>
+        ) : detail ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-start text-sm transition-opacity motion-reduce:transition-none",
+                    active
+                      ? "font-medium text-foreground"
+                      : "font-normal text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground",
+                  )}
+                  dir={textDirection(bot.agent.name)}
+                />
+              }
+            >
+              {bot.agent.name}
+            </TooltipTrigger>
+            <TooltipPopup side="top">{detail}</TooltipPopup>
+          </Tooltip>
+        ) : (
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-start text-sm transition-opacity motion-reduce:transition-none",
+              active
+                ? "font-medium text-foreground"
+                : "font-normal text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground",
+            )}
+            dir={textDirection(bot.agent.name)}
+          >
+            {bot.agent.name}
+          </span>
+        )}
+        <span className="relative ml-auto flex h-6 min-w-6 shrink-0 items-center justify-end">
+          <span
+            className={cn(
+              "inline-flex items-center justify-end gap-1 tabular-nums text-secondary-label transition-opacity",
+              tasksMenuOpen
+                ? "opacity-0"
+                : "group-any-hover/sidebar-row:opacity-0 group-focus-visible/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-row:opacity-0",
+            )}
+          >
+            {trailingStatus}
+          </span>
+          <span
+            className={cn(
+              "absolute inset-y-0 right-0 flex items-center gap-0.5 transition-opacity",
+              tasksMenuOpen
+                ? "pointer-events-auto opacity-100"
+                : "pointer-events-none opacity-0 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:opacity-100 group-has-[:focus-visible]/sidebar-row:pointer-events-auto group-has-[:focus-visible]/sidebar-row:opacity-100",
+            )}
+          >
+            {bot.chatHasTasks ? (
+              <TaskThreadTasksButton
+                environmentId={environmentId}
+                threadId={bot.threadId}
+                label={gt("Tasks for {name}", { name: bot.agent.name })}
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                onOpenChange={setTasksMenuOpen}
+              />
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={gt("Settings for {name}", { name: bot.agent.name })}
+                    data-testid={`sidebar-bot-settings-${bot.agent.id}`}
+                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSettings();
+                    }}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                  />
+                }
+              >
+                <SettingsIcon aria-hidden className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                {gt("Settings for {name}", { name: bot.agent.name })}
+              </TooltipPopup>
+            </Tooltip>
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+
+  return (
+    <li
+      data-thread-item={threadKey}
+      className="list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]"
+    >
+      <SidebarRowContextMenu disabled={renaming !== null}>
+        <SidebarRowContextMenuTrigger render={rowSurface} />
         {/* A sibling of the row: clicks in the portaled menu do not bubble to the row. */}
         <MenuPopup align="start" sideOffset={2}>
           {menuEntries.map((entry) =>
@@ -635,20 +699,13 @@ export function BotRow({
           )}
         </MenuPopup>
       </SidebarRowContextMenu>
-      <TaskThreadRunPill
-        environmentId={environmentId}
-        threadId={bot.threadId}
-        name={bot.agent.name}
-      />
-    </>
+    </li>
   );
 }
 
 /**
- * The chat header accessory. A bot chat has no header: the marker hides the
- * header's content (`ChatHeader`), and the bar floats over the chat with only
- * the window controls (`ChatView`). Its composer rests as the compact row. Other chats are left as they are; the
- * thread's action menu offers turning one into a bot.
+ * The chat header accessory for a bot's permanent chat. Keeps Evie's native chat header
+ * while marking the chat for day-grouped minimap ticks and compact composer preferences.
  */
 export function BotHeader({
   environmentId,
@@ -663,6 +720,5 @@ export function BotHeader({
   // A bot chat runs for days: its minimap shows one tick per day.
   useTimelineMinimapByDay(chatKey);
   useCompactComposerChat(chatKey);
-  if (!isBotChat) return null;
-  return <span hidden data-chat-header-hidden />;
+  return null;
 }

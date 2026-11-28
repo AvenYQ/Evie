@@ -3,19 +3,12 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { describeError } from "@t3tools/client-runtime/errors";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { gtFallback, msg, type useGT } from "gt-react";
-import {
-  defaultBotAppearance,
-  type Bot,
-  type BotAppearance,
-  type TaskAgent,
-  type TaskAgentId,
-} from "@t3tools/tasks-contracts/v1";
+import { type Bot, type TaskAgent, type TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import { useThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { environmentThreadShells } from "../../../../apps/web/src/state/threads.ts";
 import { appAtomRegistry } from "../../../../apps/web/src/rpc/atomRegistry.ts";
 import { resolveThreadLastVisitedAt } from "../../../../apps/web/src/components/Sidebar.logic.ts";
 import { useUiStateStore } from "../../../../apps/web/src/uiStateStore.ts";
-import { ConfigurableBotCharacter } from "../../../../apps/web/src/components/bot-character-configurable/ConfigurableBotCharacter.tsx";
 import { holdClientNotice } from "../../../../apps/web/src/sidebarNotifications/clientNotices.ts";
 import { allSidebarThreadsClaimKey } from "../../../../apps/web/src/product/sidebarThreadClaims.ts";
 import { writeLocalStorageValue } from "../../../../apps/web/src/hooks/useLocalStorage.ts";
@@ -39,7 +32,6 @@ import {
   botTaskRunRequest,
   botTaskRunRequestStatus,
   botTaskStatus,
-  type BotCharacterState,
 } from "./botStatus.ts";
 
 interface BotList {
@@ -399,33 +391,6 @@ export function botPage(
 /** A bot's own agent: its one trigger is the tag the bot was saved with. */
 export const isBotAgent = (agent: Pick<TaskAgent, "id" | "startTags">) =>
   agent.startTags.length === 1 && agent.startTags[0] === `bot:${agent.id}`;
-
-/**
- * The bot's shape character. Portraits are hidden for now, so every bot draws its character,
- * and a bot that never chose a look draws the one its id derives.
- */
-export function BotAvatar({
-  id,
-  appearance,
-  state,
-  size,
-}: {
-  readonly id: string;
-  readonly appearance: BotAppearance | null | undefined;
-  readonly state: BotCharacterState;
-  readonly size: number;
-}) {
-  return (
-    <ConfigurableBotCharacter
-      appearance={appearance ?? defaultBotAppearance(id)}
-      state={state}
-      // The character leaves more room around its body than a portrait does, so it is
-      // drawn a fifth larger to look the same size.
-      size={Math.round(size * 1.2)}
-      decorative
-    />
-  );
-}
 
 const noRequest = () => null;
 

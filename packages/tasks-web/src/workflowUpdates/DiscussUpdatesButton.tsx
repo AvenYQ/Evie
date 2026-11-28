@@ -25,7 +25,7 @@ import {
 import { useHandleNewThread } from "../../../../apps/web/src/hooks/useHandleNewThread.ts";
 import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { useProjects } from "../../../../apps/web/src/state/entities.ts";
-import { BotAvatar, useBotSectionLists } from "../bots/botData.tsx";
+import { useBotSectionLists } from "../bots/botData.tsx";
 
 /** Puts the brief in a chat's composer: a short ask, and the full brief as an attached file. */
 function placeBrief(
@@ -152,7 +152,6 @@ export function DiscussUpdatesButton({
       <MenuPopup align="start">
         {bots.map((bot) => (
           <MenuItem key={bot.agent.id} onClick={() => openBot(bot)}>
-            <BotAvatar id={bot.agent.id} appearance={bot.appearance} state="idle" size={18} />
             {bot.agent.name}
           </MenuItem>
         ))}
