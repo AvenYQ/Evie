@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { converter } from "culori/fn";
-import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
+import { BUILT_IN_THEMES, T3_CODE_LIGHT_THEME_COLORS } from "@t3tools/shared/themePalettes";
 
 import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChipAccents";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import {
   applyThemePalette,
+  withReadableStatusText,
   canonicalThemePreference,
   contextChipVariables,
   getThemeDefinition,
@@ -806,5 +807,21 @@ describe("stored theme preferences", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+});
+
+describe("withReadableStatusText", () => {
+  it("replaces an error foreground meant for a solid red with readable red text", () => {
+    const colors = {
+      ...T3_CODE_LIGHT_THEME_COLORS,
+      surface: "#f5ebdc",
+      error: "#a44932",
+      errorForeground: "#ffffff",
+      errorSurface: "#eee4d5",
+    };
+    const fixed = withReadableStatusText(colors);
+    expect(fixed.errorForeground).not.toBe("#ffffff");
+    expect(withReadableStatusText(fixed).errorForeground).toBe(fixed.errorForeground);
+    expect(withReadableStatusText(T3_CODE_LIGHT_THEME_COLORS)).toEqual(T3_CODE_LIGHT_THEME_COLORS);
   });
 });
