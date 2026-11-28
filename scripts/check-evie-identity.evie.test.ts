@@ -146,7 +146,7 @@ export const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
     );
   });
 
-  it("负例｜httpCors 的渲染进程 origin 改回 t3code://app", () => {
+  it("负例｜httpCors 的窗口 origin 写死字面量，不走 evieIdentity 常量", () => {
     const report = fixtureRepo({
       "apps/server/src/httpCors.ts": `export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"];
 `,
@@ -154,7 +154,7 @@ export const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
     assertMentions(
       problemsIn(report, "apps/server/src/httpCors.ts"),
       '仍有官方值 "t3code://app"',
-      "缺少 EVIE_PROTOCOL_SCHEME",
+      "缺少 EVIE_WINDOW_ORIGIN_SCHEME",
       "窗口请求本地后端被 CORS 拒",
     );
     // 同一条还会被通用扫描抓到，规则不是只靠登记表。
