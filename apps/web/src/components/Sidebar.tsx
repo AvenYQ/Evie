@@ -137,7 +137,12 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { isSidebarThreadClaimed } from "../product/sidebarThreadClaims";
+import {
+  holdsAllSidebarThreads,
+  isSidebarThreadClaimed,
+  useClaimedSidebarThreadKeys,
+} from "../product/sidebarThreadClaims";
+import { SidebarFixedSections } from "../sidebarSections/SidebarFixedSections";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -504,6 +509,7 @@ function useSidebarThreads(input: {
   const settledVisibleCount =
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
+  const claimedThreadKeys = useClaimedSidebarThreadKeys();
   const partition = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
@@ -513,7 +519,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
-    claimedThreadKeys: NO_CLAIMED_THREAD_KEYS,
+    claimedThreadKeys,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -592,6 +598,7 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    holdingAllThreads: holdsAllSidebarThreads(claimedThreadKeys),
     threads,
     workingShelfEnabled,
     searchableThreads: [
@@ -1360,6 +1367,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     workingShelfEnabled,
+    holdingAllThreads,
     pinnedThreads,
     draggableThreadKeys,
     activeReorderableThreadKeys,
@@ -3368,6 +3376,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        <SidebarFixedSections
+          projectGroups={projectGroups}
+          projectScopeKeys={projectScopeKeys}
+          onSelectProjectScope={setProjectScopeKeys}
+          onToggleProjectScope={toggleProjectScopeKey}
+          onAddProject={openAddProjectCommandPalette}
+          onProjectContextMenu={handleProjectFolderContextMenu}
+        />
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
@@ -3454,6 +3470,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
+          !holdingAllThreads &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +

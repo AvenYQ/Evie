@@ -9,6 +9,8 @@ import { useMessages } from "gt-react";
 import { BlankWorkspacePage } from "../components/BlankWorkspacePage";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
+import { cn } from "../lib/utils";
+import type { SidebarNavigationRowPlan } from "../sidebarSections/plan";
 import { WEB_PRODUCT } from "./productEntry";
 import { useHiddenRightPanelSurfaces } from "./rightPanelSurfaceVisibility";
 import type {
@@ -58,26 +60,49 @@ function useNavigateTo() {
   };
 }
 
+const navigationById = new Map(WEB_PRODUCT.navigation.map((item) => [item.id, item] as const));
+
 /** Feature entries in the sidebar's primary navigation. */
-export function ProductSidebarNavigation() {
+export function ProductSidebarNavigation(props?: {
+  readonly rows?: ReadonlyArray<SidebarNavigationRowPlan>;
+  readonly onNavigate?: () => void;
+}) {
   const m = useMessages();
   const navigateTo = useNavigateTo();
   const pathname = useLocation({ select: (location) => location.pathname });
-  if (rowNavigation.length === 0) return null;
+  const entries =
+    props?.rows !== undefined
+      ? props.rows.flatMap((row) => {
+          const item = navigationById.get(row.id);
+          return item ? [{ item, active: row.active }] : [];
+        })
+      : rowNavigation.map((item) => ({
+          item,
+          active: isExperimentalWebNavigationActive(item, pathname),
+        }));
+  if (entries.length === 0) return null;
   return (
     <SidebarMenu>
-      {rowNavigation.map((item) => {
+      {entries.map(({ item, active }) => {
         const Icon = item.icon;
         const Accessory = item.accessory;
         return (
           <SidebarMenuItem key={item.id}>
             <SidebarMenuButton
+              type="button"
               tooltip={m(item.label)}
               data-track={`nav.${item.id}`}
-              isActive={isExperimentalWebNavigationActive(item, pathname)}
-              onClick={() => navigateTo(item.path)}
+              isActive={active}
+              onClick={() => {
+                props?.onNavigate?.();
+                navigateTo(item.path);
+              }}
             >
-              {Icon ? <Icon /> : null}
+              {Icon ? (
+                <span className={cn("flex shrink-0", active && "text-primary")}>
+                  <Icon className="size-4 shrink-0" />
+                </span>
+              ) : null}
               <span className="flex-1 truncate">{m(item.label)}</span>
               {Accessory ? (
                 <span className="ml-auto shrink-0 tabular-nums">
@@ -161,9 +186,11 @@ export function ProductChatHeaderAccessory(props: ExperimentalWebThreadAccessory
   return chatHeaderAccessoryElements(WEB_PRODUCT, props);
 }
 
-export function ProductSidebarSections() {
+export function ProductSidebarSections(props?: { readonly featureId?: string }) {
   return WEB_PRODUCT.features.flatMap((feature) =>
-    feature.sidebarSection ? [createElement(feature.sidebarSection, { key: feature.id })] : [],
+    feature.sidebarSection && (props?.featureId === undefined || feature.id === props.featureId)
+      ? [createElement(feature.sidebarSection, { key: feature.id })]
+      : [],
   );
 }
 
