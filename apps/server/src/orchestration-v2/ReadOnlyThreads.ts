@@ -39,7 +39,8 @@ export const isReadOnlyThread = Effect.fn("ReadOnlyThreads.isReadOnlyThread")(fu
 ) {
   if (readOnlyThreadIds.has(threadId)) return true;
   for (const resolver of resolvers) {
-    if (yield* resolver(threadId).pipe(Effect.orElseSucceed(() => false))) {
+    // Fail closed: a resolver that cannot answer keeps the thread read-only.
+    if (yield* resolver(threadId).pipe(Effect.orElseSucceed(() => true))) {
       return true;
     }
   }
