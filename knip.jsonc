@@ -199,12 +199,8 @@
     },
     "packages/tasks-web": {
       "includeEntryExports": true,
-      // Batch 2 leaves these unregistered on purpose, so nothing imports them yet. The bots
-      // entries leave with `feature.tsx`'s route and notification-card registration; the batch 4
-      // entries leave with the automations and reminders wiring.
+      // Batch 4 entries stay ignored until automations and reminders are wired in `feature.tsx`.
       "ignore": [
-        "src/bots/BotMentionNotificationCard.tsx",
-        "src/bots/BotPage.tsx",
         "src/planner/reminders/TaskReminderNotifications.tsx",
         "src/ui/AutomationsRoute.tsx",
       ],

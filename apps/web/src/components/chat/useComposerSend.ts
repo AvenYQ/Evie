@@ -68,6 +68,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { readPendingWorkspaceDefault, useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { trySendComposerRecipient } from "../../composerRecipients/composerRecipients";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
@@ -748,6 +749,21 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
+    const recipientHandled = await trySendComposerRecipient({
+      sendContext: sendCtx,
+      blocked: answeringQuestion || Boolean(directAnnotation) || queuedRunEdit.isEditing,
+      prompt: promptAtSend,
+      environmentId,
+      threadId: activeThread.id,
+      draftTarget: composerDraftTarget,
+      routeThreadKey,
+      currentRouteThreadKeyRef,
+      promptRef,
+      composerRef,
+      setPrompt: setComposerDraftPrompt,
+      navigate: (options) => navigate(options),
+    });
+    if (recipientHandled) return;
     if (answeringQuestion) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();

@@ -128,6 +128,7 @@ import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { basenameOfPath } from "~/pierre-icons";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
+import { useComposerRecipientChipNode } from "../composerRecipients/ComposerRecipientChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
@@ -300,6 +301,8 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
   const nativeDrag = useNativeFileDrag(actions.environmentId, () =>
     resolvePathLinkTarget(path, actions.cwd ?? ""),
   );
+  const recipientNode = useComposerRecipientChipNode(path, CHIP_NODE_SELECTION_CLASS_NAME);
+  if (recipientNode) return recipientNode;
   const chip = (
     <ContextChip
       {...nativeDrag}

@@ -980,7 +980,7 @@ function MemorySections({
   const inContext = new Set(context.selected.map((entry) => entry.id));
   return (
     <SettingsSection
-      title={gt("Memory")}
+      title={gt("Memory", { $context: "bot memory section heading" })}
       titleAction={
         <InfoTip label={gt("About memory")}>
           {gt(

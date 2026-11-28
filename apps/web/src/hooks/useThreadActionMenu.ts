@@ -19,6 +19,7 @@ import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
+import { productThreadActions, runProductThreadAction } from "../product/threadActions";
 import {
   buildThreadActionMenuItems,
   isThreadTriageAction,
@@ -133,6 +134,10 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+    const featureActions = productThreadActions(
+      { environmentId: threadRef.environmentId, threadId: threadRef.threadId },
+      m,
+    );
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -150,6 +155,7 @@ export function useThreadActionMenu(input: {
       hasCompletedRun: thread.latestRun?.completedAt != null,
       supports,
       snoozePresets,
+      featureActions,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
     });
@@ -166,6 +172,12 @@ export function useThreadActionMenu(input: {
           m(msg("Thread action unavailable")),
           new Error(m(msg("This connection cannot change threads."))),
         );
+        return;
+      }
+      if (action.startsWith("feature:")) {
+        runProductThreadAction(featureActions, action, {
+          navigate: (options) => router.navigate(options),
+        });
         return;
       }
       if (action.startsWith("snooze:")) {
