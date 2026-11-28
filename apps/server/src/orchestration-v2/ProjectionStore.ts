@@ -1,3 +1,4 @@
+import { deliveredRecordedNotificationIds } from "./RecordedNotificationNote.ts";
 import { evieExcludeImportedRuns, hasEvieImportedRunsTable } from "../weft/evieImportedRecovery.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
@@ -5599,11 +5600,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 )
               ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextTransferPayload, threadId)));
+            // Page through cards in timeline order. Only cards included in a kept prompt retire.
+            const deliveredIds = deliveredRecordedNotificationIds(runs, attempts, providerTurns);
             const turnItems = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_turn_items
-              -- Look up one run's items by key, not by walking the thread's whole history in ordinal order.
-              INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
-              WHERE thread_id = ${threadId} AND run_id = ${runId} ORDER BY ordinal ASC, turn_item_id ASC
+              SELECT payload_json FROM (
+                SELECT payload_json, ordinal, turn_item_id FROM orchestration_v2_projection_turn_items
+                INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+                WHERE thread_id = ${threadId} AND run_id = ${runId}
+                UNION ALL
+                SELECT * FROM (
+                  SELECT payload_json, ordinal, turn_item_id FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+                  WHERE thread_id = ${threadId} AND run_id IS NULL AND type = 'notification'
+                    AND COALESCE(json_extract(payload_json, '$.source.kind'), '') <> 'memory'
+                    AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(deliveredIds)}))
+                  ORDER BY ordinal, turn_item_id LIMIT 10
+                )
+              ) ORDER BY ordinal, turn_item_id
             `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
             const providerSessions = yield* sql<PayloadRow>`
               SELECT sessions.payload_json FROM orchestration_v2_projection_provider_sessions AS sessions

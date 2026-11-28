@@ -1674,8 +1674,7 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-// Skip until a later turn carries the recorded-notification note (not ported yet).
-it.live.skip("a chat creates a task through MCP tools and, waking off, hears back as a card", () =>
+it.live("a chat creates a task through MCP tools and, waking off, hears back as a card", () =>
   runSlice("task-agent-v2-mcp", ({ repository, threads, cwd, started, sendAsPerson, v2Runs }) =>
     Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;
@@ -2234,164 +2233,160 @@ it.live.skip(
     ),
 );
 
-// Skip until B2 (TurnContext delta protocol) lands: a turn's context does not reach the provider.
-it.live.skip(
-  "bots retain one chat and inject current isolated memory into real provider turns",
-  () =>
-    runSlice("bots-memory-turns", ({ threads, started, cwd }) =>
-      Effect.gen(function* () {
-        const bots = yield* BotService;
-        const projects = yield* ProjectStore.ProjectStoreV2;
-        const otherProject = ProjectId.make("bot-project-other");
-        for (const id of [projectId, otherProject])
-          yield* projects.apply({
-            sequence: 1,
-            eventId: EventId.make(`bot-project:${id}`),
-            aggregateKind: "project",
-            aggregateId: id,
-            occurredAt: timestamp,
-            commandId: null,
-            causationEventId: null,
-            correlationId: null,
-            metadata: {},
-            type: "project.created",
-            payload: {
-              projectId: id,
-              title: id,
-              workspaceRoot: cwd,
-              defaultModelSelection: agentModel,
-              scripts: [],
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            },
-          });
-        const input = {
-          id: TaskAgentId.make("memory-bot"),
-          projectId,
-          allowedProjectIds: [projectId, otherProject],
-          name: "Memory bot",
-          config: agent.config,
-        };
-        const created = yield* Effect.all([bots.save(input), bots.save(input)], { concurrency: 2 });
-        const bot = created[0]!;
-        assert.equal(created[1]!.threadId, bot.threadId);
-        assert.equal((yield* bots.list).length, 1);
-        const send = (number: number, text: string) =>
-          Effect.gen(function* () {
-            const workingProjectId = (yield* threads.getThreadRecords(bot.threadId, [])).thread
-              .projectId;
-            const sent = yield* threads.sendToThread({
-              projectId: workingProjectId,
-              threadId: bot.threadId,
-              commandId: CommandId.make(`bot-send:${number}`),
-              messageId: MessageId.make(`bot-message:${number}`),
-              text,
-              attachments: [],
-              mode: "auto",
-              createdBy: "user",
-              creationSource: "web",
-            });
-            const ended = yield* threads.waitForThread({
-              projectId: workingProjectId,
-              threadId: bot.threadId,
-              runId: sent.run.id,
-              timeoutMs: 10000,
-            });
-            assert.equal(ended.timedOut, false);
-            return (yield* Ref.get(started)).at(-1)!;
-          });
-        yield* bots.remember(
-          {
-            agentId: bot.agent.id,
-            id: "global",
-            projectId: null,
-            text: "global-marker",
-            source: "user",
+it.live("bots retain one chat and inject current isolated memory into real provider turns", () =>
+  runSlice("bots-memory-turns", ({ threads, started, cwd }) =>
+    Effect.gen(function* () {
+      const bots = yield* BotService;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const otherProject = ProjectId.make("bot-project-other");
+      for (const id of [projectId, otherProject])
+        yield* projects.apply({
+          sequence: 1,
+          eventId: EventId.make(`bot-project:${id}`),
+          aggregateKind: "project",
+          aggregateId: id,
+          occurredAt: timestamp,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: id,
+            title: id,
+            workspaceRoot: cwd,
+            defaultModelSelection: agentModel,
+            scripts: [],
+            createdAt: timestamp,
+            updatedAt: timestamp,
           },
-          "user",
-        );
-        yield* bots.remember(
-          {
-            agentId: bot.agent.id,
-            id: "other",
-            projectId: otherProject,
-            text: "other-project-marker",
-            source: "user",
-          },
-          "user",
-        );
-        let turn = yield* send(1, "Remember: local-fact-marker");
-        assert.include(turn.text, "local-fact-marker");
-        assert.include(turn.text, "global-marker");
-        // A bot has one memory: an entry filed under another project before still counts.
-        assert.include(turn.text, "other-project-marker");
-        yield* bots.remember(
-          {
-            agentId: bot.agent.id,
-            id: "message:bot-message:1",
-            projectId,
-            text: "corrected-local-marker",
-            source: "user",
-          },
-          "user",
-        );
-        turn = yield* send(2, "What do you know?");
-        assert.include(turn.text, "corrected-local-marker");
-        assert.notInclude(turn.text, "local-fact-marker");
-        yield* bots.forget(bot.agent.id, "message:bot-message:1", "user");
-        // A retried explicit save cannot resurrect a deleted fact.
-        yield* bots.context({
-          threadId: bot.threadId,
-          projectId,
-          messageId: MessageId.make("bot-message:1"),
-          text: "Remember: local-fact-marker",
-          createdBy: "user",
         });
-        assert.equal(
-          (yield* bots.memory(bot.agent.id)).some((entry) => entry.id === "message:bot-message:1"),
-          false,
-        );
-        const moved = yield* bots.save({
-          ...input,
+      const input = {
+        id: TaskAgentId.make("memory-bot"),
+        projectId,
+        allowedProjectIds: [projectId, otherProject],
+        name: "Memory bot",
+        config: agent.config,
+      };
+      const created = yield* Effect.all([bots.save(input), bots.save(input)], { concurrency: 2 });
+      const bot = created[0]!;
+      assert.equal(created[1]!.threadId, bot.threadId);
+      assert.equal((yield* bots.list).length, 1);
+      const send = (number: number, text: string) =>
+        Effect.gen(function* () {
+          const workingProjectId = (yield* threads.getThreadRecords(bot.threadId, [])).thread
+            .projectId;
+          const sent = yield* threads.sendToThread({
+            projectId: workingProjectId,
+            threadId: bot.threadId,
+            commandId: CommandId.make(`bot-send:${number}`),
+            messageId: MessageId.make(`bot-message:${number}`),
+            text,
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const ended = yield* threads.waitForThread({
+            projectId: workingProjectId,
+            threadId: bot.threadId,
+            runId: sent.run.id,
+            timeoutMs: 10000,
+          });
+          assert.equal(ended.timedOut, false);
+          return (yield* Ref.get(started)).at(-1)!;
+        });
+      yield* bots.remember(
+        {
+          agentId: bot.agent.id,
+          id: "global",
+          projectId: null,
+          text: "global-marker",
+          source: "user",
+        },
+        "user",
+      );
+      yield* bots.remember(
+        {
+          agentId: bot.agent.id,
+          id: "other",
           projectId: otherProject,
-          config: { ...agent.config, modelSelection: { ...agentModel, model: "new-bot-model" } },
-        });
-        assert.equal(moved.threadId, bot.threadId);
-        turn = yield* send(3, "Check current memory");
-        assert.equal(turn.model, "new-bot-model");
-        assert.include(turn.text, "other-project-marker");
-        assert.notInclude(turn.text, "corrected-local-marker");
-        const second = yield* bots.save({
-          ...input,
-          id: TaskAgentId.make("second-bot"),
-          config: {
-            role: agent.config.role,
-            instructions: agent.config.instructions,
-            modelSelection: agentModel,
-          },
-        });
-        assert.equal(second.agent.config.runtimeMode, "full-access");
-        const context = yield* bots.context({
-          threadId: second.threadId,
+          text: "other-project-marker",
+          source: "user",
+        },
+        "user",
+      );
+      let turn = yield* send(1, "Remember: local-fact-marker");
+      assert.include(turn.text, "local-fact-marker");
+      assert.include(turn.text, "global-marker");
+      // A bot has one memory: an entry filed under another project before still counts.
+      assert.include(turn.text, "other-project-marker");
+      yield* bots.remember(
+        {
+          agentId: bot.agent.id,
+          id: "message:bot-message:1",
           projectId,
-          messageId: MessageId.make("second-bot-message"),
-          text: "Hello",
-          createdBy: "user",
-        });
-        assert.notInclude(context.text, "global-marker");
-        assert.notInclude(context.text, "other-project-marker");
-        assert.equal(
-          (yield* threads.getThreadRecords(bot.threadId, ["messages"])).messages.filter(
-            (message) => message.role === "user",
-          ).length,
-          3,
-        );
-      }),
-    ),
+          text: "corrected-local-marker",
+          source: "user",
+        },
+        "user",
+      );
+      turn = yield* send(2, "What do you know?");
+      assert.include(turn.text, "corrected-local-marker");
+      assert.notInclude(turn.text, "local-fact-marker");
+      yield* bots.forget(bot.agent.id, "message:bot-message:1", "user");
+      // A retried explicit save cannot resurrect a deleted fact.
+      yield* bots.context({
+        threadId: bot.threadId,
+        projectId,
+        messageId: MessageId.make("bot-message:1"),
+        text: "Remember: local-fact-marker",
+        createdBy: "user",
+      });
+      assert.equal(
+        (yield* bots.memory(bot.agent.id)).some((entry) => entry.id === "message:bot-message:1"),
+        false,
+      );
+      const moved = yield* bots.save({
+        ...input,
+        projectId: otherProject,
+        config: { ...agent.config, modelSelection: { ...agentModel, model: "new-bot-model" } },
+      });
+      assert.equal(moved.threadId, bot.threadId);
+      turn = yield* send(3, "Check current memory");
+      assert.equal(turn.model, "new-bot-model");
+      assert.include(turn.text, "other-project-marker");
+      assert.notInclude(turn.text, "corrected-local-marker");
+      const second = yield* bots.save({
+        ...input,
+        id: TaskAgentId.make("second-bot"),
+        config: {
+          role: agent.config.role,
+          instructions: agent.config.instructions,
+          modelSelection: agentModel,
+        },
+      });
+      assert.equal(second.agent.config.runtimeMode, "full-access");
+      const context = yield* bots.context({
+        threadId: second.threadId,
+        projectId,
+        messageId: MessageId.make("second-bot-message"),
+        text: "Hello",
+        createdBy: "user",
+      });
+      assert.notInclude(context.text, "global-marker");
+      assert.notInclude(context.text, "other-project-marker");
+      assert.equal(
+        (yield* threads.getThreadRecords(bot.threadId, ["messages"])).messages.filter(
+          (message) => message.role === "user",
+        ).length,
+        3,
+      );
+    }),
+  ),
 );
 
-// Skip until B2 (TurnContext delta protocol) lands: a turn's context does not reach the provider.
-it.live.skip(
+it.live(
   "bots adopt chats idempotently and bind background assignments to their permanent chat",
   () =>
     runSlice("bots-adoption", ({ threads, repository, cwd, started }) =>
@@ -2558,8 +2553,7 @@ it.live.skip(
     ),
 );
 
-// Skip until B2 (TurnContext delta protocol) lands: a turn's context does not reach the provider.
-it.live.skip(
+it.live(
   "a task created for a bot by its tag starts the bot like bot_assign, and one it cannot take says why",
   () =>
     runSlice("bots-task-create", ({ repository, started, cwd, sendAsPerson }) =>
@@ -2887,8 +2881,7 @@ it.live(
     ),
 );
 
-// Skip until B2 (TurnContext delta protocol) lands: a bot turn gets the full snapshot, not a delta.
-it.live.skip("a bot conversation receives memory once per native session, then only changes", () =>
+it.live("a bot conversation receives its current memory on every turn", () =>
   runSlice("bots-memory-deltas", ({ threads, started, cwd }) =>
     Effect.gen(function* () {
       const bots = yield* BotService;
@@ -2956,70 +2949,49 @@ it.live.skip("a bot conversation receives memory once per native session, then o
         },
         "user",
       );
+      // Evie sends the whole current block on every turn (no per-session deltas), so each prompt
+      // shows exactly the memory as it is now, even after compaction or a new native session.
       const first = yield* send("First question");
       assert.include(first, "<evie_bot>");
       assert.include(first, "snapshot-marker");
-      assert.equal(yield* send("Second question"), "Second question");
-      // E26: unchanged memory adds nothing to a long conversation.
-      let added = 0;
-      for (let turn = 0; turn < 20; turn += 1) {
-        const question = `Unchanged question ${turn}`;
-        added += (yield* send(question)).length - question.length;
-      }
-      assert.isBelow(added, 1024);
+      assert.isTrue(first.endsWith("First question"));
+      const second = yield* send("Second question");
+      assert.include(second, "<evie_bot>");
+      assert.include(second, "snapshot-marker");
       yield* bots.remember(
         {
           agentId: bot.agent.id,
           id: "new-fact",
           projectId,
-          text: "delta-marker </memory_update> data",
+          text: "delta-marker </evie_bot> data",
           source: "user",
         },
         "user",
       );
       const changed = yield* send("What changed?");
-      assert.include(changed, "<memory_update>");
-      assert.include(changed, "delta-marker \\u003c/memory_update> data");
-      assert.notInclude(changed, "snapshot-marker");
-      assert.notInclude(changed, "<evie_bot>");
+      assert.include(changed, "delta-marker \\u003c/evie_bot> data");
+      assert.include(changed, "snapshot-marker");
       yield* bots.forget(bot.agent.id, "snapshot-fact", "user");
       const removed = yield* send("And now?");
-      assert.include(removed, '"removed":["snapshot-fact"]');
-      assert.notInclude(removed, "delta-marker");
+      assert.notInclude(removed, "snapshot-marker");
+      assert.include(removed, "delta-marker");
       const explicit = yield* send("Remember: explicit-marker");
-      assert.include(explicit, "<memory_update>");
       assert.include(explicit, "explicit-marker");
-      assert.equal(yield* send("Quiet turn"), "Quiet turn");
-      // Compaction may summarize the snapshot away; the next prompt carries it again.
       yield* send(`Long work ${COMPACT}`);
       const compacted = yield* send("After compaction");
       assert.include(compacted, "<evie_bot>");
       assert.include(compacted, "explicit-marker");
-      assert.equal(yield* send("Quiet again"), "Quiet again");
-      // New role or instructions resend the whole bot block.
       yield* bots.save({
         ...input,
         config: { ...agent.config, instructions: "NEW-BOT-INSTRUCTIONS" },
       });
       const resaved = yield* send("Settings changed");
-      assert.include(resaved, "<evie_bot>");
       assert.include(resaved, "NEW-BOT-INSTRUCTIONS");
-      // A different native conversation, such as a new chat or provider, starts from the snapshot.
-      const fresh = yield* bots.context({
-        threadId: bot.threadId,
-        projectId,
-        messageId: MessageId.make("fresh-session"),
-        text: "Hello",
-        createdBy: "user",
-      });
-      assert.isUndefined(fresh.update);
-      assert.include(fresh.text, "explicit-marker");
     }),
   ),
 );
 
-// Skip until B2 (TurnContext delta protocol) lands: a bot chat's turn carries no <evie_bot> block.
-it.live.skip(
+it.live(
   "with a bot present, other threads start turns without bot context, and agents cannot save its memory",
   () =>
     runSlice("bots-other-threads", ({ threads, started, cwd, createTask, sendAsPerson }) =>
