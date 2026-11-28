@@ -78,6 +78,7 @@ import {
   REVIEW_REJECTION_BLOCK_LIMIT,
   validateAgentReleaseStatuses,
   validateWorkerStatusTransition,
+  isTerminalTaskStatus,
 } from "../agents/statusGates.ts";
 import {
   agentWorks,
@@ -683,6 +684,36 @@ const make = Effect.gen(function* () {
    * stored in one transaction in list order, so each lands above the one before it (a queue
    * runs from the bottom, in list order). Agents start per task after the commit.
    */
+  // Gate 1 for task_create: a worker thread (even after its run ended) gets the same status
+  // ceiling when an existing id rewrites a task, and may not create one already terminal.
+  const workerCreateRefusal = Effect.fn("TaskToolService.workerCreateRefusal")(function* (
+    tasks: ReadonlyArray<{ readonly id: TaskId; readonly status: string }>,
+    context: TaskToolInvocationContext,
+  ) {
+    if (context.threadId === undefined) return null;
+    const run = Option.getOrNull(
+      yield* repository.findLatestAgentRunByThreadId({ threadId: context.threadId }),
+    );
+    if (run === null) return null;
+    for (const task of tasks) {
+      const existing = yield* repository.getById({ id: task.id });
+      if (Option.isSome(existing)) {
+        const refusal = validateWorkerStatusTransition({
+          task: existing.value,
+          nextStatus: task.status,
+          callerRun: run,
+          agent: Option.getOrNull(yield* repository.getAgentById({ id: run.agentId })),
+          workflowVersion: yield* repository.workflowVersion(),
+        });
+        if (refusal !== null) return `${refusal} No task was changed.`;
+        continue;
+      }
+      if (isTerminalTaskStatus(task.status))
+        return `Worker run '${run.id}' cannot create task '${task.id}' in terminal status "${task.status}". Only the user or main thread can mark a task Done or Cancelled. No task was created.`;
+    }
+    return null;
+  });
+
   const createTasks = Effect.fn("TaskToolService.createTasks")(function* (
     args: Record<string, unknown>,
     context: TaskToolInvocationContext,
@@ -765,6 +796,8 @@ const make = Effect.gen(function* () {
         isError: false,
         text: json({ dryRun: true, tasks, resolution: compactTaskToolContext(resolution) }),
       };
+    const createRefusal = yield* workerCreateRefusal(tasks, context);
+    if (createRefusal !== null) return { isError: true, text: createRefusal };
     const callerRun = context.threadId
       ? Option.getOrNull(
           yield* repository.findActiveAgentRunByThreadId({ threadId: context.threadId }),
@@ -912,6 +945,8 @@ const make = Effect.gen(function* () {
                 resolution: compactTaskToolContext(resolution),
               }),
             };
+          const createRefusal = yield* workerCreateRefusal([task], context);
+          if (createRefusal !== null) return { isError: true, text: createRefusal };
           // An existing id updates that task; a status change is the caller's.
           const callerRun = context.threadId
             ? Option.getOrNull(

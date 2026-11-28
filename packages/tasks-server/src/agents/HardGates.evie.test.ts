@@ -622,6 +622,25 @@ describe("Evie Batch 2 T3: Hard Gates & Preset Workflow", () => {
             },
           });
           expect(afterReleaseDone.isError).toBe(true);
+          // task_create cannot rewrite the task by its id, nor create one already Done.
+          for (const args of [
+            { id: taskId, title: "Rewrite", description: "", audience: "agent", status: "Done" },
+            { title: "Born done", description: "", audience: "agent", status: "Done" },
+          ]) {
+            const created = yield* tools.call({
+              name: "task_create",
+              args,
+              context: {
+                source: "provider",
+                live: true,
+                mutationPolicy: "allow",
+                threadId: activeRun.threadId,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              },
+            });
+            expect(created.text).toContain("Worker run");
+          }
           expect((yield* rpc[TASKS_RPC_METHODS.get]({ id: taskId }))?.status).toBe("To Verify");
 
           // Disable builder temporarily so rejection 1 & 2 can be asserted deterministically.
