@@ -779,6 +779,21 @@ interface SupersededAttemptFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
 }
 
+/**
+ * Assistant text this long, written between tool calls, is an explanation the person is meant
+ * to read. A turn fold keeps it visible and folds only the tool calls around it.
+ */
+const LONG_INTERIM_ASSISTANT_TEXT_CHARS = 280;
+
+function isLongInterimAssistantText(entry: TimelineEntry): boolean {
+  return (
+    entry.kind === "message" &&
+    entry.message.role === "assistant" &&
+    !entry.message.streaming &&
+    entry.message.text.trim().length >= LONG_INTERIM_ASSISTANT_TEXT_CHARS
+  );
+}
+
 // Only an explicit final phase proves a reply cut short by steering was an answer.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
@@ -1202,7 +1217,8 @@ function deriveTurnFolds(input: {
         entry.id === visibleCompactionId ||
         timelineEntryIsPersistentResourceCard(entry) ||
         input.liveSubagentEntryIds.has(entry.id) ||
-        input.retainedAssistantReplyEntryIds.has(entry.id)
+        input.retainedAssistantReplyEntryIds.has(entry.id) ||
+        isLongInterimAssistantText(entry)
       ) {
         continue;
       }
