@@ -555,8 +555,19 @@ const make = Effect.gen(function* () {
       // A run whose worker is gone cannot prove it may write: keep it read-only.
       return Option.isNone(agent) || agent.value.config.readOnly === true;
     }).pipe(
-      // Gate 2 fails closed: a thread whose worker cannot be looked up stays read-only.
-      Effect.orElseSucceed(() => true),
+      // A busy database is usually gone on the next try.
+      Effect.retry({ times: 2 }),
+      // Gate 2 fails closed: a thread whose worker cannot be looked up stays read-only for this
+      // check. Logged, so a read-only turn in an ordinary chat can be traced to its cause.
+      Effect.catch((cause) =>
+        Effect.logWarning(
+          "Could not look up whether a thread is a read-only worker; treating it as read-only.",
+          {
+            threadId,
+            cause,
+          },
+        ).pipe(Effect.as(true)),
+      ),
     ),
   );
 
