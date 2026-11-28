@@ -294,7 +294,7 @@ it.effect("turn starts never wait on a bot save, in bot chats or anywhere else",
         assert.deepStrictEqual(context, { text: "" });
       }
       const botTurn = yield* bots.context(turn(botThread, "remember: user likes tea"));
-      assert.isDefined(botTurn.marker);
+      assert.include(botTurn.text, "user likes tea");
       assert.deepStrictEqual(
         (yield* bots.memory(botId)).map((entry) => entry.text),
         ["user likes tea"],
@@ -486,10 +486,7 @@ it.effect("a bot whose agent keeps its memory gets none of Evie's, switching eit
       assert.equal((yield* bots.list)[0]?.memoryMode, "evie");
 
       assert.equal((yield* save("agent")).memoryMode, "agent");
-      const switched = yield* bots.context({
-        ...turn(botThread, "Remember: user likes coffee"),
-        deliveredMarker: before.marker!,
-      });
+      const switched = yield* bots.context(turn(botThread, "Remember: user likes coffee"));
       // The whole block again, so the conversation drops the snapshot it holds.
       assert.isUndefined(switched.update);
       assert.include(switched.text, "<evie_bot>");
@@ -504,11 +501,8 @@ it.effect("a bot whose agent keeps its memory gets none of Evie's, switching eit
         assert.notInclude(switched.text, absent);
       // The line reaches the agent as text; the saved facts stay.
       assert.deepStrictEqual(yield* saved, ["user likes tea"]);
-      const next = yield* bots.context({
-        ...turn(botThread, "Hi"),
-        deliveredMarker: switched.marker!,
-      });
-      assert.equal(next.update, "");
+      const next = yield* bots.context(turn(botThread, "Hi"));
+      assert.deepStrictEqual(next, switched);
       // A save that leaves the mode out keeps it.
       assert.equal((yield* save()).memoryMode, "agent");
       const task = yield* bots.assign({
@@ -538,18 +532,12 @@ it.effect("a bot whose agent keeps its memory gets none of Evie's, switching eit
       assert.include(refused.message, "manages its own memory");
 
       assert.equal((yield* save("evie")).memoryMode, "evie");
-      const back = yield* bots.context({
-        ...turn(botThread, "Hello"),
-        deliveredMarker: next.marker!,
-      });
+      const back = yield* bots.context(turn(botThread, "Hello"));
       assert.isUndefined(back.update);
       assert.include(back.text, "user likes tea");
       assert.include(back.text, "use bot_remember");
-      const after = yield* bots.context({
-        ...turn(botThread, "Hi"),
-        deliveredMarker: back.marker!,
-      });
-      assert.equal(after.update, "");
+      const after = yield* bots.context(turn(botThread, "Hi"));
+      assert.deepStrictEqual(after, back);
       assert.lengthOf(yield* Fiber.join(switches), 2);
     }),
   ),
@@ -921,25 +909,12 @@ it.effect("an entry the budget left out reaches the model once it fits", () =>
       const bots = yield* BotService;
       yield* overfill;
       const first = yield* bots.context(turn(botThread, "Hello"));
-      yield* TestClock.adjust("1 second");
+      assert.notInclude(first.text, '"id":"big-12"');
       yield* bots.forget(botId, "big-17", "user");
-      yield* TestClock.adjust("1 second");
-      const second = yield* bots.context({
-        ...turn(botThread, "Next"),
-        deliveredMarker: first.marker!,
-      });
-      assert.isDefined(second.update);
-      const changes: { updated: ReadonlyArray<{ id: string }>; removed: ReadonlyArray<string> } =
-        JSON.parse(dataLine(second.update!, "memory_update"));
-      assert.deepStrictEqual(changes.removed, ["big-17"]);
-      assert.deepStrictEqual(ids(changes.updated), ["big-12"]);
-      assert.include(second.update!, "A fresh snapshot would now show 8 of 10 memories");
-      yield* TestClock.adjust("1 second");
-      const third = yield* bots.context({
-        ...turn(botThread, "Again"),
-        deliveredMarker: second.marker!,
-      });
-      assert.equal(third.update, "");
+      const next = yield* bots.context(turn(botThread, "Next"));
+      assert.include(next.text, '"id":"big-12"');
+      assert.notInclude(next.text, '"id":"big-17"');
+      assert.include(next.text, "Showing 8 of 10 memories");
     }),
   ),
 );

@@ -17,14 +17,25 @@ export interface TurnContextInput {
   /** Who wrote the message; agents posting into a thread are not the person. */
   readonly createdBy: OrchestrationV2Actor;
   readonly interactionMode?: ProviderInteractionMode;
+  /** Reserved for hosts that track delivery in a native session. */
+  readonly deliveredMarker?: string;
 }
 /** Text the agent gets before the person's own words, such as the chat's own context. */
 export interface TurnContext {
   readonly text: string;
+  readonly marker?: string;
+  readonly update?: string;
+  /** A recoverable context failure to show in the thread while the turn proceeds. */
+  readonly notice?: {
+    readonly code: string;
+    readonly title: string;
+    readonly message: string;
+    readonly detail?: string;
+  };
 }
 /**
  * Supplies that text, or refuses the turn. Core sends it with the message as inline
- * context; per-turn diffing and a person-facing card belong to the product that needs them.
+ * context. Evie always delivers the full text.
  */
 type Resolver = (input: TurnContextInput) => Effect.Effect<TurnContext, Error>;
 let resolver: Resolver | undefined;

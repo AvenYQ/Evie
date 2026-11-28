@@ -42,6 +42,7 @@ import {
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { recordedNotificationsNote } from "./RecordedNotificationNote.ts";
 import { turnContextFor } from "./TurnContext.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -1233,7 +1234,16 @@ export const layer: Layer.Layer<
         return;
       }
       // Part of the provider-facing notes, so a command message (whose text is a command) skips it.
-      const turnContextText = slashCommand ? "" : turnContextResult.success.text;
+      const { text: fullContext, notice } = turnContextResult.success;
+      const turnContextText = slashCommand ? "" : fullContext;
+      const recordedNotifications =
+        slashCommand || run.restartContinuationOfRunId !== undefined
+          ? []
+          : projection.turnItems.filter(
+              (item): item is Extract<OrchestrationV2TurnItem, { type: "notification" }> =>
+                item.type === "notification" && item.runId === null,
+            );
+      const notificationNote = recordedNotificationsNote(recordedNotifications);
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -1434,7 +1444,9 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: [turnContextText, restartNote, notificationNote, userText]
+                .filter(Boolean)
+                .join("\n\n"),
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -2108,6 +2120,8 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
+        turnContextText !== "" ||
+        notificationNote !== "" ||
         restartNote !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
@@ -2154,6 +2168,9 @@ export const layer: Layer.Layer<
       };
       const runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
+        ...(recordedNotifications.length === 0
+          ? {}
+          : { promptedNotificationIds: recordedNotifications.map((item) => item.id) }),
         ...(runningProviderThread.nativeThreadRef?.nativeId == null
           ? {}
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),
@@ -2264,6 +2281,48 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
+      if (notice !== undefined) {
+        const id = idAllocator.derive.runSignalTurnItem({ runId, signal: "turn-context-notice" });
+        events.push({
+          type: "turn-item.updated",
+          id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
+          threadId: run.threadId,
+          runId,
+          nodeId: rootNode.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            type: "error",
+            id,
+            threadId: run.threadId,
+            runId,
+            nodeId: rootNode.id,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: yield* turnItemPositions.allocate({
+              threadId: run.threadId,
+              turnItemId: id,
+              runId,
+              runOrdinal: run.ordinal,
+              placement: "run_start",
+            }),
+            status: "failed",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            title: notice.title,
+            failure: makeProviderFailure({
+              class: "validation_error",
+              code: notice.code,
+              retryable: true,
+              message: notice.message,
+              ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+            }),
+          },
+        });
+      }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
         runId: run.id,
@@ -2339,7 +2398,13 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [turnContextText, delivery.context, sideChatContext, restartNote]
+          const context = [
+            turnContextText,
+            delivery.context,
+            sideChatContext,
+            restartNote,
+            notificationNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
