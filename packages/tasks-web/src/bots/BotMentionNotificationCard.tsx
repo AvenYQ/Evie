@@ -1,28 +1,10 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CircleAlertIcon, MessageCircleIcon } from "lucide-react";
 
 import { InlineButton } from "../../../../apps/web/src/components/ui/button.tsx";
 import type { ExperimentalWebNotificationCardProps } from "../../../../apps/web/src/product/WebFeature.ts";
 import { formatShortTimestamp } from "../../../../apps/web/src/timestampFormat.ts";
-import { BotAvatar, useBots } from "./botData.tsx";
-
-function BotFace(props: {
-  readonly environmentId: EnvironmentId;
-  readonly agentId: string;
-  readonly size: number;
-}) {
-  const { bots } = useBots(props.environmentId);
-  const bot = bots.find((item) => item.agent.id === props.agentId);
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center text-muted-foreground"
-      style={{ width: props.size, height: props.size }}
-    >
-      <BotAvatar id={props.agentId} appearance={bot?.appearance} state="idle" size={props.size} />
-    </span>
-  );
-}
 
 interface BotMentionNotificationSource {
   readonly kind: "bot_mention";
@@ -70,14 +52,13 @@ export function BotMentionNotificationCard(props: ExperimentalWebNotificationCar
     return (
       <div data-v2-item-type="notification" className="flex flex-col gap-1 px-0.5 py-1">
         <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <BotFace environmentId={props.environmentId} agentId={source.agentId} size={16} />
           <span className="min-w-0 flex-1 truncate">
             {gt("You asked {name}", { name: source.name })}
           </span>
           {time}
         </div>
         {notification.detail ? (
-          <p className="ps-6 text-xs whitespace-pre-wrap break-words text-foreground">
+          <p className="text-xs whitespace-pre-wrap break-words text-foreground">
             {notification.detail}
           </p>
         ) : null}
@@ -93,9 +74,7 @@ export function BotMentionNotificationCard(props: ExperimentalWebNotificationCar
       <div className="flex min-w-0 items-center gap-2 text-xs">
         {source.step === "request" ? (
           <MessageCircleIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        ) : replied ? (
-          <BotFace environmentId={props.environmentId} agentId={source.agentId} size={20} />
-        ) : (
+        ) : replied ? null : (
           <CircleAlertIcon aria-hidden className="size-4 shrink-0 text-destructive" />
         )}
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">

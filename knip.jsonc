@@ -128,7 +128,6 @@
         "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
         "src/product/ProductSlots.tsx": ["exports"],
         "src/adaptiveSidebar/**": ["exports"],
-        "src/components/bot-character-configurable/**": ["exports"],
         "src/components/chat/composerTaskDrag.ts": ["exports"],
         "src/components/errors/ErrorDetails.tsx": ["exports"],
         "src/composerFooter/**": ["exports"],

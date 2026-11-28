@@ -4,11 +4,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
 } from "react";
 import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
-import { ArrowLeftIcon, BanIcon, DicesIcon, InfoIcon, XIcon } from "lucide-react";
-import { useGT, useMessages } from "gt-react";
+import { ArrowLeftIcon, InfoIcon, XIcon } from "lucide-react";
+import { useGT } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
 import {
@@ -25,11 +24,9 @@ import {
   botMemoryContext,
   TaskAgentId,
   type Bot,
-  type BotAppearance,
   type BotMemory,
   type BotMemoryMode,
   type BotWriteInput,
-  defaultBotAppearance,
 } from "@t3tools/tasks-contracts/v1";
 import {
   useServerConfigs,
@@ -88,11 +85,6 @@ import {
   TooltipTrigger,
 } from "../../../../apps/web/src/components/ui/tooltip.tsx";
 import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
-import {
-  BotAccessoryIcon,
-  ConfigurableBotCharacter,
-  botAppearanceCatalog,
-} from "../../../../apps/web/src/components/bot-character-configurable/ConfigurableBotCharacter.tsx";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { formatRelativeTimeLabel } from "../../../../apps/web/src/timestampFormat.ts";
 import { ensureLocalApi } from "../../../../apps/web/src/localApi.ts";
@@ -103,15 +95,7 @@ import { pickerProjectFor, pickerProjects, taskProjectsOf } from "../ui/taskProj
 import { useSidebarProjectSnapshots } from "../ui/useWorkspaceData.ts";
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
 import { useAutosave } from "./botAutosave.ts";
-import {
-  botsChanged,
-  errorCode,
-  errorReason,
-  errorText,
-  useBots,
-  useBotStatus,
-} from "./botData.tsx";
-import { type BotCharacterState } from "./botStatus.ts";
+import { botsChanged, errorCode, errorReason, errorText, useBots } from "./botData.tsx";
 
 const NO_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 
@@ -203,7 +187,6 @@ function BotForm({
   );
   const projectOptions = pickerProjects(projects);
   const source = useThreadShell(threadId ? scopeThreadRef(environmentId, threadId) : null);
-  const status = useBotStatus(environmentId, bot);
   const navigate = useNavigate();
   const client = readTasksWebClient(environmentId).bots;
   const [id] = useState(
@@ -217,12 +200,8 @@ function BotForm({
     setSavedName(bot.agent.name);
     if (name === savedName) setName(bot.agent.name);
   }
-  const [appearance, setAppearance] = useState<BotAppearance>(
-    () => bot?.appearance ?? defaultBotAppearance(id),
-  );
   const [instructions, setInstructions] = useState(
-    bot?.agent.config.instructions ??
-      "Help the user, remember useful facts, and keep them informed about your work.",
+    bot?.agent.config.instructions ?? "帮助用户完成工作，记住长期有用的信息，并及时告诉用户进展。",
   );
   const initialProject = bot?.projectId ?? source?.projectId ?? projectOptions[0]?.id ?? null;
   const [projectId, setProjectId] = useState<ProjectId | null>(initialProject);
@@ -298,7 +277,6 @@ function BotForm({
           // The bot lives in one project; its memory is global or that project's.
           allowedProjectIds: [projectId],
           name,
-          appearance,
           memoryMode,
           config: {
             ...bot?.agent.config,
@@ -341,7 +319,7 @@ function BotForm({
     retrySave.current = () => autosave.schedule(0);
   }, [autosave]);
   const textKey = JSON.stringify([name, instructions]);
-  const choiceKey = JSON.stringify([appearance, selection, runtimeMode, projectId, memoryMode]);
+  const choiceKey = JSON.stringify([selection, runtimeMode, projectId, memoryMode]);
   // Text saves after a pause in typing or when the field loses focus; a pick saves at once.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the autosave timer in step with a pause in typing.
   useEffect(() => {
@@ -472,37 +450,10 @@ function BotForm({
             ))}
           </SettingsSection>
         ) : null}
-        <SettingsSection title={gt("Appearance")}>
-          <div className="relative flex flex-col items-center gap-2 px-3 pt-6 pb-4 sm:px-4">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost-muted"
-                    className="absolute top-3 right-3"
-                    aria-label={gt("Randomize appearance")}
-                    disabled={!editable}
-                    onClick={() => {
-                      const { shapes, colors, accessories } = botAppearanceCatalog;
-                      setAppearance({
-                        shape: shapes[Math.floor(Math.random() * shapes.length)]!.id,
-                        color: colors[Math.floor(Math.random() * colors.length)]!.id,
-                        accessory: accessories[Math.floor(Math.random() * accessories.length)]!.id,
-                      });
-                    }}
-                  >
-                    <DicesIcon />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="top">{gt("Randomize appearance")}</TooltipPopup>
-            </Tooltip>
-            <CharacterPreview appearance={appearance} state={status.state} />
-            <div className="w-full max-w-sm text-lg font-semibold [&_input]:text-center">
+        <SettingsSection title={gt("Name")} hideTitle>
+          <SettingsRow title={gt("Name")}>
+            <div className="pt-1.5 pb-2">
               <Input
-                unstyled
                 aria-label={gt("Name")}
                 placeholder={gt("Name")}
                 value={name}
@@ -512,12 +463,7 @@ function BotForm({
                 onBlur={saveNow}
               />
             </div>
-          </div>
-          <AppearancePicker
-            appearance={appearance}
-            disabled={!editable}
-            onAppearanceChange={setAppearance}
-          />
+          </SettingsRow>
         </SettingsSection>
 
         <SettingsSection title={gt("Instructions")} hideTitle>
@@ -779,138 +725,6 @@ function ProjectLabel({ project }: { readonly project: TasksWebProject }) {
       <ProjectFavicon project={project.favicon} className="size-4 shrink-0" />
       <span className="truncate">{project.name}</span>
     </span>
-  );
-}
-
-/** The shape character, framed like the portrait button so switching styles does not move the row. */
-function CharacterPreview({
-  appearance,
-  state,
-}: {
-  readonly appearance: BotAppearance;
-  readonly state: BotCharacterState;
-}) {
-  return (
-    <span className="flex size-30 shrink-0 items-center justify-center">
-      <ConfigurableBotCharacter appearance={appearance} state={state} size={120} decorative />
-    </span>
-  );
-}
-
-/** A picture option, styled like the project icon picker's tiles. */
-function Tile({
-  label,
-  selected,
-  disabled,
-  round = false,
-  onSelect,
-  children,
-}: {
-  readonly label: string;
-  readonly selected: boolean;
-  readonly disabled: boolean;
-  readonly round?: boolean;
-  readonly onSelect: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            aria-pressed={selected}
-            disabled={disabled}
-            className={cn(
-              "flex items-center justify-center border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
-              round ? "size-8 rounded-full" : "size-12 rounded-md hover:bg-accent",
-              selected && (round ? "border-foreground/64" : "border-border bg-accent"),
-            )}
-            onClick={onSelect}
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
-function AppearancePicker({
-  appearance,
-  disabled,
-  onAppearanceChange,
-}: {
-  readonly appearance: BotAppearance;
-  readonly disabled: boolean;
-  readonly onAppearanceChange: (appearance: BotAppearance) => void;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  return (
-    <>
-      <SettingsRow title={gt("Shape")}>
-        <div role="group" aria-label={gt("Shape")} className="flex flex-wrap gap-1 pt-2 pb-2">
-          {botAppearanceCatalog.shapes.map((shape) => (
-            <Tile
-              key={shape.id}
-              label={m(shape.label)}
-              selected={appearance.shape === shape.id}
-              disabled={disabled}
-              onSelect={() => onAppearanceChange({ ...appearance, shape: shape.id })}
-            >
-              <ConfigurableBotCharacter
-                appearance={{ ...appearance, shape: shape.id, accessory: "none" }}
-                state="idle"
-                size={32}
-                decorative
-              />
-            </Tile>
-          ))}
-        </div>
-      </SettingsRow>
-      <SettingsRow title={gt("Color")}>
-        <div role="group" aria-label={gt("Color")} className="flex flex-wrap gap-1.5 pt-2 pb-2">
-          {botAppearanceCatalog.colors.map((color) => (
-            <Tile
-              key={color.id}
-              label={m(color.label)}
-              round
-              selected={appearance.color === color.id}
-              disabled={disabled}
-              onSelect={() => onAppearanceChange({ ...appearance, color: color.id })}
-            >
-              <span
-                className="size-6 rounded-full"
-                // Illustration colors from the character catalog, not theme tokens.
-                style={{ background: `linear-gradient(135deg, ${color.fill}, ${color.shade})` }}
-              />
-            </Tile>
-          ))}
-        </div>
-      </SettingsRow>
-      <SettingsRow title={gt("Accessories")}>
-        <div role="group" aria-label={gt("Accessories")} className="flex flex-wrap gap-1 pt-2 pb-2">
-          {botAppearanceCatalog.accessories.map((accessory) => (
-            <Tile
-              key={accessory.id}
-              label={m(accessory.label)}
-              selected={appearance.accessory === accessory.id}
-              disabled={disabled}
-              onSelect={() => onAppearanceChange({ ...appearance, accessory: accessory.id })}
-            >
-              {accessory.id === "none" ? (
-                <BanIcon className="size-6 text-muted-foreground" />
-              ) : (
-                <BotAccessoryIcon accessory={accessory.id} size={36} />
-              )}
-            </Tile>
-          ))}
-        </div>
-      </SettingsRow>
-    </>
   );
 }
 

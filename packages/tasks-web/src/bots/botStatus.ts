@@ -1,4 +1,3 @@
-import type { BotCharacterState } from "../../../../apps/web/src/components/bot-character-configurable/catalog.ts";
 import {
   hasUnseenCompletion,
   resolveSidebarThreadStatus,
@@ -12,7 +11,14 @@ import {
 import type { SidebarThreadSummary } from "../../../../apps/web/src/types.ts";
 import { msg } from "gt-react";
 
-export type { BotCharacterState };
+export type BotCharacterState =
+  | "idle"
+  | "working"
+  | "waiting"
+  | "attention"
+  | "done"
+  | "failed"
+  | "limited";
 
 export interface BotStatus {
   readonly state: BotCharacterState;

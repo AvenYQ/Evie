@@ -44,7 +44,6 @@ const EVIE_TASKS_SOURCE_BURN_DOWN: Array<string> = [
   "packages/tasks-server/src/persistence/migrations/031_TasksNewestFirst.ts",
   "packages/tasks-server/src/schedule/followTaskState.ts",
   "packages/tasks-web/src/bots/botAutosave.ts",
-  "packages/tasks-web/src/bots/portraits/botPortraits.ts",
   "packages/tasks-web/src/markdown/MarkdownEditor.tsx",
   "packages/tasks-web/src/markdown/markdownEditorCore.ts",
   "packages/tasks-web/src/markdown/markdownFormat.ts",
