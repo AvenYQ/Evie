@@ -26,6 +26,14 @@ export const EVIE_DEVELOPMENT_USER_DATA_DIR_NAME = "Evie (Dev)";
 export const EVIE_PROTOCOL_SCHEME = "evie";
 export const EVIE_DEVELOPMENT_PROTOCOL_SCHEME = "evie-dev";
 
+/**
+ * Origin scheme of the desktop window itself (`t3code://app`). T3 Connect's sign-in service
+ * (clerk.t3.codes) only accepts requests from T3 Code's window origin and refuses `evie://app`
+ * with origin_invalid, so the window keeps it. Links Evie hands to the OS use EVIE_PROTOCOL_SCHEME.
+ */
+export const EVIE_WINDOW_ORIGIN_SCHEME = "t3code";
+export const EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME = "t3code-dev";
+
 /** Packaged executable, staged package name, and electron-updater cache prefix. */
 export const EVIE_EXECUTABLE_NAME = "evie";
 

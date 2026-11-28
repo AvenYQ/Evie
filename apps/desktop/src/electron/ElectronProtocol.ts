@@ -12,16 +12,24 @@ import * as Scope from "effect/Scope";
 
 import {
   EVIE_DEVELOPMENT_PROTOCOL_SCHEME,
+  EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME,
   EVIE_PROTOCOL_SCHEME,
+  EVIE_WINDOW_ORIGIN_SCHEME,
 } from "@t3tools/shared/evieIdentity";
 import * as Electron from "electron";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = EVIE_PROTOCOL_SCHEME;
-const DESKTOP_DEVELOPMENT_SCHEME = EVIE_DEVELOPMENT_PROTOCOL_SCHEME;
+// The window's origin; T3 Connect sign-in only accepts T3 Code's (see EVIE_WINDOW_ORIGIN_SCHEME).
+const DESKTOP_PRODUCTION_SCHEME = EVIE_WINDOW_ORIGIN_SCHEME;
+const DESKTOP_DEVELOPMENT_SCHEME = EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME;
 
 export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+}
+
+/** The scheme of links Evie registers with the OS (`evie://`). */
+export function getDesktopLinkScheme(isDevelopment: boolean): string {
+  return isDevelopment ? EVIE_DEVELOPMENT_PROTOCOL_SCHEME : EVIE_PROTOCOL_SCHEME;
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {

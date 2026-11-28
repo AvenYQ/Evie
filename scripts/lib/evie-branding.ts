@@ -79,6 +79,8 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
       'EVIE_DEVELOPMENT_USER_DATA_DIR_NAME = "Evie (Dev)"',
       'EVIE_PROTOCOL_SCHEME = "evie"',
       'EVIE_DEVELOPMENT_PROTOCOL_SCHEME = "evie-dev"',
+      // T3 Connect sign-in (clerk.t3.codes) refuses any window origin but t3code://app.
+      'EVIE_WINDOW_ORIGIN_SCHEME = "t3code"',
       'EVIE_HOME_DIRECTORY_NAME = ".evie"',
       'EVIE_CLI_COMMAND = "evie"',
       'EVIE_EXECUTABLE_NAME = "evie"',
@@ -94,7 +96,7 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
       'EVIE_CLI_COMMAND = "t3"',
       'EVIE_UPDATE_REPOSITORY = "pingdotgg/t3code"',
     ],
-    fix: "恢复 Evie 的身份值（appId、userData、scheme、home、CLI 名、更新源）",
+    fix: "恢复 Evie 的身份值（appId、userData、scheme、home、CLI 名、更新源）。窗口来源 EVIE_WINDOW_ORIGIN_SCHEME 必须是 t3code，否则 T3 Connect 登录服务以 origin_invalid 拒绝，设备互联失效",
   },
   {
     path: "apps/desktop/src/main.ts",
@@ -172,10 +174,10 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
   },
   {
     path: "apps/server/src/httpCors.ts",
-    requires: ["EVIE_PROTOCOL_SCHEME", "EVIE_DEVELOPMENT_PROTOCOL_SCHEME"],
+    requires: ["EVIE_WINDOW_ORIGIN_SCHEME", "EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME"],
     forbids: ['"t3code://app"', '"t3code-dev://app"'],
     fix: identityFix(
-      "EVIE_PROTOCOL_SCHEME / EVIE_DEVELOPMENT_PROTOCOL_SCHEME（否则窗口请求本地后端被 CORS 拒）",
+      "EVIE_WINDOW_ORIGIN_SCHEME / EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME（窗口的来源；否则窗口请求本地后端被 CORS 拒）",
     ),
   },
   {

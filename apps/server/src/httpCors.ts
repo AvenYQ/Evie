@@ -1,7 +1,7 @@
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
 import {
-  EVIE_DEVELOPMENT_PROTOCOL_SCHEME,
-  EVIE_PROTOCOL_SCHEME,
+  EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME,
+  EVIE_WINDOW_ORIGIN_SCHEME,
 } from "@t3tools/shared/evieIdentity";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
@@ -15,8 +15,8 @@ export const browserApiCorsAllowedHeaders = [
 ] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = [
-  `${EVIE_PROTOCOL_SCHEME}://app`,
-  `${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://app`,
+  `${EVIE_WINDOW_ORIGIN_SCHEME}://app`,
+  `${EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME}://app`,
 ] as const;
 
 /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */

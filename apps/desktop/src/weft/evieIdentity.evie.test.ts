@@ -9,7 +9,11 @@ import { resolveLinuxDesktopEntryName } from "../app/DesktopEarlyElectronStartup
 import { APP_BASE_NAME } from "../app/DesktopEnvironment.ts";
 import { resolveDesktopBaseDir } from "../app/DesktopStatePaths.ts";
 import { resolveUserDataPath } from "../app/DesktopUserData.ts";
-import { getDesktopOrigin, getDesktopScheme } from "../electron/ElectronProtocol.ts";
+import {
+  getDesktopLinkScheme,
+  getDesktopOrigin,
+  getDesktopScheme,
+} from "../electron/ElectronProtocol.ts";
 import { applyEvieStartupEnvironment } from "./evieStartupEnv.ts";
 
 describe("Desktop Evie identity", () => {
@@ -59,10 +63,13 @@ describe("Desktop Evie identity", () => {
 
   it("uses Evie branding, schemes, Linux desktop entries, and CLI shim command", () => {
     assert.equal(APP_BASE_NAME, "Evie");
-    assert.equal(getDesktopScheme(false), "evie");
-    assert.equal(getDesktopScheme(true), "evie-dev");
-    assert.equal(getDesktopOrigin(false), "evie://app");
-    assert.equal(getDesktopOrigin(true), "evie-dev://app");
+    // The window keeps T3 Code's origin: T3 Connect sign-in refuses any other. OS links are Evie's.
+    assert.equal(getDesktopScheme(false), "t3code");
+    assert.equal(getDesktopScheme(true), "t3code-dev");
+    assert.equal(getDesktopOrigin(false), "t3code://app");
+    assert.equal(getDesktopOrigin(true), "t3code-dev://app");
+    assert.equal(getDesktopLinkScheme(false), "evie");
+    assert.equal(getDesktopLinkScheme(true), "evie-dev");
     assert.equal(resolveLinuxDesktopEntryName(false), "app.evie.desktop.desktop");
     assert.equal(resolveLinuxDesktopEntryName(true), "app.evie.desktop.dev.desktop");
     assert.include(DesktopCliShim.MARKER, "Evie");

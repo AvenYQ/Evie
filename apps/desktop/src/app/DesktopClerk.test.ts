@@ -9,6 +9,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import {
   EVIE_DEVELOPMENT_PROTOCOL_SCHEME,
   EVIE_DEVELOPMENT_USER_DATA_DIR_NAME,
+  EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME,
   EVIE_PROTOCOL_SCHEME,
   EVIE_USER_DATA_DIR_NAME,
 } from "@t3tools/shared/evieIdentity";
@@ -425,8 +426,9 @@ it.effect(
         `${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://app/settings/providers?instanceId=work&code=never-forward`,
       ]);
       yield* Effect.promise(() => revealed.promise);
+      // An Evie link returns to the same path on the window's own origin.
       assert.deepEqual(loadURL.mock.calls, [
-        [`${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://app/settings/providers?instanceId=work`],
+        [`${EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME}://app/settings/providers?instanceId=work`],
       ]);
       listeners.get("open-url")!(
         event,

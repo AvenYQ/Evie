@@ -1,4 +1,9 @@
-import { EVIE_DEVELOPMENT_PROTOCOL_SCHEME, EVIE_PROTOCOL_SCHEME } from "./evieIdentity.ts";
+import {
+  EVIE_DEVELOPMENT_PROTOCOL_SCHEME,
+  EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME,
+  EVIE_PROTOCOL_SCHEME,
+  EVIE_WINDOW_ORIGIN_SCHEME,
+} from "./evieIdentity.ts";
 import { isLoopbackHost } from "./preview.ts";
 
 export function providerAuthReturnUrl(value: string | undefined): string | undefined {
@@ -6,8 +11,12 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
   try {
     const url = new URL(value);
     const desktop =
-      [`${EVIE_PROTOCOL_SCHEME}:`, `${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}:`].includes(url.protocol) &&
-      url.host === "app";
+      [
+        `${EVIE_PROTOCOL_SCHEME}:`,
+        `${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}:`,
+        `${EVIE_WINDOW_ORIGIN_SCHEME}:`,
+        `${EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME}:`,
+      ].includes(url.protocol) && url.host === "app";
     const web =
       ["http:", "https:"].includes(url.protocol) &&
       (isLoopbackHost(url.hostname) || url.origin === "https://app.t3.codes");

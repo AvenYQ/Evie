@@ -130,7 +130,9 @@ describe("Evie protocol and worktree helpers", () => {
       providerAuthReturnUrl("https://app.t3.codes/welcome"),
       "https://app.t3.codes/welcome",
     );
-    assert.isUndefined(providerAuthReturnUrl("t3code://app/welcome"));
+    // The desktop window's own origin (kept for T3 Connect sign-in) is a valid return too.
+    assert.equal(providerAuthReturnUrl("t3code://app/welcome"), "t3code://app/welcome");
+    assert.isUndefined(providerAuthReturnUrl("other://app/welcome"));
   });
 
   it("round-trips codex auth handoff URLs with evie / evie-dev schemes", () => {

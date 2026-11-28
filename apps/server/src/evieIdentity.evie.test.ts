@@ -17,7 +17,8 @@ import { productName } from "./productName.ts";
 
 describe("Server Evie identity", () => {
   it("uses Evie origins, product name, and boot service identifiers", () => {
-    assert.deepStrictEqual(DESKTOP_RENDERER_ORIGINS, ["evie://app", "evie-dev://app"]);
+    // The window keeps T3 Code's origin: T3 Connect sign-in refuses any other.
+    assert.deepStrictEqual(DESKTOP_RENDERER_ORIGINS, ["t3code://app", "t3code-dev://app"]);
     assert.equal(productName, "Evie");
     assert.equal(BOOT_SERVICE_UNIT_FILE, "evie.service");
     assert.equal(BOOT_SERVICE_LAUNCHD_LABEL, "app.evie.desktop.service");

@@ -52,7 +52,8 @@ import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
   EVIE_DEVELOPMENT_PROTOCOL_SCHEME,
-  EVIE_PROTOCOL_SCHEME,
+  EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME,
+  EVIE_WINDOW_ORIGIN_SCHEME,
 } from "@t3tools/shared/evieIdentity";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -1595,9 +1596,10 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("will-navigate listener was not registered");
         }
         for (const [url, expectedPrevented] of [
-          [`${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://app/threads?id=1#latest`, false],
-          [`${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://other/`, true],
-          [`${EVIE_PROTOCOL_SCHEME}://app/`, true],
+          [`${EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME}://app/threads?id=1#latest`, false],
+          [`${EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME}://other/`, true],
+          [`${EVIE_WINDOW_ORIGIN_SCHEME}://app/`, true],
+          [`${EVIE_DEVELOPMENT_PROTOCOL_SCHEME}://app/`, true],
         ] as const) {
           const preventDefault = vi.fn();
           willNavigate({ preventDefault }, url);
