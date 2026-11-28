@@ -549,15 +549,15 @@ const make = Effect.gen(function* () {
   // Persistent read-only resolver so read-only worker enforcement survives server restarts.
   yield* registerReadOnlyThreadResolver((threadId) =>
     Effect.gen(function* () {
-      const latest = yield* repository
-        .findLatestAgentRunByThreadId({ threadId })
-        .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()));
+      const latest = yield* repository.findLatestAgentRunByThreadId({ threadId });
       if (Option.isNone(latest)) return false;
-      const agent = yield* repository
-        .getAgentById({ id: latest.value.agentId })
-        .pipe(Effect.orElseSucceed(() => Option.none<TaskAgent>()));
-      return Option.isSome(agent) && agent.value.config.readOnly === true;
-    }),
+      const agent = yield* repository.getAgentById({ id: latest.value.agentId });
+      // A run whose worker is gone cannot prove it may write: keep it read-only.
+      return Option.isNone(agent) || agent.value.config.readOnly === true;
+    }).pipe(
+      // Gate 2 fails closed: a thread whose worker cannot be looked up stays read-only.
+      Effect.orElseSucceed(() => true),
+    ),
   );
 
   const wakeBlocked = (input: WakeTaskBlockedInput): Effect.Effect<boolean> => {
