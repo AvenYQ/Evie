@@ -3,152 +3,24 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-const databaseName = "statev2.sqlite";
-const copiedSidecars = ["", "-wal", "-journal"] as const;
-const trackedSidecars = ["", "-wal", "-journal", "-shm"] as const;
-const defaultSnapshotAttempts = 5;
-const defaultRetryDelaysMs = [50, 150, 350, 750] as const;
-const pauseBuffer = new Int32Array(new SharedArrayBuffer(4));
-
-export interface SnapshotDatabaseOptions {
-  readonly attempts?: number;
-  readonly retryDelaysMs?: ReadonlyArray<number>;
-  readonly onAttempt?: (attempt: number) => void;
-  readonly onRetryDelay?: (delayMs: number) => void;
-  readonly copyFile?: (source: string, destination: string, mode: number) => void;
-  readonly vacuumInto?: (localDbPath: string, snapshotPath: string) => void;
-}
-
-function fileVersion(path: string) {
-  const stat = NodeFS.lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (!stat) return undefined;
-  if (!stat.isFile()) throw new Error(`Expected a regular SQLite file at ${path}`);
-  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
-}
-
-function cleanupLocalFiles(local: string, snapshot: string) {
-  for (const suffix of trackedSidecars) {
-    NodeFS.rmSync(local + suffix, { force: true });
+// A read-only SQLite connection can update WAL read marks. Only open the private copy.
+export function snapshotDatabase(source: string, stage: string, snapshot: string) {
+  const local = NodePath.join(stage, "snapshot-source.sqlite");
+  for (const suffix of ["", "-wal", "-journal"]) {
+    const file = NodeFS.lstatSync(source + suffix, { throwIfNoEntry: false });
+    if (suffix && !file) continue;
+    if (!file?.isFile()) throw new Error(`Expected a regular SQLite file at ${source + suffix}`);
+    NodeFS.copyFileSync(source + suffix, local + suffix, NodeFS.constants.COPYFILE_FICLONE);
+    NodeFS.chmodSync(local + suffix, 0o600);
   }
-  NodeFS.rmSync(snapshot, { force: true });
-}
-
-function isDiskFullError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const code = (error as { code?: unknown }).code;
-  if (code === "ENOSPC" || code === "SQLITE_FULL") return true;
-  const errcode = (error as { errcode?: unknown }).errcode;
-  if (errcode === 13) return true; // SQLITE_FULL
-  return /ENOSPC|no space left on device|database or disk is full/i.test(error.message);
-}
-
-function isMissingFileError(error: unknown): boolean {
-  return error instanceof Error && (error as { code?: unknown }).code === "ENOENT";
-}
-
-function pauseForRetry(
-  attempt: number,
-  delays: ReadonlyArray<number>,
-  onRetryDelay?: (delayMs: number) => void,
-) {
-  const delay = delays[Math.min(attempt, delays.length - 1)] ?? 0;
-  onRetryDelay?.(delay);
-  if (delay > 0) Atomics.wait(pauseBuffer, 0, 0, delay);
-}
-
-function defaultVacuumInto(local: string, snapshot: string) {
-  using reader = new NodeSqlite.DatabaseSync(local, { readOnly: true });
-  reader.prepare("VACUUM INTO ?").run(snapshot);
-}
-
-function verifySnapshotQuickCheck(snapshot: string) {
-  using verify = new NodeSqlite.DatabaseSync(snapshot, { readOnly: true });
-  const rows = verify.prepare("PRAGMA quick_check").all() as Array<{ quick_check?: string }>;
-  const ok = rows.length === 1 && rows[0]?.quick_check?.toLowerCase() === "ok";
-  if (!ok) {
-    const summary = rows.map((row) => row.quick_check ?? "").filter(Boolean).join("; ") || "empty";
-    throw new Error(`Snapshot PRAGMA quick_check failed: ${summary}`);
+  {
+    using reader = new NodeSqlite.DatabaseSync(local);
+    reader.prepare("VACUUM INTO ?").run(snapshot);
+    using verify = new NodeSqlite.DatabaseSync(snapshot, { readOnly: true });
+    const rows = verify.prepare("PRAGMA quick_check").all();
+    if (rows.length !== 1 || rows[0]?.quick_check !== "ok") throw new Error("Snapshot quick_check failed");
   }
-}
-
-// Even a readOnly SQLite handle updates WAL read marks in the live -shm. Capture
-// a stable generation first, then let SQLite rebuild its own private WAL index.
-export function snapshotDatabase(
-  source: string,
-  scratch: string,
-  snapshot: string,
-  options?: SnapshotDatabaseOptions,
-) {
-  const attempts = Math.max(1, options?.attempts ?? defaultSnapshotAttempts);
-  const retryDelaysMs = options?.retryDelaysMs ?? defaultRetryDelaysMs;
-  const copyFile = options?.copyFile ?? NodeFS.copyFileSync;
-  const vacuumInto = options?.vacuumInto ?? defaultVacuumInto;
-  const local = NodePath.join(scratch, databaseName);
-  let lastError: unknown;
-  let sourceChanged = false;
-
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    options?.onAttempt?.(attempt);
-    cleanupLocalFiles(local, snapshot);
-    const before = trackedSidecars.map((suffix) => fileVersion(source + suffix));
-    let copyMissingSidecar = false;
-    try {
-      for (const [index, suffix] of copiedSidecars.entries()) {
-        if (before[index] !== undefined) {
-          copyFile(source + suffix, local + suffix, NodeFS.constants.COPYFILE_FICLONE);
-          NodeFS.chmodSync(local + suffix, 0o600);
-        }
-      }
-    } catch (error) {
-      if (isDiskFullError(error)) {
-        cleanupLocalFiles(local, snapshot);
-        throw error;
-      }
-      if (isMissingFileError(error)) {
-        // A concurrent checkpoint may have removed -wal or -journal between stat and copy.
-        copyMissingSidecar = true;
-        sourceChanged = true;
-      } else {
-        cleanupLocalFiles(local, snapshot);
-        throw error;
-      }
-    }
-    if (
-      copyMissingSidecar ||
-      !trackedSidecars.every((suffix, i) => fileVersion(source + suffix) === before[i])
-    ) {
-      sourceChanged = true;
-      cleanupLocalFiles(local, snapshot);
-      if (attempt + 1 < attempts) pauseForRetry(attempt, retryDelaysMs, options?.onRetryDelay);
-      continue;
-    }
-    try {
-      vacuumInto(local, snapshot);
-      verifySnapshotQuickCheck(snapshot);
-      return;
-    } catch (error) {
-      if (isDiskFullError(error)) {
-        cleanupLocalFiles(local, snapshot);
-        throw error;
-      }
-      lastError = error;
-      cleanupLocalFiles(local, snapshot);
-      if (attempt + 1 < attempts) pauseForRetry(attempt, retryDelaysMs, options?.onRetryDelay);
-    } finally {
-      for (const suffix of trackedSidecars) {
-        NodeFS.rmSync(local + suffix, { force: true });
-      }
-    }
-  }
-  cleanupLocalFiles(local, snapshot);
-  if (lastError !== undefined && !sourceChanged) {
-    throw lastError;
-  }
-  if (lastError !== undefined) {
-    const reason = lastError instanceof Error ? lastError.message : String(lastError);
-    throw new Error(`T3 Code 正在写入数据库，请先退出 T3 Code，再点重试。(${reason})`);
-  }
-  throw new Error("T3 Code 正在写入数据库，请先退出 T3 Code，再点重试。");
+  for (const suffix of ["", "-wal", "-journal", "-shm"]) NodeFS.rmSync(local + suffix, { force: true });
 }
 
 export function freezeImportedDatabase(filename: string, now: string) {

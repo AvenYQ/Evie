@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProviderRuntimeRecoverySummary } from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 
-export const EMPTY_IMPORTED_RECOVERY_SUMMARY: ProviderRuntimeRecoverySummary = {
+const EMPTY_IMPORTED_RECOVERY_SUMMARY: ProviderRuntimeRecoverySummary = {
   terminalizedRuns: 0,
   stoppedSessions: 0,
   closedRequests: 0,

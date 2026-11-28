@@ -1,11 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- First-launch migration tests operate on temporary filesystem fixtures.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import * as NodeWorkerThreads from "node:worker_threads";
 import { assert, describe, it } from "@effect/vitest";
 import { EVIE_FIRST_RECOVERY_MARKER } from "@t3tools/shared/evieIdentity";
 import * as Effect from "effect/Effect";
@@ -13,25 +13,17 @@ import * as Exit from "effect/Exit";
 import { afterEach } from "vite-plus/test";
 
 import {
-  EVIE_MIGRATION_COMPLETED_MARKER,
-  EVIE_MIGRATION_SKIPPED_MARKER,
-  assertSafeEviePaths,
+  firstLaunchAction,
   migrateFirstLaunch,
-  migrationLogDir,
-  migrationLogPath,
-  needsFirstLaunchMigration,
   type EvieMigrationInput,
 } from "./evieFirstLaunchMigration.ts";
-import { snapshotDatabase } from "./evieImportDatabase.ts";
 import {
-  formatMigrationError,
   guardMigrationQuit,
   importBeforeDesktopStartup,
   protectEvieStartup,
-  recoverBeforeClerk,
   type EvieMigrationDialogHost,
 } from "./evieMigrationDialog.ts";
-import { journalSwitch, recoverMigration, stageName } from "./evieMigrationTransaction.ts";
+import { assertSafeEviePaths, publishStage, stageOwner, stagePrefix } from "./evieImportPaths.ts";
 
 const tempDirs: Array<string> = [];
 
@@ -54,6 +46,8 @@ function defaultInput(homeDirectory: string): EvieMigrationInput {
   return {
     homeDirectory,
     baseDir: NodePath.join(homeDirectory, ".evie"),
+    appDataDirectory: NodePath.join(homeDirectory, "Library", "Application Support"),
+    platform: HostProcess.Platform.defaultValue(),
     isDevelopment: false,
     isPackaged: true,
   };
@@ -139,7 +133,10 @@ function createWalSourceHome(homeDirectory: string) {
 
   // Copy-included directories.
   NodeFS.mkdirSync(NodePath.join(userdata, "themes", "dune-dunes"), { recursive: true });
-  NodeFS.writeFileSync(NodePath.join(userdata, "themes", "dune-dunes", "theme.json"), '{"name":"Dunes"}');
+  NodeFS.writeFileSync(
+    NodePath.join(userdata, "themes", "dune-dunes", "theme.json"),
+    '{"name":"Dunes"}',
+  );
   NodeFS.mkdirSync(NodePath.join(userdata, "theme-backups"), { recursive: true });
   NodeFS.writeFileSync(NodePath.join(userdata, "theme-backups", "old.json"), "{}");
   NodeFS.mkdirSync(NodePath.join(userdata, "attachments", "thread-1"), { recursive: true });
@@ -156,7 +153,7 @@ function createWalSourceHome(homeDirectory: string) {
     NodePath.join(userdata, "providers", "antigravity", "skills-link"),
   );
 
-  // Secrets: allowed vs excluded.
+  // Store fixture credentials in the excluded directories.
   const secretsDir = NodePath.join(userdata, "secrets");
   NodeFS.mkdirSync(NodePath.join(secretsDir, "files"), { recursive: true });
   NodeFS.writeFileSync(NodePath.join(secretsDir, "files", "item.bin"), "secret-file");
@@ -166,8 +163,14 @@ function createWalSourceHome(homeDirectory: string) {
   NodeFS.writeFileSync(NodePath.join(secretsDir, "mcp-oauth-signing-key.bin"), "mcp");
   NodeFS.writeFileSync(NodePath.join(secretsDir, "secret-request-salt.bin"), "salt");
   // Must be excluded from secrets.
-  NodeFS.writeFileSync(NodePath.join(secretsDir, "cloud-link-ed25519-private-key.bin"), "cloud-key");
-  NodeFS.writeFileSync(NodePath.join(secretsDir, "cloud-relay-environment-credential.bin"), "relay");
+  NodeFS.writeFileSync(
+    NodePath.join(secretsDir, "cloud-link-ed25519-private-key.bin"),
+    "cloud-key",
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(secretsDir, "cloud-relay-environment-credential.bin"),
+    "relay",
+  );
   NodeFS.writeFileSync(NodePath.join(secretsDir, "cloud-mint-jti-1.bin"), "jti");
   NodeFS.writeFileSync(NodePath.join(secretsDir, "cloud-health-nonce-1.bin"), "nonce");
   NodeFS.writeFileSync(NodePath.join(secretsDir, "peer-link-deadbeef.bin"), "peer");
@@ -178,7 +181,7 @@ function createWalSourceHome(homeDirectory: string) {
   NodeFS.writeFileSync(NodePath.join(userdata, "environment-id"), "env-official-123");
   NodeFS.writeFileSync(NodePath.join(userdata, "anonymous-id"), "anon-official");
   NodeFS.writeFileSync(NodePath.join(userdata, "server-runtime.json"), '{"port":3773}');
-  NodeFS.writeFileSync(NodePath.join(userdata, "server-owner.sqlite"), "lock-bytes");
+  NodeFS.writeFileSync(NodePath.join(userdata, "server-owner.sqlite"), "");
   NodeFS.mkdirSync(NodePath.join(userdata, "relay-clients"), { recursive: true });
   NodeFS.writeFileSync(NodePath.join(userdata, "relay-clients", "12345.json"), '{"pid":12345}');
   NodeFS.mkdirSync(NodePath.join(userdata, "clerk"), { recursive: true });
@@ -220,7 +223,6 @@ describe("Evie first-launch migration", () => {
       const beforeHashes = hashTree(t3Root);
       const migrated = migrateFirstLaunch(defaultInput(home), {});
       assert.isNotNull(migrated);
-      assert.isTrue(migrated.migrated);
 
       // Source ~/.t3 (including -wal and -shm) must be byte-for-byte identical.
       const afterHashes = hashTree(t3Root);
@@ -261,28 +263,33 @@ describe("Evie first-launch migration", () => {
         NodeFS.readFileSync(NodePath.join(evieUserdata, "settings.json"), "utf8"),
       ) as {
         continueThreadsAfterServerUpdate: boolean;
-        projectSettingsOverrides: Record<string, { continueThreadsAfterServerUpdate?: boolean; defaultAutoPull?: boolean }>;
+        projectSettingsOverrides: Record<
+          string,
+          { continueThreadsAfterServerUpdate?: boolean; defaultAutoPull?: boolean }
+        >;
         projectAutoPullOverrides: Record<string, boolean>;
       };
       assert.equal(importedSettings.continueThreadsAfterServerUpdate, true);
-      assert.equal(importedSettings.projectSettingsOverrides["proj-1"]?.continueThreadsAfterServerUpdate, true);
+      assert.equal(
+        importedSettings.projectSettingsOverrides["proj-1"]?.continueThreadsAfterServerUpdate,
+        true,
+      );
       assert.equal(importedSettings.projectSettingsOverrides["proj-1"]?.defaultAutoPull, false);
       assert.equal(importedSettings.projectAutoPullOverrides["proj-1"], false);
-      assert.equal(NodeFS.readFileSync(NodePath.join(t3Root, "userdata", "settings.json"), "utf8"), settingsJson);
+      assert.equal(
+        NodeFS.readFileSync(NodePath.join(t3Root, "userdata", "settings.json"), "utf8"),
+        settingsJson,
+      );
       assert.isTrue(NodeFS.existsSync(NodePath.join(evieUserdata, EVIE_FIRST_RECOVERY_MARKER)));
 
-      // Completion marker uses databaseBackup pointing under ~/.evie/backups/ (not userdata/backups).
-      const marker = JSON.parse(
-        NodeFS.readFileSync(NodePath.join(evieUserdata, EVIE_MIGRATION_COMPLETED_MARKER), "utf8"),
-      ) as { interruptedRuns: number; cancelledRuns: number; databaseBackup: string; backup?: string };
-      assert.equal(marker.interruptedRuns, 1);
-      assert.equal(marker.cancelledRuns, 1);
-      assert.isUndefined(marker.backup);
-      assert.equal(marker.databaseBackup, migrated.databaseBackup);
-      assert.isTrue(marker.databaseBackup.startsWith(NodePath.join(evieRoot, "backups", "t3-import-")));
-      assert.isFalse(NodeFS.existsSync(NodePath.join(evieUserdata, "backups")));
-
-      const backupDir = marker.databaseBackup;
+      assert.equal(migrated.interruptedRuns, 1);
+      assert.equal(migrated.cancelledRuns, 1);
+      const backupDir = migrated.databaseBackup;
+      assert.isTrue(backupDir.startsWith(NodePath.join(evieRoot, "backups", "t3-import-")));
+      assert.deepEqual(
+        hashTree(NodePath.join(evieUserdata, "attachments")),
+        hashTree(NodePath.join(t3Root, "userdata", "attachments")),
+      );
       assert.isTrue(NodeFS.existsSync(NodePath.join(backupDir, "statev2.sqlite")));
       assert.isTrue(NodeFS.existsSync(NodePath.join(backupDir, "workflows", "nightly.ts")));
       using rawBackup = new NodeSqlite.DatabaseSync(NodePath.join(backupDir, "statev2.sqlite"), {
@@ -297,19 +304,22 @@ describe("Evie first-launch migration", () => {
       assert.isFalse(NodeFS.existsSync(NodePath.join(evieUserdata, "secrets")));
       assert.isFalse(NodeFS.existsSync(NodePath.join(evieUserdata, "providers")));
 
-      // Identity, Keychain, and live runtime artifacts excluded (note: logs/ contains evie-migration.log,
-      // and server-owner.sqlite is Evie's own ownership lock file created fresh during publication).
+      // Identity, Keychain, and runtime files remain local to T3 Code.
       for (const excluded of [
         "environment-id",
         "anonymous-id",
         "server-runtime.json",
+        "server-owner.sqlite",
         "relay-clients",
         "clerk",
         "saved-environments.json",
         "connection-catalog.json",
         "antigravity-tmp",
       ]) {
-        assert.isFalse(NodeFS.existsSync(NodePath.join(evieUserdata, excluded)), `expected ${excluded} skipped`);
+        assert.isFalse(
+          NodeFS.existsSync(NodePath.join(evieUserdata, excluded)),
+          `expected ${excluded} skipped`,
+        );
       }
       assert.isFalse(NodeFS.existsSync(NodePath.join(evieUserdata, "logs", "server.log")));
 
@@ -320,388 +330,12 @@ describe("Evie first-launch migration", () => {
 
       // Second launch must not repeat migration.
       const backupCountBefore = NodeFS.readdirSync(NodePath.join(evieRoot, "backups")).length;
-      assert.isFalse(needsFirstLaunchMigration(defaultInput(home), {}));
+      assert.equal(firstLaunchAction(defaultInput(home), {}), "notice");
       assert.isNull(migrateFirstLaunch(defaultInput(home), {}));
-      assert.equal(NodeFS.readdirSync(NodePath.join(evieRoot, "backups")).length, backupCountBefore);
-    } finally {
-      liveWriter.close();
-    }
-  });
-
-  it("B1: migrates even when target statev2.sqlite already exists without completion marker, moving existing userdata to ~/.evie/backups/pre-import-<ts>/", () => {
-    const home = makeTempHome();
-    const { t3Root, liveWriter } = createWalSourceHome(home);
-    try {
-      const evieRoot = NodePath.join(home, ".evie");
-      const evieUserdata = NodePath.join(evieRoot, "userdata");
-      NodeFS.mkdirSync(evieUserdata, { recursive: true });
-      // Simulate an earlier T1 launch that created an empty statev2.sqlite without .migrated-from-t3.json.
-      const existingDb = new NodeSqlite.DatabaseSync(NodePath.join(evieUserdata, "statev2.sqlite"));
-      existingDb.exec("CREATE TABLE t1_empty (id INTEGER PRIMARY KEY); INSERT INTO t1_empty VALUES (99);");
-      existingDb.close();
-      NodeFS.writeFileSync(NodePath.join(evieUserdata, "t1-note.txt"), "from-t1-launch");
-
-      assert.isTrue(needsFirstLaunchMigration(defaultInput(home), {}));
-      const beforeHashes = hashTree(t3Root);
-      const result = migrateFirstLaunch(defaultInput(home), {});
-      assert.isNotNull(result);
-      assert.isDefined(result.preImportBackup);
-      assert.isTrue(
-        result.preImportBackup!.startsWith(NodePath.join(evieRoot, "backups", "pre-import-")),
-      );
-      assert.deepStrictEqual(hashTree(t3Root), beforeHashes);
-
-      // Existing userdata was preserved intact under ~/.evie/backups/pre-import-<ts>/ (never deleted).
       assert.equal(
-        NodeFS.readFileSync(NodePath.join(result.preImportBackup!, "t1-note.txt"), "utf8"),
-        "from-t1-launch",
+        NodeFS.readdirSync(NodePath.join(evieRoot, "backups")).length,
+        backupCountBefore,
       );
-      using oldDb = new NodeSqlite.DatabaseSync(
-        NodePath.join(result.preImportBackup!, "statev2.sqlite"),
-        { readOnly: true },
-      );
-      const oldRow = oldDb.prepare("SELECT id FROM t1_empty").get() as { id: number };
-      assert.equal(oldRow.id, 99);
-
-      // New userdata has the imported T3 history and completion marker.
-      using imported = new NodeSqlite.DatabaseSync(NodePath.join(evieUserdata, "statev2.sqlite"), {
-        readOnly: true,
-      });
-      const notes = imported.prepare("SELECT id FROM notes ORDER BY id").all() as Array<{ id: number }>;
-      assert.deepStrictEqual(notes.map((r) => r.id), [1, 2]);
-      assert.isTrue(NodeFS.existsSync(NodePath.join(evieUserdata, EVIE_MIGRATION_COMPLETED_MARKER)));
-      assert.isNull(migrateFirstLaunch(defaultInput(home), {}));
-    } finally {
-      liveWriter.close();
-    }
-  });
-
-  it("B1: preserves colliding non-DB items by renaming them aside with warnings instead of throwing", () => {
-    const home = makeTempHome();
-    const { t3Root, liveWriter } = createWalSourceHome(home);
-    try {
-      const evieUserdata = NodePath.join(home, ".evie", "userdata");
-      NodeFS.mkdirSync(evieUserdata, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(evieUserdata, "custom-note.txt"), "keep-me");
-      NodeFS.writeFileSync(NodePath.join(evieUserdata, "settings.json"), '{"conflict":true}');
-      NodeFS.writeFileSync(NodePath.join(evieUserdata, "client-settings.json"), '{"conflictClient":true}');
-
-      const beforeHashes = hashTree(t3Root);
-      const result = migrateFirstLaunch(defaultInput(home), {});
-      assert.isNotNull(result);
-      assert.deepStrictEqual(hashTree(t3Root), beforeHashes);
-
-      // Imported settings.json is active; unrelated files stay verbatim; colliding items are renamed aside.
-      const activeSettings = JSON.parse(
-        NodeFS.readFileSync(NodePath.join(evieUserdata, "settings.json"), "utf8"),
-      ) as { continueThreadsAfterServerUpdate?: boolean; conflict?: boolean };
-      assert.equal(activeSettings.continueThreadsAfterServerUpdate, true);
-      assert.isUndefined(activeSettings.conflict);
-      assert.equal(NodeFS.readFileSync(NodePath.join(evieUserdata, "custom-note.txt"), "utf8"), "keep-me");
-      const entries = NodeFS.readdirSync(evieUserdata);
-      const preservedSettings = entries.find((name) => name.startsWith("settings.json.pre-import-"));
-      const preservedClient = entries.find((name) => name.startsWith("client-settings.json.pre-import-"));
-      assert.isDefined(preservedSettings);
-      assert.isDefined(preservedClient);
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(evieUserdata, preservedSettings!), "utf8"),
-        '{"conflict":true}',
-      );
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(evieUserdata, preservedClient!), "utf8"),
-        '{"conflictClient":true}',
-      );
-      assert.isAtLeast(result.warnings.length, 2);
-      assert.isTrue(NodeFS.existsSync(migrationLogPath(NodePath.join(home, ".evie"))));
-    } finally {
-      liveWriter.close();
-    }
-  });
-
-  it("B2: degrades unrecognized staging directory to a warning without deleting it or blocking startup", () => {
-    const home = makeTempHome();
-    const { liveWriter } = createWalSourceHome(home);
-    try {
-      const evieRoot = NodePath.join(home, ".evie");
-      const stage = NodePath.join(evieRoot, ".t3-import-staging");
-      NodeFS.mkdirSync(stage, { recursive: true });
-      // No "owned" marker file — unrecognized directory.
-      NodeFS.writeFileSync(NodePath.join(stage, "user-file.txt"), "do-not-delete");
-
-      const result = migrateFirstLaunch(defaultInput(home), {});
-      assert.isNotNull(result);
-      assert.isTrue(result.warnings.some((w) => w.includes("Unrecognized migration staging")));
-      // The unrecognized directory was moved aside under ~/.evie/backups/, never deleted.
-      const backups = NodeFS.readdirSync(NodePath.join(evieRoot, "backups"));
-      const movedAside = backups.find((name) => name.startsWith("unrecognized-staging-"));
-      assert.isDefined(movedAside);
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(evieRoot, "backups", movedAside!, "staging", "user-file.txt"), "utf8"),
-        "do-not-delete",
-      );
-      assert.isTrue(NodeFS.existsSync(NodePath.join(evieRoot, "userdata", EVIE_MIGRATION_COMPLETED_MARKER)));
-    } finally {
-      liveWriter.close();
-    }
-  });
-
-  it("recovers cleanly from crashes between the two renames (both non-DB previous and pre-existing T1 DB)", () => {
-    // Variant A: crash after renaming non-DB destination -> stage/previous, before renaming stage/userdata -> destination.
-    {
-      const home = makeTempHome();
-      const { liveWriter } = createWalSourceHome(home);
-      try {
-        const evieRoot = NodePath.join(home, ".evie");
-        const stage = NodePath.join(evieRoot, ".t3-import-staging");
-        const previous = NodePath.join(stage, "previous");
-        const stagedNext = NodePath.join(stage, "userdata");
-        NodeFS.mkdirSync(previous, { recursive: true });
-        NodeFS.mkdirSync(stagedNext, { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(stage, "owned"), "1");
-        NodeFS.writeFileSync(NodePath.join(previous, "unrelated.txt"), "restored");
-        NodeFS.writeFileSync(NodePath.join(stagedNext, EVIE_MIGRATION_COMPLETED_MARKER), "{}");
-
-        const result = migrateFirstLaunch(defaultInput(home), {});
-        assert.isNotNull(result);
-        assert.isFalse(NodeFS.existsSync(stage));
-        assert.equal(
-          NodeFS.readFileSync(NodePath.join(evieRoot, "userdata", "unrelated.txt"), "utf8"),
-          "restored",
-        );
-      } finally {
-        liveWriter.close();
-      }
-    }
-
-    // Variant B: crash when previous contained an old unmarked statev2.sqlite (must NOT give up on retry).
-    {
-      const home = makeTempHome();
-      const { liveWriter } = createWalSourceHome(home);
-      try {
-        const evieRoot = NodePath.join(home, ".evie");
-        const stage = NodePath.join(evieRoot, ".t3-import-staging");
-        const previous = NodePath.join(stage, "previous");
-        NodeFS.mkdirSync(previous, { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(stage, "owned"), "1");
-        const oldDb = new NodeSqlite.DatabaseSync(NodePath.join(previous, "statev2.sqlite"));
-        oldDb.exec("CREATE TABLE legacy_empty (id INTEGER PRIMARY KEY);");
-        oldDb.close();
-
-        const result = migrateFirstLaunch(defaultInput(home), {});
-        assert.isNotNull(result);
-        assert.isDefined(result.preImportBackup);
-        assert.isFalse(NodeFS.existsSync(stage));
-        using imported = new NodeSqlite.DatabaseSync(
-          NodePath.join(evieRoot, "userdata", "statev2.sqlite"),
-          { readOnly: true },
-        );
-        const notes = imported.prepare("SELECT id FROM notes ORDER BY id").all() as Array<{ id: number }>;
-        assert.deepStrictEqual(notes.map((r) => r.id), [1, 2]);
-      } finally {
-        liveWriter.close();
-      }
-    }
-  });
-
-  it("handles continuous writes to the source DB during snapshotDatabase (fails cleanly with guidance, or succeeds once writes stop)", async () => {
-    const home = makeTempHome();
-    const { dbPath, liveWriter } = createWalSourceHome(home);
-    const scratch = NodePath.join(home, "scratch");
-    const snapshot = NodePath.join(home, "snapshot.sqlite");
-    NodeFS.mkdirSync(scratch, { recursive: true });
-
-    try {
-      // 1. Continuous writes on every copy attempt exhaust retries with increasing backoff and clean up.
-      let attemptsSeen = 0;
-      const recordedDelays: Array<number> = [];
-      assert.throws(
-        () =>
-          snapshotDatabase(dbPath, scratch, snapshot, {
-            attempts: 3,
-            retryDelaysMs: [15, 40],
-            onAttempt: () => {
-              attemptsSeen += 1;
-            },
-            onRetryDelay: (delayMs) => {
-              recordedDelays.push(delayMs);
-            },
-            copyFile: (src, dst, mode) => {
-              NodeFS.copyFileSync(src, dst, mode);
-              if (src === dbPath) {
-                liveWriter
-                  .prepare("INSERT INTO notes (body) VALUES (?)")
-                  .run(`continuous-${attemptsSeen}`);
-              }
-            },
-          }),
-        /请先退出 T3 Code，再点重试/,
-      );
-      assert.equal(attemptsSeen, 3);
-      assert.deepStrictEqual(recordedDelays, [15, 40]);
-      assert.isFalse(NodeFS.existsSync(snapshot));
-      assert.isFalse(NodeFS.existsSync(NodePath.join(scratch, "statev2.sqlite")));
-
-      // 2. Transient writes that stop before the last retry succeed and pass PRAGMA quick_check.
-      let attemptCount = 0;
-      snapshotDatabase(dbPath, scratch, snapshot, {
-        attempts: 4,
-        retryDelaysMs: [5, 10, 20],
-        copyFile: (src, dst, mode) => {
-          NodeFS.copyFileSync(src, dst, mode);
-          if (attemptCount <= 2 && src === dbPath) {
-            liveWriter.prepare("INSERT INTO notes (body) VALUES (?)").run(`burst-${attemptCount}`);
-          }
-        },
-        onAttempt: () => {
-          attemptCount += 1;
-        },
-      });
-      assert.equal(attemptCount, 3);
-      assert.isTrue(NodeFS.existsSync(snapshot));
-      using verified = new NodeSqlite.DatabaseSync(snapshot, { readOnly: true });
-      const check = verified.prepare("PRAGMA quick_check").get() as { quick_check: string };
-      assert.equal(check.quick_check.toLowerCase(), "ok");
-      const burstRows = verified
-        .prepare("SELECT body FROM notes WHERE body LIKE 'burst-%' ORDER BY body")
-        .all() as Array<{ body: string }>;
-      assert.deepStrictEqual(
-        burstRows.map((row) => row.body),
-        ["burst-1", "burst-2"],
-      );
-      NodeFS.rmSync(snapshot, { force: true });
-    } finally {
-      liveWriter.close();
-    }
-
-    // 3. Real concurrent worker thread hammering WAL writes: snapshot either passes PRAGMA quick_check or throws the retry guidance.
-    const stopFlag = new Int32Array(new SharedArrayBuffer(4));
-    const readyFlag = new Int32Array(new SharedArrayBuffer(4));
-    const writerWorker = new NodeWorkerThreads.Worker(
-      `
-      const { workerData } = require("node:worker_threads");
-      const { DatabaseSync } = require("node:sqlite");
-      const stop = new Int32Array(workerData.stopBuf);
-      const ready = new Int32Array(workerData.readyBuf);
-      const db = new DatabaseSync(workerData.dbPath);
-      db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
-      const stmt = db.prepare("INSERT INTO notes (body) VALUES (?)");
-      let i = 0;
-      Atomics.store(ready, 0, 1);
-      Atomics.notify(ready, 0);
-      while (Atomics.load(stop, 0) === 0) {
-        stmt.run("worker-" + (++i));
-      }
-      db.close();
-      `,
-      {
-        eval: true,
-        workerData: {
-          dbPath,
-          stopBuf: stopFlag.buffer,
-          readyBuf: readyFlag.buffer,
-        },
-      },
-    );
-    try {
-      Atomics.wait(readyFlag, 0, 0, 2000);
-      try {
-        snapshotDatabase(dbPath, scratch, snapshot, {
-          attempts: 3,
-          retryDelaysMs: [5, 10],
-        });
-        using verified = new NodeSqlite.DatabaseSync(snapshot, { readOnly: true });
-        const check = verified.prepare("PRAGMA quick_check").get() as { quick_check: string };
-        assert.equal(check.quick_check.toLowerCase(), "ok");
-      } catch (error) {
-        assert.instanceOf(error, Error);
-        assert.include((error as Error).message, "请先退出 T3 Code，再点重试");
-        assert.isFalse(NodeFS.existsSync(snapshot));
-      }
-    } finally {
-      Atomics.store(stopFlag, 0, 1);
-      await writerWorker.terminate();
-    }
-  });
-
-  it("handles ENOSPC, VACUUM INTO failure, and PRAGMA quick_check failure cleanly without leaving debris", () => {
-    const home = makeTempHome();
-    const { t3Root, dbPath, liveWriter } = createWalSourceHome(home);
-    try {
-      const scratch = NodePath.join(home, "scratch");
-      const snapshot = NodePath.join(home, "snapshot.sqlite");
-      NodeFS.mkdirSync(scratch, { recursive: true });
-      const beforeHashes = hashTree(t3Root);
-
-      // 1. ENOSPC fails fast without retrying 5 times or masking the error code.
-      let enospcAttempts = 0;
-      let caughtEnospc: unknown;
-      try {
-        snapshotDatabase(dbPath, scratch, snapshot, {
-          attempts: 5,
-          retryDelaysMs: [5, 10, 20, 40],
-          onAttempt: () => {
-            enospcAttempts += 1;
-          },
-          vacuumInto: () => {
-            const err = Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-            throw err;
-          },
-        });
-      } catch (error) {
-        caughtEnospc = error;
-      }
-      assert.equal(enospcAttempts, 1);
-      assert.instanceOf(caughtEnospc, Error);
-      assert.equal((caughtEnospc as { code?: string }).code, "ENOSPC");
-      assert.isFalse(NodeFS.existsSync(snapshot));
-      assert.include(
-        formatMigrationError(
-          { message: (caughtEnospc as Error).message, code: "ENOSPC" },
-          "/tmp/evie.log",
-          true,
-        ),
-        "磁盘空间不足",
-      );
-
-      // 2. VACUUM INTO transient failure retries and succeeds on later attempt.
-      let vacuumCalls = 0;
-      snapshotDatabase(dbPath, scratch, snapshot, {
-        attempts: 3,
-        retryDelaysMs: [5, 10],
-        vacuumInto: (local, target) => {
-          vacuumCalls += 1;
-          if (vacuumCalls === 1) throw new Error("SQLITE_BUSY: database is locked");
-          using reader = new NodeSqlite.DatabaseSync(local, { readOnly: true });
-          reader.prepare("VACUUM INTO ?").run(target);
-        },
-      });
-      assert.equal(vacuumCalls, 2);
-      assert.isTrue(NodeFS.existsSync(snapshot));
-      NodeFS.rmSync(snapshot, { force: true });
-
-      // 3. Snapshot failing PRAGMA quick_check retries and surfaces corruption error when persistent.
-      let corruptCalls = 0;
-      let caughtCorrupt: unknown;
-      try {
-        snapshotDatabase(dbPath, scratch, snapshot, {
-          attempts: 2,
-          retryDelaysMs: [5],
-          vacuumInto: (_local, target) => {
-            corruptCalls += 1;
-            NodeFS.writeFileSync(target, "not-a-valid-sqlite-database");
-          },
-        });
-      } catch (error) {
-        caughtCorrupt = error;
-      }
-      assert.equal(corruptCalls, 2);
-      assert.instanceOf(caughtCorrupt, Error);
-      assert.isFalse(NodeFS.existsSync(snapshot));
-      assert.include(
-        formatMigrationError({ message: (caughtCorrupt as Error).message }, "/tmp/evie.log", true),
-        "已损坏",
-      );
-      assert.deepStrictEqual(hashTree(t3Root), beforeHashes);
     } finally {
       liveWriter.close();
     }
@@ -711,12 +345,19 @@ describe("Evie first-launch migration", () => {
     const home = makeTempHome();
     const { liveWriter } = createWalSourceHome(home);
     try {
-      assert.isNull(migrateFirstLaunch(defaultInput(home), { T3CODE_HOME: NodePath.join(home, ".evie") }));
-      assert.isNull(migrateFirstLaunch(defaultInput(home), { EVIE_HOME: NodePath.join(home, ".evie") }));
+      assert.isNull(
+        migrateFirstLaunch(defaultInput(home), { T3CODE_HOME: NodePath.join(home, ".evie") }),
+      );
+      assert.isNull(
+        migrateFirstLaunch(defaultInput(home), { EVIE_HOME: NodePath.join(home, ".evie") }),
+      );
       assert.isNull(migrateFirstLaunch({ ...defaultInput(home), isDevelopment: true }, {}));
       assert.isNull(migrateFirstLaunch({ ...defaultInput(home), isPackaged: false }, {}));
       assert.isNull(
-        migrateFirstLaunch({ ...defaultInput(home), baseDir: NodePath.join(home, "custom-home") }, {}),
+        migrateFirstLaunch(
+          { ...defaultInput(home), baseDir: NodePath.join(home, "custom-home") },
+          {},
+        ),
       );
       assert.isFalse(NodeFS.existsSync(NodePath.join(home, ".evie")));
     } finally {
@@ -725,287 +366,9 @@ describe("Evie first-launch migration", () => {
 
     // No ~/.t3/userdata/statev2.sqlite on a fresh machine.
     const freshHome = makeTempHome();
-    assert.isFalse(needsFirstLaunchMigration(defaultInput(freshHome), {}));
+    assert.isUndefined(firstLaunchAction(defaultInput(freshHome), {}));
     assert.isNull(migrateFirstLaunch(defaultInput(freshHome), {}));
     assert.isFalse(NodeFS.existsSync(NodePath.join(freshHome, ".evie")));
-  });
-
-  it.effect("shows progress window, opens logs folder, and allows skipping import to start a blank Evie", () =>
-    Effect.gen(function* () {
-      const home = makeTempHome();
-      const { liveWriter } = createWalSourceHome(home);
-      try {
-        const events: Array<string> = [];
-        const openedPaths: Array<string> = [];
-        const buttonResponses = [2, 1]; // First: Open logs folder; Second: Skip import.
-        let shownDetail = "";
-
-        const skipHost: EvieMigrationDialogHost = {
-          whenReady: async () => {
-            events.push("whenReady");
-          },
-          getPreferredSystemLanguages: () => ["zh-Hans-CN"],
-          showProgressWindow: ({ zh }) => {
-            events.push(`progress:open:${zh ? "zh" : "en"}`);
-            return {
-              close: async () => {
-                events.push("progress:close");
-              },
-            };
-          },
-          runMigration: async () => {
-            events.push("runMigration");
-            const err = Object.assign(new Error("ENOSPC: no space left on device"), {
-              code: "ENOSPC",
-            });
-            throw err;
-          },
-          showMessageBox: async (options) => {
-            shownDetail = options.detail ?? "";
-            events.push(`dialog:${options.type}:${options.buttons?.join("/")}`);
-            return { response: buttonResponses.shift() ?? 3, checkboxChecked: false };
-          },
-          openPath: async (target) => {
-            openedPaths.push(target);
-            events.push("openPath");
-            return "";
-          },
-          relaunch: () => events.push("relaunch"),
-          quit: () => events.push("quit"),
-        };
-
-        // Skipping must succeed (no Effect.interrupt, no quit, no relaunch) so Evie starts blank.
-        const skipExit = yield* Effect.exit(
-          importBeforeDesktopStartup(defaultInput(home), { env: {}, host: skipHost }),
-        );
-        assert.isTrue(Exit.isSuccess(skipExit));
-        assert.deepStrictEqual(events, [
-          "whenReady",
-          "progress:open:zh",
-          "runMigration",
-          "progress:close",
-          "dialog:error:重试/跳过导入，以空白 Evie 启动/打开日志所在文件夹/退出",
-          "openPath",
-          "dialog:error:重试/跳过导入，以空白 Evie 启动/打开日志所在文件夹/退出",
-        ]);
-        assert.include(shownDetail, "磁盘空间不足");
-        assert.include(shownDetail, migrationLogPath(NodePath.join(home, ".evie")));
-        assert.include(shownDetail, "pre-import-*");
-        assert.include(shownDetail, "跳过标记写入失败");
-        assert.deepStrictEqual(openedPaths, [migrationLogDir(NodePath.join(home, ".evie"))]);
-
-        // Skipped marker prevents future automatic migrations and log explains manual re-import.
-        const skippedMarker = NodePath.join(home, ".evie", "userdata", EVIE_MIGRATION_SKIPPED_MARKER);
-        assert.isTrue(NodeFS.existsSync(skippedMarker));
-        const logContent = NodeFS.readFileSync(
-          migrationLogPath(NodePath.join(home, ".evie")),
-          "utf8",
-        );
-        assert.include(logContent, EVIE_MIGRATION_SKIPPED_MARKER);
-        assert.isFalse(needsFirstLaunchMigration(defaultInput(home), {}));
-        assert.isNull(migrateFirstLaunch(defaultInput(home), {}));
-
-        // Removing the skipped marker re-enables automatic migration; Retry triggers relaunch + quit + interrupt.
-        NodeFS.rmSync(skippedMarker);
-        const retryEvents: Array<string> = [];
-        const retryHost: EvieMigrationDialogHost = {
-          whenReady: async () => {},
-          getPreferredSystemLanguages: () => ["en-US"],
-          showProgressWindow: () => ({ close: async () => {} }),
-          runMigration: async () => {
-            throw new Error("T3 Code 正在写入数据库，请先退出 T3 Code，再点重试。");
-          },
-          showMessageBox: async (options) => {
-            assert.include(options.detail ?? "", "Quit T3 Code first");
-            assert.include(options.detail ?? "", "pre-import-*");
-            assert.include(options.detail ?? "", "skip marker cannot be saved");
-            retryEvents.push(`dialog:${options.buttons?.join("/")}`);
-            return { response: 0, checkboxChecked: false };
-          },
-          relaunch: () => retryEvents.push("relaunch"),
-          quit: () => retryEvents.push("quit"),
-        };
-        const retryExit = yield* Effect.exit(
-          importBeforeDesktopStartup(defaultInput(home), { env: {}, host: retryHost }),
-        );
-        assert.isTrue(Exit.isFailure(retryExit));
-        assert.deepStrictEqual(retryEvents, [
-          "dialog:Retry/Skip import and start blank Evie/Open logs folder/Quit",
-          "relaunch",
-          "quit",
-        ]);
-
-        // Success flow: shows progress window, runs migration, closes progress window, shows backup path in notice.
-        const successEvents: Array<string> = [];
-        const shownNotices: Array<{ message: string; detail: string | undefined }> = [];
-        const successHost: EvieMigrationDialogHost = {
-          whenReady: async () => {
-            successEvents.push("whenReady");
-          },
-          getPreferredSystemLanguages: () => ["en-US"],
-          showProgressWindow: ({ zh }) => {
-            successEvents.push(`progress:open:${zh ? "zh" : "en"}`);
-            return {
-              close: async () => {
-                successEvents.push("progress:close");
-              },
-            };
-          },
-          runMigration: async (inp, env) => {
-            successEvents.push("runMigration");
-            return migrateFirstLaunch(inp, env);
-          },
-          showMessageBox: async (options) => {
-            successEvents.push("notice");
-            shownNotices.push({ message: options.message, detail: options.detail });
-            return { response: 0, checkboxChecked: false };
-          },
-          relaunch: () => {},
-          quit: () => {},
-        };
-
-        yield* importBeforeDesktopStartup(defaultInput(home), { env: {}, host: successHost });
-        assert.deepStrictEqual(successEvents, [
-          "whenReady",
-          "progress:open:en",
-          "runMigration",
-          "progress:close",
-          "notice",
-        ]);
-        assert.equal(shownNotices.length, 1);
-        assert.include(shownNotices[0]!.detail ?? "", "Automatic pull is disabled for imported projects.");
-        assert.include(shownNotices[0]!.detail ?? "", "Codex (ChatGPT), Antigravity, or Cursor");
-        assert.include(shownNotices[0]!.detail ?? "", "Pair your phone");
-        assert.include(
-          shownNotices[0]!.detail ?? "",
-          NodePath.join(home, ".evie", "backups", "t3-import-"),
-        );
-      } finally {
-        liveWriter.close();
-      }
-    }),
-  );
-
-  it("Issue 1: recovers interrupted switch without recursive deletion when source DB is temporarily missing, and blocks when both userdata and previous exist", () => {
-    // Scenario A: Crash after moving non-DB userdata -> stage/previous (pre-journal layout),
-    // then next launch occurs while ~/.t3/userdata/statev2.sqlite is temporarily missing.
-    {
-      const home = makeTempHome();
-      const evieRoot = NodePath.join(home, ".evie");
-      const stage = NodePath.join(evieRoot, stageName);
-      const previous = NodePath.join(stage, "previous");
-      NodeFS.mkdirSync(previous, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(stage, "owned"), "1");
-      NodeFS.writeFileSync(NodePath.join(previous, "sole-copy.txt"), "only-user-data");
-      NodeFS.mkdirSync(NodePath.join(stage, "userdata"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(stage, "userdata", "partial.txt"), "staged");
-
-      // Even with no ~/.t3 source DB, needsFirstLaunchMigration must be true so recovery runs pre-Clerk.
-      assert.isTrue(needsFirstLaunchMigration(defaultInput(home), {}));
-      recoverBeforeClerk(defaultInput(home), {});
-
-      // Original data is restored to ~/.evie/userdata; staging is preserved (never recursively deleted).
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(evieRoot, "userdata", "sole-copy.txt"), "utf8"),
-        "only-user-data",
-      );
-      assert.isFalse(NodeFS.existsSync(stage));
-      const backups = NodeFS.readdirSync(NodePath.join(evieRoot, "backups"));
-      const preserved = backups.find((name) => name.startsWith("interrupted-import-"));
-      assert.isDefined(preserved);
-      assert.equal(
-        NodeFS.readFileSync(
-          NodePath.join(evieRoot, "backups", preserved!, "staging", "userdata", "partial.txt"),
-          "utf8",
-        ),
-        "staged",
-      );
-    }
-
-    // Scenario B: Both destination userdata AND previous exist simultaneously -> refuses to delete either.
-    {
-      const home = makeTempHome();
-      const evieRoot = NodePath.join(home, ".evie");
-      const stage = NodePath.join(evieRoot, stageName);
-      const destination = NodePath.join(evieRoot, "userdata");
-      const preImport = NodePath.join(evieRoot, "backups", "pre-import-2026-11-28T00-00-00-000Z");
-      NodeFS.mkdirSync(stage, { recursive: true });
-      NodeFS.mkdirSync(destination, { recursive: true });
-      NodeFS.mkdirSync(preImport, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(stage, "owned"), "import-uuid-1");
-      journalSwitch(stage, {
-        id: "import-uuid-1",
-        previous: NodePath.basename(preImport),
-        phase: "publish",
-      });
-      NodeFS.writeFileSync(NodePath.join(destination, "new-data.txt"), "new");
-      NodeFS.writeFileSync(NodePath.join(preImport, "old-data.txt"), "old");
-
-      let caught: unknown;
-      try {
-        recoverMigration(evieRoot);
-      } catch (error) {
-        caught = error;
-      }
-      assert.instanceOf(caught, Error);
-      assert.equal((caught as { code?: string }).code, "EVIE_STARTUP_BLOCKED");
-      assert.include((caught as Error).message, destination);
-      assert.include((caught as Error).message, preImport);
-      // Both directories and staging survive untouched.
-      assert.equal(NodeFS.readFileSync(NodePath.join(destination, "new-data.txt"), "utf8"), "new");
-      assert.equal(NodeFS.readFileSync(NodePath.join(preImport, "old-data.txt"), "utf8"), "old");
-      assert.isTrue(NodeFS.existsSync(stage));
-    }
-
-    // Scenario C: Target originally had a DB moved to backups/pre-import-*, crash at phase="publish" before rename(next, destination).
-    {
-      const home = makeTempHome();
-      const evieRoot = NodePath.join(home, ".evie");
-      const stage = NodePath.join(evieRoot, stageName);
-      const preImport = NodePath.join(evieRoot, "backups", "pre-import-2026-11-28T00-00-00-000Z");
-      NodeFS.mkdirSync(stage, { recursive: true });
-      NodeFS.mkdirSync(preImport, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(stage, "owned"), "import-uuid-2");
-      journalSwitch(stage, {
-        id: "import-uuid-2",
-        previous: NodePath.basename(preImport),
-        phase: "publish",
-      });
-      const existingDb = new NodeSqlite.DatabaseSync(NodePath.join(preImport, "statev2.sqlite"));
-      existingDb.exec("CREATE TABLE evie_existing (id INTEGER PRIMARY KEY); INSERT INTO evie_existing VALUES (7);");
-      existingDb.close();
-
-      recoverMigration(evieRoot);
-      assert.isFalse(NodeFS.existsSync(preImport));
-      using restored = new NodeSqlite.DatabaseSync(
-        NodePath.join(evieRoot, "userdata", "statev2.sqlite"),
-        { readOnly: true },
-      );
-      assert.deepStrictEqual(
-        { ...(restored.prepare("SELECT id FROM evie_existing").get() as { id: number }) },
-        { id: 7 },
-      );
-    }
-
-    // Scenario D: Crash AFTER rename(next, destination) and BEFORE finishStage(stage, id).
-    {
-      const home = makeTempHome();
-      const evieRoot = NodePath.join(home, ".evie");
-      const stage = NodePath.join(evieRoot, stageName);
-      const destination = NodePath.join(evieRoot, "userdata");
-      NodeFS.mkdirSync(stage, { recursive: true });
-      NodeFS.mkdirSync(destination, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(stage, "owned"), "import-uuid-3");
-      journalSwitch(stage, { id: "import-uuid-3", previous: null, phase: "publish" });
-      NodeFS.writeFileSync(
-        NodePath.join(destination, EVIE_MIGRATION_COMPLETED_MARKER),
-        JSON.stringify({ importId: "import-uuid-3" }),
-      );
-
-      assert.isUndefined(recoverMigration(evieRoot));
-      assert.isFalse(NodeFS.existsSync(stage));
-      assert.isTrue(NodeFS.existsSync(NodePath.join(destination, EVIE_MIGRATION_COMPLETED_MARKER)));
-    }
   });
 
   it.effect(
@@ -1082,197 +445,12 @@ describe("Evie first-launch migration", () => {
               migrateFirstLaunch(defaultInput(home), {});
             });
             assert.instanceOf(migrateErr, Error, testCase.label);
-            assert.equal((migrateErr as { code?: string }).code, "EVIE_STARTUP_BLOCKED", testCase.label);
-            assert.deepStrictEqual(hashTree(t3Root), beforeHashes, testCase.label);
-          } finally {
-            liveWriter.close();
-          }
-        }
-      }),
-  );
-
-  it.effect(
-    "Issue 3: refuses to move ~/.evie/userdata while another server holds server-owner.sqlite exclusive lock, then succeeds once released",
-    () =>
-      Effect.gen(function* () {
-        const home = makeTempHome();
-        const { liveWriter } = createWalSourceHome(home);
-        const evieRoot = NodePath.join(home, ".evie");
-        const evieUserdata = NodePath.join(evieRoot, "userdata");
-        NodeFS.mkdirSync(evieUserdata, { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(evieUserdata, "cli-active.txt"), "in-use");
-
-        const cliOwnerLock = new NodeSqlite.DatabaseSync(
-          NodePath.join(evieUserdata, "server-owner.sqlite"),
-        );
-        let cliLockOpen = true;
-        try {
-          cliOwnerLock.exec("BEGIN EXCLUSIVE");
-
-          // Direct migration call throws EVIE_STARTUP_BLOCKED and does not move or mutate userdata.
-          const caught = captureThrow(() => {
-            migrateFirstLaunch(defaultInput(home), {});
-          });
-          assert.instanceOf(caught, Error);
-          assert.equal((caught as { code?: string }).code, "EVIE_STARTUP_BLOCKED");
-          assert.include((caught as Error).message, "Evie 命令行服务");
-          assert.isFalse(NodeFS.existsSync(NodePath.join(evieRoot, stageName)));
-          assert.isFalse(NodeFS.existsSync(NodePath.join(evieRoot, "backups")));
-          assert.equal(NodeFS.readFileSync(NodePath.join(evieUserdata, "cli-active.txt"), "utf8"), "in-use");
-
-          // Dialog host shows a Quit-only error box, quits, and does not write a log or skipped marker into userdata.
-          const dialogEvents: Array<string> = [];
-          const exit = yield* Effect.exit(
-            importBeforeDesktopStartup(defaultInput(home), {
-              env: {},
-              host: {
-                whenReady: async () => {},
-                getPreferredSystemLanguages: () => ["zh-CN"],
-                showProgressWindow: () => ({ close: async () => {} }),
-                runMigration: async (inp, env) => migrateFirstLaunch(inp, env),
-                showMessageBox: async (options) => {
-                  dialogEvents.push(`${options.type}:${options.buttons?.join("/")}:${options.message}`);
-                  return { response: 0, checkboxChecked: false };
-                },
-                relaunch: () => dialogEvents.push("relaunch"),
-                quit: () => dialogEvents.push("quit"),
-              },
-            }),
-          );
-          assert.isTrue(Exit.hasInterrupts(exit));
-          assert.equal(dialogEvents.length, 2);
-          assert.include(dialogEvents[0]!, "error:退出:");
-          assert.include(dialogEvents[0]!, "Evie 命令行服务");
-          assert.equal(dialogEvents[1], "quit");
-          assert.isFalse(NodeFS.existsSync(NodePath.join(evieUserdata, EVIE_MIGRATION_SKIPPED_MARKER)));
-          assert.isFalse(NodeFS.existsSync(migrationLogPath(evieRoot)));
-
-          // Once the CLI server releases server-owner.sqlite, migration succeeds cleanly.
-          cliOwnerLock.close();
-          cliLockOpen = false;
-          const result = migrateFirstLaunch(defaultInput(home), {});
-          assert.isNotNull(result);
-          assert.equal(NodeFS.readFileSync(NodePath.join(evieUserdata, "cli-active.txt"), "utf8"), "in-use");
-        } finally {
-          if (cliLockOpen) cliOwnerLock.close();
-          liveWriter.close();
-        }
-      }),
-  );
-
-  it.effect(
-    "Issue 4: retries snapshot + attachment copy when an attachment is missing transiently, ignores deleted-thread attachments, and logs/notifies persistent missing attachments",
-    () =>
-      Effect.gen(function* () {
-        // Part A: Transient missing attachment succeeds on retry; deleted thread's cleaned-up attachment is ignored.
-        {
-          const home = makeTempHome();
-          const { userdata, liveWriter } = createWalSourceHome(home);
-          try {
-            liveWriter.exec(`
-              CREATE TABLE orchestration_v2_projection_threads (
-                thread_id TEXT PRIMARY KEY,
-                project_id TEXT,
-                deleted_at TEXT,
-                payload_json TEXT NOT NULL
-              );
-              CREATE TABLE orchestration_v2_projection_messages (
-                message_id TEXT PRIMARY KEY,
-                thread_id TEXT NOT NULL,
-                streaming INTEGER NOT NULL DEFAULT 0,
-                payload_json TEXT NOT NULL
-              );
-              INSERT INTO orchestration_v2_projection_threads VALUES ('thread-live', 'proj-1', NULL, '{}');
-              INSERT INTO orchestration_v2_projection_threads VALUES ('thread-deleted', 'proj-1', '2026-11-26T00:00:00.000Z', '{}');
-              INSERT INTO orchestration_v2_projection_messages VALUES (
-                'msg-live', 'thread-live', 0,
-                '{"attachments":[{"id":"att-transient","type":"image","name":"shot.png","mimeType":"image/png","sizeBytes":5}]}'
-              );
-              INSERT INTO orchestration_v2_projection_messages VALUES (
-                'msg-deleted', 'thread-deleted', 0,
-                '{"attachments":[{"id":"att-cleaned-up","type":"image","name":"old.png","mimeType":"image/png","sizeBytes":9}]}'
-              );
-            `);
-
-            let snapshotCalls = 0;
-            const result = migrateFirstLaunch(defaultInput(home), {}, {
-              snapshotOptions: {
-                onAttempt: () => {
-                  snapshotCalls += 1;
-                  if (snapshotCalls === 2) {
-                    NodeFS.writeFileSync(
-                      NodePath.join(userdata, "attachments", "att-transient.png"),
-                      "12345",
-                    );
-                  }
-                },
-              },
-            });
-            assert.isNotNull(result);
-            assert.equal(snapshotCalls, 2);
-            assert.deepStrictEqual(result.missingAttachments, []);
-          } finally {
-            liveWriter.close();
-          }
-        }
-
-        // Part B: Persistent missing attachment retries 3 times, still imports, and reports it in log, marker, and completion dialog.
-        {
-          const home = makeTempHome();
-          const { liveWriter } = createWalSourceHome(home);
-          try {
-            liveWriter.exec(`
-              CREATE TABLE orchestration_v2_projection_messages (
-                message_id TEXT PRIMARY KEY,
-                thread_id TEXT NOT NULL,
-                streaming INTEGER NOT NULL DEFAULT 0,
-                payload_json TEXT NOT NULL
-              );
-              INSERT INTO orchestration_v2_projection_messages VALUES (
-                'msg-missing', 'thread-1', 0,
-                '{"attachments":[{"id":"att-gone","type":"file","name":"report.pdf","mimeType":"application/pdf","sizeBytes":42}]}'
-              );
-            `);
-
-            let snapshotCalls = 0;
-            let noticeDetail = "";
-            yield* importBeforeDesktopStartup(defaultInput(home), {
-              env: {},
-              host: {
-                whenReady: async () => {},
-                getPreferredSystemLanguages: () => ["zh-Hans-CN"],
-                showProgressWindow: () => ({ close: async () => {} }),
-                runMigration: async (inp, env) =>
-                  migrateFirstLaunch(inp, env, {
-                    snapshotOptions: {
-                      onAttempt: () => {
-                        snapshotCalls += 1;
-                      },
-                    },
-                  }),
-                showMessageBox: async (options) => {
-                  noticeDetail = options.detail ?? "";
-                  return { response: 0, checkboxChecked: false };
-                },
-                relaunch: () => {},
-                quit: () => {},
-              },
-            });
-            assert.equal(snapshotCalls, 3);
-            assert.include(noticeDetail, "att-gone.pdf");
-            assert.include(noticeDetail, "以下附件缺失");
-            const logText = NodeFS.readFileSync(
-              migrationLogPath(NodePath.join(home, ".evie")),
-              "utf8",
+            assert.equal(
+              (migrateErr as { code?: string }).code,
+              "EVIE_STARTUP_BLOCKED",
+              testCase.label,
             );
-            assert.include(logText, "WARN: Missing attachment: att-gone.pdf");
-            const marker = JSON.parse(
-              NodeFS.readFileSync(
-                NodePath.join(home, ".evie", "userdata", EVIE_MIGRATION_COMPLETED_MARKER),
-                "utf8",
-              ),
-            ) as { missingAttachments: string[] };
-            assert.deepStrictEqual(marker.missingAttachments, ["att-gone.pdf"]);
+            assert.deepStrictEqual(hashTree(t3Root), beforeHashes, testCase.label);
           } finally {
             liveWriter.close();
           }
@@ -1323,13 +501,15 @@ describe("Evie first-launch migration", () => {
                 zhNotice = options.detail ?? "";
                 return { response: 0, checkboxChecked: false };
               },
-              relaunch: () => {},
               quit: () => {},
             },
           });
 
           // Source settings untouched.
-          assert.equal(NodeFS.readFileSync(NodePath.join(userdata, "settings.json"), "utf8"), sourceSettings);
+          assert.equal(
+            NodeFS.readFileSync(NodePath.join(userdata, "settings.json"), "utf8"),
+            sourceSettings,
+          );
           assert.include(zhNotice, "导入的项目已关闭自动拉取。");
 
           const evieSettings = JSON.parse(
@@ -1346,7 +526,10 @@ describe("Evie first-launch migration", () => {
             assert.equal(evieSettings.projectSettingsOverrides[id]?.defaultAutoPull, false, id);
             assert.equal(evieSettings.projectAutoPullOverrides[id], false, id);
           }
-          assert.equal(evieSettings.projectSettingsOverrides["proj-enabled"]?.responseStreamingMode, "token");
+          assert.equal(
+            evieSettings.projectSettingsOverrides["proj-enabled"]?.responseStreamingMode,
+            "token",
+          );
         } finally {
           liveWriter.close();
         }
@@ -1395,7 +578,6 @@ describe("Evie first-launch migration", () => {
                 zhNotice = options.detail ?? "";
                 return { response: 0, checkboxChecked: false };
               },
-              relaunch: () => {},
               quit: () => {},
             },
           });
@@ -1428,7 +610,9 @@ describe("Evie first-launch migration", () => {
               whenReady: async () => {},
               getPreferredSystemLanguages: () => ["zh-CN"],
               showProgressWindow: () => {
-                const release = guardMigrationQuit(fakeApp as unknown as Parameters<typeof guardMigrationQuit>[0]);
+                const release = guardMigrationQuit(
+                  fakeApp as unknown as Parameters<typeof guardMigrationQuit>[0],
+                );
                 return {
                   close: async () => {
                     release();
@@ -1447,7 +631,6 @@ describe("Evie first-launch migration", () => {
                 return migrateFirstLaunch(inp, env);
               },
               showMessageBox: async () => ({ response: 0, checkboxChecked: false }),
-              relaunch: () => {},
               quit: () => {},
             },
           });
@@ -1469,4 +652,276 @@ describe("Evie first-launch migration", () => {
         }
       }),
   );
+});
+
+const testHost: EvieMigrationDialogHost = {
+  whenReady: async () => {},
+  getPreferredSystemLanguages: () => ["en"],
+  runMigration: async (input, env) => migrateFirstLaunch(input, env),
+  showProgressWindow: () => ({ close: async () => {} }),
+  showMessageBox: async () => ({ response: 0, checkboxChecked: false }),
+  quit: () => {},
+};
+
+it.effect.each(["zh", "en"])(
+  "leaves an existing Evie home untouched and explains manual import only once (%s)",
+  (lang) =>
+    Effect.gen(function* () {
+      const home = makeTempHome();
+      const input = defaultInput(home);
+      const { liveWriter } = createWalSourceHome(home);
+      using _writer = liveWriter;
+      NodeFS.mkdirSync(input.baseDir);
+      NodeFS.writeFileSync(NodePath.join(input.baseDir, "local"), "local-only");
+      const stale = stagePrefix + NodeCrypto.randomUUID();
+      NodeFS.mkdirSync(NodePath.join(home, stale));
+      NodeFS.writeFileSync(
+        NodePath.join(home, stale, stageOwner),
+        stale.slice(stagePrefix.length) + "/2000000000",
+      );
+      const before = hashTree(input.baseDir);
+      const messages: string[] = [];
+      const host = {
+        ...testHost,
+        getPreferredSystemLanguages: () => [lang],
+        runMigration: async () => {
+          throw new Error("unexpected migration");
+        },
+        showMessageBox: async (
+          options: Parameters<EvieMigrationDialogHost["showMessageBox"]>[0],
+        ) => {
+          messages.push(options.message);
+          return { response: 2, checkboxChecked: false };
+        },
+      };
+      yield* importBeforeDesktopStartup(input, { env: {}, host });
+      yield* importBeforeDesktopStartup(input, { env: {}, host });
+      assert.lengthOf(messages, 1);
+      assert.include(messages[0]!, lang === "zh" ? "把 ~/.evie 改名" : "rename ~/.evie");
+      assert.isNull(migrateFirstLaunch(input, {}));
+      assert.deepEqual(hashTree(input.baseDir), before);
+      assert.isTrue(NodeFS.existsSync(NodePath.join(home, stale, stageOwner)));
+      NodeFS.renameSync(input.baseDir, NodePath.join(home, "user-backup"));
+      assert.isNotNull(migrateFirstLaunch(input, {}));
+    }),
+);
+
+it.each(["empty", "file", "dangling link"])("skips an existing %s destination", (kind) => {
+  const home = makeTempHome();
+  const input = defaultInput(home);
+  const { liveWriter } = createWalSourceHome(home);
+  using _writer = liveWriter;
+  if (kind === "empty") NodeFS.mkdirSync(input.baseDir);
+  if (kind === "file") NodeFS.writeFileSync(input.baseDir, "keep");
+  if (kind === "dangling link") NodeFS.symlinkSync(NodePath.join(home, "missing"), input.baseDir);
+  const before = hashTree(home);
+  assert.isNull(migrateFirstLaunch(input, {}));
+  assert.deepEqual(hashTree(home), before);
+});
+
+it.effect.each(["lock", "pid"])(
+  "requires T3 to exit and retries in place after the official %s clears",
+  (kind) =>
+    Effect.gen(function* () {
+      const home = makeTempHome();
+      const input = defaultInput(home);
+      const { userdata, t3Root, liveWriter } = createWalSourceHome(home);
+      using _writer = liveWriter;
+      using owner = new NodeSqlite.DatabaseSync(NodePath.join(userdata, "server-owner.sqlite"));
+      const runtime = NodePath.join(userdata, "server-runtime.json");
+      if (kind === "lock") owner.exec("BEGIN EXCLUSIVE");
+      else NodeFS.writeFileSync(runtime, JSON.stringify({ pid: process.pid }));
+      const before = hashTree(t3Root);
+      const messages: string[] = [];
+      yield* importBeforeDesktopStartup(input, {
+        env: {},
+        host: {
+          ...testHost,
+          showMessageBox: async (options) => {
+            messages.push(options.message);
+            if (messages.length === 1) {
+              assert.deepEqual(options.buttons, ["Retry", "Skip import", "Quit"]);
+              assert.equal(options.message, "Quit T3 Code, then click Retry.");
+              assert.deepEqual(hashTree(t3Root), before);
+              assert.deepEqual(NodeFS.readdirSync(home), [".t3"]);
+              if (kind === "lock") owner.exec("ROLLBACK");
+              else NodeFS.unlinkSync(runtime);
+            } else assert.equal(options.type, "info");
+            return { response: 0, checkboxChecked: false };
+          },
+        },
+      });
+      assert.lengthOf(messages, 2);
+      assert.isTrue(NodeFS.existsSync(input.baseDir));
+    }),
+);
+
+it.effect.each([1, 2])("honors skip and quit when T3 is running (choice %i)", (response) =>
+  Effect.gen(function* () {
+    const home = makeTempHome();
+    const { userdata, liveWriter } = createWalSourceHome(home);
+    using _writer = liveWriter;
+    NodeFS.writeFileSync(
+      NodePath.join(userdata, "server-runtime.json"),
+      JSON.stringify({ pid: process.pid }),
+    );
+    let quit = false;
+    const exit = yield* Effect.exit(
+      importBeforeDesktopStartup(defaultInput(home), {
+        env: {},
+        host: {
+          ...testHost,
+          quit: () => {
+            quit = true;
+          },
+          showMessageBox: async (options) => {
+            assert.deepEqual(options.buttons, ["Retry", "Skip import", "Quit"]);
+            return { response, checkboxChecked: false };
+          },
+        },
+      }),
+    );
+    assert.equal(quit, response === 2);
+    assert.equal(Exit.hasInterrupts(exit), quit);
+    assert.deepEqual(NodeFS.readdirSync(home), [".t3"]);
+  }),
+);
+
+it.effect("probes a WAL-mode ownership file without changing its WAL or shared memory", () =>
+  Effect.gen(function* () {
+    const home = makeTempHome();
+    const { userdata, t3Root, liveWriter } = createWalSourceHome(home);
+    using _writer = liveWriter;
+    const input = { ...defaultInput(home), platform: yield* HostProcess.Platform };
+    const lock = NodePath.join(userdata, "server-owner.sqlite");
+    {
+      using owner = new NodeSqlite.DatabaseSync(lock);
+      owner.exec("PRAGMA journal_mode=WAL; CREATE TABLE live(x); BEGIN EXCLUSIVE");
+      const before = hashTree(t3Root);
+      assert.throws(() => migrateFirstLaunch(input, {}), "T3 Code is running");
+      assert.deepEqual(hashTree(t3Root), before);
+    }
+    assert.isNotNull(migrateFirstLaunch(input, {}));
+  }),
+);
+
+it("removes only its failed stage and can retry from the same home", () => {
+  const home = makeTempHome();
+  const input = defaultInput(home);
+  const { userdata, liveWriter } = createWalSourceHome(home);
+  using _writer = liveWriter;
+  const settings = NodePath.join(userdata, "settings.json");
+  NodeFS.writeFileSync(settings, "invalid json");
+  assert.throws(() => migrateFirstLaunch(input, {}));
+  assert.deepEqual(NodeFS.readdirSync(home), [".t3"]);
+  NodeFS.writeFileSync(settings, "{}");
+  assert.isNotNull(migrateFirstLaunch(input, {}));
+  assert.deepEqual(NodeFS.readdirSync(home).sort(), [".evie", ".t3"]);
+});
+
+it("cleans owned residual staging and preserves unmarked, mismatched and symlinked entries", () => {
+  const home = makeTempHome();
+  const { liveWriter } = createWalSourceHome(home);
+  using _writer = liveWriter;
+  const stages = [];
+  for (const kind of ["owned", "active", "unmarked", "mismatch", "symlink", "marker symlink"]) {
+    const uuid = NodeCrypto.randomUUID();
+    const stage = NodePath.join(home, stagePrefix + uuid);
+    const target = kind === "symlink" ? NodePath.join(home, "unrelated") : stage;
+    NodeFS.mkdirSync(target);
+    if (kind === "symlink") NodeFS.symlinkSync(target, stage);
+    if (kind === "marker symlink") {
+      const markerTarget = NodePath.join(home, "my-file");
+      NodeFS.writeFileSync(markerTarget, uuid);
+      NodeFS.symlinkSync(markerTarget, NodePath.join(stage, stageOwner));
+    } else if (kind !== "unmarked")
+      NodeFS.writeFileSync(
+        NodePath.join(target, stageOwner),
+        kind === "mismatch"
+          ? "different"
+          : `${uuid}/${kind === "active" ? process.pid : 2000000000}`,
+      );
+    NodeFS.writeFileSync(NodePath.join(target, "data"), kind);
+    stages.push({ kind, stage });
+  }
+  assert.isNotNull(migrateFirstLaunch(defaultInput(home), {}));
+  for (const { kind, stage } of stages) {
+    if (kind === "owned") assert.isFalse(NodeFS.existsSync(stage));
+    else assert.equal(NodeFS.readFileSync(NodePath.join(stage, "data"), "utf8"), kind);
+  }
+});
+
+it("strips credential fields, provider authentication and official paths from active and backup settings", () => {
+  const home = makeTempHome();
+  const { userdata, t3Root, liveWriter } = createWalSourceHome(home);
+  using _writer = liveWriter;
+  const alias = NodePath.join(home, "alias");
+  NodeFS.symlinkSync(t3Root, alias);
+  const neighbor = NodePath.join(home, ".t3-other", "projects");
+  NodeFS.symlinkSync(home, NodePath.join(t3Root, "outward-link"));
+  const cfg = {
+    apiKey: "unsafe",
+    refresh_token: "unsafe",
+    privateKey: "unsafe",
+    authMethod: "unsafe",
+    managementKey: "unsafe",
+    serverPassword: "unsafe",
+    shadowHomePath: NodePath.join(alias, "not-created"),
+    model: "ok",
+  };
+  const safeEnv = { name: "REGION", value: "local", sensitive: false };
+  const input = {
+    providerInstances: {
+      work: {
+        driver: "codex",
+        config: cfg,
+        environment: [
+          { name: "API_KEY", value: "unsafe" },
+          { name: "CUSTOM", value: "unsafe", sensitive: true },
+          safeEnv,
+        ],
+      },
+    },
+    cloudSpeechCredentials: { openai: "unsafe" },
+    secretProviders: {},
+    nested: { tokens: { git: "unsafe" } },
+    paths: [
+      NodeFS.realpathSync(t3Root),
+      userdata,
+      "~/.t3/data",
+      NodePath.join(t3Root, "outward-link"),
+      neighbor,
+      NodePath.join(alias, "x"),
+    ],
+    maxTokens: 256,
+    inputCostPerMillionTokens: 1,
+  };
+  NodeFS.writeFileSync(NodePath.join(userdata, "settings.json"), JSON.stringify(input));
+  const result = migrateFirstLaunch(defaultInput(home), {});
+  assert.isNotNull(result);
+  for (const dir of [result.databaseBackup, NodePath.join(home, ".evie", "userdata")]) {
+    assert.deepEqual(JSON.parse(NodeFS.readFileSync(NodePath.join(dir, "settings.json"), "utf8")), {
+      providerInstances: {
+        work: { driver: "codex", config: { model: "ok" }, environment: [safeEnv] },
+      },
+      nested: {},
+      paths: [neighbor],
+      maxTokens: 256,
+      inputCostPerMillionTokens: 1,
+    });
+  }
+});
+
+it("preserves an empty Evie directory created at publication", () => {
+  const home = makeTempHome();
+  const stage = NodePath.join(home, stagePrefix + NodeCrypto.randomUUID());
+  const destination = NodePath.join(home, ".evie");
+  NodeFS.mkdirSync(stage);
+  NodeFS.writeFileSync(NodePath.join(stage, "data"), "stage");
+  NodeFS.mkdirSync(destination);
+  const inode = NodeFS.statSync(destination).ino;
+  assert.isFalse(publishStage(stage, destination, HostProcess.Platform.defaultValue()));
+  assert.equal(NodeFS.statSync(destination).ino, inode);
+  assert.deepEqual(NodeFS.readdirSync(destination), []);
+  assert.equal(NodeFS.readFileSync(NodePath.join(stage, "data"), "utf8"), "stage");
 });

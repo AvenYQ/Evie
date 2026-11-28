@@ -1,3 +1,4 @@
+import { desktopAppDataDirectory } from "../weft/evieImportPaths.ts";
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
@@ -156,14 +157,12 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
-  const appDataDirectory =
-    input.platform === "win32"
-      ? Option.getOrElse(config.appDataDirectory, () =>
-          path.join(homeDirectory, "AppData", "Roaming"),
-        )
-      : input.platform === "darwin"
-        ? path.join(homeDirectory, "Library", "Application Support")
-        : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config"));
+  const appDataDirectory = desktopAppDataDirectory(
+    homeDirectory,
+    input.platform,
+    Option.getOrUndefined(config.appDataDirectory),
+    Option.getOrUndefined(config.xdgConfigHome),
+  );
   const baseDir = resolveDesktopBaseDir({
     homeDirectory,
     joinPath: path.join,

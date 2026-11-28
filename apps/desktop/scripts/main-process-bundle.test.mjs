@@ -163,6 +163,10 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
           encoding: "utf8",
           env: {
             ...process.env,
+            HOME: directory,
+            USERPROFILE: directory,
+            APPDATA: directory,
+            XDG_CONFIG_HOME: directory,
             APPIMAGE: "",
             NODE_COMPILE_CACHE: undefined,
             NODE_DISABLE_COMPILE_CACHE: disabled ? "1" : undefined,
@@ -176,6 +180,46 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
         assert.equal(child.stdout.trim(), disabled ? "uncached" : "cached");
       }
     }
+    // Exercise the real boot bundle before compileCache, main or Electron can write.
+    const home = NodePath.join(directory, "blocked-home");
+    const source = NodePath.join(home, ".t3");
+    const gpu = NodePath.join(source, "GPUCache");
+    await NodeFSP.mkdir(gpu, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(gpu, "keep"), "official");
+    for (const appData of [home, NodePath.join(home, "Library", "Application Support")]) {
+      await NodeFSP.mkdir(appData, { recursive: true });
+      await NodeFSP.symlink(source, NodePath.join(appData, "Evie"), "junction");
+    }
+    await NodeFSP.mkdir(NodePath.join(directory, "node_modules", "electron"), { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(directory, "node_modules", "electron", "index.js"),
+      "exports.dialog = {showErrorBox: (_, message) => console.log(message)}; exports.app = {exit: code => process.exit(code)};",
+    );
+    const cache = NodePath.join(home, "cache");
+    const blocked = NodeChildProcess.spawnSync(
+      process.execPath,
+      [NodePath.join(outputDirectory, "boot.cjs")],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          HOME: home,
+          USERPROFILE: home,
+          APPDATA: home,
+          XDG_CONFIG_HOME: home,
+          TMPDIR: cache,
+          TEMP: cache,
+          TMP: cache,
+          XDG_CACHE_HOME: cache,
+          NODE_COMPILE_CACHE: undefined,
+        },
+      },
+    );
+    assert.equal(blocked.status, 1, blocked.stderr);
+    assert.include(blocked.stdout, "T3 Code");
+    assert.equal(await NodeFSP.readFile(NodePath.join(gpu, "keep"), "utf8"), "official");
+    assert.deepEqual(await NodeFSP.readdir(source), ["GPUCache"]);
+    assert.notInclude(await NodeFSP.readdir(home), "cache");
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
