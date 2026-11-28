@@ -72,8 +72,6 @@ const DEFERRED_TASK_TOOL_NAMES = new Set([
   "task_schedule_update",
   "task_schedule_move",
   "task_schedule_delete",
-  "bot_create",
-  "bot_update",
   "automation_get",
   "automation_search",
   "automation_create",
@@ -86,7 +84,7 @@ const DEFERRED_TASK_TOOL_NAMES = new Set([
   "task_workflow_version_set",
 ]);
 
-/** Batch 2 registers tasks, workers, runs, and shared instructions tools only. */
+/** Batch 3 registers tasks, workers, bots, runs, and shared instructions tools. */
 const ACTIVE_TASK_TOOL_SPECS = TASK_TOOL_SPECS.filter(
   (spec) => !DEFERRED_TASK_TOOL_NAMES.has(spec.name),
 );

@@ -2234,7 +2234,7 @@ it.live.skip(
     ),
 );
 
-// Skip until batch 3 registers BotService.
+// Skip until B2 (TurnContext delta protocol) lands: a turn's context does not reach the provider.
 it.live.skip(
   "bots retain one chat and inject current isolated memory into real provider turns",
   () =>
@@ -2390,7 +2390,7 @@ it.live.skip(
     ),
 );
 
-// Skip until batch 3 registers BotService.
+// Skip until B2 (TurnContext delta protocol) lands: a turn's context does not reach the provider.
 it.live.skip(
   "bots adopt chats idempotently and bind background assignments to their permanent chat",
   () =>
@@ -2558,7 +2558,7 @@ it.live.skip(
     ),
 );
 
-// Skip until batch 3 registers BotService.
+// Skip until B2 (TurnContext delta protocol) lands: a turn's context does not reach the provider.
 it.live.skip(
   "a task created for a bot by its tag starts the bot like bot_assign, and one it cannot take says why",
   () =>
@@ -2675,7 +2675,7 @@ it.live.skip(
     ),
 );
 
-// Skip until batch 3 registers BotService.
+// Skip until B3 (thread.project.move) lands: saving a bot into another project dispatches it.
 it.live.skip(
   "bot appearance roundtrips through RPC without changing identity, memory or permissions",
   () =>
@@ -2714,7 +2714,7 @@ it.live.skip(
                 rpcContributionHandlersLayer(TASKS_PRODUCT.rpc, {
                   currentSessionId: AuthSessionId.make("appearance-session"),
                 }) as Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof BotsRpcGroup>>>,
-                RpcAuthorization.layer(scopes, rpcContributionScopes(TASKS_PRODUCT.rpc)),
+                RpcAuthorization.layer(scopes, undefined, rpcContributionScopes(TASKS_PRODUCT.rpc)),
               ),
             ),
           );
@@ -2888,7 +2888,7 @@ it.live.skip(
     ),
 );
 
-// Skip until batch 3 registers BotService.
+// Skip until B2 (TurnContext delta protocol) lands: a bot turn gets the full snapshot, not a delta.
 it.live.skip("a bot conversation receives memory once per native session, then only changes", () =>
   runSlice("bots-memory-deltas", ({ threads, started, cwd }) =>
     Effect.gen(function* () {
@@ -3019,7 +3019,7 @@ it.live.skip("a bot conversation receives memory once per native session, then o
   ),
 );
 
-// Skip until batch 3 registers BotService.
+// Skip until B2 (TurnContext delta protocol) lands: a bot chat's turn carries no <evie_bot> block.
 it.live.skip(
   "with a bot present, other threads start turns without bot context, and agents cannot save its memory",
   () =>
@@ -3130,8 +3130,7 @@ it.live.skip(
     ),
 );
 
-// Skip until batch 3 registers BotService.
-it.live.skip("bot memory suggestions stay outside the 200-entry limit until accepted", () =>
+it.live("bot memory suggestions stay outside the 200-entry limit until accepted", () =>
   runSlice("bots-memory-limit", ({ cwd }) =>
     Effect.gen(function* () {
       const bots = yield* BotService;
@@ -3207,8 +3206,7 @@ it.live.skip("bot memory suggestions stay outside the 200-entry limit until acce
   ),
 );
 
-// Skip until batch 3 registers BotService.
-it.live.skip(
+it.live(
   "bot settings autosave writes only what changed and waits for an idle chat only to move it",
   () =>
     runSlice("bots-autosave", ({ threads, repository, cwd, sendAsPerson, v2Runs }) =>
@@ -3291,8 +3289,7 @@ it.live.skip(
     ),
 );
 
-// Skip until batch 3 registers BotService.
-it.live.skip("bot tools answer invalid arguments with what is wrong and what is allowed", () =>
+it.live("bot tools answer invalid arguments with what is wrong and what is allowed", () =>
   runSlice("bots-tool-validation", ({ cwd, sendAsPerson, v2Runs }) =>
     Effect.gen(function* () {
       const bots = yield* BotService;
