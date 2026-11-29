@@ -31,6 +31,7 @@ export function SidebarListSectionHeader({
     <li
       data-thread-selection-safe=""
       data-testid={testId}
+      data-weft-section={testId ?? label}
       className={cn(
         "group/sidebar-section relative mx-0.5 flex h-7 list-none items-center gap-1",
         className,

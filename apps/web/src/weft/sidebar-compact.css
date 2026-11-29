@@ -49,13 +49,13 @@ button[data-sidebar-row^="folder:"]:is([data-sidebar-row*=":/"], [data-sidebar-r
 
 /* Compact project view. Other sidebar modes use their native layout. */
 [data-app-sidebar] [data-testid="sidebar-project-folder"] {
-  margin-block-start: 4px;
+  margin-block-start: 8px;
 }
 
 [data-app-sidebar] [data-testid="sidebar-project-folder"] > button {
   --project-header-gap: 10px;
   --project-count-width: 18px;
-  min-height: 30px;
+  min-height: 39px;
   column-gap: var(--project-header-gap);
 
   & > .tabular-nums {
@@ -78,8 +78,10 @@ button[data-sidebar-row^="folder:"]:is([data-sidebar-row*=":/"], [data-sidebar-r
 
 /* T3 strips test IDs from the temporary rows used for the exit animation. */
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] {
-  --weft-guide-x: 10px;
-  min-height: 30px;
+  /* Centered under the project row's leading chevron: inset 10px + half of 12px, minus the
+     row's 7px start margin. */
+  --weft-guide-x: 9px;
+  min-height: 40px;
   height: auto;
   position: relative;
   inline-size: calc(100% - 7px);
@@ -103,9 +105,8 @@ button[data-sidebar-row^="folder:"]:is([data-sidebar-row*=":/"], [data-sidebar-r
     color: var(--sidebar-foreground);
   }
 
-  /* Nesting reads from the indent alone; the guide line was one more line to scan. */
+  /* The guide line ties a project's threads together and carries the new-thread ink. */
   &::before {
-    display: none;
     content: "";
     position: absolute;
     inset-block: -1px;
@@ -187,23 +188,31 @@ button[data-sidebar-row^="folder:"]:is([data-sidebar-row*=":/"], [data-sidebar-r
   }
 }
 
-/* Weight-tier sidebar (2026-11-29): entries 14px body color, then section labels and project
-   names at 13px told apart by weight, then thread titles at 13px that recede when read.
-   One font throughout; the size scale stops at 13 because 14px Chinese reads large in a
-   narrow column. */
+/* Weight-tier sidebar: entries and project names 14px in body color; section labels and the
+   threads nested under a project one size down at 13px, read threads in grey. */
 [data-app-sidebar] [data-sidebar-section-label] {
   font-size: 13px;
 }
 
-[data-app-sidebar] [data-project-name] {
-  font-size: 13px;
-}
-
 [data-app-sidebar] input[type="search"]::placeholder {
-  color: var(--sidebar-foreground);
+  color: var(--sidebar-muted-foreground);
   font-weight: 400;
 }
 
 [data-app-sidebar] input[type="search"] {
   font-weight: 400;
+}
+
+/* The search field reads as a field in every theme, not only while hovered. */
+[data-app-sidebar] div.rounded-md:has(input[type="search"][role="combobox"]) {
+  background: var(--sidebar-control-surface);
+  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+
+  &:hover {
+    background: var(--sidebar-row-hover);
+  }
+
+  &:focus-within {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, transparent);
+  }
 }

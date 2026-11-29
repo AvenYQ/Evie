@@ -531,6 +531,10 @@ export function PlannerView(props: {
     [candidates, environments],
   );
   const availability = usePlannerAvailability(environmentId);
+  const onShowTable = props.onShowTable;
+  useEffect(() => {
+    if (availability === "unavailable") onShowTable?.();
+  }, [availability, onShowTable]);
   const gate = resolveTasksViewGate({
     environmentId,
     availability,

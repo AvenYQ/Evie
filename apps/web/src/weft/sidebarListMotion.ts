@@ -62,9 +62,24 @@ function stripCloneIdentifiers(root: HTMLElement) {
   }
 }
 
+// A collapsible section header (Projects, Chats) toggles every row under it like one big folder.
+const SECTION_PREFIX = "section:";
+const isSectionKey = (key: string | null) => key !== null && key.startsWith(SECTION_PREFIX);
+
 function snapshotRow(node: HTMLElement): RowSnapshot {
   let folderKey: string | null = null;
   let expanded = false;
+  if (node.dataset.weftSection !== undefined) {
+    return {
+      top: node.offsetTop,
+      left: node.offsetLeft,
+      width: node.offsetWidth,
+      height: node.offsetHeight,
+      folderKey: SECTION_PREFIX + node.dataset.weftSection,
+      expanded: node.querySelector("[aria-expanded]")?.getAttribute("aria-expanded") === "true",
+      parentFolder: null,
+    };
+  }
   if (node.dataset.testid === "sidebar-project-folder") {
     const headerRow = node.querySelector<HTMLElement>('[data-sidebar-row^="folder:"]');
     folderKey = headerRow?.dataset.sidebarRow ?? null;
@@ -340,14 +355,17 @@ export function createWeftSidebarListMotion(
 
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
+      const isProjectFolder = (snapshot: RowSnapshot | undefined) =>
+        snapshot !== undefined && snapshot.folderKey !== null && !isSectionKey(snapshot.folderKey);
+      const hasSections = nextOrder.some((node) => isSectionKey(next.get(node)!.folderKey));
       const hasFolders =
-        nextOrder.some((node) => next.get(node)!.folderKey !== null) ||
-        oldOrder.some((node) => positions?.get(node)?.folderKey !== null);
+        nextOrder.some((node) => isProjectFolder(next.get(node))) ||
+        oldOrder.some((node) => isProjectFolder(positions?.get(node)));
 
       const openedFolders = new Set<string>();
       const closedFolders = new Set<string>();
       const headerAfterByFolder = new Map<string, RowSnapshot>();
-      if (hasFolders && positions !== null) {
+      if ((hasFolders || hasSections) && positions !== null) {
         const prevExpanded = new Map<string, boolean>();
         for (const snapshot of positions.values()) {
           if (snapshot.folderKey !== null) prevExpanded.set(snapshot.folderKey, snapshot.expanded);
@@ -372,6 +390,29 @@ export function createWeftSidebarListMotion(
       }
 
       const isFolderToggle = openedFolders.size > 0 || closedFolders.size > 0;
+
+      // Rows under a section that just opened or closed move as that section's group.
+      const sectionOf = (
+        order: readonly HTMLElement[],
+        snapshots: Map<HTMLElement, RowSnapshot>,
+      ) => {
+        const owner = new Map<HTMLElement, string>();
+        let current: string | null = null;
+        for (const node of order) {
+          const key = snapshots.get(node)!.folderKey;
+          if (isSectionKey(key)) {
+            current = key;
+            continue;
+          }
+          if (current !== null && (openedFolders.has(current) || closedFolders.has(current))) {
+            owner.set(node, current);
+          }
+        }
+        return owner;
+      };
+      const nextSection = sectionOf(nextOrder, next);
+      const prevSection =
+        positions === null ? new Map<HTMLElement, string>() : sectionOf(oldOrder, positions);
       const shouldAnimate =
         animate &&
         positions !== null &&
@@ -418,18 +459,20 @@ export function createWeftSidebarListMotion(
         }
 
         for (const [node, position] of next) {
-          if (positions!.has(node) || position.height === 0 || position.parentFolder === null)
-            continue;
-          const group = enteredByFolder.get(position.parentFolder) ?? [];
+          const groupKey = nextSection.get(node) ?? position.parentFolder;
+          if (positions!.has(node) || position.height === 0 || groupKey === null) continue;
+          const group = enteredByFolder.get(groupKey) ?? [];
           group.push(node);
-          enteredByFolder.set(position.parentFolder, group);
-          if (!openedFolders.has(position.parentFolder)) hasNewThreadInOpenFolder = true;
+          enteredByFolder.set(groupKey, group);
+          if (!openedFolders.has(groupKey)) hasNewThreadInOpenFolder = true;
         }
 
         for (const [node, position] of positions!) {
           if (next.has(node) || position.height === 0) continue;
-          if (hasFolders && position.parentFolder !== null) {
-            const listForFolder = removedByFolder.get(position.parentFolder) ?? [];
+          const sectionKey = prevSection.get(node);
+          const groupKey = sectionKey ?? (hasFolders ? position.parentFolder : null);
+          if (groupKey !== null) {
+            const listForFolder = removedByFolder.get(groupKey) ?? [];
             listForFolder.push({
               node,
               position,
@@ -437,7 +480,7 @@ export function createWeftSidebarListMotion(
               // A row still fading in (expand interrupted by collapse) leaves from where it is.
               opacity: entering.has(node) ? progress(entering.get(node)!.animation) : 1,
             });
-            removedByFolder.set(position.parentFolder, listForFolder);
+            removedByFolder.set(groupKey, listForFolder);
           } else {
             const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), (n) => next.has(n));
             fadeOutStock(
@@ -462,7 +505,7 @@ export function createWeftSidebarListMotion(
 
       let shiftDuration: number = STOCK_TIMING.duration;
       let shiftEasing: string = STOCK_TIMING.easing;
-      if (hasFolders) {
+      if (hasFolders || isFolderToggle) {
         if (closedFolders.size > 0 && openedFolders.size === 0) {
           shiftDuration = CLOSE_DURATION;
           shiftEasing = CLOSE_EASING;

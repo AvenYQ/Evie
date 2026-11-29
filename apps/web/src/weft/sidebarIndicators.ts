@@ -362,7 +362,11 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
   let pendingTimer = 0;
 
   const resolveSelectedRow = () => {
-    const committed = list.querySelector<HTMLElement>(SELECTED);
+    // Collapse curtains hold copies of the leaving rows, selection included; they are not rows.
+    const committed =
+      Array.from(list.querySelectorAll<HTMLElement>(SELECTED)).find(
+        (row) => row.closest("[data-weft-curtain]") === null,
+      ) ?? null;
     if (pending !== null && (pending === committed || !pending.isConnected)) pending = null;
     return pending ?? committed;
   };
