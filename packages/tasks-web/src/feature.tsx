@@ -11,6 +11,7 @@ import {
   type ExperimentalWebThreadAccessoryProps,
 } from "../../../apps/web/src/product/WebFeature.ts";
 import { RememberedBotChatsHold } from "./bots/rememberedBotChats.ts";
+import { useShowSidebarBots } from "../../../apps/web/src/product/sidebarBotsVisibility.ts";
 import { TasksWebRpcGroup } from "./rpc/tasksRpcGroup.ts";
 
 const LazyNavigationRunCounts = lazy(() =>
@@ -81,6 +82,8 @@ function BotMentionNotificationCardSlot(props: ExperimentalWebNotificationCardPr
 }
 
 function SidebarBots() {
+  const [shown] = useShowSidebarBots();
+  if (!shown) return null;
   return (
     <Suspense fallback={<RememberedBotChatsHold />}>
       <LazySidebarBots />

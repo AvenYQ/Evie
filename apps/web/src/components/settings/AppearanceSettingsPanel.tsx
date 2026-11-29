@@ -38,6 +38,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+import { SidebarBotsSetting } from "../../product/SidebarBotsSetting";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -410,6 +411,7 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
+        <SidebarBotsSetting />
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,
