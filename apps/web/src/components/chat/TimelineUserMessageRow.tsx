@@ -1,4 +1,5 @@
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
+import { APP_BASE_NAME } from "../../branding";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -910,7 +911,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           className="me-1 text-2xs text-muted-foreground/70"
           data-user-message-attribution="t3code"
         >
-          <T>Sent by T3 Code</T>
+          <T>
+            Sent by <Var>{APP_BASE_NAME}</Var>
+          </T>
         </p>
       ) : null}
       {/* The row's heading already names the guest for screen readers. */}

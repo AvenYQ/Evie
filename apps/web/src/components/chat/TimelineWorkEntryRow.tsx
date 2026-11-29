@@ -298,6 +298,7 @@ export function ViewedImagesTimelineRow({
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel } = props;
   const ctx = use(TimelineRowCtx);
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const gt = useGT();
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
@@ -594,6 +595,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             fallbackName={entryIconName}
             className="block size-4 shrink-0 stroke-2"
             muted
+            live={
+              isWorking &&
+              workEntry.runId === latestRunId &&
+              workEntry.toolLifecycleStatus === "inProgress"
+            }
           />
         </span>
       }

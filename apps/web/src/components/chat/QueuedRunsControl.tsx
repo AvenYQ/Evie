@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { APP_BASE_NAME } from "../../branding";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -31,7 +32,7 @@ import {
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
@@ -518,7 +519,9 @@ function QueuedMessage(props: {
     <>
       {attribution === "t3code" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">
-          <T>Sent by T3 Code</T>
+          <T>
+            Sent by <Var>{APP_BASE_NAME}</Var>
+          </T>
         </p>
       ) : null}
       {presentation?.guestName === undefined ? null : (
