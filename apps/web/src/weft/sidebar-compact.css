@@ -2,7 +2,8 @@
    Lives once in Weft source instead of being duplicated across every custom theme. */
 
 /* In Keep separate mode, a project row key is folder:<environment-id>:<path>. */
-button[data-sidebar-row^="folder:38a6fd7f-6d91-42f2-a929-1a30e5b5e910:"] {
+button[data-sidebar-row^="folder:38a6fd7f-6d91-42f2-a929-1a30e5b5e910:"],
+button[data-sidebar-row^="folder:90fa807b-c373-47f1-8842-f4b356fc7840:"] {
   --project-device: "Mac mini";
   --project-device-color: #ba8157;
 }
@@ -12,10 +13,7 @@ button[data-sidebar-row^="folder:7979276e-4603-4c75-afd4-0404256cb45f:"] {
   --project-device-color: #8198db;
 }
 
-button[data-sidebar-row^="folder:"]:is(
-    [data-sidebar-row*=":/"],
-    [data-sidebar-row*=":\\"]
-  ) {
+button[data-sidebar-row^="folder:"]:is([data-sidebar-row*=":/"], [data-sidebar-row*=":\\"]) {
   &::after {
     content: var(--project-device, "其他设备");
     order: 1;
@@ -50,13 +48,13 @@ button[data-sidebar-row^="folder:"]:is(
 
 /* Compact project view. Other sidebar modes use their native layout. */
 [data-app-sidebar] [data-testid="sidebar-project-folder"] {
-  margin-block-start: 8px;
+  margin-block-start: 4px;
 }
 
 [data-app-sidebar] [data-testid="sidebar-project-folder"] > button {
   --project-header-gap: 10px;
   --project-count-width: 18px;
-  min-height: 39px;
+  min-height: 30px;
   column-gap: var(--project-header-gap);
 
   & > .tabular-nums {
@@ -71,14 +69,16 @@ button[data-sidebar-row^="folder:"]:is(
   &::after {
     padding-inline: 0;
     background: transparent;
-    font-weight: 500;
+    color: var(--sidebar-muted-foreground);
+    font-size: 11px;
+    font-weight: 400;
   }
 }
 
 /* T3 strips test IDs from the temporary rows used for the exit animation. */
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] {
   --weft-guide-x: 10px;
-  min-height: 40px;
+  min-height: 30px;
   height: auto;
   position: relative;
   inline-size: calc(100% - 7px);
@@ -89,8 +89,22 @@ button[data-sidebar-row^="folder:"]:is(
   border-radius: 8px;
   font-size: 12px;
 
-  /* Keep the guide in the project icon column and outside the selection. */
+  /* Weight-tier sidebar: titles one step below the project name; read ones recede further. */
+  & [data-thread-title] {
+    font-size: 13px;
+  }
+
+  & [data-thread-title].font-normal {
+    color: color-mix(in srgb, var(--sidebar-foreground) 62%, transparent);
+  }
+
+  &:is(:hover, [aria-current]:not([aria-current="false"])) [data-thread-title] {
+    color: var(--sidebar-foreground);
+  }
+
+  /* Nesting reads from the indent alone; the guide line was one more line to scan. */
   &::before {
+    display: none;
     content: "";
     position: absolute;
     inset-block: -1px;
@@ -122,11 +136,7 @@ button[data-sidebar-row^="folder:"]:is(
   }
 
   &[aria-current]:not([aria-current="false"]) {
-    --project-thread-highlight: color-mix(
-      in srgb,
-      var(--sidebar-foreground) 10%,
-      var(--sidebar)
-    );
+    --project-thread-highlight: color-mix(in srgb, var(--sidebar-foreground) 10%, var(--sidebar));
     box-shadow: none;
   }
 
@@ -174,4 +184,25 @@ button[data-sidebar-row^="folder:"]:is(
   & > div:first-child > span.min-w-8 > span.tabular-nums > span.text-xs:not(.inline-flex) {
     display: none;
   }
+}
+
+/* Weight-tier sidebar (2026-11-29): entries 14px body color, then section labels and project
+   names at 13px told apart by weight, then thread titles at 13px that recede when read.
+   One font throughout; the size scale stops at 13 because 14px Chinese reads large in a
+   narrow column. */
+[data-app-sidebar] [data-sidebar-section-label] {
+  font-size: 13px;
+}
+
+[data-app-sidebar] [data-project-name] {
+  font-size: 13px;
+}
+
+[data-app-sidebar] input[type="search"]::placeholder {
+  color: var(--sidebar-foreground);
+  font-weight: 400;
+}
+
+[data-app-sidebar] input[type="search"] {
+  font-weight: 400;
 }

@@ -41,9 +41,11 @@ export function SidebarListSectionHeader({
         aria-expanded={expanded}
         data-testid={toggleTestId}
         onClick={onToggle}
-        className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
-        <span className="min-w-0 truncate">{label}</span>
+        <span data-sidebar-section-label="" className="min-w-0 truncate">
+          {label}
+        </span>
         <ChevronDownIcon
           aria-hidden
           className={cn(
@@ -52,7 +54,11 @@ export function SidebarListSectionHeader({
           )}
         />
       </button>
-      {actions ? <div className="flex shrink-0 items-center gap-0.5 pe-0.5">{actions}</div> : null}
+      {actions ? (
+        <div className="flex shrink-0 items-center gap-0.5 pe-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/sidebar-section:opacity-100 pointer-coarse:opacity-100">
+          {actions}
+        </div>
+      ) : null}
     </li>
   );
 }
