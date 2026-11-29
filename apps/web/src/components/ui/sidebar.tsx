@@ -893,6 +893,8 @@ const sidebarMenuButtonVariants = cva(
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
+        /** Top-level sidebar entries beside Search: body color and weight, same as the search field. */
+        nav: "font-normal text-sidebar-foreground",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
       },
     },
