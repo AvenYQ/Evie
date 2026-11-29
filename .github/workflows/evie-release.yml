@@ -123,6 +123,7 @@ jobs:
           cp release-evie/nightly-mac.yml release-evie/latest-mac.yml
 
       - name: Verify the packaged app starts
+        id: launch_check
         if: steps.sync.outputs.build == 'true'
         run: |
           set -euo pipefail
@@ -144,6 +145,15 @@ jobs:
           weft_verify_connect_in_app "$app"
           node scripts/smoke-desktop-app.ts --executable "$app/Contents/MacOS/$executable" \
             --brand Evie --artifacts-dir "$RUNNER_TEMP/evie-launch-check"
+
+      # A failed launch check otherwise leaves only "timed out": keep its screenshot and logs.
+      - name: Upload launch check artifacts
+        if: ${{ failure() && steps.launch_check.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evie-launch-check
+          path: ${{ runner.temp }}/evie-launch-check
+          if-no-files-found: warn
 
       - name: Publish
         if: steps.sync.outputs.build == 'true'
