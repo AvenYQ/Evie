@@ -1,8 +1,8 @@
 # Evie 工作规则
 
 Evie 是 T3 Code 的 fork：官方是 `pingdotgg/t3code`，本仓是 `AvenYQ/Evie`，发布分支 `evie/main`。
-`.github/workflows/evie-release.yml` 每天把最新的官方 `v*-nightly.*` tag **`git merge`** 进来，跑测试、
-打包 macOS app、发 release。所以这里的第一原则是：**让每天的自动合并永远不冲突**。
+Mac mini 每天用 `weft/publish.sh` 把最新的官方 `v*-nightly.*` tag **`git merge`** 进来，跑测试、
+在本机打包 macOS app、发 release（GitHub 的 `evie-release.yml` 只作手动备用）。所以这里的第一原则是：**让每天的自动合并永远不冲突**。
 
 根目录 `AGENTS.md`（上游规则）仍然生效，本文档只加 Evie 自己的约束；两者冲突时以本文档为准。
 身份清单与数据目录见 [evie-identity.md](internals/evie-identity.md)，发布与同步流程见
@@ -80,5 +80,5 @@ Evie 是 T3 Code 的 fork：官方是 `pingdotgg/t3code`，本仓是 `AvenYQ/Evi
 
 ## 7. 发布前问用户
 
-推送 `evie/main` 会立刻触发打包发版（`evie-release.yml` 的 push 分支）。要 push、要发版、
+推送 `evie/main` 不再自动发版，发版由 `weft/publish.sh` 完成（每天 04:40 自动跑，也可手动）。要 push、要发版、
 要动 `evie/main`、要改 `evie-release.yml` 之前先问用户；本分支开发正常提交即可，不要自行推送。

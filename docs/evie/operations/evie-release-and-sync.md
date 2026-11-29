@@ -1,10 +1,22 @@
 # Evie 的发布与同步
 
-Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天自动把官方 nightly tag 合进来，
-测完就打包发 release；已装的 Evie 通过 `AvenYQ/Evie` 的 release 自更新。规则见 [../AGENTS.md](../AGENTS.md)，
+Evie 不手工维护上游代码：Mac mini 每天 04:40 用 `weft/publish.sh`（launchd 任务
+`weft/launchd/app.evie.publish.plist` → `weft/publish-daily.sh`）把官方 nightly tag 合进来，测完在本机打包，
+发到 `AvenYQ/Evie` 的 release；两台电脑（包括 Mac mini 自己）都从 release 自更新。日志在
+`~/Library/Logs/Evie/publish.log`，失败会弹系统通知。`evie-release.yml` 只留作手动触发的备用（Mac mini 不可用时）。
+
+```bash
+./weft/publish.sh           # 合官方 → 和 CI 相同的检查 → 打包（不安装）→ push evie/main → gh release create
+./weft/publish.sh --force   # 没有新提交也重新发布
+cp weft/launchd/app.evie.publish.plist ~/Library/LaunchAgents/ && \
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/app.evie.publish.plist   # 安装每日任务
+```
+
+本机打包不跑 `scripts/smoke-desktop-app.ts`：macOS 上 Electron 的 userData 不随 HOME 变，正在运行的 Evie
+会让第二个实例直接退出。改界面后先 `./weft/build.sh` 装到本机看过，再发布。规则见 [../AGENTS.md](../AGENTS.md)，
 身份清单见 [../internals/evie-identity.md](../internals/evie-identity.md)。
 
-## 1. CI 每天做什么（`evie-release.yml`）
+## 1. 备用：GitHub 上的 `evie-release.yml`（手动触发）
 
 1. **合 nightly**：`git fetch` 官方 tag，取最大的 `v*-nightly.*`；已包含就跳过发布；
    否则 `git merge --no-edit -m "Merge official <tag> into Evie" <tag>`。冲突就 `git merge --abort` 并开
@@ -18,7 +30,7 @@ Evie 不手工维护上游代码：`.github/workflows/evie-release.yml` 每天�
 5. **Publish**：`git push origin HEAD:evie/main`，`gh release create v<version>`。
    失败则开 Issue「Evie 打包失败」。
 
-`workflow_dispatch` 的 `build_only` 只打包当前 `evie/main`，不合上游（推 `evie/main` 走的就是这条）。
+`workflow_dispatch` 的 `build_only` 只打包当前 `evie/main`，不合上游。
 
 ## 2. 本地同步：`weft/sync.sh`
 

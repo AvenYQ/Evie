@@ -8,12 +8,9 @@ name: Evie sync and release
 #
 # Pushes made with GITHUB_TOKEN start no other workflow, so the release commit never loops.
 
+# Releases are built and published on the Mac mini (weft/publish.sh, daily via launchd).
+# This workflow is the manual fallback for when that machine is unavailable.
 on:
-  push:
-    branches: [evie/main]
-    paths-ignore: ["**/*.md", "weft/themes/**"]
-  schedule:
-    - cron: "40 20 * * *" # 04:40 in Asia/Taipei
   workflow_dispatch:
     inputs:
       build_only:

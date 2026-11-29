@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Evie 每日发布：每天 04:40 在 Mac mini 上跑 weft/publish-daily.sh。
+     安装：cp 到 ~/Library/LaunchAgents/，再 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/app.evie.publish.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>app.evie.publish</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/yiqian_chen/T3 本地化/evie/weft/publish-daily.sh</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>40</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/yiqian_chen/Library/Logs/Evie/launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/yiqian_chen/Library/Logs/Evie/launchd.log</string>
+</dict>
+</plist>

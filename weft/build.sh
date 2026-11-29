@@ -45,6 +45,12 @@ BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Conten
   || { echo "✗ 包内 CFBundleURLSchemes 缺少 evie" >&2; exit 1; }
 weft_verify_connect_in_app "$APP"
 
+# weft/publish.sh builds the release here and lets every machine (this one too) take it as an update.
+if [[ "${WEFT_SKIP_INSTALL:-0}" == "1" ]]; then
+  echo "✓ 已打包（未安装）：$ZIP"
+  exit 0
+fi
+
 # ps, not pgrep: pgrep can miss the running app from sandboxed shells.
 # grep without -q reads all of ps's output, so pipefail never sees a SIGPIPE from ps.
 for name in "$APP_NAME" "${OLD_APP_NAMES[@]}"; do
