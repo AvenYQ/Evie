@@ -38,7 +38,8 @@ button[data-sidebar-row^="folder:"]:is([data-sidebar-row*=":/"], [data-sidebar-r
   & > .tabular-nums {
     order: 2;
   }
-  & > :last-child {
+  /* Only a trailing icon moves past the label; an expanded row's last child is its name. */
+  & > svg:last-child {
     order: 3;
   }
   &:not(:has(> .tabular-nums))::after {
