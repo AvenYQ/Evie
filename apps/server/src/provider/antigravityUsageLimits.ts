@@ -40,8 +40,10 @@ const TokenFile = Schema.Struct({
   refresh_token: Schema.NonEmptyString,
   project_id: Schema.optional(Schema.String),
 });
-// The 1.5.x CLI never writes acp_token.json: it keeps its sign-in in the OS keyring, or in
-// antigravity-oauth-token without one or when T3 bypasses the keyring. It stores no OAuth client, so T3 cannot refresh it.
+// The 1.5.x CLI never writes acp_token.json: it keeps Google sign-ins in antigravity-oauth-token
+// once T3 sets AGY_CLI_FORCE_FILE_TOKEN_STORAGE. It stores no OAuth client, so T3 cannot refresh it.
+// Never fall back to the shared login-keychain entry for personal accounts: this ad-hoc signed app
+// differs from the CLI, so macOS asks the user for their password.
 const CliToken = Schema.Struct({
   token: Schema.Struct({
     access_token: Schema.NonEmptyString,
@@ -364,7 +366,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     let projectId: string | undefined;
     if (!(yield* fs.exists(tokenPath))) {
       cached = undefined;
-      // Google account instances bypass the keyring, whose one entry every profile shares.
+      // Personal profiles use the CLI's per-profile token file. The shared keychain entry belongs
+      // to the CLI and would prompt this differently signed app; only Enterprise still reads it.
       const stored = (yield* fs.exists(cliTokenPath))
         ? yield* fs.readFileString(cliTokenPath)
         : input.authMethod === "oauth-business"
