@@ -1875,6 +1875,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                 );
               },
             ),
+            (call) => Effect.andThen(McpToolExposure.requireCallerVisibility(name), call),
           );
       }),
   });

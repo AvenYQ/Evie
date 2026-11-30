@@ -1,6 +1,7 @@
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { McpSchema } from "effect/ai";
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
@@ -34,7 +35,7 @@ export interface SearchableTool {
   readonly isEnabled?: () => boolean;
 }
 
-/** Whether the calling session may list and call a tool; runs in the `tool_search` call. */
+/** Whether the calling session may list and call a tool; runs in the calling request. */
 export type ToolSearchFilter = (tool: string) => Effect.Effect<boolean>;
 
 const searchFilters = new Set<ToolSearchFilter>();
@@ -55,12 +56,19 @@ export const registerToolSearchFilter = (filter: ToolSearchFilter) =>
       }),
   );
 
-const visibleToSearch = Effect.fnUntraced(function* (tool: ListedTool) {
+const isVisibleToCaller = Effect.fnUntraced(function* (name: string) {
   for (const filter of searchFilters) {
-    if (!(yield* filter(tool.name))) return false;
+    if (!(yield* filter(name))) return false;
   }
   return true;
 });
+
+export const requireCallerVisibility = (name: string) =>
+  Effect.filterOrFail(
+    isVisibleToCaller(name),
+    (visible) => visible,
+    () => new McpSchema.InvalidParams({ message: `Tool '${name}' not found` }),
+  );
 
 export class McpToolExposure extends Context.Service<
   McpToolExposure,
@@ -135,7 +143,7 @@ export const make = (
           tool.name !== TOOL_SEARCH &&
           tool.name !== TOOL_CALL &&
           (tool.isEnabled === undefined || tool.isEnabled()) &&
-          (yield* visibleToSearch(tool))
+          (yield* isVisibleToCaller(tool.name))
         )
           candidates.push(tool);
       }
