@@ -6,6 +6,12 @@
   overflow-y: auto;
 }
 
+/* Optical centring: the tuft and tail widen the box to the left, so the body (the visual mass)
+   sits about 4.5% right of the box centre. Shift it back so the body lines up with the text. */
+[data-evie-greeting] svg[data-evie-tool-mark] {
+  translate: -4.5% 0;
+}
+
 [data-evie-greeting] svg[data-evie-tool-mark] [data-part="pupil"] {
   transform: translate(40px, -10px);
 }
