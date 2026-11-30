@@ -9,6 +9,8 @@
   --evie-press: #4b17c4;
   --evie-soft-press: #dcd8e6;
   --evie-spring: cubic-bezier(0.3, 1.7, 0.5, 1);
+  --evie-tile: #f1f0f5;
+  --evie-paper: #ffffff;
 }
 
 :root.dark {
@@ -16,9 +18,27 @@
   --evie-lift: rgb(0 0 0 / 55%);
   --evie-press: #4a1fb8;
   --evie-soft-press: #0c0b10;
+  --evie-tile: #0f0e14;
+  --evie-paper: #1a1822;
 }
 
 /* —— Stickers: the two big surfaces sit on the pale tile like die-cut stickers —— */
+[data-slot="sidebar-container"] {
+  padding: 8px 0 8px 8px !important;
+  background: var(--evie-tile) !important;
+  border: 0 !important;
+}
+
+[data-slot="sidebar-inset"],
+[data-chat-header] {
+  background: var(--evie-tile) !important;
+}
+
+[data-workspace-area="conversation"] {
+  margin: 0 8px 8px 0;
+  background: var(--evie-paper) !important;
+}
+
 [data-slot="sidebar-inner"],
 [data-workspace-area="conversation"] {
   border-radius: 18px !important;
@@ -50,8 +70,8 @@
 }
 
 /* —— Jelly buttons: a solid "thickness" underneath, tilt on hover, sink and squash on press —— */
-[data-slot="button"].bg-primary,
-[data-chat-composer-form] button[type="submit"] {
+[data-slot="button"].bg-primary:not(:disabled),
+[data-chat-composer-form] button[type="submit"]:not(:disabled) {
   box-shadow: 0 3px 0 var(--evie-press) !important;
   transition:
     transform 0.28s var(--evie-spring),
@@ -98,13 +118,11 @@
 }
 
 /* —— Beak corner: only the current thread wears it —— */
-[data-sidebar="menu-sub-button"][data-active="true"] {
-  position: relative;
+[data-testid="sidebar-row-card"].bg-sidebar-row-active {
   overflow: hidden;
-  font-weight: 560;
 }
 
-[data-sidebar="menu-sub-button"][data-active="true"]::after {
+[data-testid="sidebar-row-card"].bg-sidebar-row-active::after {
   content: "";
   position: absolute;
   right: 0;
