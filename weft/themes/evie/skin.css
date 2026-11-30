@@ -171,6 +171,38 @@
   opacity: 0.5;
 }
 
+/* Stop takes the send button's place while a turn runs: same sticker, not core's red circle. */
+[data-chat-composer-form] button.bg-destructive\/90 {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px !important;
+  background: var(--primary) !important;
+  color: var(--primary-foreground) !important;
+  box-shadow: none !important;
+  transition: transform 0.28s var(--evie-spring);
+}
+
+[data-chat-composer-form] button.bg-destructive\/90:hover:not(:disabled) {
+  transform: translateY(-1px) rotate(-8deg);
+}
+
+[data-chat-composer-form] button.bg-destructive\/90:active:not(:disabled) {
+  transform: scale(0.92);
+  transition-duration: 0.08s;
+}
+
+[data-chat-composer-form] button.bg-destructive\/90::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 11px;
+  height: 11px;
+  background: var(--evie-lime);
+  border-radius: 11px 0 0 0;
+  pointer-events: none;
+}
+
 /* —— Beak corner: only the current thread wears it —— */
 [data-slot="sidebar-inner"] [aria-current="page"]:not([data-sidebar-parent^="folder:"]) {
   position: relative;
@@ -207,13 +239,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-slot="button"].bg-primary,
-  [data-chat-composer-form] button[type="submit"] {
+  [data-chat-composer-form] button[type="submit"],
+  [data-chat-composer-form] button.bg-destructive\/90 {
     transition: none;
   }
   [data-slot="button"].bg-primary:hover:not(:disabled),
   [data-chat-composer-form] button[type="submit"]:hover:not(:disabled),
   [data-slot="button"].bg-primary:active:not(:disabled),
-  [data-chat-composer-form] button[type="submit"]:active:not(:disabled) {
+  [data-chat-composer-form] button[type="submit"]:active:not(:disabled),
+  [data-chat-composer-form] button.bg-destructive\/90:hover:not(:disabled),
+  [data-chat-composer-form] button.bg-destructive\/90:active:not(:disabled) {
     transform: none;
   }
 }
