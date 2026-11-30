@@ -5,6 +5,7 @@ import { HiddenThreadContext } from "../components/chat/backgroundThread";
 import { EvieToolMark } from "./EvieToolMark";
 import { lastGreetingKey, pickEvieGreeting } from "./evieGreeting";
 import { useIsEvieTheme } from "./useIsEvieTheme";
+import { useEvieDress } from "./evieEasterEggs";
 import "./evie-empty-greeting.css";
 
 function observeGreeting(element: HTMLDivElement | null) {
@@ -84,6 +85,7 @@ function Greeting({
 }) {
   const m = useMessages();
   const [greeting] = useState(pickEvieGreeting);
+  const dress = useEvieDress();
   const typing = useComposerDraftStore(
     (store) => target !== null && !!store.getComposerDraft(target)?.prompt.length,
   );
@@ -100,7 +102,7 @@ function Greeting({
       className="flex min-w-0 flex-col items-center gap-2 px-4 text-center"
     >
       <div ref={observeGreeting} className="flex flex-col items-center gap-2">
-        <EvieToolMark className="mb-1 size-33" />
+        <EvieToolMark className="mb-1 size-33" dress={dress} />
         <h1 className="text-balance text-lg font-bold tracking-tight">{m(greeting.line)}</h1>
       </div>
       {children}

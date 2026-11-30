@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 
 import { observeVisibleAnimation } from "../lib/visibleAnimation";
+import type { EvieDress } from "./evieEasterEggs";
 import "./evie-tool-mark.css";
 
 const BODY =
@@ -17,6 +18,12 @@ const BIG_SPARK =
   "M 820 120 L 840 175 L 895 195 L 840 215 L 820 270 L 800 215 L 745 195 L 800 175 Z";
 const SMALL_SPARK =
   "M 150 150 L 163 186 L 199 199 L 163 212 L 150 248 L 137 212 L 101 199 L 137 186 Z";
+const CAP =
+  "M 320 352 C 336 236 470 168 630 168 C 780 168 866 236 884 326 C 828 280 750 290 712 352 Z";
+const CAP_STAR =
+  "M 520 240 l 10 22 l 24 3 l -18 16 l 5 24 l -21 -12 l -21 12 l 5 -24 l -18 -16 l 24 -3 Z";
+const LEFT_LENS = "M 258 516 L 522 516 L 510 610 C 498 690 296 690 282 610 Z";
+const RIGHT_LENS = "M 520 516 L 742 516 L 730 606 C 718 676 548 676 536 606 Z";
 
 /**
  * Evie's duck on its own tool rows (`work`: pecks and looks around) and on thinking rows
@@ -26,10 +33,13 @@ export function EvieToolMark({
   className,
   live = false,
   mood = "work",
+  dress = null,
 }: {
   className?: string;
   live?: boolean | undefined;
   mood?: "work" | "think";
+  /** Easter eggs: a night cap late at night, sunglasses on Friday. */
+  dress?: EvieDress;
 }) {
   const id = useId();
   // A row that mounts finished stays still; only one that was running blinks when it ends.
@@ -42,6 +52,7 @@ export function EvieToolMark({
       className={className}
       data-evie-tool-mark={state ?? ""}
       data-evie-mood={mood}
+      data-evie-dress={dress ?? undefined}
       ref={live ? observeVisibleAnimation : undefined}
       aria-hidden
     >
@@ -73,6 +84,22 @@ export function EvieToolMark({
               <path data-part="pupil" d={RIGHT_PUPIL} />
             </g>
           </g>
+          {dress === "night" ? (
+            <g data-part="cap">
+              <path data-part="cap-cloth" d={CAP} />
+              <rect data-part="cap-band" x="300" y="318" width="430" height="58" rx="29" />
+              <circle data-part="cap-pom" cx="884" cy="332" r="44" />
+              <path data-part="cap-pom" d={CAP_STAR} />
+            </g>
+          ) : dress === "friday" ? (
+            <g data-part="shades">
+              <path data-part="lens" d={LEFT_LENS} />
+              <path data-part="lens" d={RIGHT_LENS} />
+              <rect data-part="lens" x="500" y="516" width="40" height="18" />
+              <path data-part="glint" d="M 300 540 L 360 540" />
+              <path data-part="glint" d="M 560 540 L 610 540" />
+            </g>
+          ) : null}
         </g>
       </g>
       {mood === "think" ? (

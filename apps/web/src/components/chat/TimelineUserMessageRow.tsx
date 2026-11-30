@@ -1,5 +1,6 @@
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { APP_BASE_NAME } from "../../branding";
+import { EvieBubbleEgg } from "../../weft/EvieBubbleEgg";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -953,6 +954,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
         data-user-message-bubble=""
       >
+        {userMessage.attribution === null ? (
+          <EvieBubbleEgg
+            messageId={row.message.id}
+            text={userMessage.text}
+            createdAt={row.message.createdAt}
+          />
+        ) : null}
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText ? null : (
           <MessageAuthorHeading>

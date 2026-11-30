@@ -1,0 +1,93 @@
+/* One-time surprises from your own new message bubble: they play once and remove themselves. */
+[data-evie-egg] {
+  overflow: visible;
+  z-index: 2;
+}
+
+[data-egg-heart] {
+  position: absolute;
+  top: -4px;
+  width: 18px;
+  height: 18px;
+  animation: evie-egg-heart 1.3s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+[data-egg-heart="violet"] {
+  fill: #6b2cf5;
+}
+[data-egg-heart="lime"] {
+  fill: #bdf72b;
+}
+
+@keyframes evie-egg-heart {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.2);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(0, -10px) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), -70px) scale(0.9) rotate(var(--rot));
+  }
+}
+
+[data-egg-bit] {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  width: 7px;
+  height: 10px;
+  border-radius: 1.5px;
+  animation: evie-egg-bit 1.4s cubic-bezier(0.15, 0.7, 0.4, 1) both;
+}
+[data-egg-bit="0"] {
+  background: #6b2cf5;
+}
+[data-egg-bit="1"] {
+  background: #bdf72b;
+}
+[data-egg-bit="2"] {
+  background: #23123e;
+}
+[data-egg-bit="3"] {
+  background: #c9b6ff;
+}
+
+@keyframes evie-egg-bit {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) rotate(var(--rot));
+  }
+}
+
+[data-egg-badge] {
+  position: absolute;
+  right: 8px;
+  top: -22px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #6b2cf5;
+  white-space: nowrap;
+  animation: evie-egg-badge 1.8s ease-out both;
+}
+
+@keyframes evie-egg-badge {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  20%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}

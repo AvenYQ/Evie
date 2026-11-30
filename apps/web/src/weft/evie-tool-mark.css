@@ -194,3 +194,56 @@ svg[data-evie-tool-mark][data-evie-tool-mark] {
     animation: none;
   }
 }
+
+/* —— Easter eggs: what the duck wears today. Put on with one bounce, then still. —— */
+svg[data-evie-dress] {
+  & [data-part="cap-cloth"],
+  & [data-part="lens"] {
+    fill: #14092a;
+  }
+  & [data-part="cap-band"] {
+    fill: #fff;
+  }
+  & [data-part="cap-pom"] {
+    fill: #bdf72b;
+  }
+  & [data-part="glint"] {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 15px;
+    stroke-linecap: round;
+    opacity: 0.55;
+  }
+  & :is([data-part="cap"], [data-part="shades"]) {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+  }
+}
+
+/* Late at night the lids droop and the pupils hide under them. */
+svg[data-evie-dress="night"] {
+  & [data-part="white"] {
+    transform: scaleY(0.45);
+    transform-origin: 50% 0;
+  }
+  & [data-part="pupil"] {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  svg[data-evie-dress] :is([data-part="cap"], [data-part="shades"]) {
+    animation: evie-dress-on 0.55s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+  }
+}
+
+@keyframes evie-dress-on {
+  0% {
+    opacity: 0;
+    transform: translateY(-40px) scale(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}

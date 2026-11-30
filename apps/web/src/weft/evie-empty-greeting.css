@@ -31,3 +31,8 @@
     height: min(132px, 15dvh);
   }
 }
+
+/* The night cap rises above the duck's box; keep it inside the scrolling greeting area. */
+[data-evie-greeting]:has(svg[data-evie-dress="night"]) {
+  padding-top: 1.25rem;
+}
