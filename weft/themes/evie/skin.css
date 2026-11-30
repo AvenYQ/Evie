@@ -24,24 +24,14 @@
 
 /* —— Stickers: the two big surfaces sit on the pale tile like die-cut stickers —— */
 [data-slot="sidebar-container"] {
-  padding: 8px 0 8px 8px !important;
+  padding: 0 0 8px 8px !important;
   background: var(--evie-tile) !important;
   border: 0 !important;
 }
 
-[data-slot="sidebar-inset"],
-[data-chat-header] {
-  background: var(--evie-tile) !important;
-}
-
-[data-workspace-area="conversation"] {
-  margin: 0 8px 8px 0;
-  background: var(--evie-paper) !important;
-}
-
-[data-slot="sidebar-inner"],
-[data-workspace-area="conversation"] {
-  border-radius: 18px !important;
+/* Flush with the window top so its first row stays on the traffic lights' line. */
+[data-slot="sidebar-inner"] {
+  border-radius: 0 0 18px 18px !important;
   box-shadow:
     0 0 0 1px var(--evie-edge),
     0 1px 0 var(--evie-edge),
@@ -70,9 +60,12 @@
 }
 
 /* —— Jelly buttons: a solid "thickness" underneath, tilt on hover, sink and squash on press —— */
-[data-slot="button"].bg-primary:not(:disabled),
-[data-chat-composer-form] button[type="submit"]:not(:disabled) {
+[data-slot="button"].bg-primary:not(:disabled) {
   box-shadow: 0 3px 0 var(--evie-press) !important;
+}
+
+[data-slot="button"].bg-primary,
+[data-chat-composer-form] button[type="submit"] {
   transition:
     transform 0.28s var(--evie-spring),
     box-shadow 0.15s ease;
@@ -83,10 +76,14 @@
   transform: translateY(-1px) rotate(-2.5deg);
 }
 
-[data-slot="button"].bg-primary:active:not(:disabled),
-[data-chat-composer-form] button[type="submit"]:active:not(:disabled) {
+[data-slot="button"].bg-primary:active:not(:disabled) {
   transform: translateY(3px) scale(1.04, 0.93);
   box-shadow: 0 0 0 var(--evie-press) !important;
+  transition-duration: 0.08s;
+}
+
+[data-chat-composer-form] button[type="submit"]:active:not(:disabled) {
+  transform: scale(0.92);
   transition-duration: 0.08s;
 }
 
@@ -118,11 +115,12 @@
 }
 
 /* —— Beak corner: only the current thread wears it —— */
-[data-testid="sidebar-row-card"].bg-sidebar-row-active {
+[data-slot="sidebar-inner"] [aria-current="page"] {
+  position: relative;
   overflow: hidden;
 }
 
-[data-testid="sidebar-row-card"].bg-sidebar-row-active::after {
+[data-slot="sidebar-inner"] [aria-current="page"]::after {
   content: "";
   position: absolute;
   right: 0;

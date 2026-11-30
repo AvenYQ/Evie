@@ -3,7 +3,7 @@
   "name": "Evie",
   "appearance": "light",
   "colors": {
-    "canvas": "#F1F0F5",
+    "canvas": "#FFFFFF",
     "chrome": "#FFFFFF",
     "surface": "#FFFFFF",
     "surfaceRaised": "#F6F5F9",
@@ -67,7 +67,7 @@
   },
   "variants": {
     "dark": {
-      "canvas": "#0F0E14",
+      "canvas": "#1A1822",
       "chrome": "#1A1822",
       "surface": "#1A1822",
       "surfaceRaised": "#22202C",
