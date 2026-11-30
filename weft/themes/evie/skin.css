@@ -22,33 +22,45 @@
   --evie-paper: #1a1822;
 }
 
-/* —— Stickers: the two big surfaces sit on the pale tile like die-cut stickers —— */
-[data-slot="sidebar-container"] {
-  padding: 0 0 8px 8px !important;
-  background: var(--evie-tile) !important;
-  border: 0 !important;
+/* —— Stickers: sidebar and main area are two die-cut cards on the pale tile —— */
+:root {
+  --evie-gap: 8px;
+  /* Snapshot of the app's top bar height, before the cards shrink it below. */
+  --evie-bar: var(--workspace-topbar-height);
 }
 
 [data-slot="sidebar-wrapper"] {
   background: var(--evie-tile) !important;
 }
 
-/* The main area is the second sticker: title bar and conversation on one card. */
+[data-slot="sidebar-container"] {
+  padding: var(--evie-gap) 0 var(--evie-gap) var(--evie-gap) !important;
+  background: var(--evie-tile) !important;
+  border: 0 !important;
+}
+
 [data-slot="sidebar-inset"] {
-  margin: 0 8px 8px 8px;
-  height: calc(100svh - 8px);
+  margin: var(--evie-gap);
+  height: calc(100svh - 2 * var(--evie-gap));
   min-height: 0 !important;
   overflow: hidden;
 }
 
-/* Both cards sit flush with the window top so the sidebar's first row stays on the traffic lights' line. */
+/* Each card's top bar is shorter by the gaps, so its row stays centred on the traffic lights' line. */
 [data-slot="sidebar-inner"],
 [data-slot="sidebar-inset"] {
-  border-radius: 0 0 18px 18px !important;
+  --workspace-topbar-height: calc(var(--evie-bar) - 2 * var(--evie-gap));
+  border-radius: 18px !important;
   box-shadow:
     0 0 0 1px var(--evie-edge),
     0 1px 0 var(--evie-edge),
     0 10px 26px -16px var(--evie-lift) !important;
+}
+
+/* Window-pinned controls measure from the window top, not the card: keep their full height. */
+[data-slot="sidebar-inner"] .fixed,
+[data-slot="sidebar-inset"] .fixed {
+  --workspace-topbar-height: var(--evie-bar);
 }
 
 [data-user-message-bubble] {
