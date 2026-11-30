@@ -3,7 +3,7 @@ import { type ToolActivityIcon } from "@t3tools/contracts";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
 import { use, useState } from "react";
-import { EvieToolMark } from "../../weft/EvieToolMark";
+import { EvieActivityMark } from "../../weft/EvieActivityMark";
 import {
   BotIcon,
   CheckIcon,
@@ -246,7 +246,7 @@ function WorkEntryIcon({
     case "bot":
       return <BotIcon className={className} aria-hidden />;
     case "brain":
-      return <EvieToolMark className={className} live={live} mood="think" />;
+      return <EvieActivityMark className={className} live={live} mood="think" />;
     case "browser":
     case "computer":
       return <BrowserAppIcon className={className} />;
@@ -255,7 +255,7 @@ function WorkEntryIcon({
     case "device":
       return <SmartphoneIcon className={className} aria-hidden />;
     case "t3-code":
-      return <EvieToolMark className={className} live={live} />;
+      return <EvieActivityMark className={className} live={live} />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;
     case "list-todo":

@@ -68,7 +68,7 @@ import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
-import { EvieToolMark } from "../../weft/EvieToolMark";
+import { EvieActivityMark } from "../../weft/EvieActivityMark";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -148,7 +148,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<EvieToolMark className="size-4" />}
+        icon={<EvieActivityMark className="size-4 text-icon-muted" />}
         label={
           item.title ? (
             <T>

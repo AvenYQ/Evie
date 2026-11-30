@@ -692,84 +692,157 @@ html.dark [data-weft-usage] {
   height: 6px;
 }
 
-/* ===== Weft Composer: Quota Recovery Status Bar ===== */
+/* ===== Weft Composer: Unified Attached Banner Fusion ===== */
 
-/* Scoped to the single attached gauge warning banner so multi-banner stacks stay stock. */
+/* Fuse any full-width attached composer banner(s) — single or stacked — into the composer card.
+   Standalone shoulder tabs (width="content") stay untouched; when paired with full-width banners,
+   the shoulder tab docks flush on the top-right edge of the fused bar. */
 html
   [data-chat-composer-form]:has(
-    [data-composer-banner-stack]:only-child
-      > [data-composer-banner-surface="attached"][data-variant="warning"]
-      .lucide-gauge
+    > [data-slot="composer-banner-attachment"]
+      [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
   ) {
-  --quota-surface: var(--app-theme-surface-raised, var(--card));
-  --quota-line: color-mix(in srgb, var(--foreground) 20%, transparent);
-  border: 1px solid var(--quota-line) !important;
+  --weft-fused-surface: var(
+    --chat-composer-glass-surface,
+    var(--app-theme-surface-raised, var(--card))
+  );
+  --weft-fused-line: var(
+    --weft-composer-border,
+    var(--chat-composer-outline, color-mix(in srgb, var(--foreground) 16%, transparent))
+  );
+  --weft-fused-divider: color-mix(in srgb, var(--foreground) 12%, transparent);
+  border: 1px solid var(--weft-fused-line) !important;
   border-radius: 16px !important;
-  background: var(--quota-surface) !important;
-  box-shadow: none !important;
+  background: color-mix(
+    in srgb,
+    var(--weft-fused-surface) var(--glass-opacity, 100%),
+    transparent
+  ) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  box-shadow: var(--shadow-composer, none) !important;
 
-  & > [data-slot="composer-banner-attachment"],
-  & [data-composer-banner-stack] {
+  & > [data-slot="composer-banner-attachment"] {
+    width: 100% !important;
+    margin-bottom: 0 !important;
+    gap: 0 !important;
+    align-items: stretch !important;
+  }
+  & > [data-slot="composer-banner-attachment"] [data-slot="composer-banner-attachment"] {
     width: 100% !important;
     margin-bottom: 0 !important;
   }
-  & [data-slot="composer-banner"]:has(.lucide-gauge) {
+  &
+    > [data-slot="composer-banner-attachment"]
+    [data-composer-banner-surface="attached"][data-composer-banner-width="fill"] {
     --chat-composer-attachment-overlap: 0px !important;
-    padding: 5px 10px !important;
-    border-radius: 15px 15px 0 0;
-    border-bottom: 1px solid var(--quota-line);
-    background: color-mix(in srgb, var(--foreground) 4%, var(--quota-surface));
+    border-radius: 0 !important;
+    border-bottom: 1px solid var(--weft-fused-divider);
+    background: color-mix(
+      in srgb,
+      var(--foreground) 4%,
+      var(--chat-composer-attached-tint, transparent)
+    );
   }
-  & [data-slot="composer-banner"]:has(.lucide-gauge)::before,
+  &
+    > [data-slot="composer-banner-attachment"]
+    > div
+    > [data-slot="composer-banner-attachment"]:first-child
+    > [data-composer-banner-surface="attached"][data-composer-banner-width="fill"] {
+    border-top-left-radius: 15px !important;
+    border-top-right-radius: 15px !important;
+  }
+  &
+    > [data-slot="composer-banner-attachment"]:has(> [data-composer-shoulder-tab])
+    > div
+    > [data-slot="composer-banner-attachment"]:first-child
+    > [data-composer-banner-surface="attached"][data-composer-banner-width="fill"] {
+    height: 100%;
+    border-top-right-radius: 0 !important;
+  }
+  & > [data-slot="composer-banner-attachment"]:has(> [data-composer-shoulder-tab]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    & > :first-child {
+      display: contents;
+    }
+    & > :first-child > [data-slot="composer-banner-attachment"] {
+      grid-column: 1 / -1;
+    }
+    & > :first-child > [data-slot="composer-banner-attachment"]:first-child {
+      grid-column: 1;
+      grid-row: 1;
+    }
+  }
+  & > [data-slot="composer-banner-attachment"] > [data-composer-shoulder-tab] {
+    --chat-composer-attachment-overlap: 0px !important;
+    grid-column: 2;
+    grid-row: 1;
+    margin-left: 0 !important;
+    display: flex;
+    align-items: flex-start;
+    border-radius: 0 15px 0 0 !important;
+    border-left: 1px solid var(--weft-fused-divider);
+    border-bottom: 1px solid var(--weft-fused-divider);
+    background: color-mix(in srgb, var(--foreground) 4%, transparent);
+  }
+  & > [data-slot="composer-banner-attachment"] [data-composer-banner-surface="attached"]::before,
   & [data-chat-composer-main-surface]::after {
     display: none !important;
   }
   & [data-chat-composer-main-surface] {
     background: transparent !important;
+    border: 0 !important;
     border-radius: 0 0 15px 15px !important;
     backdrop-filter: none !important;
     box-shadow: none !important;
   }
-  & [data-composer-banner-row] {
-    gap: 4px 8px;
-  }
-  & [data-slot="composer-banner-icon"] {
-    color: var(--warning);
-  }
-  & [data-slot="composer-banner-content"] {
-    flex-wrap: wrap;
-    max-width: none !important;
-    flex: 1 1 max-content;
-    white-space: normal;
-    color: var(--muted-foreground);
-  }
-  & [data-slot="composer-banner-content"] > span > span {
-    position: static !important;
-    height: auto !important;
-    width: auto !important;
-    margin: 0 !important;
-    clip: auto !important;
-    clip-path: none !important;
-    white-space: normal !important;
-    overflow: visible !important;
-  }
-  & [data-slot="composer-banner-content"] > span:nth-child(2) > span {
-    color: var(--foreground);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  & [data-slot="composer-banner-actions"] {
-    margin-inline-start: auto;
-  }
-  & [data-slot="composer-banner-actions"] > span > button:last-of-type {
-    border: 1px solid var(--quota-line);
-    border-radius: 6px !important;
-    padding-inline: 7px;
-    background: color-mix(in srgb, var(--foreground) 5%, transparent);
-    color: var(--foreground);
-  }
-  & [data-slot="composer-banner-actions"] > span > button:last-of-type:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--foreground) 10%, transparent);
+
+  /* Quota recovery banner typography enhancements stay scoped to the gauge notice. */
+  & [data-slot="composer-banner"]:has(.lucide-gauge) {
+    padding: 5px 10px !important;
+
+    & [data-composer-banner-row] {
+      gap: 4px 8px;
+    }
+    & [data-slot="composer-banner-icon"] {
+      color: var(--warning);
+    }
+    & [data-slot="composer-banner-content"] {
+      flex-wrap: wrap;
+      max-width: none !important;
+      flex: 1 1 max-content;
+      white-space: normal;
+      color: var(--muted-foreground);
+    }
+    & [data-slot="composer-banner-content"] > span > span {
+      position: static !important;
+      height: auto !important;
+      width: auto !important;
+      margin: 0 !important;
+      clip: auto !important;
+      clip-path: none !important;
+      white-space: normal !important;
+      overflow: visible !important;
+    }
+    & [data-slot="composer-banner-content"] > span:nth-child(2) > span {
+      color: var(--foreground);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    & [data-slot="composer-banner-actions"] {
+      margin-inline-start: auto;
+    }
+    & [data-slot="composer-banner-actions"] > span > button:last-of-type {
+      border: 1px solid var(--weft-fused-line);
+      border-radius: 6px !important;
+      padding-inline: 7px;
+      background: color-mix(in srgb, var(--foreground) 5%, transparent);
+      color: var(--foreground);
+    }
+    & [data-slot="composer-banner-actions"] > span > button:last-of-type:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--foreground) 10%, transparent);
+    }
   }
 }
 

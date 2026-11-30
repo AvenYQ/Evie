@@ -1,0 +1,130 @@
+/* Evie: sticker surfaces on the icon tile, jelly buttons, and a lime "beak" corner on whatever is current.
+   Prototype: demos/evie-cartoon.html. Motion is event-driven only (hover/press), never looping. */
+
+:root {
+  --evie-lime: #bdf72b;
+  --evie-ink: #23123e;
+  --evie-edge: rgb(35 18 62 / 8%);
+  --evie-lift: rgb(35 18 62 / 16%);
+  --evie-press: #4b17c4;
+  --evie-soft-press: #dcd8e6;
+  --evie-spring: cubic-bezier(0.3, 1.7, 0.5, 1);
+}
+
+:root.dark {
+  --evie-edge: rgb(255 255 255 / 6%);
+  --evie-lift: rgb(0 0 0 / 55%);
+  --evie-press: #4a1fb8;
+  --evie-soft-press: #0c0b10;
+}
+
+/* —— Stickers: the two big surfaces sit on the pale tile like die-cut stickers —— */
+[data-slot="sidebar-inner"],
+[data-workspace-area="conversation"] {
+  border-radius: 18px !important;
+  box-shadow:
+    0 0 0 1px var(--evie-edge),
+    0 1px 0 var(--evie-edge),
+    0 10px 26px -16px var(--evie-lift) !important;
+}
+
+[data-user-message-bubble] {
+  border-radius: 18px 18px 6px 18px !important;
+}
+
+.chat-markdown pre {
+  border-radius: 12px !important;
+  box-shadow: 0 0 0 1px var(--evie-edge);
+}
+
+/* —— Composer: rounder card, a clean violet ring on focus —— */
+[data-chat-composer-main-surface] {
+  border-radius: 20px !important;
+  transition: box-shadow 0.2s ease;
+}
+
+[data-chat-composer-form]:focus-within [data-chat-composer-main-surface] {
+  box-shadow:
+    0 0 0 2px var(--focus),
+    0 10px 26px -18px var(--evie-lift) !important;
+}
+
+/* —— Jelly buttons: a solid "thickness" underneath, tilt on hover, sink and squash on press —— */
+[data-slot="button"].bg-primary,
+[data-chat-composer-form] button[type="submit"] {
+  box-shadow: 0 3px 0 var(--evie-press) !important;
+  transition:
+    transform 0.28s var(--evie-spring),
+    box-shadow 0.15s ease;
+}
+
+[data-slot="button"].bg-primary:hover:not(:disabled),
+[data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
+  transform: translateY(-1px) rotate(-2.5deg);
+}
+
+[data-slot="button"].bg-primary:active:not(:disabled),
+[data-chat-composer-form] button[type="submit"]:active:not(:disabled) {
+  transform: translateY(3px) scale(1.04, 0.93);
+  box-shadow: 0 0 0 var(--evie-press) !important;
+  transition-duration: 0.08s;
+}
+
+/* Send button: a rounded square with the logo's lime beak in its corner. */
+[data-chat-composer-form] button[type="submit"] {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px !important;
+}
+
+[data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
+  transform: translateY(-1px) rotate(-8deg);
+}
+
+[data-chat-composer-form] button[type="submit"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 11px;
+  height: 11px;
+  background: var(--evie-lime);
+  border-radius: 11px 0 0 0;
+  pointer-events: none;
+}
+
+[data-chat-composer-form] button[type="submit"]:disabled::after {
+  opacity: 0.5;
+}
+
+/* —— Beak corner: only the current thread wears it —— */
+[data-sidebar="menu-sub-button"][data-active="true"] {
+  position: relative;
+  overflow: hidden;
+  font-weight: 560;
+}
+
+[data-sidebar="menu-sub-button"][data-active="true"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  background: var(--evie-lime);
+  border-radius: 9px 0 0 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="button"].bg-primary,
+  [data-chat-composer-form] button[type="submit"] {
+    transition: none;
+  }
+  [data-slot="button"].bg-primary:hover:not(:disabled),
+  [data-chat-composer-form] button[type="submit"]:hover:not(:disabled),
+  [data-slot="button"].bg-primary:active:not(:disabled),
+  [data-chat-composer-form] button[type="submit"]:active:not(:disabled) {
+    transform: none;
+  }
+}

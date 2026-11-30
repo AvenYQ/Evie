@@ -1,0 +1,33 @@
+/* Keep the greeting and composer together in the available draft area. */
+[data-chat-composer-stack] > .absolute:has([data-evie-greeting]) {
+  position: relative;
+  bottom: auto;
+  max-height: 45dvh;
+  overflow-y: auto;
+}
+
+[data-evie-greeting] svg[data-evie-tool-mark] [data-part="pupil"] {
+  transform: translate(40px, -10px);
+}
+
+[data-evie-greeting][data-typing] svg[data-evie-tool-mark] {
+  transform: translateY(-6px) rotate(6deg) scale(0.92);
+
+  & [data-part="pupil"] {
+    transform: translate(-14px, 34px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-evie-greeting] svg[data-evie-tool-mark],
+  [data-evie-greeting] svg[data-evie-tool-mark] [data-part="pupil"] {
+    transition: transform 0.45s cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+}
+
+@media (max-height: 38rem) {
+  [data-evie-greeting] svg[data-evie-tool-mark] {
+    width: min(132px, 15dvh);
+    height: min(132px, 15dvh);
+  }
+}

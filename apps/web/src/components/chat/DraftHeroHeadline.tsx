@@ -44,6 +44,9 @@ import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
+import { EvieEmptyGreeting } from "~/weft/EvieEmptyGreeting";
+import { useIsEvieTheme } from "~/weft/useIsEvieTheme";
+
 const ADD_PROJECT_VALUE = "add-project";
 
 interface PickerItem {
@@ -62,6 +65,7 @@ export function DraftHeroHeadline({
   activeProjectRef,
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
+  const isEvieTheme = useIsEvieTheme();
   const gt = useGT();
   const projects = useProjects();
   const { environments } = useEnvironments();
@@ -343,6 +347,17 @@ export function DraftHeroHeadline({
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
       />
+    );
+  }
+
+  if (isEvieTheme) {
+    return (
+      <EvieEmptyGreeting key={draftId} target={draftId}>
+        <div className="flex max-w-full flex-wrap items-baseline justify-center gap-x-2 text-sm">
+          {projectSelector}
+          {orStartWithoutProject}
+        </div>
+      </EvieEmptyGreeting>
     );
   }
 

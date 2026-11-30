@@ -1,3 +1,4 @@
+import { ThemedEmptyPlaceholder } from "~/weft/EvieEmptyGreeting";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
@@ -1467,9 +1468,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">
-            <T>Send a message to start the conversation.</T>
-          </p>
+          <ThemedEmptyPlaceholder
+            key={listIdentityKey}
+            target={canOperateThread ? citationThreadRef : null}
+          >
+            <p className="text-sm text-muted-foreground">
+              <T>Send a message to start the conversation.</T>
+            </p>
+          </ThemedEmptyPlaceholder>
         </div>
       </>
     );
