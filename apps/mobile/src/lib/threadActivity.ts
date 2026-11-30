@@ -572,6 +572,9 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
         return "eye";
       case "background_task":
       case "system":
+      case "task_agent_run":
+      case "memory":
+      case "bot_mention":
         return "zap";
       default:
         source satisfies never;
