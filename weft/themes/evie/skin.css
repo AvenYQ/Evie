@@ -29,8 +29,21 @@
   border: 0 !important;
 }
 
-/* Flush with the window top so its first row stays on the traffic lights' line. */
-[data-slot="sidebar-inner"] {
+[data-slot="sidebar-wrapper"] {
+  background: var(--evie-tile) !important;
+}
+
+/* The main area is the second sticker: title bar and conversation on one card. */
+[data-slot="sidebar-inset"] {
+  margin: 0 8px 8px 8px;
+  height: calc(100svh - 8px);
+  min-height: 0 !important;
+  overflow: hidden;
+}
+
+/* Both cards sit flush with the window top so the sidebar's first row stays on the traffic lights' line. */
+[data-slot="sidebar-inner"],
+[data-slot="sidebar-inset"] {
   border-radius: 0 0 18px 18px !important;
   box-shadow:
     0 0 0 1px var(--evie-edge),
