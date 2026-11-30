@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { EvieComposerProjectSlot } from "~/weft/evieComposerProjectSlot";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   ClipboardApiUnavailableError,
@@ -802,6 +803,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
+      <EvieComposerProjectSlot />
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector

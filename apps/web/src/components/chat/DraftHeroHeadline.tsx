@@ -46,6 +46,8 @@ import { TriageDraftHero } from "./TriageDraftHero";
 
 import { EvieEmptyGreeting } from "~/weft/EvieEmptyGreeting";
 import { useIsEvieTheme } from "~/weft/useIsEvieTheme";
+import { useEvieComposerProjectSlot } from "~/weft/evieComposerProjectSlot";
+import { createPortal } from "react-dom";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -66,6 +68,7 @@ export function DraftHeroHeadline({
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
   const isEvieTheme = useIsEvieTheme();
+  const projectSlot = useEvieComposerProjectSlot();
   const gt = useGT();
   const projects = useProjects();
   const { environments } = useEnvironments();
@@ -353,10 +356,21 @@ export function DraftHeroHeadline({
   if (isEvieTheme) {
     return (
       <EvieEmptyGreeting key={draftId} target={draftId}>
-        <div className="flex max-w-full flex-wrap items-baseline justify-center gap-x-2 text-sm">
-          {projectSelector}
-          {orStartWithoutProject}
-        </div>
+        {projectSlot === null ? (
+          <div className="flex max-w-full flex-wrap items-baseline justify-center gap-x-2 text-sm">
+            {projectSelector}
+            {orStartWithoutProject}
+          </div>
+        ) : (
+          // Like Claude, the project sits under the composer beside the machine.
+          createPortal(
+            <>
+              {projectSelector}
+              {orStartWithoutProject}
+            </>,
+            projectSlot,
+          )
+        )}
       </EvieEmptyGreeting>
     );
   }

@@ -54,12 +54,6 @@ const lines = {
     msg("Hey again. Let's keep the database in one piece."),
     msg("I'm all ears. Figuratively."),
   ],
-  subs: [
-    msg("Give me the gist. I'll take it from there."),
-    msg("Mention a file with @ and I'll take a peek."),
-    msg("Need a starting point? Try the box below."),
-    msg("A little detail gives me better aim."),
-  ],
 };
 
 export const lastGreetingKey = "evie.greet.last";
@@ -94,5 +88,5 @@ export function pickEvieGreeting(now = new Date()) {
   try {
     last = localStorage.getItem(lastGreetingKey);
   } catch {}
-  return { line: sample(pool.filter((line) => line !== last)), sub: sample(lines.subs) };
+  return { line: sample(pool.filter((line) => line !== last)) };
 }

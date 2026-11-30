@@ -102,7 +102,6 @@ function Greeting({
       <div ref={observeGreeting} className="flex flex-col items-center gap-2">
         <EvieToolMark className="mb-1 size-33" />
         <h1 className="text-balance text-lg font-bold tracking-tight">{m(greeting.line)}</h1>
-        <p className="text-sm text-muted-foreground">{m(greeting.sub)}</p>
       </div>
       {children}
     </div>
