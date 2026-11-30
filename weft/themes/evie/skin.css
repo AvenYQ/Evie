@@ -197,6 +197,14 @@
     var(--project-thread-highlight, transparent) !important;
 }
 
+/* With sidebar motion on, rows hide their own ::after and one sliding capsule marks the current
+   thread, so the beak rides on that capsule. */
+[data-weft-indicator][data-weft-indicator="selected-capsule"] {
+  background:
+    radial-gradient(circle at 100% 100%, var(--evie-lime) 0 9px, transparent 9.5px),
+    var(--weft-selected-capsule);
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-slot="button"].bg-primary,
   [data-chat-composer-form] button[type="submit"] {
