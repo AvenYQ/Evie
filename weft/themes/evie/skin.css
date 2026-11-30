@@ -11,6 +11,7 @@
   --evie-spring: cubic-bezier(0.3, 1.7, 0.5, 1);
   --evie-tile: #f1f0f5;
   --evie-paper: #ffffff;
+  --evie-bubble-deep: #cbb8fa;
 }
 
 :root.dark {
@@ -20,6 +21,7 @@
   --evie-soft-press: #0c0b10;
   --evie-tile: #0f0e14;
   --evie-paper: #1a1822;
+  --evie-bubble-deep: #503ca6;
 }
 
 /* —— Stickers: sidebar and main area are two die-cut cards on the pale tile —— */
@@ -65,6 +67,36 @@
 
 [data-user-message-bubble] {
   border-radius: 18px 18px 6px 18px !important;
+}
+
+/* Your bubbles deepen as they near the composer and fade as they scroll away.
+   Only an overlay's opacity follows the scroll, so it stays on the compositor. */
+@supports (animation-timeline: view()) {
+  [data-user-message-bubble] {
+    position: relative;
+    isolation: isolate;
+  }
+
+  [data-user-message-bubble]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--evie-bubble-deep);
+    pointer-events: none;
+    animation: evie-bubble-depth linear both;
+    animation-timeline: view();
+  }
+
+  @keyframes evie-bubble-depth {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
 }
 
 .chat-markdown pre {
@@ -140,12 +172,12 @@
 }
 
 /* —— Beak corner: only the current thread wears it —— */
-[data-slot="sidebar-inner"] [aria-current="page"] {
+[data-slot="sidebar-inner"] [aria-current="page"]:not([data-sidebar-parent^="folder:"]) {
   position: relative;
   overflow: hidden;
 }
 
-[data-slot="sidebar-inner"] [aria-current="page"]::after {
+[data-slot="sidebar-inner"] [aria-current="page"]:not([data-sidebar-parent^="folder:"])::after {
   content: "";
   position: absolute;
   right: 0;
@@ -155,6 +187,14 @@
   background: var(--evie-lime);
   border-radius: 9px 0 0 0;
   pointer-events: none;
+}
+
+/* Project-tree rows already paint their highlight capsule with ::after (sidebar-compact.css):
+   layer the beak into that capsule instead of fighting it for the pseudo-element. */
+[data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"][aria-current="page"]::after {
+  background:
+    radial-gradient(circle at 100% 100%, var(--evie-lime) 0 9px, transparent 9.5px),
+    var(--project-thread-highlight, transparent) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
