@@ -1,4 +1,9 @@
-import type { ThreadDetailsUsageInput } from "../components/chat/ThreadDetailsUsage";
+import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  ThreadDetailsUsage,
+  type ThreadDetailsUsageInput,
+} from "../components/chat/ThreadDetailsUsage";
+import { resolveThreadDetailsLimits } from "../components/chat/ThreadDetailsUsage.logic";
 import { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { getDisplayModelName } from "../components/chat/providerIconUtils";
@@ -79,11 +84,12 @@ function UsageTube({ window, label }: { window: WeftUsageWindow; label: string }
  * while other enabled agents stay compact until clicked.
  */
 export function WeftUsageLimitsSection({
+  environmentId,
   providerInstanceId = null,
   model = null,
   providers = [],
   sources = [],
-}: Omit<ThreadDetailsUsageInput, "contextWindow">) {
+}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const weftMessages = useWeftMessages();
   const messages = useMessages();
@@ -162,6 +168,24 @@ export function WeftUsageLimitsSection({
     };
   }, [hostEl]);
 
+  const selectedLimits = resolveThreadDetailsLimits(
+    providerInstanceId,
+    model,
+    providers,
+    sources,
+    now,
+  );
+  if (selectedLimits?.kind === "instance" && selectedLimits.limits.needsUsageAccess) {
+    return (
+      <ThreadDetailsUsage
+        environmentId={environmentId}
+        providerInstanceId={providerInstanceId}
+        model={model}
+        providers={providers}
+        sources={sources}
+      />
+    );
+  }
   if (cards.length === 0) return null;
 
   return (

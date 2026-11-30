@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import { layerDigest } from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
@@ -72,7 +73,11 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* sql`SELECT 1`;
-          }).pipe(Effect.provide(SqlitePersistence.layerFromPath(sourceDb).pipe(Layer.provide(NodeServices.layer)))),
+          }).pipe(
+            Effect.provide(
+              SqlitePersistence.layerFromPath(sourceDb).pipe(Layer.provide(NodeServices.layer)),
+            ),
+          ),
         );
 
         // 2. Populate active runtime rows inside uncheckpointed WAL frames (writer kept open).
@@ -89,10 +94,7 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
           liveWriter.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 
           const modelSelection = { instanceId: "codex", model: "gpt-5.4" };
-          const threadPayload = (
-            id: string,
-            extra: Record<string, unknown> = {},
-          ) =>
+          const threadPayload = (id: string, extra: Record<string, unknown> = {}) =>
             JSON.stringify({
               createdBy: "user",
               creationSource: "web",
@@ -739,8 +741,26 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
              (effect_id, command_id, thread_id, effect_type, payload_json, status, attempt_count, available_at, lease_owner, lease_expires_at, created_at, updated_at)
              VALUES (?, 'cmd-1', ?, ?, '{}', ?, 1, ?, 'old-owner', ?, ?, ?)`,
           );
-          insertOutbox.run("eff-1", parentThreadId, "provider-runtime.continue", "running", pastIso, futureIso, pastIso, pastIso);
-          insertOutbox.run("eff-2", parentThreadId, "provider-turn.start", "pending", pastIso, null, pastIso, pastIso);
+          insertOutbox.run(
+            "eff-1",
+            parentThreadId,
+            "provider-runtime.continue",
+            "running",
+            pastIso,
+            futureIso,
+            pastIso,
+            pastIso,
+          );
+          insertOutbox.run(
+            "eff-2",
+            parentThreadId,
+            "provider-turn.start",
+            "pending",
+            pastIso,
+            null,
+            pastIso,
+            pastIso,
+          );
 
           // Due & running scheduled tasks, plus a webhook task with queued pending delivery and delivery history.
           const insertTask = liveWriter.prepare(
@@ -748,9 +768,36 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
              (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, next_run_at, last_run_at, last_run_status, last_run_error, run_count)
              VALUES (?, ?, 'run check', 1, ?, 'proj-1', NULL, '{"type":"root"}', '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default', 'user', 'user', ?, ?, ?, ?, ?, NULL, 1)`,
           );
-          insertTask.run("task-due", "Due Task", '{"type":"interval","everyMs":60000}', pastIso, pastIso, pastIso, pastIso, "completed");
-          insertTask.run("task-running", "Running Task", '{"type":"interval","everyMs":60000}', pastIso, pastIso, futureIso, pastIso, "running");
-          insertTask.run("task-webhook", "Webhook Task", '{"type":"webhook"}', pastIso, pastIso, null, pastIso, "completed");
+          insertTask.run(
+            "task-due",
+            "Due Task",
+            '{"type":"interval","everyMs":60000}',
+            pastIso,
+            pastIso,
+            pastIso,
+            pastIso,
+            "completed",
+          );
+          insertTask.run(
+            "task-running",
+            "Running Task",
+            '{"type":"interval","everyMs":60000}',
+            pastIso,
+            pastIso,
+            futureIso,
+            pastIso,
+            "running",
+          );
+          insertTask.run(
+            "task-webhook",
+            "Webhook Task",
+            '{"type":"webhook"}',
+            pastIso,
+            pastIso,
+            null,
+            pastIso,
+            "completed",
+          );
 
           liveWriter
             .prepare(
@@ -851,10 +898,8 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
         }
 
         // 4. Open targetDb with real ProjectionStoreV2, WorkflowStore, and ScheduledTaskService.
-        const serverLayer = Layer.mergeAll(
-          ProjectionStore.layer,
-          WorkflowStore.layer,
-        ).pipe(
+        const serverLayer = Layer.mergeAll(ProjectionStore.layer, WorkflowStore.layer).pipe(
+          Layer.provide(layerDigest),
           Layer.provideMerge(SqlitePersistence.layerFromPath(targetDb)),
           Layer.provide(NodeServices.layer),
         );
@@ -894,7 +939,12 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
             assert.deepStrictEqual(taskRows, [
               { task_id: "task-due", enabled: 0, next_run_at: null, last_run_status: "completed" },
               { task_id: "task-running", enabled: 0, next_run_at: null, last_run_status: "failed" },
-              { task_id: "task-webhook", enabled: 0, next_run_at: null, last_run_status: "completed" },
+              {
+                task_id: "task-webhook",
+                enabled: 0,
+                next_run_at: null,
+                last_run_status: "completed",
+              },
             ]);
             // Queued webhook deliveries are cleared while webhook history is preserved.
             assert.deepStrictEqual(
@@ -902,7 +952,9 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
               [],
             );
             assert.deepStrictEqual(
-              yield* sql<{ delivery_id: string }>`SELECT delivery_id FROM scheduled_task_webhook_deliveries`,
+              yield* sql<{
+                delivery_id: string;
+              }>`SELECT delivery_id FROM scheduled_task_webhook_deliveries`,
               [{ delivery_id: "deliv-1" }],
             );
 
@@ -919,13 +971,19 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
             assert.deepStrictEqual(yield* workflows.runsToEnd("end", 3), []);
 
             // Outbox has no live work; ephemeral auth/peer tables cleared.
-            const liveOutbox = yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox WHERE status IN ('pending', 'running')`;
+            const liveOutbox =
+              yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox WHERE status IN ('pending', 'running')`;
             assert.deepStrictEqual(liveOutbox, []);
             assert.deepStrictEqual(yield* sql`SELECT session_id FROM auth_sessions`, []);
-            assert.deepStrictEqual(yield* sql`SELECT environment_id FROM peer_environment_links`, []);
+            assert.deepStrictEqual(
+              yield* sql`SELECT environment_id FROM peer_environment_links`,
+              [],
+            );
 
             // History decodes cleanly via Effect Schema, lineage stays intact, PR link stays without watch.
-            const parentProj = yield* projections.getThreadProjection(ThreadId.make(parentThreadId));
+            const parentProj = yield* projections.getThreadProjection(
+              ThreadId.make(parentThreadId),
+            );
             assert.equal(parentProj.thread.pullRequests?.length, 1);
             assert.isUndefined(parentProj.thread.pullRequests?.[0]?.watch);
             assert.equal(parentProj.messages[0]?.streaming, false);
@@ -1006,40 +1064,42 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
       }),
   );
 
-  it.effect("consumes EVIE_FIRST_RECOVERY_MARKER once without permanently altering recovery settings", () =>
-    Effect.gen(function* () {
-      const stateDir = makeTempDir();
-      const markerPath = NodePath.join(stateDir, EVIE_FIRST_RECOVERY_MARKER);
-      NodeFS.writeFileSync(markerPath, "");
+  it.effect(
+    "consumes EVIE_FIRST_RECOVERY_MARKER once without permanently altering recovery settings",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = makeTempDir();
+        const markerPath = NodePath.join(stateDir, EVIE_FIRST_RECOVERY_MARKER);
+        NodeFS.writeFileSync(markerPath, "");
 
-      let invocations = 0;
-      const realRecover = Effect.sync(() => {
-        invocations += 1;
-        return {
-          terminalizedRuns: 3,
-          stoppedSessions: 2,
-          closedRequests: 1,
-          retiredEffects: 4,
+        let invocations = 0;
+        const realRecover = Effect.sync(() => {
+          invocations += 1;
+          return {
+            terminalizedRuns: 3,
+            stoppedSessions: 2,
+            closedRequests: 1,
+            retiredEffects: 4,
+            requeuedEffects: 0,
+          };
+        });
+
+        const first = yield* firstImportedRecovery(stateDir, realRecover);
+        assert.equal(invocations, 0);
+        assert.deepStrictEqual(first, {
+          terminalizedRuns: 0,
+          stoppedSessions: 0,
+          closedRequests: 0,
+          retiredEffects: 0,
           requeuedEffects: 0,
-        };
-      });
+        });
+        assert.isFalse(NodeFS.existsSync(markerPath));
 
-      const first = yield* firstImportedRecovery(stateDir, realRecover);
-      assert.equal(invocations, 0);
-      assert.deepStrictEqual(first, {
-        terminalizedRuns: 0,
-        stoppedSessions: 0,
-        closedRequests: 0,
-        retiredEffects: 0,
-        requeuedEffects: 0,
-      });
-      assert.isFalse(NodeFS.existsSync(markerPath));
-
-      // Second startup runs real recovery normally.
-      const second = yield* firstImportedRecovery(stateDir, realRecover);
-      assert.equal(invocations, 1);
-      assert.equal(second.terminalizedRuns, 3);
-    }).pipe(Effect.provide(NodeServices.layer)),
+        // Second startup runs real recovery normally.
+        const second = yield* firstImportedRecovery(stateDir, realRecover);
+        assert.equal(invocations, 1);
+        assert.equal(second.terminalizedRuns, 3);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
@@ -1083,7 +1143,11 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
                 ('pend-1', 'wh-1', 'k1', 1700000000000, 'pending', '{}', '{}', '["pend-1"]'),
                 ('pend-2', 'wh-1', 'k2', 1700000000001, 'dispatching', '{}', '{}', '["pend-2"]')
             `;
-          }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)))),
+          }).pipe(
+            Effect.provide(
+              SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+            ),
+          ),
         );
 
         freezeImportedDatabase(dbPath, nowIso);
@@ -1094,8 +1158,16 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
           [],
         );
         const task = db
-          .prepare("SELECT task_id, title, enabled, next_run_at, run_count FROM scheduled_tasks WHERE task_id='wh-1'")
-          .get() as { task_id: string; title: string; enabled: number; next_run_at: string | null; run_count: number };
+          .prepare(
+            "SELECT task_id, title, enabled, next_run_at, run_count FROM scheduled_tasks WHERE task_id='wh-1'",
+          )
+          .get() as {
+          task_id: string;
+          title: string;
+          enabled: number;
+          next_run_at: string | null;
+          run_count: number;
+        };
         assert.deepStrictEqual(
           { ...task },
           { task_id: "wh-1", title: "Deploy Hook", enabled: 0, next_run_at: null, run_count: 3 },
