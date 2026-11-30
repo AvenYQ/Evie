@@ -116,7 +116,5 @@
       "errorSurface": "#232738"
     }
   },
-  "partials": [
-    "dune-shell"
-  ]
+  "partials": ["dune-shell"]
 }

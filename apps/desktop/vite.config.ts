@@ -142,7 +142,8 @@ export default defineConfig({
       clean: false,
       deps: {
         alwaysBundle: ["@t3tools/shared/evieIdentity"],
-        neverBundle: (id) => id === "electron" || id === "./main.cjs" || id === "./compileCache.cjs",
+        neverBundle: (id) =>
+          id === "electron" || id === "./main.cjs" || id === "./compileCache.cjs",
       },
     },
     {

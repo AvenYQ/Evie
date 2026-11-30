@@ -64,4 +64,3 @@ export function attachmentFileExtension(fileName: string): string {
   }
   return extension;
 }
-

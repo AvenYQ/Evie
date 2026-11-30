@@ -1,4 +1,7 @@
-export { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "@t3tools/shared/attachmentFileName";
+export {
+  inferImageExtension,
+  SAFE_IMAGE_FILE_EXTENSIONS,
+} from "@t3tools/shared/attachmentFileName";
 
 function isBase64Char(code: number): boolean {
   return (

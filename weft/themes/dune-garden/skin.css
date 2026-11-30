@@ -14,21 +14,64 @@
   --tide-glint: rgb(223 232 245 / 10%);
 }
 
-:root { --tide-link: #5d7a4a; }
+:root {
+  --tide-link: #5d7a4a;
+}
 
-:root.dark { --tide-link: #a8c48e; }
+:root.dark {
+  --tide-link: #a8c48e;
+}
 
 .dark [data-slot="composer-host"] {
   --chat-composer-glass-surface: #37332c !important;
 }
 
-:root{--send-base:#d3dbc1;--send-top:#dfe6cf;--send-bottom:#c3cfae;--send-rim:#8ba274;--send-ink:#4b5f45;--send-motif-ink:#5d7455;--send-motif-opacity:.46;--send-texture:none;--send-highlight:rgba(255,255,255,.55);--send-lift:0 2px 0 rgba(92,74,38,.22), 0 3px 6px rgba(92,74,38,.14);--send-stop:#dc6549;--send-accent:#dc6549;--send-motif:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTMgNTZjMC05IDQtMTUgMTMtMTgtMSA5LTQgMTUtMTMgMTh6IiBmaWxsPSIjZmZmIi8+PGcgZmlsbD0iI2ZmZiI+PGNpcmNsZSBjeD0iNTIiIGN5PSIxMCIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTciIGN5PSIxNSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTUiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDkiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDciIGN5PSIxNSIgcj0iMi40Ii8+PC9nPjwvc3ZnPg==");--send-flower:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGcgZmlsbD0iI2ZmZiI+PGNpcmNsZSBjeD0iNTIiIGN5PSIxMCIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTciIGN5PSIxNSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTUiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDkiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDciIGN5PSIxNSIgcj0iMi40Ii8+PC9nPjwvc3ZnPg==");}
+:root {
+  --send-base: #d3dbc1;
+  --send-top: #dfe6cf;
+  --send-bottom: #c3cfae;
+  --send-rim: #8ba274;
+  --send-ink: #4b5f45;
+  --send-motif-ink: #5d7455;
+  --send-motif-opacity: 0.46;
+  --send-texture: none;
+  --send-highlight: rgba(255, 255, 255, 0.55);
+  --send-lift: 0 2px 0 rgba(92, 74, 38, 0.22), 0 3px 6px rgba(92, 74, 38, 0.14);
+  --send-stop: #dc6549;
+  --send-accent: #dc6549;
+  --send-motif: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTMgNTZjMC05IDQtMTUgMTMtMTgtMSA5LTQgMTUtMTMgMTh6IiBmaWxsPSIjZmZmIi8+PGcgZmlsbD0iI2ZmZiI+PGNpcmNsZSBjeD0iNTIiIGN5PSIxMCIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTciIGN5PSIxNSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTUiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDkiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDciIGN5PSIxNSIgcj0iMi40Ii8+PC9nPjwvc3ZnPg==");
+  --send-flower: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGcgZmlsbD0iI2ZmZiI+PGNpcmNsZSBjeD0iNTIiIGN5PSIxMCIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTciIGN5PSIxNSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNTUiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDkiIGN5PSIyMSIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iNDciIGN5PSIxNSIgcj0iMi40Ii8+PC9nPjwvc3ZnPg==");
+}
 
-:root.dark{--send-base:#39432f;--send-top:#46523a;--send-bottom:#2f3828;--send-rim:#62795a;--send-ink:#f3ecd9;--send-motif-ink:#a8c48e;--send-motif-opacity:.40;--send-texture:none;--send-highlight:rgba(255,255,255,.15);--send-lift:0 2px 0 rgba(0,0,0,.28), 0 3px 6px rgba(0,0,0,.22);--send-stop:#ec8a6c;--send-accent:#ec8a6c;}
+:root.dark {
+  --send-base: #39432f;
+  --send-top: #46523a;
+  --send-bottom: #2f3828;
+  --send-rim: #62795a;
+  --send-ink: #f3ecd9;
+  --send-motif-ink: #a8c48e;
+  --send-motif-opacity: 0.4;
+  --send-texture: none;
+  --send-highlight: rgba(255, 255, 255, 0.15);
+  --send-lift: 0 2px 0 rgba(0, 0, 0, 0.28), 0 3px 6px rgba(0, 0, 0, 0.22);
+  --send-stop: #ec8a6c;
+  --send-accent: #ec8a6c;
+}
 
-[data-chat-composer-form] button[type="submit"]::after{content:"";position:absolute;inset:0;background:var(--send-accent);-webkit-mask:var(--send-flower) center/100% 100% no-repeat;mask:var(--send-flower) center/100% 100% no-repeat;opacity:.72;pointer-events:none}
+[data-chat-composer-form] button[type="submit"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--send-accent);
+  -webkit-mask: var(--send-flower) center/100% 100% no-repeat;
+  mask: var(--send-flower) center/100% 100% no-repeat;
+  opacity: 0.72;
+  pointer-events: none;
+}
 
-[data-chat-composer-form] button[type="submit"]:enabled:hover::after{opacity:.88}
+[data-chat-composer-form] button[type="submit"]:enabled:hover::after {
+  opacity: 0.88;
+}
 
 :root {
   --weft-tick-color: #5d7a4a;
