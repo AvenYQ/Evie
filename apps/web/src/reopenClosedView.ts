@@ -166,6 +166,8 @@ export async function reopenClosedView(
     case "feature":
       panels.openFeature(ref, surface.featureSurfaceId);
       break;
+    case "workflow-run":
+      return false;
     default:
       panels.open(ref, surface.kind);
   }
