@@ -417,6 +417,24 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     hoverTick.moveTo(hover?.tick ?? null, hidden);
   };
 
+  // Measuring reads the on-screen box, transforms included, so a row still sliding in (a new
+  // thread) is measured short of its place. Measure it again once its own motion has finished.
+  let awaitedRow: HTMLElement | null = null;
+  const resyncAfterMotion = (row: HTMLElement | null) => {
+    if (row === null || row === awaitedRow) return;
+    const motion = (row.closest("li") ?? row)
+      .getAnimations({ subtree: true })
+      .filter((animation) => animation.playState === "running");
+    if (motion.length === 0) return;
+    awaitedRow = row;
+    void Promise.allSettled(motion.map((animation) => animation.finished)).then(() => {
+      if (awaitedRow !== row) return;
+      awaitedRow = null;
+      if (!layer.isConnected || followingSelected || resolveSelectedRow() !== row) return;
+      sync();
+    });
+  };
+
   const sync = () => {
     if (!layer.isConnected) list.append(layer);
     const selectedRow = resolveSelectedRow();
@@ -426,6 +444,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     selectedCapsule.moveTo(selected?.capsule ?? null);
     selectedTick.moveTo(selected?.tick ?? null);
     moveHover(selectedRow);
+    resyncAfterMotion(selectedRow);
   };
 
   // Called synchronously by sidebarListMotion before starting row FLIP transforms, so an
@@ -589,6 +608,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
   return {
     followShift,
     dispose() {
+      awaitedRow = null;
       clearTimeout(settleTimer);
       clearTimeout(pendingTimer);
       window.cancelAnimationFrame(scrollFrame);

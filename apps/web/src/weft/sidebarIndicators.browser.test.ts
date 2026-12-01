@@ -63,6 +63,23 @@ describe("createWeftSidebarIndicators", () => {
     expect(capsule.style.height).toBe("36px");
   });
 
+  it("lands on a row that is still sliding in when it becomes selected", async () => {
+    using harness = mount(4);
+    const { rows, indicator } = harness;
+    // A new thread's row slides down into place for longer than the settle re-sync waits.
+    const entry = rows[2]!
+      .closest("li")!
+      .animate([{ transform: "translateY(-10px)" }, { transform: "translateY(0)" }], {
+        duration: 400,
+      });
+    rows[2]!.setAttribute("aria-current", "page");
+    await entry.finished;
+    const capsule = indicator("selected-capsule");
+    await vi.waitFor(() => {
+      expect(translateY(capsule)).toBeCloseTo(82, 0);
+    });
+  });
+
   it("stretches the hover tick while it travels, then settles at tick length", async () => {
     using harness = mount(6);
     const { rows, indicator } = harness;
