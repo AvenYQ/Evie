@@ -1,16 +1,18 @@
 diff --git a/out/electronHttpExecutor.js b/out/electronHttpExecutor.js
-index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b0d202ca5 100644
+index 0ae9e11..32b5efc 100644
 --- a/out/electronHttpExecutor.js
 +++ b/out/electronHttpExecutor.js
-@@ -3,7 +3,34 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -3,7 +3,36 @@ Object.defineProperty(exports, "__esModule", { value: true });
  exports.ElectronHttpExecutor = exports.NET_SESSION_NAME = void 0;
  exports.getNetSession = getNetSession;
  const builder_util_runtime_1 = require("builder-util-runtime");
 +const fs_1 = require("fs");
++const fs_promises_1 = require("fs/promises");
 +const stream_1 = require("stream");
  exports.NET_SESSION_NAME = "electron-updater";
-+// A stall on a slow link is retried, resuming after the bytes earlier attempts wrote.
-+const DOWNLOAD_STALL_RETRIES = 3;
++const DOWNLOAD_STALL_TIMEOUT = 15000;
++const DOWNLOAD_NO_PROGRESS_LIMIT = 5;
++const DOWNLOAD_MIN_BYTES_PER_WINDOW = 32 * 1024 * (DOWNLOAD_STALL_TIMEOUT / 1000);
 +function isDownloadStall(error) {
 +    return error != null && (error.message === "Request timed out" || error.message === "net::ERR_TIMED_OUT");
 +}
@@ -37,32 +39,60 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
  function getNetSession() {
      return require("electron").session.fromPartition(exports.NET_SESSION_NAME, {
          cache: false,
-@@ -16,27 +43,133 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
+@@ -16,27 +45,167 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
          this.cachedSession = null;
      }
      async download(url, destination, options) {
 -        return await options.cancellationToken.createPromise((resolve, reject, onCancel) => {
-+        // Only bytes this call wrote are resumed: the differential downloader leaves its own output
-+        // at the same destination, and an attempt that fails before headers keeps the last count.
-+        const held = { bytes: 0 };
-+        for (let attempt = 0;; attempt++) {
++        // The regular updater may leave differential output at this path. Only the dedicated
++        // macOS archive cache can resume a file written by a previous call.
++        const cached = options.resumeExisting ? await fs_promises_1.stat(destination).catch(error => {
++            if (error.code !== "ENOENT") {
++                throw error;
++            }
++            return null;
++        }) : null;
++        const held = { bytes: cached == null ? 0 : cached.size };
++        const failureLimit = options.resumeExisting ? DOWNLOAD_NO_PROGRESS_LIMIT : 4;
++        let failures = 0;
++        let retriedChecksum = false;
++        for (;;) {
 +            const offset = held.bytes;
 +            try {
-+                return await this.downloadFrom(url, destination, options, held);
-+            }
-+            catch (e) {
-+                // A 416 refuses the range; the digest decides whether the file already holds the release.
-+                const digest = offset > 0 && isRangeNotSatisfiable(e) ? createDigest(options) : null;
-+                if (digest != null) {
++                try {
++                    return await this.downloadFrom(url, destination, options, held);
++                }
++                catch (error) {
++                    // A complete archive can survive a quit before verification or extraction.
++                    const digest = offset > 0 && isRangeNotSatisfiable(error) ? createDigest(options) : null;
++                    if (digest == null) {
++                        throw error;
++                    }
 +                    await verifyFile(destination, digest, options.cancellationToken);
 +                    return destination;
 +                }
-+                if (attempt >= DOWNLOAD_STALL_RETRIES || !isDownloadStall(e)) {
-+                    throw e;
++            }
++            catch (error) {
++                if (options.resumeExisting && error.code === "ERR_CHECKSUM_MISMATCH") {
++                    await fs_promises_1.rm(destination, { force: true });
++                    if (retriedChecksum) {
++                        throw error;
++                    }
++                    retriedChecksum = true;
++                    held.bytes = 0;
++                    failures = 0;
++                    continue;
++                }
++                if (!isDownloadStall(error)) {
++                    throw error;
++                }
++                failures = options.resumeExisting && held.bytes > offset ? 0 : failures + 1;
++                if (failures >= failureLimit) {
++                    throw error;
 +                }
 +            }
 +            await options.cancellationToken.createPromise((resolve, reject, onCancel) => {
-+                const timer = setTimeout(resolve, 2000 * 2 ** attempt);
++                const timer = setTimeout(resolve, 2000 * 2 ** Math.max(0, failures - 1));
 +                onCancel(() => clearTimeout(timer));
 +            });
 +        }
@@ -77,6 +107,7 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
 -                headers: options.headers || undefined,
 +                headers: offset > 0 ? { ...options.headers, Range: `bytes=${offset}-` } : options.headers || undefined,
                  redirect: "manual",
++                timeout: options.resumeExisting ? DOWNLOAD_STALL_TIMEOUT : undefined,
              };
              (0, builder_util_runtime_1.configureRequestUrl)(url, requestOptions);
              (0, builder_util_runtime_1.configureRequestOptions)(requestOptions);
@@ -131,7 +162,12 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
 +                        if (settled) {
 +                            return;
 +                        }
++                        response.on("aborted", () => callback(new Error("Request has been aborted by the server")));
 +                        const resumed = offset > 0 && response.statusCode === 206;
++                        if (!resumed && response.statusCode !== 200) {
++                            callback(new Error(`Unexpected download status ${response.statusCode}`));
++                            return;
++                        }
 +                        const contentRange = (0, builder_util_runtime_1.safeGetHeader)(response, "content-range");
 +                        if (resumed && (contentRange == null || !contentRange.startsWith(`bytes ${offset}-`))) {
 +                            callback(new Error(`Cannot resume download at byte ${offset}, got Content-Range ${contentRange}`));
@@ -187,17 +223,17 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
          });
      }
      createRequest(options, callback) {
-@@ -61,6 +194,35 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
+@@ -61,6 +230,50 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
          }
          return request;
      }
 +    // Electron's net.ClientRequest never emits "socket", so the inherited socket idle timeout never
-+    // arms and a stalled request stays pending forever. Reset an idle timer on every chunk instead.
++    // arms. The dedicated archive download also reconnects on sustained low throughput.
 +    addTimeOutHandler(request, callback, timeout) {
 +        let timer = null;
 +        const clear = () => {
 +            if (timer != null) {
-+                clearTimeout(timer);
++                clearInterval(timer);
 +                timer = null;
 +            }
 +        };
@@ -205,13 +241,28 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
 +            clear();
 +            timer = setTimeout(() => {
 +                timer = null;
-+                request.abort();
 +                callback(new Error("Request timed out"));
++                request.abort();
 +            }, timeout);
 +        };
 +        request.on("response", (response) => {
-+            arm();
-+            response.on("data", arm);
++            if (timeout === DOWNLOAD_STALL_TIMEOUT) {
++                clear();
++                let received = 0;
++                response.on("data", chunk => { received += chunk.length; });
++                timer = setInterval(() => {
++                    if (received < DOWNLOAD_MIN_BYTES_PER_WINDOW) {
++                        clear();
++                        callback(new Error("Request timed out"));
++                        request.abort();
++                    }
++                    received = 0;
++                }, timeout);
++            }
++            else {
++                arm();
++                response.on("data", arm);
++            }
 +            response.on("end", clear);
 +            response.on("aborted", clear);
 +            response.on("error", clear);

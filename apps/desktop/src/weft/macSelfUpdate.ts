@@ -4,11 +4,12 @@
 // Evie installs its own updates. electron-updater still checks the feed; this module emits the
 // download-progress / update-downloaded events it would, so the update state machine is unchanged.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import type * as NodeHttp from "node:http";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import * as Electron from "electron";
 import { CancellationToken, type Provider, type UpdateInfo } from "electron-updater";
 import type { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
 
@@ -106,8 +107,16 @@ async function removeDirectory(path: string): Promise<void> {
   }
 }
 
+let downloading: Promise<void> | null = null;
+
 /** Downloads, verifies and unpacks the update the last check found; emits updater events. */
-export async function downloadMacUpdate(updater: unknown): Promise<void> {
+export function downloadMacUpdate(updater: unknown): Promise<void> {
+  return (downloading ??= prepareMacUpdate(updater).finally(() => {
+    downloading = null;
+  }));
+}
+
+async function prepareMacUpdate(updater: unknown): Promise<void> {
   const internals = updater as UpdaterInternals;
   const found = internals.updateInfoAndProvider;
   if (found === null) throw new Error("no update has been found yet");
@@ -120,26 +129,38 @@ export async function downloadMacUpdate(updater: unknown): Promise<void> {
   }
   await NodeFSP.access(NodePath.dirname(bundle), NodeFSP.constants.W_OK);
 
-  if (prepared !== null) await removeDirectory(prepared.work);
+  const sha512 = file.info.sha512;
+  if (!sha512) throw new Error("the release has no macOS zip checksum");
+
   prepared = null;
-  const work = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "evie-update-"));
+  const cache = NodePath.join(Electron.app.getPath("userData"), "evie-update");
+  const key = NodeCrypto.createHash("sha256")
+    .update(info.version)
+    .update("\0")
+    .update(sha512)
+    .digest("hex");
+  const work = NodePath.join(cache, key);
+  await NodeFSP.mkdir(work, { recursive: true, mode: 0o700 });
+  for (const entry of await NodeFSP.readdir(cache, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name !== key && /^[a-f0-9]{64}$/u.test(entry.name)) {
+      await removeDirectory(NodePath.join(cache, entry.name));
+    }
+  }
+
+  const zip = NodePath.join(work, "update.zip");
+  const unpacked = NodePath.join(work, "unpacked");
+  await removeDirectory(unpacked);
   try {
-    const zip = NodePath.join(work, "update.zip");
-    // Use the same Electron session as update checks. The patched executor resumes stalled
-    // downloads from the bytes already on disk and verifies the complete archive.
-    const sha512 = file.info.sha512;
-    if (!sha512) throw new Error("the release has no macOS zip checksum");
-    await internals.httpExecutor.download(file.url, zip, {
+    const options: Parameters<ElectronHttpExecutor["download"]>[2] & { resumeExisting: true } = {
       headers: internals.computeRequestHeaders(provider),
       cancellationToken: new CancellationToken(),
       sha512,
+      resumeExisting: true,
       onProgress: (progress) => internals.emit("download-progress", progress),
-    });
-
-    const unpacked = NodePath.join(work, "unpacked");
+    };
+    await internals.httpExecutor.download(file.url, zip, options);
     await NodeFSP.mkdir(unpacked);
     await run("/usr/bin/ditto", ["-x", "-k", zip, unpacked]);
-    await NodeFSP.rm(zip, { force: true });
     const entries = await NodeFSP.readdir(unpacked);
     const sameName = entries.find((entry) => entry === NodePath.basename(bundle));
     const appName = sameName ?? entries.find((entry) => entry.endsWith(".app"));
@@ -154,12 +175,13 @@ export async function downloadMacUpdate(updater: unknown): Promise<void> {
     if (shown !== info.version) {
       throw new Error(`the download is version ${shown ?? "unknown"}, not ${info.version}`);
     }
+    await NodeFSP.rm(zip, { force: true });
     prepared = { version: info.version, app, work };
-    internals.emit("update-downloaded", info);
   } catch (error) {
-    await removeDirectory(work);
+    await removeDirectory(unpacked);
     throw error;
   }
+  internals.emit("update-downloaded", info);
 }
 
 /** Starts the swap that waits for this process to exit, then quits through `quit`. */
