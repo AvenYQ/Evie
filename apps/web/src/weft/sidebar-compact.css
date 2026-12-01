@@ -16,15 +16,15 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     line-height: 1.3;
     white-space: nowrap;
   }
-  & > .tabular-nums {
+  /* The count keeps a fixed column after the label, so counts line up whatever the computer is called. */
+  & > [data-folder-count] {
     order: 2;
+    min-inline-size: 1.25rem;
+    margin-inline-start: 0;
   }
   /* Only a trailing icon moves past the label; an expanded row's last child is its name. */
   & > svg:last-child {
     order: 3;
-  }
-  &:not(:has(> .tabular-nums))::after {
-    margin-inline-end: 14px;
   }
 }
 

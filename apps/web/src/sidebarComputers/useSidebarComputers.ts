@@ -1,15 +1,11 @@
 import type { EnvironmentMachineKind, EnvironmentId } from "@t3tools/contracts";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { useGT } from "gt-react";
 
-import { isElectron } from "../env";
-import { isWindowsPlatform } from "../lib/utils";
 import { useIsServerStillUpToDate } from "../serverUpToDate/serverUpToDate";
 import { useDelegatedUnderParent, useQuietThreadShells } from "../state/entities";
 import {
   useEnvironmentMachines,
   useEnvironments,
-  usePrimaryEnvironmentId,
   type EnvironmentPresentation,
 } from "../state/environments";
 import { useUiStateStore } from "../uiStateStore";
@@ -40,21 +36,8 @@ export interface SidebarComputer {
 
 type Gt = ReturnType<typeof useGT>;
 
-function platformComputerName(platform: string, gt: Gt): string {
-  if (isMacPlatform(platform)) return gt("This Mac");
-  if (isWindowsPlatform(platform)) return gt("This PC");
-  return gt("This computer");
-}
-
-/** The desktop app's own computer reads "This Mac"; a browser names every computer. */
-export function computerName(
-  presentation: Pick<EnvironmentPresentation, "environmentId" | "label">,
-  primaryId: EnvironmentId | null,
-  gt: Gt,
-): string {
-  if (isElectron && presentation.environmentId === primaryId) {
-    return platformComputerName(typeof navigator === "undefined" ? "" : navigator.platform, gt);
-  }
+/** A computer reads as its own name (its macOS computer name, or what it was renamed to), never "This Mac". */
+export function computerName(presentation: Pick<EnvironmentPresentation, "label">): string {
   return presentation.label;
 }
 
@@ -105,7 +88,6 @@ export function useSidebarComputers(
   const gt = useGT();
   const { environments } = useEnvironments();
   const machines = useEnvironmentMachines();
-  const primaryId = usePrimaryEnvironmentId();
   const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const localLastVisitedAt = useUiStateStore((store) => store.threadLastVisitedAtById);
@@ -123,7 +105,7 @@ export function useSidebarComputers(
     return [
       {
         environmentId,
-        name: computerName(presentation, primaryId, gt),
+        name: computerName(presentation),
         machine: machines.get(environmentId) ?? "server",
         status,
         unsupported: presentation.connection.phase === "unsupported",
@@ -141,24 +123,17 @@ export function useSidebarComputers(
 
 /** The name the sidebar uses for a computer, for labels outside the Computers section. */
 export function useComputerName(environmentId: EnvironmentId): string | null {
-  const gt = useGT();
   const { environments } = useEnvironments();
-  const primaryId = usePrimaryEnvironmentId();
   const presentation = environments.find(
     (environment) => environment.environmentId === environmentId,
   );
-  return presentation === undefined ? null : computerName(presentation, primaryId, gt);
+  return presentation === undefined ? null : computerName(presentation);
 }
 
 /** Every known computer's sidebar name, for rows that say which computer they are on. */
 export function useComputerNames(): ReadonlyMap<EnvironmentId, string> {
-  const gt = useGT();
   const { environments } = useEnvironments();
-  const primaryId = usePrimaryEnvironmentId();
   return new Map(
-    environments.map((environment) => [
-      environment.environmentId,
-      computerName(environment, primaryId, gt),
-    ]),
+    environments.map((environment) => [environment.environmentId, computerName(environment)]),
   );
 }
