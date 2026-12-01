@@ -1,35 +1,16 @@
 /* Weft: universal sidebar compact project layout & multi-device badges.
    Lives once in Weft source instead of being duplicated across every custom theme. */
 
-/* In Keep separate mode, a project row key is folder:<environment-id>:<path>. */
-button[data-sidebar-row^="folder:38a6fd7f-6d91-42f2-a929-1a30e5b5e910:"],
-button[data-sidebar-row^="folder:90fa807b-c373-47f1-8842-f4b356fc7840:"] {
-  --project-device: "Mac mini";
-  --project-device-color: #ba8157;
-}
-
-button[data-sidebar-row^="folder:7979276e-4603-4c75-afd4-0404256cb45f:"] {
-  --project-device: "MacBook";
-  --project-device-color: #8198db;
-}
-
-button[data-sidebar-row^="folder:"]:is([data-sidebar-row*=":/"], [data-sidebar-row*=":\\"]) {
+/* The folder header names its computer only while the sidebar mixes computers. */
+button[data-sidebar-row^="folder:"][data-computer-name] {
   &::after {
-    content: var(--project-device, "其他设备");
+    content: attr(data-computer-name);
     order: 1;
     flex: none;
     padding: 2px 5px;
     border-radius: 4px;
-    background: color-mix(
-      in srgb,
-      var(--project-device-color, var(--sidebar-muted-foreground)) 23%,
-      var(--sidebar)
-    );
-    color: color-mix(
-      in srgb,
-      var(--project-device-color, var(--sidebar-muted-foreground)) 32%,
-      var(--sidebar-foreground)
-    );
+    background: color-mix(in srgb, var(--sidebar-muted-foreground) 23%, var(--sidebar));
+    color: color-mix(in srgb, var(--sidebar-muted-foreground) 32%, var(--sidebar-foreground));
     font-size: 10px;
     font-weight: 600;
     line-height: 1.3;

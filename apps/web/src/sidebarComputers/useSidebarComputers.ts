@@ -149,3 +149,16 @@ export function useComputerName(environmentId: EnvironmentId): string | null {
   );
   return presentation === undefined ? null : computerName(presentation, primaryId, gt);
 }
+
+/** Every known computer's sidebar name, for rows that say which computer they are on. */
+export function useComputerNames(): ReadonlyMap<EnvironmentId, string> {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const primaryId = usePrimaryEnvironmentId();
+  return new Map(
+    environments.map((environment) => [
+      environment.environmentId,
+      computerName(environment, primaryId, gt),
+    ]),
+  );
+}

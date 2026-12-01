@@ -123,6 +123,7 @@ import {
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
+import { useComputerNames } from "../sidebarComputers/useSidebarComputers";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
 import {
   getThreadKeysToDeselectAfterDelete,
@@ -1019,6 +1020,17 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
+/** The computer a project folder lives on; a merged folder on several computers names them all. */
+function folderComputerName(
+  group: SidebarProjectSnapshot,
+  names: ReadonlyMap<EnvironmentId, string>,
+): string | null {
+  const labels = [
+    ...new Set(group.memberProjects.flatMap((member) => names.get(member.environmentId) ?? [])),
+  ];
+  return labels.length === 0 ? null : labels.join(" · ");
+}
+
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1118,6 +1130,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const computerNames = useComputerNames();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -3848,6 +3861,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           />,
                         );
                         if (projectsGroupOpen) {
+                          // Name each project's computer only while the list mixes computers.
+                          const showFolderComputers = projectGroupsSpanEnvironments(
+                            projectFolders.map((folder) => folder.group),
+                          );
                           for (const folder of projectFolders) {
                             const folderRow = sidebarFolderRowId(folder.group.projectKey);
                             const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
@@ -3857,6 +3874,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 group={folder.group}
                                 collapsed={folder.collapsed}
                                 hiddenThreads={folder.hiddenThreads}
+                                computerName={
+                                  showFolderComputers
+                                    ? folderComputerName(folder.group, computerNames)
+                                    : null
+                                }
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
                                 onContextMenu={handleProjectFolderContextMenu}
