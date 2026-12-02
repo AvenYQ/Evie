@@ -57,10 +57,27 @@
 
 [data-weft-motion] {
   --weft-hover-tick: color-mix(in srgb, var(--weft-tick-color) 50%, transparent);
-  --weft-hover-capsule: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
-  --weft-selected-capsule: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
+  --weft-hover-capsule: var(
+    --sidebar-row-hover,
+    color-mix(in srgb, var(--sidebar-foreground) 4.5%, transparent)
+  );
+  --weft-selected-capsule: var(
+    --sidebar-row-selected,
+    color-mix(in srgb, var(--sidebar-foreground) 8%, transparent)
+  );
   position: relative;
   isolation: isolate;
+}
+
+html.dark [data-weft-motion] {
+  --weft-hover-capsule: var(
+    --sidebar-row-hover,
+    color-mix(in srgb, var(--sidebar-foreground) 6%, transparent)
+  );
+  --weft-selected-capsule: var(
+    --sidebar-row-selected,
+    color-mix(in srgb, var(--sidebar-foreground) 10%, transparent)
+  );
 }
 
 [data-weft-layer] {
@@ -130,7 +147,7 @@
 }
 
 /* Keep expanded thread rows materialized so layout reads in useLayoutEffect match
-   the theme's real row height instead of contain-intrinsic-size (54px vs 40px). */
+   the theme's real row height instead of contain-intrinsic-size (54px vs 32px). */
 [data-weft-motion] > li[data-thread-item]:has([data-sidebar-parent^="folder:"]) {
   content-visibility: visible !important;
 }

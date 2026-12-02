@@ -1,5 +1,24 @@
-/* Weft: universal sidebar compact project layout & multi-device badges.
+/* Weft: universal sidebar row unification, alignment grid, and multi-device badges.
    Lives once in Weft source instead of being duplicated across every custom theme. */
+
+/* Unify all sidebar row hover/selected surfaces onto foreground opacity tokens
+   across default, dark, and custom (--app-theme-sidebar-*) themes. */
+[data-app-sidebar],
+html[data-theme-id] [data-app-sidebar] {
+  --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 4.5%, transparent);
+  --sidebar-row-selected: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
+  --sidebar-row-active: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
+  --weft-search-surface: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
+  --weft-sidebar-divider: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+}
+
+html.dark [data-app-sidebar],
+html.dark[data-theme-id] [data-app-sidebar] {
+  --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+  --sidebar-row-selected: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
+  --sidebar-row-active: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
+  --weft-search-surface: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+}
 
 /* The folder header names its computer only while the sidebar mixes computers. */
 button[data-sidebar-row^="folder:"][data-computer-name] {
@@ -28,15 +47,123 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Compact project view. Other sidebar modes use their native layout. */
+/* Search field + New thread button (32px height, 8px radius, icon center x24, text start x38). */
+[data-app-sidebar] [data-sidebar="group"]:has(input[type="search"][role="combobox"]) {
+  padding-block-end: 2px;
+}
+
+[data-app-sidebar] div.rounded-md:has(input[type="search"][role="combobox"]) {
+  height: 32px;
+  border-radius: 8px;
+  padding-inline: 8px;
+  gap: 6px;
+  background: var(--weft-search-surface);
+  box-shadow: none;
+
+  &:hover {
+    background: var(--sidebar-row-hover);
+  }
+
+  &:focus-within {
+    background: var(--sidebar-row-hover);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, transparent);
+  }
+}
+
+[data-app-sidebar]
+  :where(div:has(> div input[type="search"][role="combobox"]) > div)
+  > button[data-sidebar="menu-button"][data-size="icon"] {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+[data-app-sidebar] input[type="search"]::placeholder {
+  color: var(--sidebar-muted-foreground);
+  font-weight: 400;
+}
+
+[data-app-sidebar] input[type="search"] {
+  font-weight: 400;
+}
+
+/* Top fixed navigation (Tasks, Workers): 32px rows, 2px gap, no bold jump when selected. */
+[data-app-sidebar] [data-testid="sidebar-fixed-sections"] {
+  padding-block-end: 0;
+}
+
+[data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu"] {
+  gap: 2px;
+}
+
+[data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-button"] {
+  height: 32px;
+  border-radius: 8px;
+  padding-inline: 8px;
+  gap: 6px;
+}
+
+[data-app-sidebar]
+  :where([data-testid="sidebar-nav-section"])
+  [data-sidebar="menu-button"][data-active="true"] {
+  font-weight: 400;
+}
+
+/* Thread list container: 2px gap between rows. */
+[data-app-sidebar] [data-sidebar="group"] ul[role="presentation"] {
+  gap: 2px;
+}
+
+/* Section headers ("Projects", "Chats"): frameless 24px label at x16 with 1px top divider. */
+[data-app-sidebar] [data-weft-section] {
+  margin-inline: 0;
+  height: 24px;
+  margin-block-end: 2px;
+
+  &:first-child {
+    margin-block-start: 21px;
+  }
+
+  &:not(:first-child) {
+    margin-block-start: 19px;
+  }
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -9px;
+    height: 1px;
+    background: var(--weft-sidebar-divider);
+    pointer-events: none;
+  }
+
+  & > button {
+    padding-inline: 8px;
+    background: transparent;
+    font-size: 12px;
+    font-weight: 500;
+    color: color-mix(in srgb, var(--sidebar-foreground) 50%, transparent);
+  }
+}
+
+[data-app-sidebar] [data-sidebar-section-label] {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Project folder rows: 32px height, 8px radius, 12px chevron centered at x24, title at x38. */
 [data-app-sidebar] [data-testid="sidebar-project-folder"] {
-  margin-block-start: 8px;
+  margin-block-start: 0;
 }
 
 [data-app-sidebar] [data-testid="sidebar-project-folder"] > button {
-  --project-header-gap: 10px;
+  --project-header-gap: 8px;
   --project-count-width: 18px;
-  min-height: 39px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+  padding-inline: 10px 8px;
   column-gap: var(--project-header-gap);
 
   & > .tabular-nums {
@@ -57,19 +184,18 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* T3 strips test IDs from the temporary rows used for the exit animation. */
+/* Folder & Chats thread rows: full-width 32px box, guide line at x24, title aligned at x38. */
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] {
-  /* Centered under the project row's leading chevron: inset 10px + half of 12px, minus the
-     row's 7px start margin. */
-  --weft-guide-x: 9px;
-  min-height: 40px;
-  height: auto;
+  /* Centered under the project row's leading chevron at x24 (8px group inset + 15.5px + 0.5px). */
+  --weft-guide-x: 15.5px;
+  height: 32px;
+  min-height: 32px;
   position: relative;
-  inline-size: calc(100% - 7px);
+  inline-size: 100%;
   box-sizing: border-box;
-  margin-inline-start: 7px;
-  padding-block: 3px;
-  padding-inline: 29px 9px;
+  margin-inline-start: 0;
+  padding-block: 0;
+  padding-inline: 30px 8px;
   border-radius: 8px;
   font-size: 12px;
 
@@ -86,7 +212,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     color: var(--sidebar-foreground);
   }
 
-  /* The guide line ties a project's threads together and carries the new-thread ink. */
+  /* The guide line ties a project's threads together and bridges the 2px row gap. */
   &::before {
     content: "";
     position: absolute;
@@ -97,7 +223,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     pointer-events: none;
   }
 
-  /* All highlighted states use the same capsule and leave the guide clear. */
+  /* Fallback highlight capsule spans full row width (x8 to right-8) beneath the guide line. */
   &:is(:hover, :focus-visible, [aria-current]:not([aria-current="false"])) {
     isolation: isolate;
     background: transparent;
@@ -106,7 +232,6 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
       content: "";
       position: absolute;
       inset: 0;
-      inset-inline-start: 18px;
       z-index: -1;
       border-radius: inherit;
       background: var(--project-thread-highlight, transparent);
@@ -119,7 +244,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 
   &[aria-current]:not([aria-current="false"]) {
-    --project-thread-highlight: color-mix(in srgb, var(--sidebar-foreground) 10%, var(--sidebar));
+    --project-thread-highlight: var(--sidebar-row-selected);
     box-shadow: none;
   }
 
@@ -169,31 +294,99 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Weight-tier sidebar: entries and project names 14px in body color; section labels and the
-   threads nested under a project one size down at 13px, read threads in grey. */
-[data-app-sidebar] [data-sidebar-section-label] {
-  font-size: 13px;
+/* "Show N more" / "Show less" rows (folder and settled): 32px, 16px chevron at x24, text at x38. */
+[data-app-sidebar] [data-sidebar-row$=":more"][data-sidebar-parent] {
+  height: 32px;
+  min-height: 32px;
+  inline-size: 100%;
+  margin-inline-start: 0;
+  padding-block: 0;
+  padding-inline: 8px;
+  gap: 6px;
+  border-radius: 8px;
+
+  &::before {
+    display: none;
+  }
 }
 
-[data-app-sidebar] input[type="search"]::placeholder {
-  color: var(--sidebar-muted-foreground);
-  font-weight: 400;
+/* Slim / settled thread rows: 32px, 8px radius, 16px favicon at x24, title at x38. */
+[data-app-sidebar] [data-testid="sidebar-row-slim"] {
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+  padding-inline: 8px;
+  gap: 6px;
+
+  &[aria-current]:not([aria-current="false"]):not(:focus-visible) {
+    box-shadow: none;
+  }
 }
 
-[data-app-sidebar] input[type="search"] {
-  font-weight: 400;
+/* Selected read threads always return to 100% sidebar foreground. */
+[data-app-sidebar]
+  [data-sidebar-row][aria-current]:not([aria-current="false"])
+  [data-thread-title] {
+  color: var(--sidebar-foreground);
 }
 
-/* The search field reads as a field in every theme, not only while hovered. */
-[data-app-sidebar] div.rounded-md:has(input[type="search"][role="combobox"]) {
-  background: var(--sidebar-control-surface);
-  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+/* Bottom shelves (Working / Snoozed / Settled): 32px box aligned to x8, full-bleed top divider. */
+[data-app-sidebar]
+  :is(
+    [data-testid="sidebar-working-header"],
+    [data-testid="sidebar-snoozed-header"],
+    [data-testid="sidebar-settled-header"]
+  ) {
+  margin-inline: 0;
+  height: 32px;
+}
+
+[data-app-sidebar]
+  :is(
+    [data-testid="sidebar-working-header"],
+    [data-testid="sidebar-snoozed-header"],
+    [data-testid="sidebar-settled-header"]
+  ).mt-auto {
+  height: auto;
+  padding-block-start: 7px;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    inset-inline: calc(var(--sidebar-content-inset) * -1);
+    height: 1px;
+    background: var(--weft-sidebar-divider);
+    pointer-events: none;
+  }
+}
+
+[data-app-sidebar] button[data-sidebar-row^="shelf:"] {
+  height: 32px;
+  border-radius: 8px;
+  padding-inline: 10px 8px;
+  gap: 8px;
 
   &:hover {
     background: var(--sidebar-row-hover);
+    color: var(--sidebar-foreground);
   }
 
-  &:focus-within {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 70%, transparent);
+  & > svg.lucide-chevron-down {
+    order: -1;
   }
+}
+
+/* Bottom utility icon row: 2px gap between 32px icon buttons. */
+[data-app-sidebar] :where([data-sidebar="footer"]) [data-sidebar="menu"] {
+  gap: 2px;
+}
+
+[data-app-sidebar]
+  :where([data-sidebar="footer"])
+  [data-sidebar="menu-button"]:not([data-size="icon"]) {
+  height: 32px;
+  border-radius: 8px;
+  padding-inline: 8px;
+  gap: 6px;
 }

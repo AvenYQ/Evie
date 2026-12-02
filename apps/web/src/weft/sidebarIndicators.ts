@@ -5,7 +5,6 @@ import { EASE_OUT } from "./motion";
 const ROW = '[data-sidebar-row][data-sidebar-parent^="folder:"]';
 const SELECTED = `${ROW}[aria-current]:not([aria-current="false"])`;
 const TICK_LENGTH = 18;
-const CAPSULE_GAP = 2;
 const STIFF = 900;
 const STRETCH = 2.8;
 const DAMPING = 0.72;
@@ -389,14 +388,13 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
         ? parseFloat(guide.left) + parseFloat(guide.width) / 2
         : 10;
     const guideX = rowLeft + guideOffset;
-    const capsuleLeft = hasGuide ? guideX + 7.5 : rowLeft;
     const group = row.dataset.sidebarParent ?? null;
     return {
       capsule: {
-        top: top + CAPSULE_GAP,
-        bottom: top + box.height - CAPSULE_GAP,
-        left: capsuleLeft,
-        width: box.right - origin.left - capsuleLeft,
+        top,
+        bottom: top + box.height,
+        left: rowLeft,
+        width: box.width,
         group,
       },
       tick: {
