@@ -353,7 +353,10 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
   const selectedTick = make("selected-tick");
   list.append(layer);
 
-  const guides = new Map<string, { element: HTMLElement; animation: Animation | null }>();
+  const guides = new Map<
+    string,
+    { element: HTMLElement; animation: Animation | null; height: number }
+  >();
 
   const resolveGuideX = (row: HTMLElement) => {
     const rowStyle = getComputedStyle(row);
@@ -423,12 +426,14 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
         const element = doc.createElement("div");
         element.dataset.weftGuide = folderKey;
         layer.append(element);
-        entry = { element, animation: null };
+        entry = { element, animation: null, height: 0 };
         guides.set(folderKey, entry);
       }
       entry.element.style.left = `${left}px`;
       entry.element.style.top = `${top}px`;
       entry.element.style.height = `${height}px`;
+      const previousHeight = entry.height;
+      entry.height = height;
 
       if (reducedMotion?.matches || height <= 0) continue;
 
@@ -447,6 +452,31 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
           },
           { once: true },
         );
+      } else if (!isNew && enters !== undefined && height > previousHeight + 0.5) {
+        // Rows revealed under an existing guide ("show more"): grow from the old end with them.
+        const lastEnter = enters.get(lastLi);
+        if (lastEnter !== undefined) {
+          entry.animation?.cancel();
+          const anim = entry.element.animate(
+            [
+              { clipPath: `inset(0px 0px ${height - previousHeight}px 0px)` },
+              { clipPath: "inset(0px 0px 0px 0px)" },
+            ],
+            {
+              duration: lastEnter.delay + lastEnter.duration,
+              easing: lastEnter.easing,
+              fill: "backwards",
+            },
+          );
+          entry.animation = anim;
+          anim.addEventListener(
+            "finish",
+            () => {
+              if (entry.animation === anim) entry.animation = null;
+            },
+            { once: true },
+          );
+        }
       } else if (isNew && enters !== undefined) {
         const lastEnter = enters.get(lastLi) ?? enters.get(firstLi);
         if (lastEnter !== undefined) {

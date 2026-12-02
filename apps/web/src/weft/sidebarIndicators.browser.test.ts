@@ -27,6 +27,7 @@ function mount(rowCount: number) {
   return {
     list,
     rows,
+    indicators,
     indicator,
     [Symbol.dispose]() {
       indicators.dispose();
@@ -67,6 +68,34 @@ describe("createWeftSidebarIndicators", () => {
     expect(guides[0]!.style.top).toBe("0px");
     expect(guides[0]!.style.height).toBe("160px");
     expect(guides[0]!.style.left).toBe("15.5px");
+  });
+
+  it("grows an existing guide from its old end when more rows are revealed under it", async () => {
+    using harness = mount(2);
+    const { list, indicators } = harness;
+    const guide = list.querySelector<HTMLElement>('[data-weft-guide="folder:p:/repo"]')!;
+    await vi.waitFor(() => {
+      expect(guide.style.height).toBe("80px");
+    });
+    const added = [2, 3].map((index) => {
+      const li = document.createElement("li");
+      const row = document.createElement("button");
+      row.dataset.sidebarRow = `thread-${index}`;
+      row.dataset.sidebarParent = "folder:p:/repo";
+      li.append(row);
+      list.insertBefore(li, list.querySelector("[data-weft-layer]"));
+      return li;
+    });
+    indicators.followShift(
+      new Map(),
+      new Map([[added[1]!, { travel: 6, duration: 200, delay: 60, easing: "linear" }]]),
+    );
+    expect(guide.style.height).toBe("160px");
+    const [grow] = waapiAnimations(guide);
+    expect(grow).toBeDefined();
+    const [from] = (grow!.effect as KeyframeEffect).getKeyframes();
+    expect(from!.clipPath).toBe("inset(0px 0px 80px)");
+    expect((grow!.effect as KeyframeEffect).getTiming().duration).toBe(260);
   });
 
   it("lands on a row that is still sliding in when it becomes selected", async () => {
