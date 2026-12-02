@@ -3848,6 +3848,8 @@
   "2e54c9d636c7d212": "Affiche la réponse quand l’agent a terminé.",
   "d5db39feffc9d626": "Paragraphes terminés",
   "875890264aa547fc": "Affiche chaque paragraphe ou bloc de code dès qu’il est complet.",
+  "0a9cae062415db6a": "En direct",
+  "a7af5335e3cc6d0d": "Le texte s’affiche au fur et à mesure de sa génération et s’actualise environ toutes les 0,1 seconde.",
   "3b969d1b0381a986": "{subtitle} {reason}",
   "5fc597e1e2a7ec55": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
   "83b95c78e73eaa43": "Utilisez le filtre ci-dessus pour sélectionner un environnement connecté.",

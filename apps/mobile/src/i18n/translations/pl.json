@@ -3855,6 +3855,8 @@
   "2e54c9d636c7d212": "Pokaż odpowiedź, gdy agent skończy.",
   "d5db39feffc9d626": "Dokończone akapity",
   "875890264aa547fc": "Pokazuj każdy akapit lub blok kodu, gdy zostaje dokończony.",
+  "0a9cae062415db6a": "Na żywo",
+  "a7af5335e3cc6d0d": "Tekst pojawia się w trakcie generowania i jest aktualizowany mniej więcej co 0,1 sekundy.",
   "3b969d1b0381a986": "{subtitle} {reason}",
   "5fc597e1e2a7ec55": "Wybierz projekt z checkoutem na połączonym środowisku.",
   "83b95c78e73eaa43": "Użyj filtru powyżej, aby wybrać połączone środowisko.",

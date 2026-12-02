@@ -3855,6 +3855,8 @@
   "2e54c9d636c7d212": "Show the answer when the agent finishes.",
   "d5db39feffc9d626": "Finished paragraphs",
   "875890264aa547fc": "Show each paragraph or code block as it completes.",
+  "0a9cae062415db6a": "Live",
+  "a7af5335e3cc6d0d": "Show text as it is generated, updating about every 0.1 seconds.",
   "3b969d1b0381a986": "{subtitle} {reason}",
   "5fc597e1e2a7ec55": "Select a project with a checkout on a connected environment.",
   "83b95c78e73eaa43": "Use the filter above to select a connected environment.",

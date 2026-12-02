@@ -139,6 +139,11 @@ const STREAMING_CHOICES: ReadonlyArray<{
     label: msg("Finished paragraphs"),
     description: msg("Show each paragraph or code block as it completes."),
   },
+  {
+    mode: "live",
+    label: msg("Live", { $context: "response streaming mode" }),
+    description: msg("Show text as it is generated, updating about every 0.1 seconds."),
+  },
 ];
 
 // Only servers with thread auto-settlement store these, so other targets get the rest of a patch.

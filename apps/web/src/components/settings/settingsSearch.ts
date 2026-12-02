@@ -807,7 +807,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Response streaming"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("output token paragraph buffered wait turn legacy")],
+    searchTerms: [msg("output token paragraph buffered wait turn legacy live realtime")],
   },
   {
     id: "hide-whitespace-changes",

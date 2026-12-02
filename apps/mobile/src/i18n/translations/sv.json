@@ -3854,6 +3854,8 @@
   "2e54c9d636c7d212": "Visa svaret när agenten är klar.",
   "d5db39feffc9d626": "Färdiga stycken",
   "875890264aa547fc": "Visa varje stycke eller kodblock när det är klart.",
+  "0a9cae062415db6a": "I realtid",
+  "a7af5335e3cc6d0d": "Texten visas medan den genereras och uppdateras ungefär var 0,1 sekund.",
   "3b969d1b0381a986": "{subtitle} {reason}",
   "5fc597e1e2a7ec55": "Välj ett projekt med en utcheckning i en ansluten miljö.",
   "83b95c78e73eaa43": "Använd filtret ovan för att välja en ansluten miljö.",

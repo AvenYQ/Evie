@@ -1,5 +1,6 @@
 import type { ResponseStreamingMode } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { throttleLiveAssistantText } from "../product/liveAssistantStreaming.ts";
 
 // List fences can open at any indentation; closers may be at most three spaces deeper.
 // A backtick fence's info string cannot contain a backtick, so "```npm test``` runs" is inline code.
@@ -252,6 +253,11 @@ export function makeAssistantStreamingFilter(
       }
       if (mode === "turn") return null;
       const previous = tracks.get(key);
+      if (mode === "live") {
+        const update = throttleLiveAssistantText(event, message.text, now, previous);
+        track(key, { ...update, scan: EMPTY_SCAN });
+        return update.held === null ? event : null;
+      }
       const delivered = previous?.text ?? "";
       const hold = (scan = previous?.scan ?? EMPTY_SCAN) => {
         track(key, {
