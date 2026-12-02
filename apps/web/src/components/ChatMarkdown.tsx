@@ -2213,12 +2213,14 @@ function ChatMarkdown({
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
   );
   const [trackedStreamingId, setTrackedStreamingId] = useState(streamingId);
-  const [sawStreaming, setSawStreaming] = useState(Boolean(isStreaming));
+  const [sawStreaming, setSawStreaming] = useState(Boolean(isStreaming && characterReveal));
   if (trackedStreamingId !== streamingId) {
     setTrackedStreamingId(streamingId);
-    setSawStreaming(Boolean(isStreaming));
-  } else if (isStreaming && !sawStreaming) {
+    setSawStreaming(Boolean(isStreaming && characterReveal));
+  } else if (isStreaming && characterReveal && !sawStreaming) {
     setSawStreaming(true);
+  } else if (!characterReveal && sawStreaming) {
+    setSawStreaming(false);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {

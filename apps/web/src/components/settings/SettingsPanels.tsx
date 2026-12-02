@@ -123,6 +123,7 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
+import { WeftTextGenerationSettingsRows } from "../../weft/WeftTextGenerationSettingsRows";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
@@ -521,6 +522,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt("Render math")]
       : []),
+    ...(settings.blurInTextEnabled !== DEFAULT_UNIFIED_SETTINGS.blurInTextEnabled
+      ? [gt("Blur-in text")]
+      : []),
+    ...(settings.animatedCaretEnabled !== DEFAULT_UNIFIED_SETTINGS.animatedCaretEnabled
+      ? [gt("Animated caret")]
+      : []),
     ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
       ? [gt("Panel animations")]
       : []),
@@ -715,6 +722,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
+      blurInTextEnabled: DEFAULT_UNIFIED_SETTINGS.blurInTextEnabled,
+      animatedCaretEnabled: DEFAULT_UNIFIED_SETTINGS.animatedCaretEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
@@ -2318,7 +2327,12 @@ export function ThreadsSettingsPanel() {
           }
         />
         <AdvancedSettings
-          targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
+          targetIds={[
+            setting("thread-title-instructions").id,
+            setting("response-streaming").id,
+            setting("blur-in-text").id,
+            setting("animated-caret").id,
+          ]}
         >
           <ThreadTitleInstructionsSettings />
           <SettingsRow
@@ -2373,6 +2387,7 @@ export function ThreadsSettingsPanel() {
               </Select>
             }
           />
+          <WeftTextGenerationSettingsRows />
         </AdvancedSettings>
       </SettingsSection>
     </SettingsPageContainer>

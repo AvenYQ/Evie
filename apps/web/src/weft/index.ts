@@ -1,8 +1,9 @@
 import "./evie-streaming-reveal.css";
 import "./sidebar-compact.css";
 import "./weft.css";
+import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { startWeftBootScene } from "./bootScene";
-import { startCometCaret } from "./cometCaret";
+import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
 
 // Only a real page documents itself; tests and non-DOM importers load this module too.
 const pageRoot = typeof document === "undefined" ? null : document.documentElement;
@@ -10,8 +11,14 @@ const pageRoot = typeof document === "undefined" ? null : document.documentEleme
 if (pageRoot) {
   pageRoot.dataset.weft = "";
   const stopBootScene = startWeftBootScene();
-  const stopCometCaret = startCometCaret();
+  const stopCometCaret = startCometCaret({
+    enabled: getClientSettings().animatedCaretEnabled,
+  });
+  const unsubscribeCaretSettings = subscribeClientSettings(() => {
+    setCometCaretEnabled(getClientSettings().animatedCaretEnabled);
+  });
   import.meta.hot?.dispose(() => {
+    unsubscribeCaretSettings();
     stopBootScene();
     stopCometCaret();
   });

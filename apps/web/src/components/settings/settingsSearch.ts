@@ -810,6 +810,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("output token paragraph buffered wait turn legacy")],
   },
   {
+    id: "blur-in-text",
+    title: msg("Blur-in text"),
+    to: "/settings/threads",
+    searchTerms: [msg("streaming reveal fade sharpen animation character typewriter")],
+  },
+  {
+    id: "animated-caret",
+    title: msg("Animated caret"),
+    to: "/settings/threads",
+    searchTerms: [msg("cursor comet trail breathing composer input typing animation")],
+  },
+  {
     id: "hide-whitespace-changes",
     title: msg("Hide whitespace changes"),
     to: "/settings/diffs",
