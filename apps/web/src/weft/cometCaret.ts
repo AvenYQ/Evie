@@ -124,9 +124,9 @@ function themeAccentColor(): string {
   }
 }
 
-function fixedCursorSettings(): CursorSettings {
+function fixedCursorSettings(enabled = true): CursorSettings {
   return {
-    enabled: true,
+    enabled,
     trail: true,
     color: themeAccentColor(),
     size: "medium",
@@ -361,6 +361,7 @@ class CursorEngine {
     document.documentElement.classList.toggle(CURSOR_ROOT_CLASS, active);
     if (!active) {
       this.pause();
+      this.clearWatchdog();
       this.overlay.dataset.active = "false";
       this.trailPts = [];
       this.clear();
@@ -368,6 +369,11 @@ class CursorEngine {
     }
     this.overlay.dataset.active = "true";
     if (this.focusedComposer() !== null) this.resume();
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (this.settings.enabled === enabled) return;
+    this.apply({ ...this.settings, enabled });
   }
 
   resume(): void {
@@ -611,11 +617,15 @@ class CursorEngine {
 
 let activeEngine: CursorEngine | null = null;
 
-export function startCometCaret(): () => void {
+export function setCometCaretEnabled(enabled: boolean): void {
+  activeEngine?.setEnabled(enabled);
+}
+
+export function startCometCaret(options?: { readonly enabled?: boolean }): () => void {
   if (typeof document === "undefined" || typeof window === "undefined") return () => {};
   if (!document.body || !document.documentElement) return () => {};
   activeEngine?.dispose();
-  const settings = fixedCursorSettings();
+  const settings = fixedCursorSettings(options?.enabled ?? true);
   const engine = new CursorEngine(settings);
   engine.apply(settings);
   activeEngine = engine;

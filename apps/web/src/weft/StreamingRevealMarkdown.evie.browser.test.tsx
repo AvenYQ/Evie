@@ -411,4 +411,79 @@ describe("ChatMarkdown characterReveal integration", () => {
       document.documentElement.classList.remove("dark");
     }
   });
+
+  it("renders standard markdown without .dsr_tk when characterReveal is disabled and switches cleanly mid-stream", async () => {
+    using _timers = fakeTimers();
+    await using screen = await render(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text="Disabled from start"
+        isStreaming
+        streamingId="toggle-off-start"
+        characterReveal={false}
+      />,
+    );
+    await advanceFrames(300);
+
+    expect(
+      screen.container.querySelector(".chat-markdown")?.hasAttribute("data-streaming-reveal"),
+    ).toBe(false);
+    expect(screen.container.querySelector("[data-evie-reveal-block]")).toBeNull();
+    expect(screen.container.querySelectorAll(".dsr_tk")).toHaveLength(0);
+    expect(screen.container.textContent).toContain("Disabled from start");
+
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text=""
+        isStreaming
+        streamingId="toggle-mid-stream"
+        characterReveal
+      />,
+    );
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text="Streaming **bold** words"
+        isStreaming
+        streamingId="toggle-mid-stream"
+        characterReveal
+      />,
+    );
+    await advanceFrames(300);
+    expect(screen.container.querySelectorAll(".dsr_tk").length).toBeGreaterThan(0);
+
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text="Streaming **bold** words"
+        isStreaming
+        streamingId="toggle-mid-stream"
+        characterReveal={false}
+      />,
+    );
+    await advanceFrames(100);
+
+    expect(
+      screen.container.querySelector(".chat-markdown")?.hasAttribute("data-streaming-reveal"),
+    ).toBe(false);
+    expect(screen.container.querySelector("[data-evie-reveal-block]")).toBeNull();
+    expect(screen.container.querySelectorAll(".dsr_tk")).toHaveLength(0);
+    expect(screen.container.querySelector("strong")?.textContent).toBe("bold");
+    expect(screen.container.textContent).toContain("Streaming bold words");
+
+    // Re-enabling after the stream has finished should not replay blur spans on settled text.
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text="Streaming **bold** words"
+        isStreaming={false}
+        streamingId="toggle-mid-stream"
+        characterReveal
+      />,
+    );
+    await advanceFrames(200);
+    expect(screen.container.querySelectorAll(".dsr_tk")).toHaveLength(0);
+    expect(screen.container.textContent).toContain("Streaming bold words");
+  });
 });

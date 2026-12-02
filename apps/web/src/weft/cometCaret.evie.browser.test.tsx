@@ -8,7 +8,7 @@ import {
 } from "~/components/ComposerPromptEditorTiptap";
 import "~/index.css";
 import { fakeTimers, render } from "../../test/render";
-import { startCometCaret } from "./cometCaret";
+import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
 
 interface DrawRecord {
   readonly fillRects: Array<{
@@ -294,6 +294,48 @@ describe("startCometCaret", () => {
     } finally {
       document.documentElement.style.removeProperty("--app-theme-accent");
       matchMediaSpy.mockRestore();
+    }
+  });
+
+  it("stops drawing and restores native caret when disabled, and resumes when re-enabled", async () => {
+    using draw = spyCanvas2d();
+    using _timers = fakeTimers();
+    await using screen = await render(<TestComposer initial="hello" />, { router: false });
+    const stop = startCometCaret({ enabled: false });
+    try {
+      const editor = screen.container.querySelector<HTMLElement>(
+        '[data-testid="composer-editor"]',
+      )!;
+      const overlay = document.getElementById("weft-comet-caret-overlay") as HTMLCanvasElement;
+      expect(document.documentElement.classList.contains("weft-comet-caret-active")).toBe(false);
+      expect(overlay.dataset.active).toBe("false");
+
+      editor.focus();
+      vi.advanceTimersByTime(100);
+      expect(draw.fillRects).toHaveLength(0);
+      expect(getComputedStyle(editor).caretColor).not.toBe("rgba(0, 0, 0, 0)");
+
+      setCometCaretEnabled(true);
+      expect(document.documentElement.classList.contains("weft-comet-caret-active")).toBe(true);
+      expect(overlay.dataset.active).toBe("true");
+      vi.advanceTimersByTime(64);
+      expect(draw.fillRects.length).toBeGreaterThan(0);
+
+      setCometCaretEnabled(false);
+      expect(document.documentElement.classList.contains("weft-comet-caret-active")).toBe(false);
+      expect(overlay.dataset.active).toBe("false");
+      draw.fillRects.length = 0;
+      vi.advanceTimersByTime(120);
+      expect(draw.fillRects).toHaveLength(0);
+      expect(getComputedStyle(editor).caretColor).not.toBe("rgba(0, 0, 0, 0)");
+
+      setCometCaretEnabled(true);
+      expect(document.documentElement.classList.contains("weft-comet-caret-active")).toBe(true);
+      expect(overlay.dataset.active).toBe("true");
+      vi.advanceTimersByTime(64);
+      expect(draw.fillRects.length).toBeGreaterThan(0);
+    } finally {
+      stop();
     }
   });
 });
