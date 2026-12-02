@@ -43,7 +43,9 @@ function measureFrameStep(view: (Window & typeof globalThis) | null) {
       .map((stamp, index) => stamp - stamps[index]!)
       .sort((a, b) => a - b);
     const median = gaps[gaps.length >> 1]! / 1000;
-    if (median > 1 / 250 && median < 1 / 25) frameStep = Math.min(0.032, median);
+    // Displays refresh at 60Hz or faster; a longer gap is start-up jank, and a step that long
+    // makes the stiff spring overshoot every step (the tick trembles).
+    if (median > 1 / 250 && median < 1 / 25) frameStep = Math.min(1 / 60, median);
   };
   view.requestAnimationFrame(probe);
 }
@@ -562,6 +564,9 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
 
   // Over the selected row the hover pieces stay on that row but transparent.
   const moveHover = (selectedRow: HTMLElement | null) => {
+    // Mid-shift the row's box is still at its old spot; re-measuring it would pull the
+    // riding pieces back there and they'd jump once the shift settles.
+    if (hovered !== null && hovered === followingHover) return;
     const hover = measure(hovered);
     const hidden = hovered !== null && hovered === selectedRow;
     hoverCapsule.moveTo(hover?.capsule ?? null, hidden);
@@ -586,7 +591,30 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     });
   };
 
-  const sync = () => {
+  // The hover pieces ride their own row's shift; otherwise they would wait at the old spot and
+  // jump once the shift settles (e.g. "show more" moving down under a still pointer).
+  let followingHover: HTMLElement | null = null;
+  const followHover = (
+    selectedRow: HTMLElement | null,
+    shifts?: ReadonlyMap<HTMLElement, RowShiftMotion>,
+  ) => {
+    const hoverRow = hovered === selectedRow ? null : hovered;
+    const hoverLi = hoverRow?.closest("li") ?? null;
+    const hoverShift = hoverLi && shifts ? shifts.get(hoverLi) : undefined;
+    const hover = measure(hoverRow);
+    if (hover !== null && hoverShift !== undefined) {
+      followingHover = hoverRow;
+      hoverCapsule.follow(hover.capsule, hoverShift, () => {
+        if (followingHover === hoverRow) followingHover = null;
+      });
+      if (hover.thread) hoverTick.follow(hover.tick, hoverShift);
+      else hoverTick.moveTo(null);
+      return;
+    }
+    moveHover(selectedRow);
+  };
+
+  const sync = (shifts?: ReadonlyMap<HTMLElement, RowShiftMotion>) => {
     if (!layer.isConnected) list.append(layer);
     syncGuides();
     const selectedRow = resolveSelectedRow();
@@ -595,7 +623,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     const selected = measure(selectedRow);
     selectedCapsule.moveTo(selected?.capsule ?? null);
     selectedTick.moveTo(selected?.thread ? selected.tick : null);
-    moveHover(selectedRow);
+    followHover(selectedRow, shifts);
     resyncAfterMotion(selectedRow);
   };
 
@@ -621,20 +649,23 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
           sync();
         });
       }
-      const hoverRow = hovered === selectedRow ? null : hovered;
-      const hoverLi = hoverRow?.closest("li") ?? null;
-      const hoverShift = hoverLi ? shifts.get(hoverLi) : undefined;
-      const hover = measure(hoverRow);
-      if (hover !== null && hoverShift !== undefined) {
-        hoverCapsule.follow(hover.capsule, hoverShift);
-        if (hover.thread) hoverTick.follow(hover.tick, hoverShift);
-        else hoverTick.moveTo(null);
-      } else {
-        moveHover(selectedRow);
-      }
+      followHover(selectedRow, shifts);
       return;
     }
     const selectedEnter = selectedLi ? enters?.get(selectedLi) : undefined;
+    // The row itself jumped without motion (e.g. the scroller clamped after a collapse at the
+    // bottom); its pieces land with it instead of springing after it.
+    if (selectedRow !== null && selectedRow === lastSelectedRow && selectedEnter === undefined) {
+      const selected = measure(selectedRow);
+      if (selected !== null) {
+        const still = { deltaY: 0, duration: 0, easing: "linear" };
+        selectedCapsule.follow(selected.capsule, still);
+        if (selected.thread) selectedTick.follow(selected.tick, still);
+        else selectedTick.moveTo(null);
+        followHover(selectedRow, shifts);
+        return;
+      }
+    }
     if (selectedRow !== null && selectedRow !== lastSelectedRow && selectedEnter !== undefined) {
       const selected = measure(selectedRow);
       if (selected !== null) {
@@ -645,11 +676,11 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
           followingSelected = false;
           sync();
         });
-        moveHover(selectedRow);
+        followHover(selectedRow, shifts);
         return;
       }
     }
-    sync();
+    sync(shifts);
   };
 
   // Rows move with the native list motion for a moment after a change; follow them once it settles.
@@ -683,6 +714,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     const row = anyRow?.matches(ROW) ? anyRow : null;
     if (row === hovered) return;
     hovered = row;
+    followingHover = null;
     if (followingSelected && resolveSelectedRow() === lastSelectedRow) {
       moveHover(lastSelectedRow);
       return;
@@ -691,6 +723,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
   };
   const onPointerLeave = () => {
     hovered = null;
+    followingHover = null;
     lastPointer = null;
     if (followingSelected && resolveSelectedRow() === lastSelectedRow) {
       hoverCapsule.moveTo(null);
@@ -729,6 +762,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       const row = under?.closest<HTMLElement>(ROW) ?? null;
       if (row === hovered || (row !== null && !list.contains(row))) return;
       hovered = row;
+      followingHover = null;
       if (followingSelected && resolveSelectedRow() === lastSelectedRow) {
         moveHover(lastSelectedRow);
         return;
@@ -748,7 +782,10 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
 
   const mutations = new MutationObserver((records) => {
     if (records.every((record) => isWeftInternal(record.target))) return;
-    if (hovered !== null && !hovered.isConnected) hovered = null;
+    if (hovered !== null && !hovered.isConnected) {
+      hovered = null;
+      followingHover = null;
+    }
     syncSoon();
   });
   mutations.observe(list, {

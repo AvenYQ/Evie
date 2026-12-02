@@ -166,6 +166,46 @@ describe("createWeftSidebarIndicators", () => {
     expect(shown(tick).top).toBeCloseTo(200 + 11, 0);
   });
 
+  it("glides without trembling when the first frames after mount were janky", async () => {
+    // Slow start-up frames (busy main thread) must not become the spring's step length.
+    const realFrame = window.requestAnimationFrame;
+    let stamp = 0;
+    let frames = 0;
+    window.requestAnimationFrame = (callback) => {
+      frames++;
+      queueMicrotask(() => callback((stamp += 35)));
+      return frames;
+    };
+    using harness = mount(6);
+    try {
+      await vi.waitFor(() => expect(frames).toBeGreaterThanOrEqual(12));
+    } finally {
+      window.requestAnimationFrame = realFrame;
+    }
+    const { rows, indicator } = harness;
+    rows[0]!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    rows[5]!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    const tick = indicator("hover-tick");
+    const anim = waapiAnimations(tick)[0]!;
+    anim.pause();
+    const duration = Number(anim.effect?.getTiming().duration ?? 0);
+    const tops: number[] = [];
+    for (let ms = 0; ms <= duration; ms += 4) {
+      anim.currentTime = ms;
+      tops.push(shown(tick).top);
+    }
+    let reversals = 0;
+    let direction = 0;
+    for (let index = 1; index < tops.length; index++) {
+      const step = tops[index]! - tops[index - 1]!;
+      if (Math.abs(step) < 0.05) continue;
+      const next = Math.sign(step);
+      if (direction !== 0 && next !== direction) reversals++;
+      direction = next;
+    }
+    expect(reversals).toBeLessThanOrEqual(1);
+  });
+
   it("continues from where it is when the target changes mid-move", () => {
     using harness = mount(6);
     const { rows, indicator } = harness;

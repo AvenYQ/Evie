@@ -113,6 +113,37 @@ describe("createWeftSidebarListMotion", () => {
     expect(tick.getBoundingClientRect().top).toBeCloseTo(tickBefore, 0);
   });
 
+  it("moves the hover capsule with its row when rows are inserted above it", async () => {
+    using harness = mountFolderList();
+    const { list, motion, indicator } = harness;
+    const folderA = createFolderHeader("folder:a", false);
+    const folderB = createFolderHeader("folder:b", true);
+    const b0 = createThreadItem("b0", "folder:b");
+    list.append(folderA.li, folderB.li, b0.li);
+    motion.update(false);
+
+    b0.btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    const capsule = indicator("hover-capsule");
+    for (const anim of capsule.getAnimations()) anim.finish();
+
+    folderA.btn.setAttribute("aria-expanded", "true");
+    for (const id of ["a0", "a1", "a2"])
+      list.insertBefore(createThreadItem(id, "folder:a").li, folderB.li);
+    motion.update(true);
+    // Let the list's mutation callback run; it must not pull the capsule back to the old spot.
+    await Promise.resolve();
+
+    const animations = [...b0.li.getAnimations(), ...capsule.getAnimations()];
+    for (const anim of animations) anim.pause();
+    let worst = 0;
+    for (let ms = 0; ms <= 400; ms += 8) {
+      for (const anim of animations) anim.currentTime = ms;
+      const offset = capsule.getBoundingClientRect().top - (b0.btn.getBoundingClientRect().top + 2);
+      worst = Math.max(worst, Math.abs(offset));
+    }
+    expect(worst).toBeLessThan(1.5);
+  });
+
   it("uses a clipped temporary curtain when collapsing a folder and removes it after finish", async () => {
     using harness = mountFolderList();
     const { list, motion } = harness;
