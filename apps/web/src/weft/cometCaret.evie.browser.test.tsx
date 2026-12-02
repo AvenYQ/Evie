@@ -136,7 +136,7 @@ describe("startCometCaret", () => {
       const overlay = overlays[0] as HTMLCanvasElement;
       expect(overlay.dataset.active).toBe("true");
       expect(getComputedStyle(overlay).pointerEvents).toBe("none");
-      expect(getComputedStyle(overlay).zIndex).toBe("2147483000");
+      expect(getComputedStyle(overlay).zIndex).toBe("30");
       expect(document.documentElement.classList.contains("weft-comet-caret-active")).toBe(true);
       expect(getComputedStyle(editor).caretColor).toBe("rgba(0, 0, 0, 0)");
     }

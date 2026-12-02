@@ -214,50 +214,60 @@ describe("ChatMarkdown characterReveal integration", () => {
     expect(screen.container.querySelector("strong")?.textContent).toBe("message");
   });
 
-  it("does not replay mounted streaming text and animates only newly arrived characters", async () => {
+  it("animates a new reply that arrives in one chunk, but never replays it on remount", async () => {
     using _timers = fakeTimers();
+    // Providers often deliver a whole paragraph at once, so the row's first mount already has text.
     await using screen = await render(
       <ChatMarkdown
         cwd="/tmp/project"
-        text={"First paragraph\n\nSecond start "}
+        text="Whole chunk"
         isStreaming
-        streamingId="remounted-stream"
+        streamingId="one-chunk-stream"
         characterReveal
       />,
     );
-
-    await advanceFrames(200);
-    expect(screen.container.querySelectorAll(".dsr_tk")).toHaveLength(0);
-    expect(screen.container.textContent).toContain("First paragraph");
-    expect(screen.container.textContent).toContain("Second start");
+    await advanceFrames(120);
+    const spans = [...screen.container.querySelectorAll<HTMLSpanElement>(".dsr_tk")];
+    expect(spans.length).toBeGreaterThan(0);
+    expect(spans[0]?.textContent).toBe("W");
 
     await screen.rerender(
       <ChatMarkdown
         cwd="/tmp/project"
-        text={"First paragraph\n\nSecond start delta"}
+        text="Whole chunk delta"
         isStreaming
-        streamingId="remounted-stream"
+        streamingId="one-chunk-stream"
         characterReveal
       />,
     );
     await advanceFrames(1500);
 
-    const spans = [...screen.container.querySelectorAll<HTMLSpanElement>(".dsr_tk")];
-    expect(spans.map((span) => span.textContent).join("")).toBe("delta");
-
-    // Remounting with the same accumulated text must not replay spans.
+    // A thread switch or virtualized scroll remounts the row: what was shown stays still.
     await using remounted = await render(
       <ChatMarkdown
         cwd="/tmp/project"
-        text={"First paragraph\n\nSecond start delta"}
+        text="Whole chunk delta"
         isStreaming
-        streamingId="remounted-stream"
+        streamingId="one-chunk-stream"
         characterReveal
       />,
     );
     await advanceFrames(200);
     expect(remounted.container.querySelectorAll(".dsr_tk")).toHaveLength(0);
-    expect(remounted.container.textContent).toContain("Second start delta");
+    expect(remounted.container.textContent).toContain("Whole chunk delta");
+
+    await remounted.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text="Whole chunk delta more"
+        isStreaming
+        streamingId="one-chunk-stream"
+        characterReveal
+      />,
+    );
+    await advanceFrames(1500);
+    const later = [...remounted.container.querySelectorAll<HTMLSpanElement>(".dsr_tk")];
+    expect(later.map((span) => span.textContent).join("")).toBe("more");
   });
 
   it("renders complex blocks formally while streaming and settles back to full Markdown when done", async () => {
@@ -367,6 +377,7 @@ describe("ChatMarkdown characterReveal integration", () => {
   });
 
   it("adapts --dsr-from across light and dark themes and disables prose block fade under data-streaming-reveal", async () => {
+    using _timers = fakeTimers();
     await using screen = await render(
       <ChatMarkdown
         cwd="/tmp/project"
@@ -376,6 +387,7 @@ describe("ChatMarkdown characterReveal integration", () => {
         characterReveal
       />,
     );
+    await advanceFrames(60);
 
     const root = screen.container.querySelector<HTMLElement>(".chat-markdown")!;
     expect(root.hasAttribute("data-streaming-reveal")).toBe(true);
@@ -392,9 +404,9 @@ describe("ChatMarkdown characterReveal integration", () => {
       expect(darkFrom).not.toBe("");
       expect(darkFrom).not.toBe(lightFrom);
 
-      const paragraph = root.querySelector("p");
-      expect(paragraph).not.toBeNull();
-      expect(getComputedStyle(paragraph!).transitionProperty).toBe("none");
+      const proseBlock = root.firstElementChild;
+      expect(proseBlock).not.toBeNull();
+      expect(getComputedStyle(proseBlock!).transitionProperty).toBe("none");
     } finally {
       document.documentElement.classList.remove("dark");
     }

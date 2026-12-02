@@ -1,7 +1,9 @@
 #weft-comet-caret-overlay {
   position: fixed;
   inset: 0;
-  z-index: 2147483000;
+  /* Just above the composer stack (z-20), below menus (z-130) and the boot scene, so anything
+     covering the composer also covers its caret. */
+  z-index: 30;
   pointer-events: none;
   /* Visual-only body overlay must not subtract the Electron frameless titlebar drag region. */
   -webkit-app-region: initial;

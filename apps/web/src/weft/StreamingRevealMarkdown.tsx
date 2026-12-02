@@ -228,6 +228,8 @@ function RevealBlockHost({
 
 interface StreamingRevealMarkdownProps {
   readonly text: string;
+  /** Text already on screen before this mount (a remount); new replies pass "" so their first chunk animates too. */
+  readonly shownText: string;
   readonly isStreaming: boolean;
   readonly lineBreaks: boolean;
   readonly headingLevelOffset: number;
@@ -236,12 +238,13 @@ interface StreamingRevealMarkdownProps {
 
 export function StreamingRevealMarkdown({
   text,
+  shownText,
   isStreaming,
   lineBreaks,
   headingLevelOffset,
   renderMarkdownBlock,
 }: StreamingRevealMarkdownProps) {
-  const [seeded] = useState<SeededState>(() => computeSeededState(text));
+  const [seeded] = useState<SeededState>(() => computeSeededState(shownText));
   const [settledStarts, setSettledStarts] = useState<ReadonlySet<number>>(
     () => seeded.settledStarts,
   );

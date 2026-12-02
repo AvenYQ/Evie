@@ -2271,6 +2271,7 @@ function ChatMarkdown({
           <StreamingRevealMarkdown
             key={streamingId ?? "streaming-reveal"}
             text={text}
+            shownText={remounted ? textAtMount : ""}
             isStreaming={Boolean(isStreaming)}
             lineBreaks={lineBreaks}
             headingLevelOffset={props.headingLevelOffset ?? 0}
