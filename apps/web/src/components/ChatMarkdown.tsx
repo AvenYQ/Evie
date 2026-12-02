@@ -240,6 +240,7 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import { StreamingRevealMarkdown, usePrefersReducedMotion } from "../weft/StreamingRevealMarkdown";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -259,6 +260,8 @@ interface ChatMarkdownProps {
   isStreaming?: boolean;
   /** Identifies a streaming reply across remounts, so text already shown does not fade in again. */
   streamingId?: string | undefined;
+  /** Reveals newly streamed prose characters from blur to sharp, then settles into full Markdown. */
+  characterReveal?: boolean;
   skills?: ReadonlyArray<ServerProviderSkill>;
   className?: string;
   lineBreaks?: boolean;
@@ -2203,11 +2206,20 @@ function ChatMarkdown({
   renderInsights = false,
   ...props
 }: ChatMarkdownProps) {
-  const { isStreaming, streamingId } = props;
+  const { isStreaming, streamingId, characterReveal } = props;
+  const prefersReducedMotion = usePrefersReducedMotion();
   const [textAtMount] = useState(text);
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
   );
+  const [trackedStreamingId, setTrackedStreamingId] = useState(streamingId);
+  const [sawStreaming, setSawStreaming] = useState(Boolean(isStreaming));
+  if (trackedStreamingId !== streamingId) {
+    setTrackedStreamingId(streamingId);
+    setSawStreaming(Boolean(isStreaming));
+  } else if (isStreaming && !sawStreaming) {
+    setSawStreaming(true);
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
     if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
@@ -2230,6 +2242,13 @@ function ChatMarkdown({
     escapeHtml: !parseRawHtml,
     insights: renderInsights && text.includes("★ Insight"),
   });
+  const useCharacterReveal =
+    characterReveal === true &&
+    !inline &&
+    extensions === NO_EXTENSIONS &&
+    !props.onTaskListChange &&
+    !prefersReducedMotion &&
+    sawStreaming;
   const blocks = streamingBlocks ?? [text];
 
   return (
@@ -2244,19 +2263,33 @@ function ChatMarkdown({
       data-streaming={
         componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
       }
+      data-streaming-reveal={useCharacterReveal && componentState.isStreaming ? "" : undefined}
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        {blocks.map((source, index) => (
-          <MarkdownSource
-            // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
-            key={index}
-            text={source}
-            markdown={markdown}
-            // Every block before the last is finished, so its parse can be reused.
-            cache={!props.isStreaming || index < blocks.length - 1}
+        {useCharacterReveal ? (
+          <StreamingRevealMarkdown
+            key={streamingId ?? "streaming-reveal"}
+            text={text}
+            isStreaming={Boolean(isStreaming)}
+            lineBreaks={lineBreaks}
+            headingLevelOffset={props.headingLevelOffset ?? 0}
+            renderMarkdownBlock={(source, cache, key) => (
+              <MarkdownSource key={key} text={source} markdown={markdown} cache={cache} />
+            )}
           />
-        ))}
+        ) : (
+          blocks.map((source, index) => (
+            <MarkdownSource
+              // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
+              key={index}
+              text={source}
+              markdown={markdown}
+              // Every block before the last is finished, so its parse can be reused.
+              cache={!props.isStreaming || index < blocks.length - 1}
+            />
+          ))
+        )}
       </ChatMarkdownRendererContext>
       {localMediaPreview ? (
         <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />

@@ -1,0 +1,72 @@
+:root {
+  --dsr-dur-reveal: 680ms;
+  --dsr-dur-reveal-blur: 860ms;
+  --dsr-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dsr-blur: 10px;
+  --dsr-from: color-mix(in srgb, var(--muted-foreground, #71717a) 45%, var(--background, #ffffff));
+}
+
+:root.dark,
+.dark {
+  --dsr-from: color-mix(in srgb, var(--muted-foreground, #a3a3a3) 55%, var(--background, #000000));
+}
+
+/* Parallel fade and blur without transform so baselines and text selection stay native. */
+.dsr_tk {
+  animation:
+    dsrFade var(--dsr-dur-reveal) var(--dsr-ease-out) both,
+    dsrBlur var(--dsr-dur-reveal-blur) var(--dsr-ease-out) both;
+}
+
+@keyframes dsrFade {
+  from {
+    opacity: 0;
+    color: var(--dsr-from, #c3c8d2);
+  }
+}
+
+@keyframes dsrBlur {
+  from {
+    filter: blur(var(--dsr-blur, 10px));
+  }
+}
+
+.chat-markdown [data-evie-reveal-block] {
+  min-width: 0;
+}
+
+.chat-markdown > [data-evie-reveal-block]:first-child > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown > [data-evie-reveal-block]:last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown [data-evie-reveal-link] {
+  color: var(--info-foreground);
+}
+
+/* Character reveal owns prose entrances; keep block fade on non-prose blocks so settled prose never blinks on handoff. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-markdown[data-streaming][data-streaming-reveal] > * {
+    transition: none;
+  }
+
+  .chat-markdown[data-streaming][data-streaming-reveal]
+    > :is(pre, .chat-markdown-codeblock, .chat-markdown-table-container, [role="note"]),
+  .chat-markdown[data-streaming][data-streaming-reveal] .chat-markdown-shiki,
+  .chat-markdown[data-streaming][data-streaming-reveal] .chat-markdown-mermaid {
+    transition: opacity 600ms ease-out;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsr_tk {
+    animation: none;
+  }
+}

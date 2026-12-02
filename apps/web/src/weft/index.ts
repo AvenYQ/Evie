@@ -1,3 +1,4 @@
+import "./evie-streaming-reveal.css";
 import "./sidebar-compact.css";
 import "./weft.css";
 import { startWeftBootScene } from "./bootScene";
