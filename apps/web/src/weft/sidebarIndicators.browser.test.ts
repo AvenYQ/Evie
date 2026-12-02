@@ -2,6 +2,16 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "./weft.css";
 import { createWeftSidebarIndicators } from "./sidebarIndicators";
 
+function threadRow(index: number) {
+  const row = document.createElement("button");
+  row.dataset.sidebarRow = `thread-${index}`;
+  row.dataset.sidebarParent = "folder:p:/repo";
+  const title = document.createElement("span");
+  title.dataset.threadTitle = "";
+  row.append(title);
+  return row;
+}
+
 function mount(rowCount: number) {
   const style = document.createElement("style");
   style.textContent = `
@@ -13,9 +23,7 @@ function mount(rowCount: number) {
   const list = document.createElement("ul");
   const rows = Array.from({ length: rowCount }, (_, index) => {
     const li = document.createElement("li");
-    const row = document.createElement("button");
-    row.dataset.sidebarRow = `thread-${index}`;
-    row.dataset.sidebarParent = "folder:p:/repo";
+    const row = threadRow(index);
     li.append(row);
     list.append(li);
     return row;
@@ -79,10 +87,7 @@ describe("createWeftSidebarIndicators", () => {
     });
     const added = [2, 3].map((index) => {
       const li = document.createElement("li");
-      const row = document.createElement("button");
-      row.dataset.sidebarRow = `thread-${index}`;
-      row.dataset.sidebarParent = "folder:p:/repo";
-      li.append(row);
+      li.append(threadRow(index));
       list.insertBefore(li, list.querySelector("[data-weft-layer]"));
       return li;
     });
@@ -96,6 +101,29 @@ describe("createWeftSidebarIndicators", () => {
     const [from] = (grow!.effect as KeyframeEffect).getKeyframes();
     expect(from!.clipPath).toBe("inset(0px 0px 80px)");
     expect((grow!.effect as KeyframeEffect).getTiming().duration).toBe(260);
+  });
+
+  it("keeps the selection and gives no tick to the show-more row", async () => {
+    using harness = mount(3);
+    const { list, rows, indicator } = harness;
+    const moreLi = document.createElement("li");
+    const more = document.createElement("button");
+    more.dataset.sidebarRow = "folder:p:/repo:more";
+    more.dataset.sidebarParent = "folder:p:/repo";
+    moreLi.append(more);
+    list.insertBefore(moreLi, list.querySelector("[data-weft-layer]"));
+    rows[1]!.setAttribute("aria-current", "page");
+    const capsule = indicator("selected-capsule");
+    await vi.waitFor(() => {
+      expect(translateY(capsule)).toBeCloseTo(40 + 2, 0);
+    });
+
+    more.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    expect(indicator("hover-tick").style.opacity).not.toBe("1");
+
+    more.click();
+    expect(translateY(capsule)).toBeCloseTo(40 + 2, 0);
+    expect(waapiAnimations(capsule)).toHaveLength(0);
   });
 
   it("lands on a row that is still sliding in when it becomes selected", async () => {

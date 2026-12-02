@@ -2,6 +2,7 @@ import { observeResize } from "~/lib/observeResize";
 import { EASE_OUT } from "./motion";
 
 // Weft: hover/selection capsules and guide ticks that slide between project thread rows.
+const THREAD_TITLE = "[data-thread-title]";
 const ROW = '[data-sidebar-row][data-sidebar-parent^="folder:"]';
 const SELECTED = `${ROW}[aria-current]:not([aria-current="false"])`;
 const TICK_LENGTH = 18;
@@ -540,6 +541,8 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     const guideX = rowLeft + guideOffset;
     const group = row.dataset.sidebarParent ?? null;
     return {
+      // Only thread rows sit on the guide; "show more" and other buttons get no tick.
+      thread: row.querySelector(THREAD_TITLE) !== null,
       capsule: {
         top: top + CAPSULE_GAP,
         bottom: top + box.height - CAPSULE_GAP,
@@ -562,7 +565,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     const hover = measure(hovered);
     const hidden = hovered !== null && hovered === selectedRow;
     hoverCapsule.moveTo(hover?.capsule ?? null, hidden);
-    hoverTick.moveTo(hover?.tick ?? null, hidden);
+    hoverTick.moveTo(hover?.thread ? hover.tick : null, hidden);
   };
 
   // Measuring reads the on-screen box, transforms included, so a row still sliding in (a new
@@ -591,7 +594,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     followingSelected = false;
     const selected = measure(selectedRow);
     selectedCapsule.moveTo(selected?.capsule ?? null);
-    selectedTick.moveTo(selected?.tick ?? null);
+    selectedTick.moveTo(selected?.thread ? selected.tick : null);
     moveHover(selectedRow);
     resyncAfterMotion(selectedRow);
   };
@@ -624,7 +627,8 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       const hover = measure(hoverRow);
       if (hover !== null && hoverShift !== undefined) {
         hoverCapsule.follow(hover.capsule, hoverShift);
-        hoverTick.follow(hover.tick, hoverShift);
+        if (hover.thread) hoverTick.follow(hover.tick, hoverShift);
+        else hoverTick.moveTo(null);
       } else {
         moveHover(selectedRow);
       }
@@ -703,6 +707,8 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     // Clicks on a row's own buttons or inputs don't select it.
     if (row === null || event.target.closest("button, a, input, textarea, [role='button']") !== row)
       return;
+    // Only a thread click changes the selection; "show more" / "collapse" only expand the list.
+    if (row.querySelector(THREAD_TITLE) === null) return;
     pending = row;
     clearTimeout(pendingTimer);
     pendingTimer = window.setTimeout(() => {
