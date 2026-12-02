@@ -1,0 +1,626 @@
+import "./comet-caret.css";
+
+type CursorSize = "small" | "medium" | "large";
+
+interface CursorSettings {
+  readonly enabled: boolean;
+  readonly trail: boolean;
+  readonly color: string;
+  readonly size: CursorSize;
+}
+
+interface CaretRect {
+  readonly left: number;
+  readonly top: number;
+  readonly height: number;
+}
+
+interface PointerPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly at: number;
+}
+
+interface TrailPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+const DEFAULT_LIGHT_COLOR = "#6b2cf5";
+const DEFAULT_DARK_COLOR = "#9e7cf8";
+
+const COMET_WIDTH: Readonly<Record<CursorSize, number>> = {
+  small: 1.5,
+  medium: 2,
+  large: 2.5,
+};
+const COMET_TRAIL: Readonly<Record<CursorSize, number>> = {
+  small: 5,
+  medium: 7,
+  large: 10,
+};
+const COMET_SMOOTHNESS = 0.2;
+const SNAP_EPSILON = 0.1;
+const COMET_MOVE_THRESHOLD = 0.2;
+const BREATH_DELAY_MS = 400;
+const BREATH_PERIOD_MS = 1400;
+const BREATH_MIN_ALPHA = 0.35;
+const BREATH_MAX_ALPHA = 1;
+
+const CURSOR_OVERLAY_ID = "weft-comet-caret-overlay";
+const CURSOR_ROOT_CLASS = "weft-comet-caret-active";
+const COMPOSER_SELECTOR =
+  '.composer-tiptap[contenteditable="true"], [data-testid="composer-editor"][contenteditable="true"]';
+
+const cursorRaf = (callback: FrameRequestCallback): number =>
+  typeof window.requestAnimationFrame === "function"
+    ? window.requestAnimationFrame(callback)
+    : window.setTimeout(() => {
+        callback(performance.now());
+      }, 16);
+
+const cursorCaf = (id: number): void => {
+  if (typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(id);
+  else window.clearTimeout(id);
+};
+
+function watchReducedMotion(onChange: (reduced: boolean) => void): () => void {
+  if (typeof window.matchMedia !== "function") return () => {};
+  let query: MediaQueryList | null = null;
+  try {
+    query = window.matchMedia("(prefers-reduced-motion: reduce)");
+  } catch {
+    return () => {};
+  }
+  if (!query) return () => {};
+  const update = () => onChange(query.matches);
+  if (typeof query.addEventListener === "function") query.addEventListener("change", update);
+  else if (typeof query.addListener === "function") query.addListener(update);
+  update();
+  return () => {
+    if (typeof query.removeEventListener === "function")
+      query.removeEventListener("change", update);
+    else if (typeof query.removeListener === "function") query.removeListener(update);
+  };
+}
+
+function normalizeCaretColor(value: string): string | null {
+  const text = value.trim();
+  const hex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(text);
+  if (hex !== null) {
+    const digits = hex[1]!.toLowerCase();
+    if (digits.length === 3) {
+      return `#${digits
+        .split("")
+        .map((digit) => digit + digit)
+        .join("")}`;
+    }
+    return `#${digits}`;
+  }
+  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(text);
+  if (rgb !== null) {
+    return `#${[rgb[1], rgb[2], rgb[3]]
+      .map((channel) =>
+        Math.max(0, Math.min(255, Number(channel)))
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")}`;
+  }
+  return null;
+}
+
+function themeAccentColor(): string {
+  const fallback = document.documentElement.classList.contains("dark")
+    ? DEFAULT_DARK_COLOR
+    : DEFAULT_LIGHT_COLOR;
+  try {
+    const read = (element: Element | null) =>
+      element ? window.getComputedStyle(element).getPropertyValue("--app-theme-accent").trim() : "";
+    const raw = read(document.documentElement) || read(document.body);
+    return normalizeCaretColor(raw) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function fixedCursorSettings(): CursorSettings {
+  return {
+    enabled: true,
+    trail: true,
+    color: themeAccentColor(),
+    size: "medium",
+  };
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// Measure the browser's actual collapsed-range glyph height (not line-height) so an empty
+// composer matches the caret height while typing.
+let caretHeightCache: { readonly key: string; readonly value: number } | null = null;
+function textCaretHeight(host: HTMLElement): number {
+  const style = window.getComputedStyle(host);
+  const key = [
+    style.fontFamily,
+    style.fontSize,
+    style.fontWeight,
+    style.fontStyle,
+    style.letterSpacing,
+  ].join("|");
+  if (caretHeightCache !== null && caretHeightCache.key === key) return caretHeightCache.value;
+  const probe = document.createElement("span");
+  probe.setAttribute("aria-hidden", "true");
+  probe.style.position = "absolute";
+  probe.style.visibility = "hidden";
+  probe.style.whiteSpace = "pre";
+  probe.style.pointerEvents = "none";
+  probe.style.fontFamily = style.fontFamily;
+  probe.style.fontSize = style.fontSize;
+  probe.style.fontWeight = style.fontWeight;
+  probe.style.fontStyle = style.fontStyle;
+  probe.style.letterSpacing = style.letterSpacing;
+  probe.textContent = "国";
+  document.body.appendChild(probe);
+  let value = 0;
+  try {
+    if (probe.firstChild !== null) {
+      const range = document.createRange();
+      range.setStart(probe.firstChild, 0);
+      range.setEnd(probe.firstChild, 0);
+      value = range.getBoundingClientRect().height;
+    }
+  } finally {
+    probe.remove();
+  }
+  if (!(value > 4)) value = parseFloat(style.fontSize) * 1.18;
+  caretHeightCache = { key, value };
+  return value;
+}
+
+// An empty or freshly focused contenteditable yields a 0x0 collapsed range; estimate from the
+// content box and center vertically within line-height.
+function fallbackCaretPoint(host: HTMLElement, pointer: PointerPoint | null): CaretRect {
+  const style = window.getComputedStyle(host);
+  const box = host.getBoundingClientRect();
+  const lineHeight = parseFloat(style.lineHeight) || 20;
+  const height = textCaretHeight(host);
+  const lineOffset = (lineHeight - height) / 2;
+  const padLeft = parseFloat(style.paddingLeft) || 0;
+  const padRight = parseFloat(style.paddingRight) || 0;
+  const padTop = parseFloat(style.paddingTop) || 0;
+  const left = box.left + padLeft;
+  const lineTop = box.top + padTop;
+  const empty = (host.textContent || "").replace(/\u200b/g, "").trim() === "";
+  if (
+    pointer !== null &&
+    !empty &&
+    pointer.x >= box.left - 8 &&
+    pointer.x <= box.right + 8 &&
+    pointer.y >= box.top - 8 &&
+    pointer.y <= box.bottom + 8
+  ) {
+    const row = Math.max(0, Math.floor((pointer.y - lineTop) / lineHeight));
+    const maxX = box.right - padRight;
+    return {
+      left: Math.min(Math.max(pointer.x, left), Math.max(left, maxX)),
+      top: lineTop + row * lineHeight + lineOffset,
+      height,
+    };
+  }
+  return { left, top: lineTop + lineOffset, height };
+}
+
+function measureRichCaret(host: HTMLElement, pointer: PointerPoint | null): CaretRect | null {
+  const selection = window.getSelection();
+  const lineHeight = parseFloat(window.getComputedStyle(host).lineHeight) || 20;
+  if (selection === null || selection.rangeCount === 0) return fallbackCaretPoint(host, pointer);
+  const range = selection.getRangeAt(0);
+  if (!host.contains(range.startContainer)) return fallbackCaretPoint(host, pointer);
+  // Hide while a non-collapsed range is selected so the caret does not span multiple lines.
+  if (!range.collapsed) return null;
+  const rect = range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return fallbackCaretPoint(host, pointer);
+  return { left: rect.left, top: rect.top, height: rect.height || lineHeight };
+}
+
+class CursorEngine {
+  private settings: CursorSettings;
+  private overlay: HTMLCanvasElement | undefined = undefined;
+  private ctx: CanvasRenderingContext2D | undefined = undefined;
+  private unwatchReduced: () => void = () => {};
+  private themeObserver: MutationObserver | null = null;
+  private raf = 0;
+  private running = false;
+  private dpr = 1;
+  private currentX = 0;
+  private currentY = 0;
+  private targetX = 0;
+  private targetY = 0;
+  private currentHeight = 20;
+  private initialized = false;
+  private trailPts: TrailPoint[] = [];
+  private composing = false;
+  private lastSignature = "";
+  private caret: CaretRect | null = null;
+  private lastPointer: PointerPoint | null = null;
+  private lastMoveAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  private reduced = false;
+  private windowBlurred = false;
+  private disposed = false;
+  private idleTimer = 0;
+  private watchTimer = 0;
+
+  private readonly onFocusIn = () => {
+    this.windowBlurred = false;
+    this.resume();
+  };
+
+  private readonly onWindowBlur = () => {
+    this.windowBlurred = true;
+    this.clear();
+    this.trailPts = [];
+    this.initialized = false;
+    this.lastSignature = "";
+    this.pause();
+  };
+
+  private readonly onWindowFocus = () => {
+    this.windowBlurred = false;
+    if (this.focusedComposer() !== null) this.resume();
+  };
+
+  private readonly onVisibility = () => {
+    if (document.visibilityState === "hidden") this.pause();
+    else this.resume();
+  };
+
+  private readonly onPointerDown = (event: PointerEvent) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const host = target.closest(COMPOSER_SELECTOR);
+    if (host === null) return;
+    this.windowBlurred = false;
+    this.lastPointer = { x: event.clientX, y: event.clientY, at: performance.now() };
+    this.resume();
+  };
+
+  private readonly onCompositionStart = (event: CompositionEvent) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.closest(COMPOSER_SELECTOR) === null) return;
+    this.composing = true;
+    this.lastSignature = "";
+  };
+
+  private readonly onCompositionEnd = (event: CompositionEvent) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.closest(COMPOSER_SELECTOR) === null) return;
+    this.composing = false;
+    this.lastSignature = "";
+  };
+
+  constructor(settings: CursorSettings) {
+    this.settings = settings;
+
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    if (!document.body || !document.documentElement) return;
+
+    this.overlay = document.createElement("canvas");
+    this.overlay.id = CURSOR_OVERLAY_ID;
+    this.overlay.dataset.active = "false";
+    this.ctx = this.overlay.getContext("2d") ?? undefined;
+    document.body.appendChild(this.overlay);
+
+    document.addEventListener("pointerdown", this.onPointerDown, { capture: true });
+    document.addEventListener("compositionstart", this.onCompositionStart, { capture: true });
+    document.addEventListener("compositionend", this.onCompositionEnd, { capture: true });
+    document.addEventListener("focusin", this.onFocusIn, true);
+    document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("blur", this.onWindowBlur);
+    window.addEventListener("focus", this.onWindowFocus);
+
+    if (typeof MutationObserver === "function") {
+      this.themeObserver = new MutationObserver(() => {
+        if (this.disposed) return;
+        const nextColor = themeAccentColor();
+        if (nextColor !== this.settings.color) {
+          this.settings = { ...this.settings, color: nextColor };
+        }
+      });
+      this.themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class", "style", "data-theme-id"],
+      });
+    }
+
+    this.unwatchReduced = watchReducedMotion((reduced) => {
+      this.reduced = reduced;
+      this.apply(this.settings);
+    });
+  }
+
+  get active(): boolean {
+    return (
+      this.settings.enabled &&
+      this.reduced !== true &&
+      this.disposed !== true &&
+      this.ctx !== undefined
+    );
+  }
+
+  apply(settings: CursorSettings): void {
+    this.settings = settings;
+    if (this.disposed) return;
+    if (this.overlay === undefined) return;
+
+    const active = this.active;
+    document.documentElement.classList.toggle(CURSOR_ROOT_CLASS, active);
+    if (!active) {
+      this.pause();
+      this.overlay.dataset.active = "false";
+      this.trailPts = [];
+      this.clear();
+      return;
+    }
+    this.overlay.dataset.active = "true";
+    if (this.focusedComposer() !== null) this.resume();
+  }
+
+  resume(): void {
+    if (this.disposed || !this.active || this.running) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (this.windowBlurred) return;
+    this.clearIdleTimer();
+    this.clearWatchdog();
+    this.running = true;
+    this.initialized = false;
+    this.lastSignature = "";
+    this.raf = cursorRaf(this.loop);
+  }
+
+  pause(): void {
+    this.clearIdleTimer();
+    if (!this.running) return;
+    this.running = false;
+    cursorCaf(this.raf);
+    this.raf = 0;
+    this.watchFocus();
+  }
+
+  // Wait briefly after blur so transient focus bounces between toolbar buttons and composer
+  // do not drop the frame loop mid-interaction.
+  scheduleIdlePause(): void {
+    if (this.idleTimer !== 0) return;
+    this.idleTimer = window.setTimeout(() => {
+      this.idleTimer = 0;
+      if (this.disposed) return;
+      if (this.focusedComposer() === null) this.pause();
+    }, 350);
+  }
+
+  clearIdleTimer(): void {
+    if (this.idleTimer === 0) return;
+    window.clearTimeout(this.idleTimer);
+    this.idleTimer = 0;
+  }
+
+  // Low-frequency fallback for programmatic focus that settles after focusin.
+  watchFocus(): void {
+    if (this.disposed || !this.active || this.windowBlurred || this.watchTimer !== 0) return;
+    this.watchTimer = window.setTimeout(() => {
+      this.watchTimer = 0;
+      if (this.disposed || !this.active) return;
+      if (this.focusedComposer() !== null) {
+        this.resume();
+        return;
+      }
+      this.watchFocus();
+    }, 400);
+  }
+
+  clearWatchdog(): void {
+    if (this.watchTimer === 0) return;
+    window.clearTimeout(this.watchTimer);
+    this.watchTimer = 0;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.clearIdleTimer();
+    this.clearWatchdog();
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
+    this.unwatchReduced();
+    this.unwatchReduced = () => {};
+    if (this.overlay !== undefined) {
+      this.pause();
+      document.removeEventListener("pointerdown", this.onPointerDown, { capture: true });
+      document.removeEventListener("compositionstart", this.onCompositionStart, { capture: true });
+      document.removeEventListener("compositionend", this.onCompositionEnd, { capture: true });
+      document.removeEventListener("focusin", this.onFocusIn, true);
+      document.removeEventListener("visibilitychange", this.onVisibility);
+      window.removeEventListener("blur", this.onWindowBlur);
+      window.removeEventListener("focus", this.onWindowFocus);
+      this.overlay.remove();
+    }
+    this.overlay = undefined;
+    this.ctx = undefined;
+    document.documentElement.classList.remove(CURSOR_ROOT_CLASS);
+  }
+
+  private readonly loop = () => {
+    if (this.disposed) return;
+    this.renderOnce();
+    if (this.disposed || !this.running) return;
+    this.raf = cursorRaf(this.loop);
+  };
+
+  renderOnce(): void {
+    const ctx = this.ctx;
+    if (this.disposed) return;
+    if (this.overlay === undefined || ctx === undefined) return;
+    if (!this.active) return;
+
+    this.resize();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const composer = this.focusedComposer();
+    if (composer === null) {
+      this.clear();
+      this.trailPts = [];
+      this.initialized = false;
+      this.lastSignature = "";
+      this.scheduleIdlePause();
+      return;
+    }
+
+    const signature = this.signature();
+    if (this.composing || signature === null || signature !== this.lastSignature) {
+      this.lastSignature = signature === null ? "" : signature;
+      const pointer =
+        this.lastPointer !== null && performance.now() - this.lastPointer.at < 2000
+          ? this.lastPointer
+          : null;
+      this.caret = measureRichCaret(composer, pointer);
+    }
+    if (this.caret === null) {
+      this.clear();
+      this.trailPts = [];
+      this.initialized = false;
+      return;
+    }
+    this.targetX = this.caret.left;
+    this.targetY = this.caret.top;
+    this.currentHeight = this.caret.height;
+
+    if (!this.initialized) {
+      this.currentX = this.targetX;
+      this.currentY = this.targetY;
+      this.initialized = true;
+    }
+
+    this.renderComet(ctx);
+  }
+
+  resize(): void {
+    if (this.overlay === undefined) return;
+    const dpr = window.devicePixelRatio || 1;
+    const cssWidth = window.innerWidth;
+    const cssHeight = window.innerHeight;
+    const width = Math.max(1, Math.round(cssWidth * dpr));
+    const height = Math.max(1, Math.round(cssHeight * dpr));
+    if (this.overlay.width !== width || this.overlay.height !== height || this.dpr !== dpr) {
+      this.overlay.width = width;
+      this.overlay.height = height;
+      this.dpr = dpr;
+    }
+    if (this.overlay.style.width !== `${cssWidth}px`) this.overlay.style.width = `${cssWidth}px`;
+    if (this.overlay.style.height !== `${cssHeight}px`) {
+      this.overlay.style.height = `${cssHeight}px`;
+    }
+  }
+
+  renderComet(ctx: CanvasRenderingContext2D): void {
+    const target = this.targetX;
+    if (Math.abs(this.targetX - this.currentX) < SNAP_EPSILON) this.currentX = this.targetX;
+    else this.currentX += (target - this.currentX) * COMET_SMOOTHNESS;
+    if (Math.abs(this.targetY - this.currentY) < SNAP_EPSILON) this.currentY = this.targetY;
+    else this.currentY += (this.targetY - this.currentY) * COMET_SMOOTHNESS;
+
+    const moving =
+      Math.hypot(this.targetX - this.currentX, this.targetY - this.currentY) > COMET_MOVE_THRESHOLD;
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (moving) this.lastMoveAt = now;
+    if (moving && this.settings.trail) {
+      this.trailPts.push({ x: this.currentX, y: this.currentY });
+      if (this.trailPts.length > COMET_TRAIL[this.settings.size]) this.trailPts.shift();
+      this.drawCometTrail(ctx);
+    } else {
+      this.trailPts = [];
+    }
+    let alpha = BREATH_MAX_ALPHA;
+    const idle = now - this.lastMoveAt;
+    if (!moving && idle >= BREATH_DELAY_MS) {
+      const phase = ((idle - BREATH_DELAY_MS) / BREATH_PERIOD_MS) % 1;
+      const wave = 0.5 - 0.5 * Math.cos(Math.PI * 2 * phase);
+      alpha = BREATH_MIN_ALPHA + (BREATH_MAX_ALPHA - BREATH_MIN_ALPHA) * wave;
+    }
+    this.drawCometHead(ctx, moving, alpha);
+  }
+
+  drawCometTrail(ctx: CanvasRenderingContext2D): void {
+    if (this.trailPts.length < 2) return;
+    const color = this.settings.color;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = color;
+    const width = COMET_WIDTH[this.settings.size];
+    for (let s = 0; s < this.trailPts.length - 1; s += 1) {
+      const from = this.trailPts[s];
+      const to = this.trailPts[s + 1];
+      if (from === undefined || to === undefined) continue;
+      const a = s / this.trailPts.length;
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.lineWidth = width + a * 2;
+      ctx.strokeStyle = hexToRgba(color, a);
+      ctx.stroke();
+    }
+  }
+
+  drawCometHead(ctx: CanvasRenderingContext2D, moving: boolean, alpha: number): void {
+    const color = this.settings.color;
+    const width = COMET_WIDTH[this.settings.size];
+    const n = Math.max(8, this.currentHeight || 24);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.shadowBlur = moving ? 10 : 6;
+    ctx.shadowColor = color;
+    ctx.fillRect(this.currentX - width / 2, this.currentY, width, n);
+    ctx.globalAlpha = 1;
+  }
+
+  clear(): void {
+    if (this.ctx === undefined || this.overlay === undefined) return;
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.clearRect(0, 0, this.overlay.width, this.overlay.height);
+  }
+
+  focusedComposer(): HTMLElement | null {
+    if (this.windowBlurred) return null;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return null;
+    if (!active.matches(COMPOSER_SELECTOR)) return null;
+    return active;
+  }
+
+  signature(): string | null {
+    return null;
+  }
+}
+
+let activeEngine: CursorEngine | null = null;
+
+export function startCometCaret(): () => void {
+  if (typeof document === "undefined" || typeof window === "undefined") return () => {};
+  if (!document.body || !document.documentElement) return () => {};
+  activeEngine?.dispose();
+  const settings = fixedCursorSettings();
+  const engine = new CursorEngine(settings);
+  engine.apply(settings);
+  activeEngine = engine;
+  return () => {
+    engine.dispose();
+    if (activeEngine === engine) activeEngine = null;
+  };
+}

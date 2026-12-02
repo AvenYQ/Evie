@@ -99,11 +99,13 @@ function Greeting({
     <div
       data-evie-greeting=""
       data-typing={typing || undefined}
-      className="flex min-w-0 flex-col items-center gap-2 px-4 text-center"
+      className="flex min-w-0 max-w-full flex-col items-center gap-2 px-4"
     >
-      <div ref={observeGreeting} className="flex flex-col items-center gap-2">
-        <EvieToolMark className="mb-1 size-33" dress={dress} />
-        <h1 className="text-balance text-lg font-bold tracking-tight">{m(greeting.line)}</h1>
+      <div ref={observeGreeting} className="flex max-w-full items-center justify-center gap-3">
+        <EvieToolMark className="size-11.5 shrink-0" dress={dress} />
+        <h1 className="min-w-0 text-left leading-snug font-semibold tracking-tight text-balance">
+          {m(greeting.line)}
+        </h1>
       </div>
       {children}
     </div>

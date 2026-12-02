@@ -1,0 +1,17 @@
+#weft-comet-caret-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  /* Visual-only body overlay must not subtract the Electron frameless titlebar drag region. */
+  -webkit-app-region: initial;
+}
+
+#weft-comet-caret-overlay[data-active="false"] {
+  display: none;
+}
+
+html.weft-comet-caret-active .composer-tiptap[contenteditable="true"],
+html.weft-comet-caret-active [data-testid="composer-editor"][contenteditable="true"] {
+  caret-color: transparent;
+}
