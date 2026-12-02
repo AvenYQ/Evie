@@ -224,7 +224,7 @@ describe("createWeftSidebarListMotion", () => {
     const expectedTickTop = selectedRect.top + (selectedRect.height - 18) / 2;
     expect(heights).toEqual([40, 40, 40, 40]);
     expect(Math.abs(tickRect.top - expectedTickTop)).toBeLessThan(1.5);
-    expect(Math.abs(capsuleRect.top - selectedRect.top)).toBeLessThan(1.5);
+    expect(Math.abs(capsuleRect.top - (selectedRect.top + 2))).toBeLessThan(1.5);
   });
 
   it("reveals selected tick and capsule aligned with the selected row when expanding its own folder", async () => {
@@ -264,6 +264,6 @@ describe("createWeftSidebarListMotion", () => {
     const capsuleRect = capsule.getBoundingClientRect();
     const expectedTickTop = selectedRect.top + (selectedRect.height - 18) / 2;
     expect(Math.abs(tickRect.top - expectedTickTop)).toBeLessThan(1.5);
-    expect(Math.abs(capsuleRect.top - selectedRect.top)).toBeLessThan(1.5);
+    expect(Math.abs(capsuleRect.top - (selectedRect.top + 2))).toBeLessThan(1.5);
   });
 });

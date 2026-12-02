@@ -7,8 +7,7 @@ function mount(rowCount: number) {
   style.textContent = `
     ul { position: relative; margin: 0; padding: 0; width: 260px; }
     li { list-style: none; }
-    button[data-sidebar-row] { position: relative; display: block; width: 100%; margin-left: 0; height: 32px; --weft-guide-x: 15.5px; }
-    button[data-sidebar-row]::before { content: ""; position: absolute; top: 0; bottom: 0; left: 15.5px; width: 1px; }
+    button[data-sidebar-row] { position: relative; display: block; width: 100%; margin-left: 0; height: 40px; --weft-guide-x: 15.5px; }
   `;
   document.head.append(style);
   const list = document.createElement("ul");
@@ -50,19 +49,24 @@ const shown = (element: HTMLElement) => {
 describe("createWeftSidebarIndicators", () => {
   it("parks the selected tick on the guide of the current row", async () => {
     using harness = mount(4);
-    const { rows, indicator } = harness;
+    const { list, rows, indicator } = harness;
     rows[2]!.setAttribute("aria-current", "page");
     const tick = indicator("selected-tick");
     await vi.waitFor(() => {
       expect(tick.style.opacity).toBe("1");
     });
-    expect(translateY(tick)).toBeCloseTo(64 + (32 - 18) / 2, 0);
+    expect(translateY(tick)).toBeCloseTo(80 + (40 - 18) / 2, 0);
     expect(tick.style.transform).toContain("translate(14.5");
     const capsule = indicator("selected-capsule");
-    expect(translateY(capsule)).toBeCloseTo(64, 0);
+    expect(translateY(capsule)).toBeCloseTo(80 + 2, 0);
     expect(capsule.style.transform).toContain("translate(0px,");
     expect(capsule.style.width).toBe("260px");
-    expect(capsule.style.height).toBe("32px");
+    expect(capsule.style.height).toBe("36px");
+    const guides = list.querySelectorAll<HTMLElement>('[data-weft-guide="folder:p:/repo"]');
+    expect(guides).toHaveLength(1);
+    expect(guides[0]!.style.top).toBe("0px");
+    expect(guides[0]!.style.height).toBe("160px");
+    expect(guides[0]!.style.left).toBe("15.5px");
   });
 
   it("lands on a row that is still sliding in when it becomes selected", async () => {
@@ -78,7 +82,7 @@ describe("createWeftSidebarIndicators", () => {
     await entry.finished;
     const capsule = indicator("selected-capsule");
     await vi.waitFor(() => {
-      expect(translateY(capsule)).toBeCloseTo(64, 0);
+      expect(translateY(capsule)).toBeCloseTo(80 + 2, 0);
     });
   });
 
@@ -102,7 +106,7 @@ describe("createWeftSidebarIndicators", () => {
     anim.finish();
     expect(longest).toBeGreaterThan(30);
     expect(shown(tick).length).toBeCloseTo(18, 0);
-    expect(shown(tick).top).toBeCloseTo(160 + 7, 0);
+    expect(shown(tick).top).toBeCloseTo(200 + 11, 0);
   });
 
   it("continues from where it is when the target changes mid-move", () => {
@@ -142,7 +146,7 @@ describe("createWeftSidebarIndicators", () => {
     });
     rows[3]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(waapiAnimations(indicator("selected-tick"))).toHaveLength(1);
-    expect(translateY(indicator("selected-tick"))).toBeCloseTo(96 + 7, 0);
+    expect(translateY(indicator("selected-tick"))).toBeCloseTo(120 + 11, 0);
   });
 
   it("hides the hover pieces on the selected row and when the pointer leaves", async () => {
@@ -170,13 +174,13 @@ describe("createWeftSidebarIndicators", () => {
     const tick = indicator("hover-tick");
     rows[1]!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
     expect(tick.style.opacity).toBe("0");
-    expect(translateY(tick)).toBeCloseTo(32 + 7, 0);
+    expect(translateY(tick)).toBeCloseTo(40 + 11, 0);
     rows[2]!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
     expect(tick.style.opacity).toBe("1");
     const slide = waapiAnimations(tick)[0]!;
     slide.pause();
     slide.currentTime = 0;
-    expect(shown(tick).top).toBeCloseTo(32 + 7, 0);
+    expect(shown(tick).top).toBeCloseTo(40 + 11, 0);
   });
 
   it("leaves no fading copy when a hidden hover tick crosses into another folder", async () => {
@@ -225,8 +229,8 @@ describe("createWeftSidebarIndicators", () => {
       anim.currentTime = 40;
       // Length stays at 18px (no rubber-band stretch across folders).
       expect(shown(tick).length).toBeCloseTo(18, 0);
-      // Position is already near row 5 (160 + 7 = 167), not mid-flight near row 2.
-      expect(shown(tick).top).toBeGreaterThan(160);
+      // Position is already near row 5 (200 + 11 = 211), not mid-flight near row 2.
+      expect(shown(tick).top).toBeGreaterThan(200);
 
       // Finish animations -> ghosts clean up cleanly.
       anim.finish();

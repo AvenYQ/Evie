@@ -61,6 +61,15 @@ function measureTextNodeLeft(element: HTMLElement): number {
   return element.getBoundingClientRect().left;
 }
 
+function normalizeColor(color: string): string {
+  const probe = document.createElement("span");
+  probe.style.color = `color-mix(in srgb, ${color} 100%, transparent)`;
+  document.body.append(probe);
+  const resolved = getComputedStyle(probe).color;
+  probe.remove();
+  return resolved;
+}
+
 describe("Evie sidebar row unification", () => {
   it("unifies row geometry, x24/x38 alignment, dividers, and sliding indicators in desktop wide mode", async () => {
     using stack = new DisposableStack();
@@ -140,13 +149,13 @@ describe("Evie sidebar row unification", () => {
     const relX = (x: number) => x - sidebarBox.left;
     const relRight = (right: number) => sidebarBox.right - right;
 
-    const assertUnifiedRowBox = (
+    const assertVisibleRowBox = (
       element: HTMLElement,
       label: string,
       options?: { checkRightInset?: boolean },
     ) => {
       const box = element.getBoundingClientRect();
-      expect(box.height, `${label} height`).toBeCloseTo(32, 0);
+      expect(box.height, `${label} height`).toBeCloseTo(36, 0);
       expect(getComputedStyle(element).borderRadius, `${label} radius`).toBe("8px");
       expect(Math.abs(relX(box.left) - 8), `${label} left inset`).toBeLessThanOrEqual(1);
       if (options?.checkRightInset !== false) {
@@ -154,39 +163,55 @@ describe("Evie sidebar row unification", () => {
       }
     };
 
-    // 1. Search box + New thread button
+    const assertRowPitch = (element: HTMLElement, label: string) => {
+      const box = element.getBoundingClientRect();
+      expect(box.height, `${label} pitch height`).toBeCloseTo(40, 0);
+    };
+
+    // 1. Search box + New thread button (40px row pitch, 36px visible box, 36x36 button)
     const searchInput = screen
       .getByRole("combobox", { name: "Search threads" })
       .element() as HTMLElement;
     const searchBox = searchInput.closest<HTMLElement>("div.rounded-md")!;
-    assertUnifiedRowBox(searchBox, "search box", { checkRightInset: false });
+    assertVisibleRowBox(searchBox, "search box", { checkRightInset: false });
+    assertRowPitch(searchBox.parentElement!, "search row");
     expect(getComputedStyle(searchBox).boxShadow).toBe("none");
 
     const newThreadButton = screen
       .getByRole("button", { name: "New thread", exact: true })
       .element() as HTMLElement;
     const newThreadBox = newThreadButton.getBoundingClientRect();
-    expect(newThreadBox.width).toBeCloseTo(32, 0);
-    expect(newThreadBox.height).toBeCloseTo(32, 0);
+    expect(newThreadBox.width).toBeCloseTo(36, 0);
+    expect(newThreadBox.height).toBeCloseTo(36, 0);
     expect(getComputedStyle(newThreadButton).borderRadius).toBe("8px");
     expect(Math.abs(relRight(newThreadBox.right) - 8)).toBeLessThanOrEqual(1);
 
-    // 2. Nav rows (Tasks, Workers)
+    // 2. Nav rows (Tasks, Workers): 40px pitch, 36px visible box, 0 gap between li items
     const navSection = screen.getByTestId("sidebar-nav-section");
     const tasksButton = navSection.getByRole("button", { name: "Tasks" }).element() as HTMLElement;
     const workersButton = navSection
       .getByRole("button", { name: "Workers" })
       .element() as HTMLElement;
-    assertUnifiedRowBox(tasksButton, "Tasks row");
-    assertUnifiedRowBox(workersButton, "Workers row");
+    assertRowPitch(tasksButton.closest("li")!, "Tasks li");
+    assertRowPitch(workersButton.closest("li")!, "Workers li");
+    assertVisibleRowBox(tasksButton, "Tasks row");
+    assertVisibleRowBox(workersButton, "Workers row");
     expect(getComputedStyle(tasksButton).fontWeight).toBe("400");
     expect(
       Math.abs(
-        workersButton.getBoundingClientRect().top - tasksButton.getBoundingClientRect().bottom - 2,
+        workersButton.getBoundingClientRect().top - tasksButton.getBoundingClientRect().top - 40,
+      ),
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(
+        workersButton.closest("li")!.getBoundingClientRect().top -
+          tasksButton.closest("li")!.getBoundingClientRect().bottom,
       ),
     ).toBeLessThanOrEqual(1);
 
-    // 3. Section headers ("Projects", "Chats") + 2 partition lines
+    // 3. Section headers ("Projects", "Chats"): 40px row, 36px button, same typography as Tasks,
+    //    left-aligned label (~x16) with trailing chevron, single 1px top divider
+    const tasksStyle = getComputedStyle(tasksButton);
     const projectsHeader = screen
       .getByTestId("sidebar-projects-group-header")
       .element() as HTMLElement;
@@ -195,29 +220,43 @@ describe("Evie sidebar row unification", () => {
       [projectsHeader, "Projects"],
       [chatsHeader, "Chats"],
     ] as const) {
-      const box = header.getBoundingClientRect();
-      expect(box.height, `${name} header height`).toBeCloseTo(24, 0);
-      const labelEl = header.querySelector<HTMLElement>("[data-sidebar-section-label]")!;
-      expect(Math.abs(relX(labelEl.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(1);
-      expect(getComputedStyle(labelEl).fontSize).toBe("12px");
-      expect(getComputedStyle(labelEl).fontWeight).toBe("500");
+      assertRowPitch(header, `${name} header`);
+      const headerButton = header.querySelector<HTMLElement>(":scope > button")!;
+      assertVisibleRowBox(headerButton, `${name} header button`, { checkRightInset: false });
 
+      const labelEl = header.querySelector<HTMLElement>("[data-sidebar-section-label]")!;
+      const labelStyle = getComputedStyle(labelEl);
+      expect(labelStyle.fontSize, `${name} fontSize`).toBe(tasksStyle.fontSize);
+      expect(labelStyle.fontWeight, `${name} fontWeight`).toBe(tasksStyle.fontWeight);
+      expect(normalizeColor(labelStyle.color), `${name} color`).toBe(
+        normalizeColor(tasksStyle.color),
+      );
+      // Label stays left-aligned (~x16), chevron stays to the right of the label.
+      expect(Math.abs(relX(labelEl.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(2);
+      const chevronEl = headerButton.querySelector("svg")!;
+      expect(chevronEl.getBoundingClientRect().left).toBeGreaterThan(
+        labelEl.getBoundingClientRect().left,
+      );
+
+      // Single continuous 1px top partition divider on the section header li.
       const divider = getComputedStyle(header, "::before");
       expect(divider.content).not.toBe("none");
       expect(divider.height).toBe("1px");
+      expect(divider.left).toBe("0px");
+      expect(divider.right).toBe("0px");
       expect(divider.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
     }
 
-    // 4. Project folder row + thread rows + Show more row + Chats row
-    const folderButton = screen.container.querySelector<HTMLElement>(
-      '[data-testid="sidebar-project-folder"] > button',
+    // 4. Project folder row + thread rows + Show more row + Chats row (all 40px pitch, 0 gap)
+    const folderLi = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-project-folder"]',
     )!;
-    assertUnifiedRowBox(folderButton, "project folder row");
+    const folderButton = folderLi.querySelector<HTMLElement>(":scope > button")!;
+    assertRowPitch(folderLi, "project folder li");
+    assertVisibleRowBox(folderButton, "project folder row");
     expect(
       Math.abs(
-        folderButton.getBoundingClientRect().top -
-          projectsHeader.getBoundingClientRect().bottom -
-          4,
+        folderLi.getBoundingClientRect().top - projectsHeader.getBoundingClientRect().bottom,
       ),
     ).toBeLessThanOrEqual(1);
 
@@ -232,28 +271,67 @@ describe("Evie sidebar row unification", () => {
     )!;
     const secondThreadRow = threadRows[1]!;
     const chatsThreadRow = threadRows.find((row) => row.dataset.sidebarParent === "folder:chats")!;
-    assertUnifiedRowBox(activeThreadRow, "active project thread row");
-    assertUnifiedRowBox(secondThreadRow, "second project thread row");
-    assertUnifiedRowBox(chatsThreadRow, "chats thread row");
+    for (const [row, label] of [
+      [activeThreadRow, "active project thread row"],
+      [secondThreadRow, "second project thread row"],
+      [chatsThreadRow, "chats thread row"],
+    ] as const) {
+      assertRowPitch(row, label);
+      expect(Math.abs(relX(row.getBoundingClientRect().left) - 8)).toBeLessThanOrEqual(1);
+      expect(Math.abs(relRight(row.getBoundingClientRect().right) - 8)).toBeLessThanOrEqual(1);
+      // No per-row ::before guide segment.
+      expect(getComputedStyle(row, "::before").display).toBe("none");
+    }
     expect(
       Math.abs(
         secondThreadRow.getBoundingClientRect().top -
-          activeThreadRow.getBoundingClientRect().bottom -
-          2,
+          activeThreadRow.getBoundingClientRect().bottom,
       ),
     ).toBeLessThanOrEqual(1);
 
     const showMoreButton = screen.container.querySelector<HTMLElement>(
       'button[data-sidebar-row$=":more"]',
     )!;
-    assertUnifiedRowBox(showMoreButton, "show more row");
+    assertRowPitch(showMoreButton, "show more row");
+    expect(Math.abs(relX(showMoreButton.getBoundingClientRect().left) - 8)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(relRight(showMoreButton.getBoundingClientRect().right) - 8),
+    ).toBeLessThanOrEqual(1);
 
-    // 5. Bottom Settled shelf row + full-bleed top divider
+    // 5. Continuous vertical guide line: one single 1px element per folder spanning first row top to last row bottom
+    const threadList = activeThreadRow.closest<HTMLUListElement>("ul[data-weft-motion]")!;
+    const alphaFolderKey = activeThreadRow.dataset.sidebarParent!;
+    const alphaGuides = threadList.querySelectorAll<HTMLElement>(
+      `[data-weft-guide="${CSS.escape(alphaFolderKey)}"]`,
+    );
+    expect(alphaGuides).toHaveLength(1);
+    const alphaGuide = alphaGuides[0]!;
+    const alphaGuideBox = alphaGuide.getBoundingClientRect();
+    const alphaFirstRowBox = activeThreadRow.closest("li")!.getBoundingClientRect();
+    const alphaLastRowBox = showMoreButton.closest("li")!.getBoundingClientRect();
+    expect(alphaGuideBox.width).toBeCloseTo(1, 0);
+    expect(Math.abs(relX(alphaGuideBox.left + alphaGuideBox.width / 2) - 24)).toBeLessThanOrEqual(
+      1,
+    );
+    expect(Math.abs(alphaGuideBox.top - alphaFirstRowBox.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(alphaGuideBox.bottom - alphaLastRowBox.bottom)).toBeLessThanOrEqual(1);
+    expect(getComputedStyle(alphaGuide).backgroundColor).toMatch(/0\.09\b|9%/);
+
+    const chatsGuides = threadList.querySelectorAll<HTMLElement>(
+      '[data-weft-guide="folder:chats"]',
+    );
+    expect(chatsGuides).toHaveLength(1);
+    const chatsGuideBox = chatsGuides[0]!.getBoundingClientRect();
+    const chatsLiBox = chatsThreadRow.closest("li")!.getBoundingClientRect();
+    expect(Math.abs(chatsGuideBox.top - chatsLiBox.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(chatsGuideBox.bottom - chatsLiBox.bottom)).toBeLessThanOrEqual(1);
+
+    // 6. Bottom Settled shelf row + single full-bleed top divider
     const settledHeader = screen.getByTestId("sidebar-settled-header").element() as HTMLElement;
     const settledButton = screen
       .getByTestId("sidebar-settled-shelf-toggle")
       .element() as HTMLElement;
-    assertUnifiedRowBox(settledButton, "settled row");
+    assertVisibleRowBox(settledButton, "settled row");
     const settledDivider = getComputedStyle(settledHeader, "::before");
     expect(settledDivider.content).not.toBe("none");
     expect(settledDivider.height).toBe("1px");
@@ -265,14 +343,14 @@ describe("Evie sidebar row unification", () => {
       ),
     ).toBeLessThanOrEqual(1);
 
-    // 6. Footer utility icon buttons
+    // 7. Footer utility icon buttons: size unchanged, 8px radius preserved
     const settingsButton = screen
       .getByRole("button", { name: "Settings" })
       .element() as HTMLElement;
     expect(settingsButton.getBoundingClientRect().height).toBeCloseTo(32, 0);
     expect(getComputedStyle(settingsButton).borderRadius).toBe("8px");
 
-    // 7. Text start alignment at x38 (±1px) across every row type
+    // 8. Text start alignment at x38 (±1px) across every row type (excluding section headers)
     const textStarts: ReadonlyArray<readonly [string, number]> = [
       ["search input", relX(searchInput.getBoundingClientRect().left)],
       [
@@ -318,7 +396,7 @@ describe("Evie sidebar row unification", () => {
       expect(Math.abs(startX - 38), `${label} text start (${startX})`).toBeLessThanOrEqual(1);
     }
 
-    // 8. Icon center alignment at x24 (±1px)
+    // 9. Icon center alignment at x24 (±1px)
     const iconCenter = (svg: Element) => {
       const box = svg.getBoundingClientRect();
       return relX(box.left + box.width / 2);
@@ -335,8 +413,7 @@ describe("Evie sidebar row unification", () => {
       expect(Math.abs(centerX - 24), `${label} icon center (${centerX})`).toBeLessThanOrEqual(1);
     }
 
-    // 9. Selected sliding capsule (full width 32px) and glowing tick (3x18 centered at x24)
-    const threadList = activeThreadRow.closest<HTMLUListElement>("ul[data-weft-motion]")!;
+    // 10. Selected sliding capsule (full width 36px centered in 40px row) and glowing tick (3x18 centered at x24)
     const capsule = threadList.querySelector<HTMLElement>(
       '[data-weft-indicator="selected-capsule"]',
     )!;
@@ -350,12 +427,21 @@ describe("Evie sidebar row unification", () => {
     const tickBox = tick.getBoundingClientRect();
     expect(Math.abs(capsuleBox.left - activeRowBox.left)).toBeLessThanOrEqual(1);
     expect(Math.abs(capsuleBox.width - activeRowBox.width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(capsuleBox.height - 32)).toBeLessThanOrEqual(1);
+    expect(Math.abs(capsuleBox.height - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(capsuleBox.top - (activeRowBox.top + 2))).toBeLessThanOrEqual(1);
+    expect(getComputedStyle(capsule).borderRadius).toBe("8px");
+    // Guide line paints above capsule (-1) and below tick (+1).
+    expect(Number(getComputedStyle(alphaGuide).zIndex)).toBeGreaterThan(
+      Number(getComputedStyle(capsule).zIndex),
+    );
+    expect(Number(getComputedStyle(tick).zIndex)).toBeGreaterThan(
+      Number(getComputedStyle(alphaGuide).zIndex),
+    );
     expect(Math.abs(tickBox.width - 3)).toBeLessThanOrEqual(1);
     expect(Math.abs(tickBox.height - 18)).toBeLessThanOrEqual(1);
     expect(Math.abs(relX(tickBox.left + tickBox.width / 2) - 24)).toBeLessThanOrEqual(1);
     expect(
-      Math.abs(tickBox.top - listBox.top - (activeRowBox.top - listBox.top + (32 - 18) / 2)),
+      Math.abs(tickBox.top - listBox.top - (activeRowBox.top - listBox.top + (40 - 18) / 2)),
     ).toBeLessThanOrEqual(1);
 
     // 10. Selected read thread title returns to 100% sidebar foreground, while unselected read thread recedes.

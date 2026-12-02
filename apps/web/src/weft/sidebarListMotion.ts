@@ -259,7 +259,12 @@ export function createWeftSidebarListMotion(
       zIndex: "0",
     });
 
-    visibleItems.forEach(({ node, position, visualTop, opacity }, index) => {
+    const guideGroups = new Map<
+      string,
+      { first: RemovedRow; last: RemovedRow; firstClone: HTMLElement }
+    >();
+    visibleItems.forEach((item, index) => {
+      const { node, position, visualTop, opacity } = item;
       const clone = node.cloneNode(true) as HTMLElement;
       stripCloneIdentifiers(clone);
       clone.setAttribute("aria-hidden", "true");
@@ -278,6 +283,14 @@ export function createWeftSidebarListMotion(
         pointerEvents: "none",
       });
       curtain.append(clone);
+      if (position.parentFolder !== null) {
+        const existing = guideGroups.get(position.parentFolder);
+        if (existing === undefined) {
+          guideGroups.set(position.parentFolder, { first: item, last: item, firstClone: clone });
+        } else {
+          existing.last = item;
+        }
+      }
       const rev = visibleItems.length - 1 - index;
       const delay = isFolderClose ? Math.min(rev * CLOSE_ROW_STAGGER, CLOSE_ROW_MAX_DELAY) : 0;
       const duration = isFolderClose ? CLOSE_ROW_DURATION : 160;
@@ -291,6 +304,25 @@ export function createWeftSidebarListMotion(
     });
 
     parent.append(curtain);
+    for (const [folderKey, { first, last, firstClone }] of guideGroups) {
+      const guideTop = first.visualTop - topAnchor;
+      const guideBottom = last.visualTop + last.position.height - topAnchor;
+      const guideHeight = Math.max(0, guideBottom - guideTop);
+      if (guideHeight <= 0) continue;
+      const row = firstClone.querySelector<HTMLElement>("[data-sidebar-row]");
+      const guideToken = row
+        ? parseFloat(getComputedStyle(row).getPropertyValue("--weft-guide-x"))
+        : NaN;
+      const guideLeft = first.position.left + (Number.isFinite(guideToken) ? guideToken : 15.5);
+      const guide = parent.ownerDocument.createElement("div");
+      guide.dataset.weftGuideCurtain = folderKey;
+      Object.assign(guide.style, {
+        top: `${guideTop}px`,
+        left: `${guideLeft}px`,
+        height: `${guideHeight}px`,
+      });
+      curtain.append(guide);
+    }
     const clipAnim = curtain.animate(
       [{ clipPath: "inset(0px 0px 0px 0px)" }, { clipPath: `inset(0px 0px ${totalH}px 0px)` }],
       { duration: CLOSE_DURATION, easing: CLOSE_EASING, fill: "forwards" },

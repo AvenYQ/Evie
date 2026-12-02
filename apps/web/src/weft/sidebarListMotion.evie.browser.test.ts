@@ -85,7 +85,13 @@ describe("section headers in weft list motion", () => {
     const curtains = list.querySelectorAll("[data-weft-curtain]");
     expect(curtains).toHaveLength(1);
     expect((curtains[0] as HTMLElement).style.top).toBe("28px");
-    expect(curtains[0]!.children).toHaveLength(3);
+    expect(curtains[0]!.querySelectorAll(":scope > li")).toHaveLength(3);
+    const curtainGuides = curtains[0]!.querySelectorAll<HTMLElement>(
+      '[data-weft-guide-curtain="folder:a"]',
+    );
+    expect(curtainGuides).toHaveLength(1);
+    expect(curtainGuides[0]!.style.top).toBe("39px");
+    expect(curtainGuides[0]!.style.height).toBe("80px");
   });
 });
 

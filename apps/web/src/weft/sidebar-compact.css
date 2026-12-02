@@ -47,13 +47,17 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Search field + New thread button (32px height, 8px radius, icon center x24, text start x38). */
+/* Search field + New thread button (40px row pitch, 36px visible box, 8px radius, icon x24, text x38). */
 [data-app-sidebar] [data-sidebar="group"]:has(input[type="search"][role="combobox"]) {
-  padding-block-end: 2px;
+  padding-block-end: 0;
+}
+
+[data-app-sidebar] [data-sidebar="group"] > div:has(> div input[type="search"][role="combobox"]) {
+  height: 40px;
 }
 
 [data-app-sidebar] div.rounded-md:has(input[type="search"][role="combobox"]) {
-  height: 32px;
+  height: 36px;
   border-radius: 8px;
   padding-inline: 8px;
   gap: 6px;
@@ -73,8 +77,8 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 [data-app-sidebar]
   :where(div:has(> div input[type="search"][role="combobox"]) > div)
   > button[data-sidebar="menu-button"][data-size="icon"] {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
 }
 
@@ -87,17 +91,23 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   font-weight: 400;
 }
 
-/* Top fixed navigation (Tasks, Workers): 32px rows, 2px gap, no bold jump when selected. */
+/* Top fixed navigation (Tasks, Workers): 40px rows, 36px visible box, 0 gap, no bold jump. */
 [data-app-sidebar] [data-testid="sidebar-fixed-sections"] {
-  padding-block-end: 0;
+  padding-block: 0;
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu"] {
-  gap: 2px;
+  gap: 0;
+}
+
+[data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-item"] {
+  height: 40px;
+  display: flex;
+  align-items: center;
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-button"] {
-  height: 32px;
+  height: 36px;
   border-radius: 8px;
   padding-inline: 8px;
   gap: 6px;
@@ -109,59 +119,65 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   font-weight: 400;
 }
 
-/* Thread list container: 2px gap between rows. */
+/* Thread list container: 0 gap; spacing comes from 36px visible boxes centered in 40px rows. */
 [data-app-sidebar] [data-sidebar="group"] ul[role="presentation"] {
-  gap: 2px;
+  gap: 0;
 }
 
-/* Section headers ("Projects", "Chats"): frameless 24px label at x16 with 1px top divider. */
+/* Section headers ("Projects", "Chats"): 40px row, 36px box, same typography as Tasks (14px/400),
+   left-aligned label with trailing chevron, single 1px top divider (8px above, 4px below). */
 [data-app-sidebar] [data-weft-section] {
   margin-inline: 0;
-  height: 24px;
-  margin-block-end: 2px;
+  height: 40px;
+  margin-block-end: 0;
 
   &:first-child {
-    margin-block-start: 21px;
+    margin-block-start: 5px;
   }
 
   &:not(:first-child) {
-    margin-block-start: 19px;
+    margin-block-start: 13px;
   }
 
   &::before {
     content: "";
     position: absolute;
     inset-inline: 0;
-    top: -9px;
+    top: -5px;
     height: 1px;
     background: var(--weft-sidebar-divider);
     pointer-events: none;
   }
 
   & > button {
+    height: 36px;
+    border-radius: 8px;
     padding-inline: 8px;
+    gap: 6px;
     background: transparent;
-    font-size: 12px;
-    font-weight: 500;
-    color: color-mix(in srgb, var(--sidebar-foreground) 50%, transparent);
+    font-size: 0.875rem;
+    font-weight: 400;
+    color: var(--sidebar-foreground);
+
+    &:hover {
+      background: var(--sidebar-row-hover);
+    }
   }
 }
 
-[data-app-sidebar] [data-sidebar-section-label] {
-  font-size: 12px;
-  font-weight: 500;
-}
-
-/* Project folder rows: 32px height, 8px radius, 12px chevron centered at x24, title at x38. */
+/* Project folder rows: 40px row pitch, 36px visible box, 8px radius, 12px chevron x24, title x38. */
 [data-app-sidebar] [data-testid="sidebar-project-folder"] {
   margin-block-start: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
 }
 
 [data-app-sidebar] [data-testid="sidebar-project-folder"] > button {
   --project-header-gap: 8px;
   --project-count-width: 18px;
-  height: 32px;
-  min-height: 32px;
+  height: 36px;
+  min-height: 36px;
   border-radius: 8px;
   padding-inline: 10px 8px;
   column-gap: var(--project-header-gap);
@@ -184,12 +200,12 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Folder & Chats thread rows: full-width 32px box, guide line at x24, title aligned at x38. */
+/* Folder & Chats thread rows: 40px row pitch, 36px centered capsule, guide at x24, title x38. */
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] {
   /* Centered under the project row's leading chevron at x24 (8px group inset + 15.5px + 0.5px). */
   --weft-guide-x: 15.5px;
-  height: 32px;
-  min-height: 32px;
+  height: 40px;
+  min-height: 40px;
   position: relative;
   inline-size: 100%;
   box-sizing: border-box;
@@ -212,18 +228,12 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     color: var(--sidebar-foreground);
   }
 
-  /* The guide line ties a project's threads together and bridges the 2px row gap. */
+  /* Continuous per-folder guide lines are rendered in sidebarIndicators instead of per-row segments. */
   &::before {
-    content: "";
-    position: absolute;
-    inset-block: -1px;
-    inset-inline-start: var(--weft-guide-x);
-    inline-size: 1px;
-    background: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
-    pointer-events: none;
+    display: none;
   }
 
-  /* Fallback highlight capsule spans full row width (x8 to right-8) beneath the guide line. */
+  /* Fallback highlight capsule: 36px tall (2px top/bottom inset), full row width. */
   &:is(:hover, :focus-visible, [aria-current]:not([aria-current="false"])) {
     isolation: isolate;
     background: transparent;
@@ -231,9 +241,9 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     &::after {
       content: "";
       position: absolute;
-      inset: 0;
+      inset: 2px 0;
       z-index: -1;
-      border-radius: inherit;
+      border-radius: 8px;
       background: var(--project-thread-highlight, transparent);
       pointer-events: none;
     }
@@ -294,10 +304,16 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* "Show N more" / "Show less" rows (folder and settled): 32px, 16px chevron at x24, text at x38. */
+/* "Show N more" / "Show less" rows: 40px row pitch, 36px visible box, chevron x24, text x38. */
+[data-app-sidebar] li:has(> [data-sidebar-row$=":more"]:not([data-sidebar-parent^="folder:"])) {
+  height: 40px;
+  display: flex;
+  align-items: center;
+}
+
 [data-app-sidebar] [data-sidebar-row$=":more"][data-sidebar-parent] {
-  height: 32px;
-  min-height: 32px;
+  height: 40px;
+  min-height: 40px;
   inline-size: 100%;
   margin-inline-start: 0;
   padding-block: 0;
@@ -310,10 +326,23 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Slim / settled thread rows: 32px, 8px radius, 16px favicon at x24, title at x38. */
+[data-app-sidebar]
+  [data-sidebar-row$=":more"][data-sidebar-parent]:not([data-sidebar-parent^="folder:"]) {
+  height: 36px;
+  min-height: 36px;
+}
+
+/* Slim / settled thread rows: 40px row pitch, 36px visible box, 8px radius, favicon x24, title x38. */
+[data-app-sidebar] li[data-thread-item]:has(> [data-testid="sidebar-row-slim"]) {
+  height: 40px;
+  display: flex;
+  align-items: center;
+}
+
 [data-app-sidebar] [data-testid="sidebar-row-slim"] {
-  height: 32px;
-  min-height: 32px;
+  height: 36px;
+  min-height: 36px;
+  width: 100%;
   border-radius: 8px;
   padding-inline: 8px;
   gap: 6px;
@@ -330,7 +359,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   color: var(--sidebar-foreground);
 }
 
-/* Bottom shelves (Working / Snoozed / Settled): 32px box aligned to x8, full-bleed top divider. */
+/* Bottom shelves (Working / Snoozed / Settled): 40px row pitch, 36px box, full-bleed top divider. */
 [data-app-sidebar]
   :is(
     [data-testid="sidebar-working-header"],
@@ -338,7 +367,9 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     [data-testid="sidebar-settled-header"]
   ) {
   margin-inline: 0;
-  height: 32px;
+  height: 40px;
+  display: flex;
+  align-items: center;
 }
 
 [data-app-sidebar]
@@ -348,7 +379,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     [data-testid="sidebar-settled-header"]
   ).mt-auto {
   height: auto;
-  padding-block-start: 7px;
+  padding-block: 7px 2px;
 
   &::before {
     content: "";
@@ -362,7 +393,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 }
 
 [data-app-sidebar] button[data-sidebar-row^="shelf:"] {
-  height: 32px;
+  height: 36px;
   border-radius: 8px;
   padding-inline: 10px 8px;
   gap: 8px;
@@ -377,16 +408,19 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Bottom utility icon row: 2px gap between 32px icon buttons. */
+/* Bottom utility icon row: keep icon button size, preserve 8px radius. */
 [data-app-sidebar] :where([data-sidebar="footer"]) [data-sidebar="menu"] {
   gap: 2px;
+}
+
+[data-app-sidebar] :where([data-sidebar="footer"]) [data-sidebar="menu-button"] {
+  border-radius: 8px;
 }
 
 [data-app-sidebar]
   :where([data-sidebar="footer"])
   [data-sidebar="menu-button"]:not([data-size="icon"]) {
-  height: 32px;
-  border-radius: 8px;
+  height: 36px;
   padding-inline: 8px;
   gap: 6px;
 }

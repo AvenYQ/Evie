@@ -5,6 +5,7 @@ import { EASE_OUT } from "./motion";
 const ROW = '[data-sidebar-row][data-sidebar-parent^="folder:"]';
 const SELECTED = `${ROW}[aria-current]:not([aria-current="false"])`;
 const TICK_LENGTH = 18;
+const CAPSULE_GAP = 2;
 const STIFF = 900;
 const STRETCH = 2.8;
 const DAMPING = 0.72;
@@ -352,6 +353,122 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
   const selectedTick = make("selected-tick");
   list.append(layer);
 
+  const guides = new Map<string, { element: HTMLElement; animation: Animation | null }>();
+
+  const resolveGuideX = (row: HTMLElement) => {
+    const rowStyle = getComputedStyle(row);
+    const guideToken = parseFloat(rowStyle.getPropertyValue("--weft-guide-x"));
+    const origin = list.getBoundingClientRect();
+    const rowLeft = row.getBoundingClientRect().left - origin.left;
+    if (Number.isFinite(guideToken)) return rowLeft + guideToken;
+    const guide = getComputedStyle(row, "::before");
+    if (guide.content !== "none" && guide.position === "absolute") {
+      return rowLeft + parseFloat(guide.left);
+    }
+    return rowLeft + 15.5;
+  };
+
+  const syncGuides = (
+    shifts?: ReadonlyMap<HTMLElement, RowShiftMotion>,
+    enters?: ReadonlyMap<HTMLElement, RowEnterMotion>,
+  ) => {
+    const groups = new Map<string, { items: HTMLElement[]; firstRow: HTMLElement }>();
+    for (const child of list.children) {
+      if (
+        !(child instanceof HTMLElement) ||
+        child.hasAttribute("data-weft-layer") ||
+        child.hasAttribute("data-weft-curtain")
+      ) {
+        continue;
+      }
+      const row = child.querySelector<HTMLElement>(ROW);
+      const folderKey = row?.dataset.sidebarParent;
+      if (!row || !folderKey) continue;
+      let group = groups.get(folderKey);
+      if (group === undefined) {
+        group = { items: [], firstRow: row };
+        groups.set(folderKey, group);
+      }
+      group.items.push(child);
+    }
+
+    for (const [folderKey, entry] of guides) {
+      if (!groups.has(folderKey)) {
+        entry.animation?.cancel();
+        entry.element.remove();
+        guides.delete(folderKey);
+      }
+    }
+
+    const listBox = list.getBoundingClientRect();
+    for (const [folderKey, { items, firstRow }] of groups) {
+      const firstLi = items[0]!;
+      const lastLi = items[items.length - 1]!;
+      const useOffsets = firstLi.offsetParent === list && lastLi.offsetParent === list;
+      const top = useOffsets
+        ? firstLi.offsetTop
+        : firstLi.getBoundingClientRect().top - listBox.top;
+      const bottom = useOffsets
+        ? lastLi.offsetTop + lastLi.offsetHeight
+        : lastLi.getBoundingClientRect().bottom - listBox.top;
+      const height = Math.max(0, bottom - top);
+      const left = resolveGuideX(firstRow);
+
+      let entry = guides.get(folderKey);
+      const isNew = entry === undefined;
+      if (entry === undefined) {
+        const element = doc.createElement("div");
+        element.dataset.weftGuide = folderKey;
+        layer.append(element);
+        entry = { element, animation: null };
+        guides.set(folderKey, entry);
+      }
+      entry.element.style.left = `${left}px`;
+      entry.element.style.top = `${top}px`;
+      entry.element.style.height = `${height}px`;
+
+      if (reducedMotion?.matches || height <= 0) continue;
+
+      const shift = shifts?.get(firstLi);
+      if (shift !== undefined && Math.abs(shift.deltaY) >= 0.5) {
+        entry.animation?.cancel();
+        const anim = entry.element.animate(
+          [{ transform: `translateY(${shift.deltaY}px)` }, { transform: "translateY(0px)" }],
+          { duration: shift.duration, easing: shift.easing },
+        );
+        entry.animation = anim;
+        anim.addEventListener(
+          "finish",
+          () => {
+            if (entry.animation === anim) entry.animation = null;
+          },
+          { once: true },
+        );
+      } else if (isNew && enters !== undefined) {
+        const lastEnter = enters.get(lastLi) ?? enters.get(firstLi);
+        if (lastEnter !== undefined) {
+          entry.animation?.cancel();
+          const anim = entry.element.animate(
+            [{ clipPath: "inset(0px 0px 100% 0px)" }, { clipPath: "inset(0px 0px 0px 0px)" }],
+            {
+              duration: lastEnter.delay + lastEnter.duration,
+              easing: lastEnter.easing,
+              fill: "backwards",
+            },
+          );
+          entry.animation = anim;
+          anim.addEventListener(
+            "finish",
+            () => {
+              if (entry.animation === anim) entry.animation = null;
+            },
+            { once: true },
+          );
+        }
+      }
+    }
+  };
+
   let hovered: HTMLElement | null = null;
   let lastSelectedRow: HTMLElement | null = null;
   let followingSelected = false;
@@ -391,8 +508,8 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     const group = row.dataset.sidebarParent ?? null;
     return {
       capsule: {
-        top,
-        bottom: top + box.height,
+        top: top + CAPSULE_GAP,
+        bottom: top + box.height - CAPSULE_GAP,
         left: rowLeft,
         width: box.width,
         group,
@@ -435,6 +552,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
 
   const sync = () => {
     if (!layer.isConnected) list.append(layer);
+    syncGuides();
     const selectedRow = resolveSelectedRow();
     lastSelectedRow = selectedRow;
     followingSelected = false;
@@ -452,6 +570,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     enters?: ReadonlyMap<HTMLElement, RowEnterMotion>,
   ) => {
     if (!layer.isConnected) list.append(layer);
+    syncGuides(shifts, enters);
     clearTimeout(settleTimer);
     const selectedRow = resolveSelectedRow();
     const selectedLi = selectedRow?.closest("li") ?? null;
@@ -617,6 +736,11 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       list.removeEventListener("pointermove", onPointerMove);
       list.removeEventListener("pointerleave", onPointerLeave);
       for (const mover of [hoverCapsule, selectedCapsule, hoverTick, selectedTick]) mover.dispose();
+      for (const entry of guides.values()) {
+        entry.animation?.cancel();
+        entry.element.remove();
+      }
+      guides.clear();
       layer.remove();
       delete list.dataset.weftMotion;
     },

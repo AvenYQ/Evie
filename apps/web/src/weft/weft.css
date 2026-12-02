@@ -111,6 +111,19 @@ html.dark [data-weft-motion] {
   background: var(--weft-selected-capsule);
 }
 
+/* Continuous 1px vertical guide line per folder: above capsules (-1), below tick (+1). */
+[data-weft-guide],
+[data-weft-guide-curtain] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  z-index: 0;
+  background: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
+  pointer-events: none;
+  will-change: transform;
+}
+
 [data-weft-indicator$="tick"] {
   z-index: 1;
   border-radius: 2px;
