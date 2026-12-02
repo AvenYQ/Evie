@@ -25,6 +25,9 @@ function createThreadItem(id: string, folderKey: string) {
   btn.dataset.sidebarParent = folderKey;
   btn.style.cssText =
     "position: relative; display: block; width: calc(100% - 7px); margin-left: 7px; height: 40px;";
+  const title = document.createElement("span");
+  title.dataset.threadTitle = "";
+  btn.append(title);
   li.append(btn);
   return { li, btn };
 }
