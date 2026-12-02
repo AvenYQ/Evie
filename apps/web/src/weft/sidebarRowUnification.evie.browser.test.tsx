@@ -293,6 +293,14 @@ describe("Evie sidebar row unification", () => {
       'button[data-sidebar-row$=":more"]',
     )!;
     assertRowPitch(showMoreButton, "show more row");
+    // The guide ends at the last thread so it never runs through the show-more chevron.
+    await vi.waitFor(() => {
+      const guide = screen.container.ownerDocument.querySelector<HTMLElement>("[data-weft-guide]");
+      expect(guide).not.toBeNull();
+      expect(guide!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        showMoreButton.getBoundingClientRect().top + 1,
+      );
+    });
     expect(Math.abs(relX(showMoreButton.getBoundingClientRect().left) - 8)).toBeLessThanOrEqual(1);
     expect(
       Math.abs(relRight(showMoreButton.getBoundingClientRect().right) - 8),
@@ -308,7 +316,9 @@ describe("Evie sidebar row unification", () => {
     const alphaGuide = alphaGuides[0]!;
     const alphaGuideBox = alphaGuide.getBoundingClientRect();
     const alphaFirstRowBox = activeThreadRow.closest("li")!.getBoundingClientRect();
-    const alphaLastRowBox = showMoreButton.closest("li")!.getBoundingClientRect();
+    const alphaLastRowBox = showMoreButton
+      .closest("li")!
+      .previousElementSibling!.getBoundingClientRect();
     expect(alphaGuideBox.width).toBeCloseTo(1, 0);
     expect(Math.abs(relX(alphaGuideBox.left + alphaGuideBox.width / 2) - 24)).toBeLessThanOrEqual(
       1,

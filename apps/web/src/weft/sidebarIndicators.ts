@@ -403,7 +403,10 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     const listBox = list.getBoundingClientRect();
     for (const [folderKey, { items, firstRow }] of groups) {
       const firstLi = items[0]!;
-      const lastLi = items[items.length - 1]!;
+      // The "show N more" row carries its own chevron in the guide column; stop at the last thread.
+      const lastLi =
+        items.findLast((item) => item.querySelector("[data-thread-title]") !== null) ??
+        items[items.length - 1]!;
       const useOffsets = firstLi.offsetParent === list && lastLi.offsetParent === list;
       const top = useOffsets
         ? firstLi.offsetTop

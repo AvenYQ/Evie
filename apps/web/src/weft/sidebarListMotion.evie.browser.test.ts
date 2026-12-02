@@ -30,6 +30,9 @@ function thread(id: string, parent: string) {
   const btn = document.createElement("button");
   btn.dataset.sidebarRow = id;
   btn.dataset.sidebarParent = parent;
+  const title = document.createElement("span");
+  title.dataset.threadTitle = "";
+  btn.append(title);
   li.append(btn);
   return li;
 }

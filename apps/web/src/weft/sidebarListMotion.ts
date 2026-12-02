@@ -287,7 +287,7 @@ export function createWeftSidebarListMotion(
         const existing = guideGroups.get(position.parentFolder);
         if (existing === undefined) {
           guideGroups.set(position.parentFolder, { first: item, last: item, firstClone: clone });
-        } else {
+        } else if (clone.querySelector("[data-thread-title]") !== null) {
           existing.last = item;
         }
       }
