@@ -15,6 +15,13 @@ export interface RpcHandlerContext {
   readonly currentSessionId: AuthSessionId;
 }
 
+export type ContributedRpcScope =
+  | AuthEnvironmentScope
+  | {
+      readonly scope: AuthEnvironmentScope;
+      readonly additionalScopes: (payload: unknown) => ReadonlyArray<AuthEnvironmentScope>;
+    };
+
 type ErasedRpcGroup = RpcGroup.Any & {
   readonly requests: ReadonlyMap<string, Rpc.Any>;
   readonly middleware: (middleware: typeof RpcScopeAuthorization) => ErasedRpcGroup;
@@ -31,7 +38,7 @@ export interface NamespacedRpcContribution<Rpcs extends Rpc.Any, E = never, R = 
   readonly version: number;
   readonly namespace: string;
   readonly group: RpcGroup.RpcGroup<Rpcs>;
-  readonly requiredScopes: { readonly [Tag in Rpcs["_tag"]]: AuthEnvironmentScope };
+  readonly requiredScopes: { readonly [Tag in Rpcs["_tag"]]: ContributedRpcScope };
   readonly handlers: (context: RpcHandlerContext) => Layer.Layer<Rpc.ToHandler<Rpcs>, E, R>;
 }
 
@@ -41,7 +48,7 @@ export interface AnyNamespacedRpcContribution {
   readonly version: number;
   readonly namespace: string;
   readonly group: ErasedRpcGroup;
-  readonly requiredScopes: Readonly<Record<string, AuthEnvironmentScope>>;
+  readonly requiredScopes: Readonly<Record<string, ContributedRpcScope>>;
   readonly handlers: (context: RpcHandlerContext) => Layer.Layer<never, never, never>;
 }
 
@@ -166,8 +173,8 @@ export function mergeRpcContributionGroups<Group extends RpcGroup.Any>(
 
 export function rpcContributionScopes(
   contributions: ReadonlyArray<AnyNamespacedRpcContribution>,
-): ReadonlyMap<string, AuthEnvironmentScope> {
-  const scopes = new Map<string, AuthEnvironmentScope>();
+): ReadonlyMap<string, ContributedRpcScope> {
+  const scopes = new Map<string, ContributedRpcScope>();
   for (const contribution of contributions) {
     for (const method of methodNames(contribution.group)) {
       scopes.set(method, contribution.requiredScopes[method]!);

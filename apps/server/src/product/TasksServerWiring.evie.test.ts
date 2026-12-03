@@ -6,6 +6,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  AuthSettingsWriteScope,
+  AuthStandardClientScopes,
   EventId,
   ProjectId,
   ProviderDriverKind,
@@ -13,6 +15,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   type ModelSelection,
+  type AuthEnvironmentScope,
   type OrchestrationV2ProviderThread,
   type RpcScopeAuthorization,
   type ServerProvider,
@@ -271,21 +274,18 @@ function makeStack(input: {
 }
 
 /** The product's RPC client: the contributions it registered, behind their scopes. */
-const makeRpcClient = Effect.gen(function* () {
-  const merged = mergeRpcContributionGroups(
-    RpcGroup.make(),
-    PUBLIC_SERVER_PRODUCT.rpc,
-  ) as unknown as RpcGroup.RpcGroup<TasksAndAgentsRpc>;
-  return yield* RpcTest.makeClient(merged).pipe(
-    Effect.provide(
-      RpcAuthorization.layer(
-        rpcScopes,
-        undefined,
-        rpcContributionScopes(PUBLIC_SERVER_PRODUCT.rpc),
+const makeRpcClient = (scopes: ReadonlyArray<AuthEnvironmentScope> = rpcScopes) =>
+  Effect.gen(function* () {
+    const merged = mergeRpcContributionGroups(
+      RpcGroup.make(),
+      PUBLIC_SERVER_PRODUCT.rpc,
+    ) as unknown as RpcGroup.RpcGroup<TasksAndAgentsRpc>;
+    return yield* RpcTest.makeClient(merged).pipe(
+      Effect.provide(
+        RpcAuthorization.layer(scopes, undefined, rpcContributionScopes(PUBLIC_SERVER_PRODUCT.rpc)),
       ),
-    ),
-  );
-});
+    );
+  });
 
 /**
  * The async work settles in the effect worker a moment after the RPC returns. Retry the
@@ -370,7 +370,37 @@ describe("Evie tasks server wiring", () => {
           expect(toolNames).not.toContain("instruction_updates_get");
 
           yield* seedProject(cwd);
-          const rpc = yield* makeRpcClient;
+          const rpc = yield* makeRpcClient();
+          expect(
+            yield* rpc[TASKS_RPC_METHODS.updatePromptSettings]({
+              allChats: "Global instructions",
+              taskCreation: "Task instructions",
+            }).pipe(Effect.flip),
+          ).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+            requiredPermission: AuthSettingsWriteScope,
+          });
+          const settings = yield* ServerSettings.ServerSettingsService;
+          expect((yield* settings.getSettings).customInstructions).toBe("");
+          expect((yield* rpc[TASKS_RPC_METHODS.getPromptSettings]({})).taskCreation).not.toBe(
+            "Task instructions",
+          );
+          expect(
+            yield* rpc[TASKS_RPC_METHODS.updatePromptSettings]({
+              taskCreation: "Task instructions",
+              base: { allChats: "" },
+            }),
+          ).toMatchObject({ taskCreation: "Task instructions", conflicts: [] });
+          const owner = yield* makeRpcClient(AuthStandardClientScopes);
+          expect(
+            yield* owner[TASKS_RPC_METHODS.updatePromptSettings]({
+              allChats: "Global instructions",
+            }),
+          ).toMatchObject({ allChats: "Global instructions", conflicts: [] });
+          expect(
+            yield* rpc[TASKS_RPC_METHODS.updatePromptSettings]({ allChats: "" }).pipe(Effect.flip),
+          ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+          expect((yield* settings.getSettings).customInstructions).toBe("Global instructions");
           const created = yield* rpc[TASKS_RPC_METHODS.create]({
             projectId,
             title: "Created over RPC",
@@ -392,7 +422,7 @@ describe("Evie tasks server wiring", () => {
         // The same database in a new process: nothing applies twice and the task survives.
         const restarted = Effect.gen(function* () {
           expect(yield* migrations).toHaveLength(47);
-          const rpc = yield* makeRpcClient;
+          const rpc = yield* makeRpcClient();
           const task = yield* rpc[TASKS_RPC_METHODS.get]({ id: taskId });
           expect(task?.title).toBe("Created over RPC");
         });
@@ -418,7 +448,7 @@ describe("Evie tasks server wiring", () => {
 
       yield* Effect.gen(function* () {
         yield* seedProject(cwd);
-        const rpc = yield* makeRpcClient;
+        const rpc = yield* makeRpcClient();
         const worker = yield* rpc[TASK_AGENTS_RPC_METHODS.upsert]({
           name: "Evie worker",
           projectId,

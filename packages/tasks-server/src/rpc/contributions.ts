@@ -12,7 +12,11 @@ import {
   personTaskStatusError,
   taskKindAudienceError,
 } from "@t3tools/tasks-contracts/v1";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  requiredScopesForServerSettingsPatch,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -93,7 +97,16 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [TASKS_RPC_METHODS.archive]: operate,
     [TASKS_RPC_METHODS.unarchive]: operate,
     [TASKS_RPC_METHODS.getPromptSettings]: read,
-    [TASKS_RPC_METHODS.updatePromptSettings]: operate,
+    [TASKS_RPC_METHODS.updatePromptSettings]: {
+      scope: operate,
+      additionalScopes: (payload) =>
+        typeof payload === "object" &&
+        payload !== null &&
+        "allChats" in payload &&
+        typeof payload.allChats === "string"
+          ? requiredScopesForServerSettingsPatch({ customInstructions: payload.allChats })
+          : [],
+    },
     [TASKS_RPC_METHODS.scheduleRange]: read,
     [TASKS_RPC_METHODS.scheduleForTask]: read,
     [TASKS_RPC_METHODS.scheduleProgress]: read,

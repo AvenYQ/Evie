@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
+import type { ContributedRpcScope } from "../product/RpcContribution.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
@@ -262,13 +263,14 @@ export const RPC_REQUIRED_SCOPES = {
 
 export function requiredScopeForRpcMethod(
   method: string,
-  contributedScopes?: ReadonlyMap<string, AuthEnvironmentScope>,
+  contributedScopes?: ReadonlyMap<string, ContributedRpcScope>,
 ): AuthEnvironmentScope {
   // Core scopes win over contributions: a feature that registers a core method name must not
   // be able to lower that method's required scope.
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
     const contributed = contributedScopes?.get(method);
-    if (contributed !== undefined) return contributed;
+    if (contributed !== undefined)
+      return typeof contributed === "string" ? contributed : contributed.scope;
     throw new Error(`RPC method ${method} has no declared authorization scope.`);
   }
   const requiredScope = RPC_REQUIRED_SCOPES[method as WsRpcMethod];
@@ -333,7 +335,7 @@ const sendsProviderSignOutPrompt = (method: string, payload: unknown): boolean =
 const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
-  contributedScopes?: ReadonlyMap<string, AuthEnvironmentScope>,
+  contributedScopes?: ReadonlyMap<string, ContributedRpcScope>,
 ): ReadonlyArray<AuthEnvironmentScope> => {
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
@@ -370,6 +372,11 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
   }
+  if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
+    const contributed = contributedScopes?.get(method);
+    if (typeof contributed === "object")
+      return [contributed.scope, ...contributed.additionalScopes(payload)];
+  }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes =
     guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method, contributedScopes)];
@@ -386,7 +393,7 @@ const requiredScopesForRpcCall = (
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
-  contributedScopes?: ReadonlyMap<string, AuthEnvironmentScope>,
+  contributedScopes?: ReadonlyMap<string, ContributedRpcScope>,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload, contributedScopes);
