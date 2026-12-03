@@ -591,27 +591,47 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     });
   };
 
-  // The hover pieces ride their own row's shift; otherwise they would wait at the old spot and
-  // jump once the shift settles (e.g. "show more" moving down under a still pointer).
+  // Hover marks the row under the pointer. When rows shift under a still pointer (show more,
+  // collapse) it stays at the pointer on whichever row now rests there; re-measuring mid-shift
+  // would read the old spot, so later syncs leave it alone until the shift is over.
   let followingHover: HTMLElement | null = null;
+  let followingHoverTimer = 0;
   const followHover = (
     selectedRow: HTMLElement | null,
     shifts?: ReadonlyMap<HTMLElement, RowShiftMotion>,
   ) => {
-    const hoverRow = hovered === selectedRow ? null : hovered;
-    const hoverLi = hoverRow?.closest("li") ?? null;
-    const hoverShift = hoverLi && shifts ? shifts.get(hoverLi) : undefined;
-    const hover = measure(hoverRow);
-    if (hover !== null && hoverShift !== undefined) {
-      followingHover = hoverRow;
-      hoverCapsule.follow(hover.capsule, hoverShift, () => {
-        if (followingHover === hoverRow) followingHover = null;
-      });
-      if (hover.thread) hoverTick.follow(hover.tick, hoverShift);
-      else hoverTick.moveTo(null);
+    if (shifts === undefined || shifts.size === 0 || lastPointer === null) {
+      moveHover(selectedRow);
       return;
     }
-    moveHover(selectedRow);
+    const pointerY = lastPointer.y;
+    hovered =
+      Array.from(list.querySelectorAll<HTMLElement>(ROW)).find((row) => {
+        if (row.closest("[data-weft-curtain]") !== null) return false;
+        const box = row.getBoundingClientRect();
+        return (
+          pointerY >= box.top - ROW_GAP_TOLERANCE / 3 &&
+          pointerY <= box.bottom + ROW_GAP_TOLERANCE / 3
+        );
+      }) ?? null;
+    const hover = hovered === selectedRow ? null : measure(hovered);
+    if (hover === null) {
+      followingHover = null;
+      hoverCapsule.moveTo(null);
+      hoverTick.moveTo(null);
+      return;
+    }
+    const still = { deltaY: 0, duration: 0, easing: "linear" };
+    hoverCapsule.follow(hover.capsule, still);
+    if (hover.thread) hoverTick.follow(hover.tick, still);
+    else hoverTick.moveTo(null);
+    const row = hovered;
+    followingHover = row;
+    clearTimeout(followingHoverTimer);
+    const longest = Math.max(...Array.from(shifts.values(), (shift) => shift.duration));
+    followingHoverTimer = window.setTimeout(() => {
+      if (followingHover === row) followingHover = null;
+    }, longest + 50);
   };
 
   const sync = (shifts?: ReadonlyMap<HTMLElement, RowShiftMotion>) => {
@@ -804,6 +824,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       awaitedRow = null;
       clearTimeout(settleTimer);
       clearTimeout(pendingTimer);
+      clearTimeout(followingHoverTimer);
       window.cancelAnimationFrame(scrollFrame);
       scroller?.removeEventListener("scroll", onScroll);
       list.removeEventListener("click", onClick);

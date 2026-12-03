@@ -113,7 +113,7 @@ describe("createWeftSidebarListMotion", () => {
     expect(tick.getBoundingClientRect().top).toBeCloseTo(tickBefore, 0);
   });
 
-  it("moves the hover capsule with its row when rows are inserted above it", async () => {
+  it("keeps the hover capsule under a still pointer while rows slide beneath it", async () => {
     using harness = mountFolderList();
     const { list, motion, indicator } = harness;
     const folderA = createFolderHeader("folder:a", false);
@@ -122,25 +122,34 @@ describe("createWeftSidebarListMotion", () => {
     list.append(folderA.li, folderB.li, b0.li);
     motion.update(false);
 
-    b0.btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
+    const box = b0.btn.getBoundingClientRect();
+    const pointerY = box.top + box.height / 2;
+    b0.btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: pointerY }));
     const capsule = indicator("hover-capsule");
     for (const anim of capsule.getAnimations()) anim.finish();
 
+    // "Show more" style: rows appear above the hovered one and push it down.
     folderA.btn.setAttribute("aria-expanded", "true");
-    for (const id of ["a0", "a1", "a2"])
-      list.insertBefore(createThreadItem(id, "folder:a").li, folderB.li);
+    const added = ["a0", "a1", "a2"].map((id) => createThreadItem(id, "folder:a"));
+    for (const item of added) list.insertBefore(item.li, folderB.li);
     motion.update(true);
-    // Let the list's mutation callback run; it must not pull the capsule back to the old spot.
+    // Let the list's mutation callback run; it must not move the capsule either.
     await Promise.resolve();
 
-    const animations = [...b0.li.getAnimations(), ...capsule.getAnimations()];
+    const animations = list.getAnimations({ subtree: true });
     for (const anim of animations) anim.pause();
-    let worst = 0;
+    const shownTops: number[] = [];
     for (let ms = 0; ms <= 400; ms += 8) {
       for (const anim of animations) anim.currentTime = ms;
-      const offset = capsule.getBoundingClientRect().top - (b0.btn.getBoundingClientRect().top + 2);
-      worst = Math.max(worst, Math.abs(offset));
+      shownTops.push(capsule.getBoundingClientRect().top);
     }
+    for (const anim of animations) anim.finish();
+    const under = added.find((item) => {
+      const rect = item.btn.getBoundingClientRect();
+      return pointerY >= rect.top && pointerY <= rect.bottom;
+    })!;
+    const restingTop = under.btn.getBoundingClientRect().top + 2;
+    const worst = Math.max(...shownTops.map((top) => Math.abs(top - restingTop)));
     expect(worst).toBeLessThan(1.5);
   });
 
