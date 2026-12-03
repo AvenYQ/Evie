@@ -7,7 +7,12 @@ import {
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveAllAgentUsageCards, weftUsageTone } from "./usageLimitsPanel.logic";
+import {
+  buildActivityHeatmap,
+  computeProviderWindowTotals,
+  resolveAllAgentUsageCards,
+  weftUsageTone,
+} from "./usageLimitsPanel.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -357,5 +362,91 @@ describe("resolveAllAgentUsageCards", () => {
         now,
       }),
     ).toEqual([]);
+  });
+
+  it("splits session and weekly windows into shortWindow (top arc) and longWindow (bottom arc)", () => {
+    const codex = makeProvider({
+      id: "codex",
+      driver: "codex",
+      usageLimits: {
+        checkedAt,
+        resetCredits: { availableCount: 2 },
+        windows: [
+          { id: "five_hour", kind: "session", label: "5h", usedPercent: 12 },
+          { id: "seven_day", kind: "weekly", label: "7d", usedPercent: 3 },
+        ],
+      },
+    });
+    const cards = resolveAllAgentUsageCards({
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      model: null,
+      providers: [codex],
+      sources: [],
+      now,
+    });
+    expect(cards[0]?.shortWindow?.id).toBe("five_hour");
+    expect(cards[0]?.shortWindow?.remainingPercent).toBe(88);
+    expect(cards[0]?.longWindow?.id).toBe("seven_day");
+    expect(cards[0]?.longWindow?.remainingPercent).toBe(97);
+    expect(cards[0]?.resetCreditsCount).toBe(2);
+  });
+});
+
+describe("buildActivityHeatmap and computeProviderWindowTotals", () => {
+  const days = [
+    "2026-10-24",
+    "2026-10-25",
+    "2026-10-26",
+    "2026-10-27",
+    "2026-10-28",
+    "2026-10-29",
+    "2026-10-30",
+  ];
+  const daily = [
+    {
+      day: "2026-10-28",
+      costUsd: 4,
+      totalTokens: 1000,
+      byProvider: new Map([
+        ["codex" as const, { costUsd: 1, totalTokens: 200 }],
+        ["claude" as const, { costUsd: 3, totalTokens: 800 }],
+      ]),
+    },
+    {
+      day: "2026-10-30",
+      costUsd: 6,
+      totalTokens: 2000,
+      byProvider: new Map([["antigravity" as const, { costUsd: 6, totalTokens: 2000 }]]),
+    },
+  ];
+
+  it("attributes each day to its dominant provider in all-agent mode and filters cleanly in current mode", () => {
+    const all = buildActivityHeatmap(days, daily, null);
+    expect(all.hasAnyActivity).toBe(true);
+    expect(all.columns).toHaveLength(1);
+    const day28 = all.columns[0]?.find((cell) => cell.day === "2026-10-28");
+    const day30 = all.columns[0]?.find((cell) => cell.day === "2026-10-30");
+    expect(day28?.dominantProvider).toBe("claude");
+    expect(day28?.level).toBeGreaterThan(0);
+    expect(day30?.dominantProvider).toBe("antigravity");
+    expect(day30?.level).toBe(4);
+
+    const onlyCodex = buildActivityHeatmap(days, daily, "codex");
+    const codex28 = onlyCodex.columns[0]?.find((cell) => cell.day === "2026-10-28");
+    const codex30 = onlyCodex.columns[0]?.find((cell) => cell.day === "2026-10-30");
+    expect(codex28?.dominantProvider).toBe("codex");
+    expect(codex28?.totalTokens).toBe(200);
+    expect(codex30?.level).toBe(0);
+  });
+
+  it("computes last-day and 30-day provider totals accurately", () => {
+    const agyTotals = computeProviderWindowTotals(days, daily, "antigravity");
+    expect(agyTotals.lastDayTokens).toBe(2000);
+    expect(agyTotals.last30DaysTokens).toBe(2000);
+    expect(agyTotals.lastDayCostUsd).toBe(6);
+
+    const claudeTotals = computeProviderWindowTotals(days, daily, "claude");
+    expect(claudeTotals.lastDayTokens).toBe(0);
+    expect(claudeTotals.last30DaysTokens).toBe(800);
   });
 });
