@@ -4,6 +4,7 @@ import "./weft.css";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { startWeftBootScene } from "./bootScene";
 import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
+import { startPlatenComposer } from "./platenComposer";
 
 // Only a real page documents itself; tests and non-DOM importers load this module too.
 const pageRoot = typeof document === "undefined" ? null : document.documentElement;
@@ -14,6 +15,7 @@ if (pageRoot) {
   const stopCometCaret = startCometCaret({
     enabled: getClientSettings().animatedCaretEnabled,
   });
+  const stopPlatenComposer = startPlatenComposer();
   const unsubscribeCaretSettings = subscribeClientSettings(() => {
     setCometCaretEnabled(getClientSettings().animatedCaretEnabled);
   });
@@ -21,5 +23,6 @@ if (pageRoot) {
     unsubscribeCaretSettings();
     stopBootScene();
     stopCometCaret();
+    stopPlatenComposer();
   });
 }
