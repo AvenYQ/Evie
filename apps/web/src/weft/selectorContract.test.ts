@@ -4,6 +4,7 @@ import appSidebarLayoutSrc from "../components/AppSidebarLayout.tsx?raw";
 import commandSrc from "../components/ui/command.tsx?raw";
 import composerBannerSrc from "../components/chat/ComposerBanner.tsx?raw";
 import composerBannerStackSrc from "../components/chat/ComposerBannerStack.tsx?raw";
+import composerEditorTiptapSrc from "../components/ComposerPromptEditorTiptap.tsx?raw";
 import composerPrimaryActionsSrc from "../components/chat/ComposerPrimaryActions.tsx?raw";
 import composerStashBadgeSrc from "../components/chat/ComposerStashBadge.tsx?raw";
 import composerSurfaceSrc from "../components/chat/ComposerSurface.tsx?raw";
@@ -93,6 +94,11 @@ const CONTRACTS: ReadonlyArray<{
     file: "components/chat/ComposerSurface.tsx",
     source: composerSurfaceSrc,
     tokens: ["data-chat-composer-main-surface"],
+  },
+  {
+    file: "components/ComposerPromptEditorTiptap.tsx",
+    source: composerEditorTiptapSrc,
+    tokens: ["data-weft-editor-stage", "data-weft-prompt-suggestion", "data-weft-suggestion-text"],
   },
   {
     file: "components/chat/UsageLimitRecoveryBanner.tsx",

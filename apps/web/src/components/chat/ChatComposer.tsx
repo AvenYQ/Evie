@@ -334,8 +334,16 @@ import {
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
-import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+import {
+  promptSuggestionRemainder,
+  promptSuggestionToAccept,
+  usePromptSuggestion,
+} from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
+import {
+  triggerWeftPromptSubmitVapor,
+  triggerWeftPromptSuggestionAccept,
+} from "../../weft/promptSuggestionMotion";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -2520,8 +2528,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    const submittedPromptText = promptRef.current;
     const submission = submitComposerDraft({
-      prompt: promptRef.current,
+      prompt: submittedPromptText,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
@@ -2542,6 +2551,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    if (!activePendingProgress && submittedPromptText.trim().length > 0) {
+      triggerWeftPromptSubmitVapor(composerFormRef.current, submittedPromptText);
+    }
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -2747,6 +2759,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         submitComposer(event, mode, intent, { fromShortcut: true }),
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
+      onAcceptPromptSuggestion: (accepted) => {
+        triggerWeftPromptSuggestionAccept(composerFormRef.current, accepted);
+      },
     })(key, event, isTaskItem);
   };
 
@@ -4265,29 +4280,53 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : m(DEFAULT_COMPOSER_PLACEHOLDER)
                     }
-                    placeholderSuffix={
-                      offeredPromptSuggestion !== null ? (
-                        // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          aria-label={gt`Use suggested prompt`}
-                          className="pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground"
-                          onPointerDown={(event) => event.preventDefault()}
-                          onClick={() => {
-                            const accepted = promptSuggestionToAccept(
-                              offeredPromptSuggestion,
-                              promptRef.current,
-                            );
-                            if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
-                          }}
-                        >
-                          <Kbd variant="outline">⇥ Tab</Kbd>
-                        </button>
-                      ) : undefined
-                    }
+                    inlineSuggestion={(() => {
+                      if (
+                        offeredPromptSuggestion === null ||
+                        composerSuggestionsVisible ||
+                        (prompt.length > 0 && composerCursor !== prompt.length)
+                      ) {
+                        return null;
+                      }
+                      const remainder = promptSuggestionRemainder(offeredPromptSuggestion, prompt);
+                      if (remainder === null) return null;
+                      return {
+                        draft: prompt,
+                        remainder,
+                        suffix: (
+                          // The suggestion ignores pointer events so clicks reach the editor; only this hint opts back in.
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-label={gt`Use suggested prompt`}
+                            className="pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground"
+                            onPointerDown={(event) => event.preventDefault()}
+                            onClick={() => {
+                              const currentDraft = promptRef.current;
+                              const accepted = promptSuggestionToAccept(
+                                offeredPromptSuggestion,
+                                currentDraft,
+                              );
+                              if (accepted !== null) {
+                                triggerWeftPromptSuggestionAccept(composerFormRef.current, {
+                                  draft: currentDraft,
+                                  remainder: accepted,
+                                });
+                                applyPromptReplacementStable(
+                                  currentDraft.length,
+                                  currentDraft.length,
+                                  accepted,
+                                );
+                              }
+                            }}
+                          >
+                            <Kbd variant="outline">⇥ Tab</Kbd>
+                          </button>
+                        ),
+                      };
+                    })()}
                     disabled={
                       projectSelectionRequired ||
                       isChoiceOnlyPendingQuestion ||

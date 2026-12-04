@@ -1,0 +1,826 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EventId,
+  MessageId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  type ServerProvider,
+  type ServerSettings,
+  TextGenerationError,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
+
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import {
+  formatPromptSuggestionContext,
+  isLatestExecutedRun,
+  layerWithOptions,
+  repeatsUserAttachmentPrompt,
+} from "./PromptSuggestionWorker.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+
+const NOW = DateTime.makeUnsafe("2026-12-04T08:00:00.000Z");
+const PROJECT_ID = ProjectId.make("project:prompt-suggestion-test");
+const THREAD_ID = ThreadId.make("thread:prompt-suggestion-test");
+const ANTIGRAVITY_INSTANCE = ProviderInstanceId.make("antigravity");
+const CODEX_INSTANCE = ProviderInstanceId.make("codex");
+const CLAUDE_INSTANCE = ProviderInstanceId.make("claudeAgent");
+
+function makeRun(
+  overrides: Partial<OrchestrationV2Run> & { readonly id: RunId; readonly ordinal: number },
+): OrchestrationV2Run {
+  const instanceId = overrides.providerInstanceId ?? ANTIGRAVITY_INSTANCE;
+  return {
+    id: overrides.id,
+    threadId: overrides.threadId ?? THREAD_ID,
+    ordinal: overrides.ordinal,
+    providerInstanceId: instanceId,
+    modelSelection: overrides.modelSelection ?? {
+      instanceId,
+      model: "gemini-4-neon",
+    },
+    providerThreadId: overrides.providerThreadId ?? null,
+    userMessageId: overrides.userMessageId ?? MessageId.make(`msg:user:${overrides.ordinal}`),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: overrides.status ?? "completed",
+    requestedAt: NOW,
+    startedAt: overrides.startedAt === undefined ? NOW : overrides.startedAt,
+    completedAt: overrides.completedAt === undefined ? NOW : overrides.completedAt,
+    checkpointId: null,
+    contextHandoffId: null,
+    ...(overrides.freshContext !== undefined ? { freshContext: overrides.freshContext } : {}),
+  };
+}
+
+function makeMessage(
+  overrides: Partial<OrchestrationV2ConversationMessage> & {
+    readonly id: MessageId;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  },
+): OrchestrationV2ConversationMessage {
+  return {
+    id: overrides.id,
+    threadId: overrides.threadId ?? THREAD_ID,
+    runId: overrides.runId === undefined ? null : overrides.runId,
+    nodeId: null,
+    role: overrides.role,
+    text: overrides.text,
+    attachments: overrides.attachments ?? [],
+    streaming: overrides.streaming ?? false,
+    createdAt: NOW,
+    updatedAt: NOW,
+    createdBy: overrides.role === "user" ? "user" : "agent",
+    creationSource: "web",
+  };
+}
+
+function makeThread(overrides: Partial<OrchestrationV2AppThread> = {}): OrchestrationV2AppThread {
+  const instanceId = overrides.providerInstanceId ?? ANTIGRAVITY_INSTANCE;
+  return {
+    id: overrides.id ?? THREAD_ID,
+    projectId: overrides.projectId ?? PROJECT_ID,
+    title: "Test Thread",
+    providerInstanceId: instanceId,
+    modelSelection: overrides.modelSelection ?? { instanceId, model: "gemini-4-neon" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: overrides.worktreePath ?? null,
+    activeProviderThreadId: null,
+    lineage: overrides.lineage ?? {
+      rootThreadId: overrides.id ?? THREAD_ID,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+    forkedFrom: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    archivedAt: overrides.archivedAt ?? null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: overrides.deletedAt ?? null,
+    createdBy: "user",
+    creationSource: "web",
+    ...(overrides.delegatedFrom !== undefined ? { delegatedFrom: overrides.delegatedFrom } : {}),
+  };
+}
+
+function makeProviderSnapshot(input: {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: string;
+  readonly model: string;
+  readonly enabled?: boolean;
+}): ServerProvider {
+  return {
+    instanceId: input.instanceId,
+    driver: ProviderDriverKind.make(input.driver),
+    displayName: input.driver,
+    enabled: input.enabled ?? true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-04T08:00:00.000Z",
+    supportsTextGeneration: true,
+    slashCommands: [],
+    skills: [],
+    models: [
+      {
+        slug: input.model,
+        name: input.model,
+        isCustom: false,
+        supportsTextGeneration: true,
+        capabilities: null,
+      },
+    ],
+  };
+}
+
+interface WorkerHarnessOptions {
+  readonly thread?: OrchestrationV2AppThread;
+  readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly settings?: Partial<ServerSettings>;
+  readonly nativeOutcome?: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  }) => Effect.Effect<"published" | "unavailable">;
+  readonly generateSuggestion?: (
+    input: TextGeneration.PromptSuggestionGenerationInput,
+  ) => Effect.Effect<TextGeneration.PromptSuggestionGenerationResult, TextGenerationError>;
+  readonly codexNativeGracePeriod?: Duration.Input;
+  readonly generationTimeout?: Duration.Input;
+}
+
+const makeWorkerHarness = (options: WorkerHarnessOptions = {}) =>
+  Effect.gen(function* () {
+    const eventsPubSub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+    const published = yield* Queue.unbounded<{
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly text: string;
+      readonly onlyIfMissing?: boolean;
+    }>();
+    const generationCalls = yield* Ref.make<Array<TextGeneration.PromptSuggestionGenerationInput>>(
+      [],
+    );
+
+    const threadRef = yield* Ref.make(options.thread ?? makeThread());
+    const runsRef = yield* Ref.make<ReadonlyArray<OrchestrationV2Run>>(options.runs ?? []);
+    const messagesRef = yield* Ref.make<ReadonlyArray<OrchestrationV2ConversationMessage>>(
+      options.messages ?? [],
+    );
+    const providerThreadsRef = yield* Ref.make<ReadonlyArray<OrchestrationV2ProviderThread>>(
+      options.providerThreads ?? [],
+    );
+    const settingsRef = yield* Ref.make<ServerSettings>({
+      ...DEFAULT_SERVER_SETTINGS,
+      promptSuggestionsEnabled: true,
+      textGenerationModelSelection: {
+        instanceId: CODEX_INSTANCE,
+        model: "gpt-5.4-mini",
+      },
+      ...options.settings,
+    });
+
+    const instances = new Map<ProviderInstanceId, ProviderInstance>([
+      [
+        ANTIGRAVITY_INSTANCE,
+        {
+          instanceId: ANTIGRAVITY_INSTANCE,
+          driverKind: ProviderDriverKind.make("antigravity"),
+          snapshot: {
+            getSnapshot: Effect.succeed(
+              makeProviderSnapshot({
+                instanceId: ANTIGRAVITY_INSTANCE,
+                driver: "antigravity",
+                model: "gemini-4-neon",
+              }),
+            ),
+          },
+        } as ProviderInstance,
+      ],
+      [
+        CODEX_INSTANCE,
+        {
+          instanceId: CODEX_INSTANCE,
+          driverKind: ProviderDriverKind.make("codex"),
+          snapshot: {
+            getSnapshot: Effect.succeed(
+              makeProviderSnapshot({
+                instanceId: CODEX_INSTANCE,
+                driver: "codex",
+                model: "gpt-5.4-mini",
+              }),
+            ),
+          },
+        } as ProviderInstance,
+      ],
+      [
+        CLAUDE_INSTANCE,
+        {
+          instanceId: CLAUDE_INSTANCE,
+          driverKind: ProviderDriverKind.make("claudeAgent"),
+          snapshot: {
+            getSnapshot: Effect.succeed(
+              makeProviderSnapshot({
+                instanceId: CLAUDE_INSTANCE,
+                driver: "claudeAgent",
+                model: "claude-haiku-4-5",
+              }),
+            ),
+          },
+        } as ProviderInstance,
+      ],
+    ]);
+
+    const workerLayer = layerWithOptions({
+      codexNativeGracePeriod: options.codexNativeGracePeriod ?? "6 seconds",
+      generationTimeout: options.generationTimeout ?? "30 seconds",
+    }).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            Orchestrator.OrchestratorV2,
+            Orchestrator.OrchestratorV2.of({
+              streamDomainEvents: Stream.fromPubSub(eventsPubSub),
+            } as unknown as Orchestrator.OrchestratorV2["Service"]),
+          ),
+          Layer.succeed(
+            ProjectionStore.ProjectionStoreV2,
+            ProjectionStore.ProjectionStoreV2.of({
+              getThreadRecords: () =>
+                Effect.all({
+                  thread: Ref.get(threadRef),
+                  messages: Ref.get(messagesRef),
+                  runs: Ref.get(runsRef),
+                  providerThreads: Ref.get(providerThreadsRef),
+                }) as never,
+            } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          ),
+          Layer.succeed(
+            ProjectStore.ProjectStoreV2,
+            ProjectStore.ProjectStoreV2.of({
+              get: (projectId: ProjectId) =>
+                Effect.succeed(
+                  projectId === PROJECT_ID
+                    ? Option.some({
+                        id: PROJECT_ID,
+                        title: "Demo",
+                        workspaceRoot: "/tmp/demo-project",
+                      })
+                    : Option.none(),
+                ),
+            } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          ),
+          Layer.succeed(
+            ProviderSessionManager.ProviderSessionManagerV2,
+            ProviderSessionManager.ProviderSessionManagerV2.of({
+              publishPromptSuggestion: (input: {
+                readonly threadId: ThreadId;
+                readonly runId: RunId;
+                readonly text: string;
+                readonly onlyIfMissing?: boolean;
+              }) => Queue.offer(published, input).pipe(Effect.asVoid),
+              awaitNativePromptSuggestion: (input: {
+                readonly threadId: ThreadId;
+                readonly runId: RunId;
+              }) => (options.nativeOutcome ? options.nativeOutcome(input) : Effect.never),
+            } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
+          ),
+          Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+              getInstance: (id: ProviderInstanceId) => Effect.succeed(instances.get(id)),
+              listInstances: Effect.succeed(Array.from(instances.values())),
+            } as unknown as ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]),
+          ),
+          Layer.succeed(
+            ServerSettingsService.ServerSettingsService,
+            ServerSettingsService.ServerSettingsService.of({
+              getSettings: Ref.get(settingsRef),
+            } as unknown as ServerSettingsService.ServerSettingsService["Service"]),
+          ),
+          Layer.succeed(
+            TextGeneration.TextGeneration,
+            TextGeneration.TextGeneration.of({
+              generateCommitMessage: () => Effect.die("unused"),
+              generatePrContent: () => Effect.die("unused"),
+              generateBranchName: () => Effect.die("unused"),
+              generateThreadTitle: () => Effect.die("unused"),
+              generateReviewGuide: () => Effect.die("unused"),
+              generateTranscriptionPostProcessing: () => Effect.die("unused"),
+              generatePromptSuggestion: (input) =>
+                Ref.update(generationCalls, (current) => [...current, input]).pipe(
+                  Effect.andThen(
+                    options.generateSuggestion
+                      ? options.generateSuggestion(input)
+                      : Effect.succeed({ suggestion: "继续把单元测试补上" }),
+                  ),
+                ),
+            }),
+          ),
+          Layer.succeed(FileSystem.FileSystem, {
+            exists: () => Effect.succeed(false),
+          } as unknown as FileSystem.FileSystem),
+        ),
+      ),
+    );
+
+    yield* Layer.build(workerLayer);
+    yield* Effect.yieldNow;
+
+    const emitRunEvent = (type: "run.created" | "run.updated", run: OrchestrationV2Run) =>
+      PubSub.publish(eventsPubSub, {
+        id: EventId.make(`evt:${type}:${run.id}:${run.status}`),
+        threadId: run.threadId,
+        occurredAt: NOW,
+        type,
+        payload: run,
+      } as OrchestrationV2DomainEvent).pipe(Effect.asVoid);
+
+    return {
+      emitRunEvent,
+      published,
+      generationCalls,
+      runsRef,
+      settingsRef,
+    };
+  });
+
+describe("PromptSuggestionWorker pure helpers", () => {
+  it("formats recent turns and drops history before /clear (freshContext)", () => {
+    const run1 = makeRun({ id: RunId.make("run:1"), ordinal: 1 });
+    const run2 = makeRun({ id: RunId.make("run:2"), ordinal: 2, freshContext: true });
+    const messages = [
+      makeMessage({
+        id: MessageId.make("msg:user:1"),
+        runId: run1.id,
+        role: "user",
+        text: "旧话题内容",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:1"),
+        runId: run1.id,
+        role: "assistant",
+        text: "旧话题回复",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:user:2"),
+        runId: run2.id,
+        role: "user",
+        text: "实现 Antigravity 下一条提示词建议",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:2"),
+        runId: run2.id,
+        role: "assistant",
+        text: "已接通后端生成逻辑，下一步可以补测试。",
+      }),
+    ];
+
+    const formatted = formatPromptSuggestionContext({
+      messages,
+      runs: [run1, run2],
+      targetRunId: run2.id,
+    });
+
+    assert.isNotNull(formatted);
+    assert.notInclude(formatted!.conversation, "旧话题内容");
+    assert.include(formatted!.conversation, "实现 Antigravity 下一条提示词建议");
+    assert.include(formatted!.conversation, "已接通后端生成逻辑");
+  });
+
+  it("ignores queued runs cancelled before starting when checking latest executed run", () => {
+    const run1 = makeRun({ id: RunId.make("run:1"), ordinal: 1, status: "completed" });
+    const steeredQueued = makeRun({
+      id: RunId.make("run:2"),
+      ordinal: 2,
+      status: "cancelled",
+      startedAt: null,
+    });
+    const newerRunning = makeRun({
+      id: RunId.make("run:3"),
+      ordinal: 3,
+      status: "running",
+      completedAt: null,
+    });
+
+    assert.isTrue(isLatestExecutedRun([run1, steeredQueued], run1.id));
+    assert.isFalse(isLatestExecutedRun([run1, steeredQueued, newerRunning], run1.id));
+  });
+
+  it("detects attachment prompt repetition case-insensitively", () => {
+    const withAttachment = makeMessage({
+      id: MessageId.make("msg:user:attach"),
+      role: "user",
+      text: "Check this screenshot",
+      attachments: [
+        {
+          id: "att-1",
+          type: "image",
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 128,
+        },
+      ],
+    });
+    assert.isTrue(repeatsUserAttachmentPrompt(withAttachment, "check this screenshot"));
+    assert.isFalse(repeatsUserAttachmentPrompt(withAttachment, "fix the layout bug"));
+  });
+});
+
+describe("PromptSuggestionWorker", () => {
+  it.effect(
+    "generates and publishes a suggestion immediately after an Antigravity turn completes",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = makeRun({
+            id: RunId.make("run:ag:1"),
+            ordinal: 1,
+            providerInstanceId: ANTIGRAVITY_INSTANCE,
+          });
+          const harness = yield* makeWorkerHarness({
+            runs: [run1],
+            messages: [
+              makeMessage({
+                id: run1.userMessageId,
+                runId: run1.id,
+                role: "user",
+                text: "帮我检查一下为什么只有 Claude 有下一条提示词",
+              }),
+              makeMessage({
+                id: MessageId.make("msg:assistant:1"),
+                runId: run1.id,
+                role: "assistant",
+                text: "我已经查明原因并实现了 Antigravity 的支持。",
+              }),
+            ],
+          });
+
+          yield* harness.emitRunEvent("run.updated", run1);
+          const item = yield* Queue.take(harness.published);
+          assert.deepEqual(item, {
+            threadId: THREAD_ID,
+            runId: run1.id,
+            text: "继续把单元测试补上",
+            onlyIfMissing: true,
+          });
+          assert.equal((yield* Ref.get(harness.generationCalls)).length, 1);
+
+          // Duplicate completed event for the same run must not regenerate.
+          yield* harness.emitRunEvent("run.updated", run1);
+          yield* TestClock.adjust("1 second");
+          assert.equal((yield* Ref.get(harness.generationCalls)).length, 1);
+        }),
+      ),
+  );
+
+  it.effect("skips Claude runs and skips when promptSuggestionsEnabled is false", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const claudeRun = makeRun({
+          id: RunId.make("run:claude:1"),
+          ordinal: 1,
+          providerInstanceId: CLAUDE_INSTANCE,
+        });
+        const harness = yield* makeWorkerHarness({
+          runs: [claudeRun],
+          messages: [
+            makeMessage({
+              id: claudeRun.userMessageId,
+              runId: claudeRun.id,
+              role: "user",
+              text: "hi",
+            }),
+            makeMessage({
+              id: MessageId.make("msg:a:1"),
+              runId: claudeRun.id,
+              role: "assistant",
+              text: "hello",
+            }),
+          ],
+        });
+
+        yield* harness.emitRunEvent("run.updated", claudeRun);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Ref.get(harness.generationCalls)).length, 0);
+
+        const agRun = makeRun({
+          id: RunId.make("run:ag:disabled"),
+          ordinal: 2,
+          providerInstanceId: ANTIGRAVITY_INSTANCE,
+        });
+        yield* Ref.update(harness.settingsRef, (current) => ({
+          ...current,
+          promptSuggestionsEnabled: false,
+        }));
+        yield* Ref.set(harness.runsRef, [claudeRun, agRun]);
+        yield* harness.emitRunEvent("run.updated", agRun);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Ref.get(harness.generationCalls)).length, 0);
+      }),
+    ),
+  );
+
+  it.effect("falls back immediately for Codex when native suggestion reports unavailable", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const codexRun = makeRun({
+          id: RunId.make("run:codex:fail"),
+          ordinal: 1,
+          providerInstanceId: CODEX_INSTANCE,
+        });
+        const harness = yield* makeWorkerHarness({
+          runs: [codexRun],
+          messages: [
+            makeMessage({
+              id: codexRun.userMessageId,
+              runId: codexRun.id,
+              role: "user",
+              text: "refactor parser",
+            }),
+            makeMessage({
+              id: MessageId.make("msg:a:codex"),
+              runId: codexRun.id,
+              role: "assistant",
+              text: "Refactored parser.",
+            }),
+          ],
+          nativeOutcome: () => Effect.succeed("unavailable"),
+          generateSuggestion: () => Effect.succeed({ suggestion: "Run parser tests" }),
+        });
+
+        yield* harness.emitRunEvent("run.updated", codexRun);
+        const item = yield* Queue.take(harness.published);
+        assert.equal(item.text, "Run parser tests");
+      }),
+    ),
+  );
+
+  it.effect(
+    "falls back for Codex after the native grace period times out, and skips if native publishes",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const codexRun1 = makeRun({
+            id: RunId.make("run:codex:native-ok"),
+            ordinal: 1,
+            providerInstanceId: CODEX_INSTANCE,
+          });
+          const harnessOk = yield* makeWorkerHarness({
+            runs: [codexRun1],
+            messages: [
+              makeMessage({
+                id: codexRun1.userMessageId,
+                runId: codexRun1.id,
+                role: "user",
+                text: "step 1",
+              }),
+              makeMessage({
+                id: MessageId.make("msg:a:1"),
+                runId: codexRun1.id,
+                role: "assistant",
+                text: "done 1",
+              }),
+            ],
+            nativeOutcome: () => Effect.succeed("published"),
+          });
+          yield* harnessOk.emitRunEvent("run.updated", codexRun1);
+          yield* TestClock.adjust("10 seconds");
+          assert.equal((yield* Ref.get(harnessOk.generationCalls)).length, 0);
+
+          const codexRun2 = makeRun({
+            id: RunId.make("run:codex:timeout"),
+            ordinal: 1,
+            providerInstanceId: CODEX_INSTANCE,
+          });
+          const harnessTimeout = yield* makeWorkerHarness({
+            runs: [codexRun2],
+            messages: [
+              makeMessage({
+                id: codexRun2.userMessageId,
+                runId: codexRun2.id,
+                role: "user",
+                text: "step 2",
+              }),
+              makeMessage({
+                id: MessageId.make("msg:a:2"),
+                runId: codexRun2.id,
+                role: "assistant",
+                text: "done 2",
+              }),
+            ],
+            nativeOutcome: () => Effect.never,
+            codexNativeGracePeriod: "6 seconds",
+            generateSuggestion: () => Effect.succeed({ suggestion: "Verify timeout fallback" }),
+          });
+          yield* harnessTimeout.emitRunEvent("run.updated", codexRun2);
+          yield* TestClock.adjust("5 seconds");
+          assert.equal((yield* Ref.get(harnessTimeout.generationCalls)).length, 0);
+          yield* TestClock.adjust("2 seconds");
+          const item = yield* Queue.take(harnessTimeout.published);
+          assert.equal(item.text, "Verify timeout fallback");
+        }),
+      ),
+  );
+
+  it.effect(
+    "falls back to another text-generation provider when the primary model fails at runtime",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = makeRun({
+            id: RunId.make("run:ag:fallback-provider"),
+            ordinal: 1,
+            providerInstanceId: ANTIGRAVITY_INSTANCE,
+          });
+          const harness = yield* makeWorkerHarness({
+            runs: [run1],
+            messages: [
+              makeMessage({ id: run1.userMessageId, runId: run1.id, role: "user", text: "deploy" }),
+              makeMessage({
+                id: MessageId.make("msg:a:1"),
+                runId: run1.id,
+                role: "assistant",
+                text: "Built release.",
+              }),
+            ],
+            generateSuggestion: (input) =>
+              input.modelSelection.instanceId === CODEX_INSTANCE
+                ? Effect.fail(
+                    new TextGenerationError({
+                      operation: "generatePromptSuggestion",
+                      detail: "codex relay error",
+                    }),
+                  )
+                : Effect.succeed({ suggestion: "Smoke test the build" }),
+          });
+
+          yield* harness.emitRunEvent("run.updated", run1);
+          const item = yield* Queue.take(harness.published);
+          assert.equal(item.text, "Smoke test the build");
+          const calls = yield* Ref.get(harness.generationCalls);
+          assert.equal(calls.length, 2);
+          assert.equal(calls[0]?.modelSelection.instanceId, CODEX_INSTANCE);
+          assert.notEqual(calls[1]?.modelSelection.instanceId, CODEX_INSTANCE);
+        }),
+      ),
+  );
+
+  it.effect("cancels an in-flight suggestion when a newer run starts on the same thread", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const run1 = makeRun({
+          id: RunId.make("run:ag:preempt-1"),
+          ordinal: 1,
+          providerInstanceId: ANTIGRAVITY_INSTANCE,
+        });
+        const run2 = makeRun({
+          id: RunId.make("run:ag:preempt-2"),
+          ordinal: 2,
+          status: "running",
+          completedAt: null,
+          providerInstanceId: ANTIGRAVITY_INSTANCE,
+        });
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const harness = yield* makeWorkerHarness({
+          runs: [run1],
+          messages: [
+            makeMessage({ id: run1.userMessageId, runId: run1.id, role: "user", text: "first" }),
+            makeMessage({
+              id: MessageId.make("msg:a:1"),
+              runId: run1.id,
+              role: "assistant",
+              text: "done",
+            }),
+          ],
+          generateSuggestion: () =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({ suggestion: "stale suggestion" }),
+            ),
+        });
+
+        yield* harness.emitRunEvent("run.updated", run1);
+        yield* Deferred.await(started);
+
+        yield* Ref.set(harness.runsRef, [run1, run2]);
+        yield* harness.emitRunEvent("run.created", run2);
+        yield* Deferred.succeed(release, undefined);
+        yield* TestClock.adjust("1 second");
+
+        assert.isTrue(Option.isNone(yield* Queue.poll(harness.published)));
+      }),
+    ),
+  );
+
+  it.effect(
+    "skips delegated threads and suppresses suggestions that repeat attachment prompts",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const delegatedRun = makeRun({
+            id: RunId.make("run:delegated:1"),
+            ordinal: 1,
+            providerInstanceId: ANTIGRAVITY_INSTANCE,
+          });
+          const delegatedHarness = yield* makeWorkerHarness({
+            thread: makeThread({
+              lineage: {
+                rootThreadId: ThreadId.make("thread:parent"),
+                parentThreadId: ThreadId.make("thread:parent"),
+                relationshipToParent: "subagent",
+              },
+            }),
+            runs: [delegatedRun],
+            messages: [
+              makeMessage({
+                id: delegatedRun.userMessageId,
+                runId: delegatedRun.id,
+                role: "user",
+                text: "task",
+              }),
+              makeMessage({
+                id: MessageId.make("msg:a:del"),
+                runId: delegatedRun.id,
+                role: "assistant",
+                text: "done",
+              }),
+            ],
+          });
+          yield* delegatedHarness.emitRunEvent("run.updated", delegatedRun);
+          yield* TestClock.adjust("1 second");
+          assert.equal((yield* Ref.get(delegatedHarness.generationCalls)).length, 0);
+
+          const attachRun = makeRun({
+            id: RunId.make("run:attach:1"),
+            ordinal: 1,
+            providerInstanceId: ANTIGRAVITY_INSTANCE,
+          });
+          const attachHarness = yield* makeWorkerHarness({
+            runs: [attachRun],
+            messages: [
+              makeMessage({
+                id: attachRun.userMessageId,
+                runId: attachRun.id,
+                role: "user",
+                text: "Fix this screenshot",
+                attachments: [
+                  {
+                    id: "att-1",
+                    type: "image",
+                    name: "bug.png",
+                    mimeType: "image/png",
+                    sizeBytes: 256,
+                  },
+                ],
+              }),
+              makeMessage({
+                id: MessageId.make("msg:a:att"),
+                runId: attachRun.id,
+                role: "assistant",
+                text: "Looks fixed.",
+              }),
+            ],
+            generateSuggestion: () => Effect.succeed({ suggestion: "fix this screenshot" }),
+          });
+          yield* attachHarness.emitRunEvent("run.updated", attachRun);
+          yield* TestClock.adjust("1 second");
+          assert.isTrue(Option.isNone(yield* Queue.poll(attachHarness.published)));
+        }),
+      ),
+  );
+});

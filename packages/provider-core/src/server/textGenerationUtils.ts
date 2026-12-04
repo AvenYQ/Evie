@@ -85,6 +85,27 @@ export function sanitizeThreadTitle(raw: string): string {
   return `${normalized.slice(0, end).trimEnd()}...`;
 }
 
+const MAX_PROMPT_SUGGESTION_CHARS = 200;
+const INVALID_PROMPT_SUGGESTIONS = new Set(["null", "none", "(none)", "n/a", "suggestion"]);
+
+export function sanitizePromptSuggestion(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  let normalized = raw.trim().replace(/\s+/g, " ");
+  if (normalized.length === 0) return null;
+  normalized = normalized
+    .replace(/^(['"`])((?:(?!\1).)*)\1$/, "$2")
+    .replace(/^“([^”]*)”$/, "$1")
+    .trim();
+  if (normalized.length === 0 || normalized.length > MAX_PROMPT_SUGGESTION_CHARS) {
+    return null;
+  }
+  const lower = normalized.toLowerCase();
+  if (INVALID_PROMPT_SUGGESTIONS.has(lower) || lower.startsWith("delegated task")) {
+    return null;
+  }
+  return normalized;
+}
+
 function cliLabel(cliName: string): string {
   const capitalized = cliName.charAt(0).toUpperCase() + cliName.slice(1);
   return `${capitalized} CLI (\`${cliName}\`)`;

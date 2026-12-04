@@ -1,0 +1,171 @@
+/* Evie Prompt Suggestion Motion — co-breathing stardust, curved Tab glide, and traveling rim glow. */
+
+html[data-weft] [data-weft-prompt-suggestion="true"] {
+  --weft-suggestion-accent: var(--app-theme-accent, var(--primary));
+  --weft-suggestion-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--foreground) 62%, var(--weft-suggestion-accent) 38%) 54%,
+    transparent
+  );
+  word-spacing: 0.01px;
+  animation: weft-suggestion-reveal 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text="true"] {
+  color: var(--weft-suggestion-color);
+  opacity: var(--weft-suggestion-breath, 0.88);
+  will-change: opacity;
+}
+
+@keyframes weft-suggestion-reveal {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* Canvas layer inside [data-chat-composer-main-surface="true"] for stardust aura, gliding caret & trailing motes */
+.weft-suggestion-canvas {
+  position: absolute;
+  inset: -22px -14px;
+  width: calc(100% + 28px);
+  height: calc(100% + 44px);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Traveling 1px specular border highlight coupled to the Tab glide curve */
+.weft-suggestion-rim {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.25px;
+  pointer-events: none;
+  z-index: 25;
+  opacity: 0;
+  background: radial-gradient(
+    var(--weft-rim-rx, 160px) var(--weft-rim-ry, 92px) at var(--weft-rim-x, 50%) 30%,
+    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 92%, #ffffff 24%) 0%,
+    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 52%, transparent) 46%,
+    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 16%, transparent) 74%,
+    transparent 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  will-change: opacity, background;
+}
+
+/* Soft outer bloom gliding behind the composer card */
+.weft-suggestion-bloom {
+  position: absolute;
+  inset: -14px;
+  border-radius: calc(1rem + 12px);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background: radial-gradient(
+    var(--weft-bloom-rx, 196px) var(--weft-bloom-ry, 102px) at var(--weft-rim-x, 50%) 34%,
+    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 42%, transparent) 0%,
+    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 16%, transparent) 48%,
+    transparent 76%
+  );
+  filter: blur(12px);
+  will-change: opacity, background;
+}
+
+/* Caret-synchronized materialize overlay aligned pixel-for-pixel in the editor grid cell */
+.weft-suggestion-materialize {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
+  pointer-events: none;
+  z-index: 15;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-spacing: 0.01px;
+  line-height: 1.625;
+}
+
+.weft-suggestion-mat-ghost {
+  color: transparent;
+}
+
+.weft-suggestion-mat-prefix {
+  color: var(--foreground);
+}
+
+.weft-suggestion-mat-remainder {
+  color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--foreground) 62%, var(--app-theme-accent, var(--primary)) 38%) 54%,
+    transparent
+  );
+}
+
+.weft-suggestion-mat-solid {
+  position: absolute;
+  inset: 0;
+  color: var(--foreground);
+  pointer-events: none;
+}
+
+/* Hide underlying Tiptap text & native caret cleanly during the 820ms glide to prevent double rendering */
+[data-weft-editor-stage="true"][data-weft-suggestion-gliding="true"] .composer-tiptap,
+[data-weft-editor-stage="true"][data-weft-suggestion-gliding="true"]
+  [data-testid="composer-editor"] {
+  color: transparent !important;
+  caret-color: transparent !important;
+}
+
+/* Gentle upward blur-vaporize on prompt send */
+.weft-suggestion-vapor {
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
+  pointer-events: none;
+  z-index: 16;
+  color: var(--foreground);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-spacing: 0.01px;
+  line-height: 1.625;
+  animation: weft-suggestion-vaporize 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes weft-suggestion-vaporize {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-9px) scale(0.992);
+    filter: blur(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-weft] [data-weft-prompt-suggestion="true"],
+  .weft-suggestion-vapor {
+    animation: none !important;
+  }
+
+  .weft-suggestion-canvas,
+  .weft-suggestion-rim,
+  .weft-suggestion-bloom,
+  .weft-suggestion-materialize,
+  .weft-suggestion-vapor {
+    display: none !important;
+  }
+}

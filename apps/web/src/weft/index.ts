@@ -5,6 +5,7 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { startWeftBootScene } from "./bootScene";
 import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
 import { startPlatenComposer } from "./platenComposer";
+import { startPromptSuggestionMotion } from "./promptSuggestionMotion";
 
 // Only a real page documents itself; tests and non-DOM importers load this module too.
 const pageRoot = typeof document === "undefined" ? null : document.documentElement;
@@ -16,6 +17,7 @@ if (pageRoot) {
     enabled: getClientSettings().animatedCaretEnabled,
   });
   const stopPlatenComposer = startPlatenComposer();
+  const stopPromptSuggestionMotion = startPromptSuggestionMotion();
   const unsubscribeCaretSettings = subscribeClientSettings(() => {
     setCometCaretEnabled(getClientSettings().animatedCaretEnabled);
   });
@@ -24,5 +26,6 @@ if (pageRoot) {
     stopBootScene();
     stopCometCaret();
     stopPlatenComposer();
+    stopPromptSuggestionMotion();
   });
 }

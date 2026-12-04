@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
+import { buildPromptSuggestionPrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("normalizeCliError", () => {
@@ -33,5 +33,16 @@ describe("buildThreadTitlePrompt", () => {
     expect(buildThreadTitlePrompt({ message: "Fix login", instructions: " " }).prompt).toContain(
       "3-8 words, fewer than 40 characters.",
     );
+  });
+});
+
+describe("buildPromptSuggestionPrompt", () => {
+  it("includes conversation context, language matching rule, and nullable suggestion schema", () => {
+    const { prompt } = buildPromptSuggestionPrompt({
+      conversation: "USER:\n修一下登录报错\n\nASSISTANT:\n已修复并验证通过。",
+    });
+    expect(prompt).toContain("Match the language of the user's recent messages");
+    expect(prompt).toContain("修一下登录报错");
+    expect(prompt).toContain("已修复并验证通过。");
   });
 });

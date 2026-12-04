@@ -202,6 +202,12 @@ export interface ComposerPromptEditorProps {
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
+  /** Inline ghost prompt suggestion (empty or prefix continuation) styled by Weft motion. */
+  inlineSuggestion?: {
+    readonly draft: string;
+    readonly remainder: string;
+    readonly suffix?: ReactNode;
+  } | null;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -1069,6 +1075,7 @@ function ComposerPromptEditorTiptapInner(
     className,
     placeholderClassName,
     placeholderSuffix,
+    inlineSuggestion,
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -2173,6 +2180,7 @@ function ComposerPromptEditorTiptapInner(
       <ComposerContextRecordsContext value={contextRecords}>
         <ComposerCitationCommentContext value={citationCommentActions}>
           <div
+            data-weft-editor-stage="true"
             className={cn(
               "relative grid grid-cols-[minmax(0,1fr)] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
               containerClassName,
@@ -2222,7 +2230,26 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
+            {contextRecords.size === 0 &&
+            inlineSuggestion &&
+            inlineSuggestion.remainder.length > 0 ? (
+              <div
+                data-weft-prompt-suggestion="true"
+                data-weft-suggestion-mode={inlineSuggestion.draft.length === 0 ? "empty" : "prefix"}
+                className={cn(
+                  "pointer-events-none relative col-start-1 row-start-1 whitespace-pre-wrap wrap-break-word leading-relaxed text-placeholder",
+                  placeholderClassName,
+                )}
+              >
+                {inlineSuggestion.draft.length > 0 ? (
+                  <span className="invisible" aria-hidden="true">
+                    {inlineSuggestion.draft}
+                  </span>
+                ) : null}
+                <span data-weft-suggestion-text="true">{inlineSuggestion.remainder}</span>
+                {inlineSuggestion.suffix}
+              </div>
+            ) : isEmpty && contextRecords.size === 0 && placeholder ? (
               <div
                 className={cn(
                   "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder",

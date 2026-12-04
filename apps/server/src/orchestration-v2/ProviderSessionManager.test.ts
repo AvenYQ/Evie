@@ -3718,6 +3718,74 @@ it.effect(
     }),
 );
 
+it.effect(
+  "publishes fallback suggestions without overwriting native suggestions and records native outcomes",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-fallback-suggestion");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const created = yield* makeThreadCreatedEvent({
+          idAllocator,
+          threadId,
+          now,
+        });
+        yield* eventSink.write({ events: [created] });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        const run1 = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const run2 = idAllocator.derive.run({ threadId, ordinal: 2 });
+
+        const received = yield* Queue.unbounded<OrchestrationV2PromptSuggestion>();
+        yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.runForEach((suggestion) => Queue.offer(received, suggestion)),
+          Effect.forkScoped,
+        );
+        assert.isNull(yield* Queue.take(received));
+
+        // Native suggestion publishes and signals outcome immediately.
+        yield* Queue.offer(queue!, {
+          type: "prompt_suggestion.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId: run1,
+          text: "native suggestion",
+        });
+        assert.deepEqual(yield* Queue.take(received), { runId: run1, text: "native suggestion" });
+        assert.equal(
+          yield* manager.awaitNativePromptSuggestion({ threadId, runId: run1 }),
+          "published",
+        );
+
+        // Fallback publish with onlyIfMissing must not overwrite the native suggestion for the same run.
+        yield* manager.publishPromptSuggestion({
+          threadId,
+          runId: run1,
+          text: "late fallback",
+          onlyIfMissing: true,
+        });
+        // A fallback for a later run with no native suggestion publishes normally.
+        yield* manager.publishPromptSuggestion({
+          threadId,
+          runId: run2,
+          text: "fallback for run 2",
+          onlyIfMissing: true,
+        });
+        assert.deepEqual(yield* Queue.take(received), { runId: run2, text: "fallback for run 2" });
+      });
+
+      yield* effect.pipe(Effect.scoped, Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
+
 const openSessionWithBackgroundCommand = (fixtureName: string) =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;

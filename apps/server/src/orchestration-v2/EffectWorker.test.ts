@@ -128,6 +128,8 @@ function layerExecutorFor(input: {
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
         subscribePromptSuggestion: () => Stream.empty,
+        publishPromptSuggestion: () => Effect.void,
+        awaitNativePromptSuggestion: () => Effect.never,
       }),
     ),
     Layer.succeed(

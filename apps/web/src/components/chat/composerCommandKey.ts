@@ -17,7 +17,7 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
 } from "../../composer-logic";
-import { promptSuggestionToAccept } from "./usePromptSuggestion";
+import { promptSuggestionRemainder, promptSuggestionToAccept } from "./usePromptSuggestion";
 import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
 import { composerTargetKey } from "../../composerDraftStore";
 import {
@@ -87,9 +87,13 @@ export function composerCommandKeyHandler(input: {
     dispatchMode: ComposerDispatchMode,
     submissionIntent: ComposerSubmissionIntent,
   ) => void;
-  /** Predicted next prompt that Tab fills into an empty composer; Escape dismisses it. */
+  /** Predicted next prompt that Tab fills into an empty or prefix-matching composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
+  readonly onAcceptPromptSuggestion?: (accepted: {
+    readonly draft: string;
+    readonly remainder: string;
+  }) => void;
 }) {
   const {
     keybindings,
@@ -126,6 +130,7 @@ export function composerCommandKeyHandler(input: {
     submitComposer,
     promptSuggestion,
     dismissPromptSuggestion,
+    onAcceptPromptSuggestion,
   } = input;
 
   // The composer persists across threads. A recall from thread A must not
@@ -249,7 +254,10 @@ export function composerCommandKeyHandler(input: {
     const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
-      if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
+      if (
+        !menuIsActive &&
+        promptSuggestionRemainder(promptSuggestion, promptRef.current) !== null
+      ) {
         dismissPromptSuggestion();
         return true;
       }
@@ -277,10 +285,19 @@ export function composerCommandKeyHandler(input: {
         return true;
       }
     }
-    const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
+    const currentDraft = promptRef.current;
+    const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, currentDraft);
+    const selectionForSuggestion =
+      currentDraft.length === 0 ? null : composerEditorRef.current?.readSelectionRange();
+    const caretAtDraftEnd =
+      currentDraft.length === 0 ||
+      (selectionForSuggestion != null &&
+        selectionForSuggestion.start === selectionForSuggestion.end &&
+        selectionForSuggestion.end === currentDraft.length);
     if (
       key === "Tab" &&
       acceptedSuggestion !== null &&
+      caretAtDraftEnd &&
       !menuIsActive &&
       !event.shiftKey &&
       !event.altKey &&
@@ -289,8 +306,9 @@ export function composerCommandKeyHandler(input: {
       !event.isComposing &&
       event.keyCode !== 229
     ) {
+      onAcceptPromptSuggestion?.({ draft: currentDraft, remainder: acceptedSuggestion });
       // The typing guard must see this draft, so an approval that lands next is not answered with it.
-      return applyPromptReplacement(0, 0, acceptedSuggestion);
+      return applyPromptReplacement(currentDraft.length, currentDraft.length, acceptedSuggestion);
     }
     if ((key === "ArrowUp" || key === "ArrowDown") && submissionIntent === null) {
       return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);

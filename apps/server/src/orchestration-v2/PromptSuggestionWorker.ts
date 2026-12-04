@@ -1,0 +1,521 @@
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import {
+  isDelegatedAppThread,
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  resolveProjectProviderInstanceEnabled,
+  type ModelSelection,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type ProjectId,
+  type ProviderDriverKind,
+  type RunId,
+  type ServerSettings,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { limitTitleMessage } from "@t3tools/provider-core/server/threadTitleContext";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { forkParked } from "../serverActivation.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+
+const CLAUDE_DRIVER = "claudeAgent";
+const CODEX_DRIVER = "codex";
+const DEFAULT_CODEX_NATIVE_GRACE_PERIOD: Duration.Input = "6 seconds";
+const DEFAULT_GENERATION_TIMEOUT: Duration.Input = "30 seconds";
+const MAX_SEEN_COMPLETED_RUNS = 512;
+const MAX_CONTEXT_MESSAGES = 8;
+const MAX_CONTEXT_CHARS = 8_000;
+const LATEST_ASSISTANT_BUDGET = 3_500;
+const LATEST_USER_BUDGET = 1_500;
+const EARLIER_MESSAGE_BUDGET = 1_000;
+
+export interface PromptSuggestionWorkerOptions {
+  readonly codexNativeGracePeriod?: Duration.Input;
+  readonly generationTimeout?: Duration.Input;
+}
+
+export interface FormattedPromptSuggestionContext {
+  readonly conversation: string;
+  readonly targetUserMessage: OrchestrationV2ConversationMessage | undefined;
+}
+
+/**
+ * True while `targetRunId` is still the thread's latest executed run.
+ * Mirrors the web client's `offeredPromptSuggestion` semantics: queued runs cancelled before they
+ * started (e.g. promoted to steer) do not supersede an executed run.
+ */
+export function isLatestExecutedRun(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "startedAt">>,
+  targetRunId: RunId,
+): boolean {
+  const target = runs.find((run) => run.id === targetRunId);
+  if (target === undefined || target.status !== "completed") {
+    return false;
+  }
+  return !runs.some(
+    (candidate) =>
+      candidate.ordinal > target.ordinal &&
+      !(candidate.status === "cancelled" && candidate.startedAt === null),
+  );
+}
+
+/**
+ * Accepting a suggestion inserts only text, so repeating a prompt that carried attachments would
+ * resend it without those attachments.
+ */
+export function repeatsUserAttachmentPrompt(
+  userMessage: Pick<OrchestrationV2ConversationMessage, "text" | "attachments"> | undefined,
+  suggestion: string,
+): boolean {
+  if (userMessage === undefined || userMessage.attachments.length === 0) {
+    return false;
+  }
+  const normalizedUser = isAttachmentOnlyBootstrapPrompt(userMessage.text)
+    ? ""
+    : userMessage.text.trim().toLowerCase();
+  return normalizedUser.length > 0 && normalizedUser === suggestion.trim().toLowerCase();
+}
+
+function formatMessageContents(message: OrchestrationV2ConversationMessage): string {
+  const rawText = isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text;
+  const text =
+    message.role === "assistant" ? assistantCitationsToPlainText(rawText).trim() : rawText.trim();
+  const attachmentNames = message.attachments.map((attachment) => attachment.name).join(", ");
+  return [text, ...(attachmentNames ? [`[Attachments: ${attachmentNames}]`] : [])]
+    .filter((part) => part.length > 0)
+    .join("\n");
+}
+
+/**
+ * Build a concise, chronologically ordered excerpt of recent conversation turns up through
+ * `targetRunId`, respecting `/clear` (`freshContext`) boundaries.
+ */
+export function formatPromptSuggestionContext(input: {
+  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly targetRunId: RunId;
+}): FormattedPromptSuggestionContext | null {
+  const targetRun = input.runs.find((run) => run.id === input.targetRunId);
+  if (targetRun === undefined) {
+    return null;
+  }
+
+  let freshContextStartOrdinal = 0;
+  const runOrdinalById = new Map<RunId, number>();
+  for (const run of input.runs) {
+    runOrdinalById.set(run.id, run.ordinal);
+    if (
+      run.freshContext === true &&
+      run.ordinal <= targetRun.ordinal &&
+      run.ordinal > freshContextStartOrdinal
+    ) {
+      freshContextStartOrdinal = run.ordinal;
+    }
+  }
+
+  const eligible = input.messages.filter((message) => {
+    if (message.streaming || (message.role !== "user" && message.role !== "assistant")) {
+      return false;
+    }
+    if (message.runId === null) {
+      return freshContextStartOrdinal === 0;
+    }
+    const ordinal = runOrdinalById.get(message.runId);
+    if (ordinal === undefined) {
+      return false;
+    }
+    return ordinal >= freshContextStartOrdinal && ordinal <= targetRun.ordinal;
+  });
+
+  const hasTargetAssistantReply = eligible.some(
+    (message) =>
+      message.role === "assistant" &&
+      message.runId === input.targetRunId &&
+      assistantCitationsToPlainText(message.text).trim().length > 0,
+  );
+  if (!hasTargetAssistantReply) {
+    return null;
+  }
+
+  const recentSections = eligible
+    .flatMap((message) => {
+      const contents = formatMessageContents(message);
+      if (contents.length === 0) return [];
+      return [{ message, prefix: `${message.role.toUpperCase()}:\n`, contents }];
+    })
+    .slice(-MAX_CONTEXT_MESSAGES);
+
+  if (recentSections.length === 0) {
+    return null;
+  }
+
+  let seenLatestAssistant = false;
+  let seenLatestUser = false;
+  let remaining = MAX_CONTEXT_CHARS;
+  const chosen: Array<string> = [];
+
+  for (let index = recentSections.length - 1; index >= 0; index -= 1) {
+    const section = recentSections[index];
+    if (section === undefined) continue;
+    let budget = EARLIER_MESSAGE_BUDGET;
+    if (section.message.role === "assistant" && !seenLatestAssistant) {
+      seenLatestAssistant = true;
+      budget = LATEST_ASSISTANT_BUDGET;
+    } else if (section.message.role === "user" && !seenLatestUser) {
+      seenLatestUser = true;
+      budget = LATEST_USER_BUDGET;
+    }
+    const available = Math.min(budget, remaining) - section.prefix.length - 2;
+    if (available <= 0) break;
+    const clipped = limitTitleMessage(section.contents, available);
+    if (clipped.length === 0) continue;
+    const entry = section.prefix + clipped;
+    chosen.push(entry);
+    remaining -= entry.length + 2;
+  }
+
+  if (chosen.length === 0) {
+    return null;
+  }
+
+  const targetUserMessage = eligible.find((message) => message.id === targetRun.userMessageId);
+  return {
+    conversation: chosen.reverse().join("\n\n"),
+    targetUserMessage,
+  };
+}
+
+export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+      const serverSettings = yield* ServerSettingsService.ServerSettingsService;
+      const textGeneration = yield* TextGeneration.TextGeneration;
+      const fileSystem = yield* FileSystem.FileSystem;
+
+      const codexNativeGracePeriod =
+        options.codexNativeGracePeriod ?? DEFAULT_CODEX_NATIVE_GRACE_PERIOD;
+      const generationTimeout = options.generationTimeout ?? DEFAULT_GENERATION_TIMEOUT;
+      const workers = yield* FiberMap.make<ThreadId>();
+      const seenCompletedRuns = new Set<RunId>();
+
+      const recordCompletedRun = (runId: RunId): boolean => {
+        if (seenCompletedRuns.has(runId)) {
+          return false;
+        }
+        seenCompletedRuns.add(runId);
+        if (seenCompletedRuns.size > MAX_SEEN_COMPLETED_RUNS) {
+          const oldest = seenCompletedRuns.values().next().value;
+          if (oldest !== undefined) {
+            seenCompletedRuns.delete(oldest);
+          }
+        }
+        return true;
+      };
+
+      const resolveRunDriver = Effect.fn("PromptSuggestionWorker.resolveRunDriver")(function* (
+        run: OrchestrationV2Run,
+        providerThreads: ReadonlyArray<{
+          readonly id: OrchestrationV2Run["providerThreadId"];
+          readonly driver: ProviderDriverKind;
+        }>,
+      ) {
+        const fromThread =
+          run.providerThreadId === null
+            ? undefined
+            : providerThreads.find((candidate) => candidate.id === run.providerThreadId)?.driver;
+        if (fromThread !== undefined) {
+          return fromThread;
+        }
+        const instance = yield* providerInstances.getInstance(run.providerInstanceId);
+        return instance?.driverKind;
+      });
+
+      const resolveFallbackModelSelection = Effect.fn(
+        "PromptSuggestionWorker.resolveFallbackModelSelection",
+      )(function* (
+        settings: ServerSettings,
+        projectId: ProjectId,
+        failedSelection: ModelSelection,
+      ) {
+        const instances = yield* providerInstances.listInstances;
+        const snapshots = yield* Effect.forEach(
+          instances,
+          (instance) => instance.snapshot.getSnapshot,
+        );
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        return fallbackTextGenerationModelSelection(
+          settings.providerInstances,
+          (instanceId, _driver, model) => {
+            if (instanceId === failedSelection.instanceId) {
+              return false;
+            }
+            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
+            return (
+              provider?.enabled === true &&
+              resolveProjectProviderInstanceEnabled(settings, projectId, instanceId) &&
+              provider.installed &&
+              provider.auth.status !== "unauthenticated" &&
+              provider.status !== "error" &&
+              isProviderAvailable(provider) &&
+              isProviderTextGenerationCapable(provider) &&
+              provider.models.find((candidate) => candidate.slug === model)
+                ?.supportsTextGeneration !== false &&
+              !exhaustedUsageWindow(provider, now, model)
+            );
+          },
+          { defaultModelSelection: settings.defaultModelSelection },
+        );
+      });
+
+      const runSuggestionGeneration = Effect.fn("PromptSuggestionWorker.runSuggestionGeneration")(
+        function* (input: {
+          readonly cwd: string;
+          readonly conversation: string;
+          readonly projectId: ProjectId;
+          readonly settings: ServerSettings;
+        }) {
+          const primarySelection = input.settings.textGenerationModelSelection;
+          const attempt = (modelSelection: ModelSelection) =>
+            textGeneration
+              .generatePromptSuggestion({
+                cwd: input.cwd,
+                conversation: input.conversation,
+                modelSelection,
+                projectId: input.projectId,
+              })
+              .pipe(
+                Effect.timeoutOption(generationTimeout),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () => Effect.fail("timeout" as const),
+                    onSome: (result) => Effect.succeed(result.suggestion),
+                  }),
+                ),
+              );
+
+          return yield* attempt(primarySelection).pipe(
+            Effect.catchCauseIf(
+              (primaryCause) => !Cause.hasInterruptsOnly(primaryCause),
+              (primaryCause) =>
+                Effect.logDebug("orchestration-v2.prompt-suggestion-primary-failed", {
+                  instanceId: primarySelection.instanceId,
+                  model: primarySelection.model,
+                  cause: primaryCause,
+                }).pipe(
+                  Effect.andThen(
+                    resolveFallbackModelSelection(
+                      input.settings,
+                      input.projectId,
+                      primarySelection,
+                    ),
+                  ),
+                  Effect.flatMap((fallbackSelection) =>
+                    fallbackSelection === null
+                      ? Effect.succeed(null)
+                      : attempt(fallbackSelection).pipe(
+                          Effect.catchCauseIf(
+                            (fallbackCause) => !Cause.hasInterruptsOnly(fallbackCause),
+                            (fallbackCause) =>
+                              Effect.logDebug(
+                                "orchestration-v2.prompt-suggestion-fallback-provider-failed",
+                                {
+                                  instanceId: fallbackSelection.instanceId,
+                                  model: fallbackSelection.model,
+                                  cause: fallbackCause,
+                                },
+                              ).pipe(Effect.as(null)),
+                          ),
+                        ),
+                  ),
+                ),
+            ),
+          );
+        },
+      );
+
+      const handleCompletedRun = Effect.fn("PromptSuggestionWorker.handleCompletedRun")(
+        function* (threadId: ThreadId, run: OrchestrationV2Run) {
+          const initialSettings = yield* serverSettings.getSettings.pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (initialSettings === null || !initialSettings.promptSuggestionsEnabled) {
+            return;
+          }
+
+          const projection = yield* projections.getThreadRecords(
+            threadId,
+            ["messages", "runs", "providerThreads"],
+            { messageRoles: ["user", "assistant"] },
+          );
+          const thread = projection.thread;
+          if (
+            thread.deletedAt !== null ||
+            thread.archivedAt !== null ||
+            isDelegatedAppThread(thread) ||
+            thread.lineage.relationshipToParent === "subagent" ||
+            !isLatestExecutedRun(projection.runs, run.id)
+          ) {
+            return;
+          }
+
+          const driver = yield* resolveRunDriver(run, projection.providerThreads);
+          if (driver === CLAUDE_DRIVER) {
+            // Claude Agent SDK emits native prompt suggestions directly.
+            return;
+          }
+
+          let activeSettings = initialSettings;
+          let activeProjection = projection;
+
+          if (driver === CODEX_DRIVER) {
+            const nativeOutcome = yield* providerSessions
+              .awaitNativePromptSuggestion({ threadId, runId: run.id })
+              .pipe(Effect.timeoutOption(codexNativeGracePeriod));
+            if (Option.isSome(nativeOutcome) && nativeOutcome.value === "published") {
+              return;
+            }
+            const refreshedSettings = yield* serverSettings.getSettings.pipe(
+              Effect.orElseSucceed(() => null),
+            );
+            if (refreshedSettings === null || !refreshedSettings.promptSuggestionsEnabled) {
+              return;
+            }
+            activeSettings = refreshedSettings;
+            activeProjection = yield* projections.getThreadRecords(
+              threadId,
+              ["messages", "runs", "providerThreads"],
+              { messageRoles: ["user", "assistant"] },
+            );
+            if (
+              activeProjection.thread.deletedAt !== null ||
+              activeProjection.thread.archivedAt !== null ||
+              !isLatestExecutedRun(activeProjection.runs, run.id)
+            ) {
+              return;
+            }
+          }
+
+          const formatted = formatPromptSuggestionContext({
+            messages: activeProjection.messages,
+            runs: activeProjection.runs,
+            targetRunId: run.id,
+          });
+          if (formatted === null) {
+            return;
+          }
+
+          const project = yield* projects.get(activeProjection.thread.projectId);
+          if (Option.isNone(project)) {
+            return;
+          }
+          const worktreePath = activeProjection.thread.worktreePath;
+          const worktreeExists =
+            worktreePath !== null &&
+            (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+          const cwd = worktreeExists ? worktreePath : project.value.workspaceRoot;
+
+          const resolvedSettings = resolveProjectSettings(
+            activeSettings,
+            activeProjection.thread.projectId,
+          ).settings;
+          const suggestion = yield* runSuggestionGeneration({
+            cwd,
+            conversation: formatted.conversation,
+            projectId: activeProjection.thread.projectId,
+            settings: resolvedSettings,
+          });
+          if (
+            suggestion === null ||
+            repeatsUserAttachmentPrompt(formatted.targetUserMessage, suggestion)
+          ) {
+            return;
+          }
+
+          // Re-check right before publishing so a newer turn or a toggle-off never receives a stale suggestion.
+          const latestSettings = yield* serverSettings.getSettings.pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (latestSettings === null || !latestSettings.promptSuggestionsEnabled) {
+            return;
+          }
+          const latestProjection = yield* projections.getThreadRecords(threadId, ["runs"]);
+          if (
+            latestProjection.thread.deletedAt !== null ||
+            latestProjection.thread.archivedAt !== null ||
+            !isLatestExecutedRun(latestProjection.runs, run.id)
+          ) {
+            return;
+          }
+
+          yield* providerSessions.publishPromptSuggestion({
+            threadId,
+            runId: run.id,
+            text: suggestion,
+            onlyIfMissing: true,
+          });
+        },
+        (effect, threadId, run) =>
+          effect.pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logDebug("orchestration-v2.prompt-suggestion-fallback-failed", {
+                  threadId,
+                  runId: run.id,
+                  cause,
+                }),
+            ),
+          ),
+      );
+
+      yield* forkParked(
+        Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+          if (event.type === "run.created") {
+            return FiberMap.remove(workers, event.threadId);
+          }
+          if (event.type !== "run.updated") {
+            return Effect.void;
+          }
+          if (event.payload.status === "completed") {
+            if (!recordCompletedRun(event.payload.id)) {
+              return Effect.void;
+            }
+            return handleCompletedRun(event.threadId, event.payload).pipe(
+              FiberMap.run(workers, event.threadId),
+              Effect.asVoid,
+            );
+          }
+          if (event.payload.status !== "cancelled") {
+            return FiberMap.remove(workers, event.threadId);
+          }
+          return Effect.void;
+        }),
+      );
+    }),
+  );
+
+export const layer = layerWithOptions();

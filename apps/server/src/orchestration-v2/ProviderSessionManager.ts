@@ -340,6 +340,18 @@ export interface ProviderSessionManagerV2Shape {
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
+  /** Store a predicted next prompt for a completed run (used by fallback generation). */
+  readonly publishPromptSuggestion: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly text: string;
+    readonly onlyIfMissing?: boolean;
+  }) => Effect.Effect<void>;
+  /** Wait for a provider's native prompt suggestion attempt for this run to publish or report unavailable. */
+  readonly awaitNativePromptSuggestion: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  }) => Effect.Effect<"published" | "unavailable">;
 }
 
 export class ProviderSessionManagerV2 extends Context.Service<
@@ -535,6 +547,55 @@ export const layerWithOptions = (
       const promptSuggestionStore = yield* SubscriptionRef.make<
         ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
       >(new Map());
+      const nativePromptSuggestionOutcomes = yield* SubscriptionRef.make<
+        ReadonlyMap<string, "published" | "unavailable">
+      >(new Map());
+      const nativePromptSuggestionKey = (threadId: ThreadId, runId: RunId) =>
+        `${threadId}\u0000${runId}`;
+      const recordNativePromptSuggestionOutcome = (
+        threadId: ThreadId,
+        runId: RunId,
+        outcome: "published" | "unavailable",
+      ) =>
+        SubscriptionRef.update(nativePromptSuggestionOutcomes, (current) => {
+          const key = nativePromptSuggestionKey(threadId, runId);
+          if (current.get(key) === "published" && outcome === "unavailable") {
+            return current;
+          }
+          const next = new Map(current);
+          next.delete(key);
+          next.set(key, outcome);
+          for (const existingKey of next.keys()) {
+            if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+            next.delete(existingKey);
+          }
+          return next;
+        });
+      const storePromptSuggestion = (suggestion: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly text: string;
+        readonly onlyIfMissing?: boolean;
+      }) =>
+        SubscriptionRef.update(promptSuggestionStore, (current) => {
+          if (
+            suggestion.onlyIfMissing === true &&
+            current.get(suggestion.threadId)?.runId === suggestion.runId
+          ) {
+            return current;
+          }
+          const next = new Map(current);
+          next.delete(suggestion.threadId);
+          next.set(suggestion.threadId, {
+            runId: suggestion.runId,
+            text: suggestion.text,
+          });
+          for (const threadId of next.keys()) {
+            if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+            next.delete(threadId);
+          }
+          return next;
+        });
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -3211,19 +3272,19 @@ export const layerWithOptions = (
               );
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
-                });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              return storePromptSuggestion({
+                threadId: nativeEvent.threadId,
+                runId: nativeEvent.runId,
+                text: nativeEvent.text,
+              }).pipe(
+                Effect.andThen(
+                  recordNativePromptSuggestionOutcome(
+                    nativeEvent.threadId,
+                    nativeEvent.runId,
+                    "published",
+                  ),
+                ),
+              );
             }
             const tracked = retryStalls.track(nativeEvent);
             const event = tracked.event;
@@ -3543,6 +3604,8 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    onPromptSuggestionUnavailable: ({ threadId, runId }) =>
+                      recordNativePromptSuggestionOutcome(threadId, runId, "unavailable"),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),
@@ -4021,6 +4084,18 @@ export const layerWithOptions = (
             ),
             Stream.changes,
           ),
+        publishPromptSuggestion: (input) => storePromptSuggestion(input),
+        awaitNativePromptSuggestion: ({ threadId, runId }) => {
+          const key = nativePromptSuggestionKey(threadId, runId);
+          return SubscriptionRef.changes(nativePromptSuggestionOutcomes).pipe(
+            Stream.map((outcomes) => outcomes.get(key)),
+            Stream.filter(
+              (outcome): outcome is "published" | "unavailable" => outcome !== undefined,
+            ),
+            Stream.runHead,
+            Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
+          );
+        },
       } satisfies ProviderSessionManagerV2Shape);
     }),
   );

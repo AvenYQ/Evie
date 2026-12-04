@@ -93,11 +93,11 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a predicted next message in the empty composer after a Claude or Codex turn completes.
+Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a predicted next message in the empty composer after a turn completes.
 
 - Press `Tab` to accept or `Escape` to dismiss.
-- Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
-- Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
+- Claude and Codex 0.165+ use native cached requests against your plan's usage. Claude skips suggestions on the first turn and near usage limits, and open Claude threads pick up the setting after restarting.
+- Other providers (such as Antigravity, OpenCode, Cursor, Pi, and ACP agents)—and Codex when native sampling fails or times out—generate suggestions asynchronously using your configured text generation model.
 
 ## Edit an earlier prompt
 

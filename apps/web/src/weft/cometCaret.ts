@@ -61,9 +61,22 @@ const SNAP_EPSILON = 0.1;
 const COMET_MOVE_THRESHOLD = 0.2;
 const BREATH_DELAY_MS = 400;
 const BREATH_PERIOD_MS = 1400;
+const CO_BREATH_PERIOD_MS = 2200;
 const BREATH_MIN_ALPHA = 0.35;
 const BREATH_MAX_ALPHA = 1;
 const SHADOW_CLEAR_PAD = 18;
+
+const CO_BREATH_EPOCH = typeof performance !== "undefined" ? performance.now() : Date.now();
+
+/** Continuous shared breathing wave (0..1) so caret, pale ghost suggestion, and stardust breathe in unison. */
+export function readWeftCoBreathWave(now: number): number {
+  return 0.5 + 0.5 * Math.cos(((now - CO_BREATH_EPOCH) / CO_BREATH_PERIOD_MS) * Math.PI * 2);
+}
+
+function composerHasPromptSuggestion(composer: HTMLElement): boolean {
+  const stage = composer.closest('[data-weft-editor-stage="true"]');
+  return stage?.querySelector('[data-weft-prompt-suggestion="true"]') != null;
+}
 
 const CURSOR_OVERLAY_ID = "weft-comet-caret-overlay";
 const CURSOR_ROOT_CLASS = "weft-comet-caret-active";
@@ -328,6 +341,7 @@ class CursorEngine {
   private lastPointer: PointerPoint | null = null;
   private lastMoveAt = typeof performance !== "undefined" ? performance.now() : Date.now();
   private reduced = false;
+  private suppressed = false;
   private windowBlurred = false;
   private disposed = false;
   private idleTimer = 0;
@@ -461,6 +475,22 @@ class CursorEngine {
     this.apply({ ...this.settings, enabled });
   }
 
+  setSuppressed(suppressed: boolean): void {
+    if (this.suppressed === suppressed) return;
+    this.suppressed = suppressed;
+    this.trailPts = [];
+    this.initialized = false;
+    this.lastDrawn = null;
+    if (suppressed) {
+      this.clearDirty();
+      return;
+    }
+    this.lastMoveAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (this.active && this.focusedComposer() !== null) {
+      this.resume();
+    }
+  }
+
   resume(): void {
     if (this.disposed || !this.active || this.running) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -558,6 +588,12 @@ class CursorEngine {
     if (this.disposed) return;
     if (this.overlay === undefined || ctx === undefined) return;
     if (!this.active) return;
+    if (this.suppressed) {
+      this.clearDirty();
+      this.trailPts = [];
+      this.initialized = false;
+      return;
+    }
 
     this.resize();
 
@@ -591,7 +627,7 @@ class CursorEngine {
       this.initialized = true;
     }
 
-    this.renderComet(ctx, now);
+    this.renderComet(ctx, now, composerHasPromptSuggestion(composer));
   }
 
   resize(): void {
@@ -635,7 +671,7 @@ class CursorEngine {
     this.lastDrawn = null;
   }
 
-  renderComet(ctx: CanvasRenderingContext2D, now: number): void {
+  renderComet(ctx: CanvasRenderingContext2D, now: number, coBreatheWithSuggestion = false): void {
     if (Math.abs(this.targetX - this.currentX) < SNAP_EPSILON) this.currentX = this.targetX;
     else this.currentX += (this.targetX - this.currentX) * COMET_SMOOTHNESS;
     if (Math.abs(this.targetY - this.currentY) < SNAP_EPSILON) this.currentY = this.targetY;
@@ -653,7 +689,13 @@ class CursorEngine {
 
     let alpha = BREATH_MAX_ALPHA;
     const idle = now - this.lastMoveAt;
-    if (!moving && idle >= BREATH_DELAY_MS) {
+    if (!moving && coBreatheWithSuggestion) {
+      const holdT = Math.max(0, Math.min(1, (idle - 140) / 280));
+      const holdSmooth = holdT * holdT * (3 - 2 * holdT);
+      const wave = readWeftCoBreathWave(now);
+      const blendedWave = 1 - holdSmooth + wave * holdSmooth;
+      alpha = BREATH_MIN_ALPHA + (BREATH_MAX_ALPHA - BREATH_MIN_ALPHA) * blendedWave;
+    } else if (!moving && idle >= BREATH_DELAY_MS) {
       const phase = ((idle - BREATH_DELAY_MS) / BREATH_PERIOD_MS) % 1;
       const wave = 0.5 - 0.5 * Math.cos(Math.PI * 2 * phase);
       alpha = BREATH_MIN_ALPHA + (BREATH_MAX_ALPHA - BREATH_MIN_ALPHA) * wave;
@@ -774,6 +816,10 @@ let activeEngine: CursorEngine | null = null;
 
 export function setCometCaretEnabled(enabled: boolean): void {
   activeEngine?.setEnabled(enabled);
+}
+
+export function setCometCaretSuppressed(suppressed: boolean): void {
+  activeEngine?.setSuppressed(suppressed);
 }
 
 export function startCometCaret(options?: { readonly enabled?: boolean }): () => void {

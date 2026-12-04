@@ -2767,6 +2767,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
 
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const notifyPromptSuggestionUnavailable = (
+          threadId: ThreadId,
+          runId: ActiveCodexTurnContext["input"]["runId"],
+        ) =>
+          input.onPromptSuggestionUnavailable === undefined
+            ? Effect.void
+            : input.onPromptSuggestionUnavailable({ threadId, runId }).pipe(Effect.ignore);
         // Best effort: older Codex lacks thread/sample, and a sample fails once the user sends again.
         // Delegated threads share this session but have no one typing, so they never sample.
         const samplePromptSuggestion = Effect.fn("CodexAdapterV2.samplePromptSuggestion")(
@@ -2795,6 +2802,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               suggestion.startsWith("Delegated task") ||
               repeatsAttachmentPrompt(context.input, suggestion)
             ) {
+              yield* notifyPromptSuggestionUnavailable(
+                context.projectionThreadId,
+                context.input.runId,
+              );
               return;
             }
             yield* emitProviderEvent({
@@ -2805,9 +2816,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               text: suggestion,
             });
           },
-          Effect.catchCause((cause) =>
-            Effect.logDebug("orchestration-v2.codex-prompt-suggestion-failed", { cause }),
-          ),
+          (effect, context) =>
+            effect.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logDebug("orchestration-v2.codex-prompt-suggestion-failed", { cause }).pipe(
+                  Effect.andThen(
+                    Cause.hasInterruptsOnly(cause)
+                      ? Effect.void
+                      : notifyPromptSuggestionUnavailable(
+                          context.projectionThreadId,
+                          context.input.runId,
+                        ),
+                  ),
+                ),
+              ),
+            ),
         );
 
         const emitImageWorkState =

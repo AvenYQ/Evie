@@ -113,3 +113,72 @@ it("keeps ArrowUp in the editor after a recalled prompt changes outside the edit
   expect(load).not.toHaveBeenCalled();
   expect(handled).toBe(false);
 });
+
+describe("prompt suggestion Tab and Escape handling", () => {
+  it("accepts an empty-box suggestion and notifies the accept callback", () => {
+    const { input, applyPromptReplacement } = setup("", true);
+    const onAcceptPromptSuggestion = vi.fn();
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      promptSuggestion: "Run the test suite",
+      onAcceptPromptSuggestion,
+    });
+
+    const handled = onKey("Tab", keyEvent("Tab", false));
+    expect(handled).toBe(true);
+    expect(onAcceptPromptSuggestion).toHaveBeenCalledWith({
+      draft: "",
+      remainder: "Run the test suite",
+    });
+    expect(applyPromptReplacement).toHaveBeenCalledWith(0, 0, "Run the test suite");
+  });
+
+  it("appends only the remaining suffix when draft matches the suggestion prefix and caret is at end", () => {
+    const { input, applyPromptReplacement } = setup("run ", true);
+    const onAcceptPromptSuggestion = vi.fn();
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      promptSuggestion: "Run the test suite",
+      onAcceptPromptSuggestion,
+    });
+
+    const handled = onKey("Tab", keyEvent("Tab", false));
+    expect(handled).toBe(true);
+    expect(onAcceptPromptSuggestion).toHaveBeenCalledWith({
+      draft: "run ",
+      remainder: "the test suite",
+    });
+    expect(applyPromptReplacement).toHaveBeenCalledWith(4, 4, "the test suite");
+  });
+
+  it("does not accept prefix continuation when caret is in the middle of the draft", () => {
+    const { input, applyPromptReplacement } = setup("run ", true);
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      promptSuggestion: "Run the test suite",
+      composerEditorRef: {
+        current: {
+          ...input.composerEditorRef.current!,
+          readSelectionRange: () => ({ start: 2, end: 2 }),
+        },
+      },
+    });
+
+    const handled = onKey("Tab", keyEvent("Tab", false));
+    expect(handled).toBe(false);
+    expect(applyPromptReplacement).not.toHaveBeenCalled();
+  });
+
+  it("dismisses a prefix-matching suggestion on Escape", () => {
+    const { input } = setup("run ", true);
+    const dismissPromptSuggestion = vi.fn();
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      promptSuggestion: "Run the test suite",
+      dismissPromptSuggestion,
+    });
+
+    expect(onKey("Escape", keyEvent("Escape", false))).toBe(true);
+    expect(dismissPromptSuggestion).toHaveBeenCalledOnce();
+  });
+});

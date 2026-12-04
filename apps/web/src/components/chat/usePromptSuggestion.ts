@@ -49,11 +49,27 @@ export function offeredPromptSuggestion<Suggestion extends { readonly runId: Run
 }
 
 /**
- * The suggestion to insert when Tab or the hint accepts it. The hint unmounts a render after
- * typing starts, so a late accept must not prepend the suggestion to a draft that has text.
+ * Remaining ghost completion for an empty draft or a single-line case-insensitive prefix match.
+ */
+export function promptSuggestionRemainder(suggestion: string | null, draft: string): string | null {
+  if (suggestion === null || suggestion.length === 0) return null;
+  if (draft.length === 0) return suggestion;
+  if (
+    !draft.includes("\n") &&
+    draft.length < suggestion.length &&
+    suggestion.toLowerCase().startsWith(draft.toLowerCase())
+  ) {
+    return suggestion.slice(draft.length);
+  }
+  return null;
+}
+
+/**
+ * The text to insert at the end of `draft` when Tab or the hint accepts the suggestion.
+ * Returns the full suggestion for an empty draft, or the remaining suffix when `draft` matches its prefix.
  */
 export function promptSuggestionToAccept(suggestion: string | null, draft: string): string | null {
-  return draft.length === 0 ? suggestion : null;
+  return promptSuggestionRemainder(suggestion, draft);
 }
 
 /**

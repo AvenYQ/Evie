@@ -1830,6 +1830,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    onPromptSuggestionUnavailable?: ProviderAdapter.ProviderAdapterV2OpenSessionInput["onPromptSuggestionUnavailable"],
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1916,6 +1917,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         promptSuggestions,
+        ...(onPromptSuggestionUnavailable === undefined ? {} : { onPromptSuggestionUnavailable }),
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
@@ -4059,6 +4061,92 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           },
         ],
       );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("signals onPromptSuggestionUnavailable when thread/sample fails", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "codex-thread-suggest-fail";
+      const nativeTurnId = "codex-turn-suggest-fail";
+      const prompt = "update helper";
+      const transcript = makeCodexReplayTranscript({
+        scenario: "prompt-suggestion-sample-failed",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "thread/sample",
+            frame: {
+              id: 4,
+              method: "thread/sample",
+              params: {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+                effort: "low",
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "thread/sample error",
+            frame: {
+              id: 4,
+              error: { code: -32601, message: "Method not found" },
+            },
+          },
+        ],
+      });
+      const unavailable = yield* Deferred.make<{
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+      }>();
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Effect.succeed(true),
+        undefined,
+        undefined,
+        (payload) => Deferred.succeed(unavailable, payload).pipe(Effect.asVoid),
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("suggest-fail-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      const signal = yield* Deferred.await(unavailable);
+      assert.deepEqual(signal, {
+        threadId: harness.threadId,
+        runId: turnInput.runId,
+      });
     }).pipe(
       Effect.scoped,
       Effect.provide(
