@@ -6,7 +6,6 @@ import {
   type UsageProviderKind,
 } from "@t3tools/contracts";
 import {
-  antigravityWindowLimitsModel,
   type LimitPace,
   paceOf,
   paceRemainingPercent,
@@ -79,6 +78,21 @@ export function weftUsageTone(left: number): WeftUsageTone {
   if (left <= 10) return "error";
   if (left <= 20) return "warning";
   return "ok";
+}
+
+function antigravityQuotaFamily(id: string): string {
+  if (!id.startsWith("gemini")) return "shared";
+  return id.includes("argon") ? "argon" : id.includes("carbon") ? "carbon" : "gemini";
+}
+
+/** Matches `agy usage` bucket ids (`gemini-*`, `3p-*`) to the active thread model. */
+function antigravityWindowLimitsModel(
+  window: { readonly id: string },
+  model: string | null,
+): boolean {
+  const base = model?.slice(model.lastIndexOf("/") + 1);
+  if (base === undefined || !/^(gemini|claude|gpt)/.test(base)) return true;
+  return antigravityQuotaFamily(window.id) === antigravityQuotaFamily(base);
 }
 
 function resolveDisplayName(provider: ServerProvider): string {

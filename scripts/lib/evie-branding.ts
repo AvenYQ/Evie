@@ -392,6 +392,13 @@ export const IDENTITY_EXEMPTIONS: ReadonlyArray<IdentityExemption> = [
       "首启迁移弹窗的文案要写“读 ~/.t3、写 ~/.evie”：用户实际看到的就是官方 home，换成常量反而看不懂。",
   },
   {
+    path: /^scripts\/scenarios\/.+\.e2e\.ts$/,
+    rule: "official-home",
+    pattern: /app\\\.t3\\\.codes/,
+    reason:
+      "上游 E2E 用例里的正则在匹配托管域名 https://app.t3.codes/，反斜杠转义后的 \\.t3\\. 并非本地 ~/.t3 home 目录。",
+  },
+  {
     path: /^scripts\/install\.sh$/,
     rule: "official-home",
     pattern: /\.t3/,
