@@ -20,19 +20,19 @@ html.dark[data-theme-id] [data-app-sidebar] {
   --weft-search-surface: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
 }
 
-/* The folder header names its computer only while the sidebar mixes computers. */
+/* The folder header names its computer whenever multiple computers are paired or mixed in the list. */
 button[data-sidebar-row^="folder:"][data-computer-name] {
   &::after {
     content: attr(data-computer-name);
     order: 1;
     flex: none;
-    padding: 2px 5px;
+    padding: 1px 5px;
     border-radius: 4px;
-    background: color-mix(in srgb, var(--sidebar-muted-foreground) 23%, var(--sidebar));
-    color: color-mix(in srgb, var(--sidebar-muted-foreground) 32%, var(--sidebar-foreground));
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1.3;
+    background: color-mix(in srgb, var(--sidebar-foreground) 6.5%, transparent);
+    color: var(--sidebar-muted-foreground);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1.35;
     white-space: nowrap;
   }
   /* The count keeps a fixed column after the label, so counts line up whatever the computer is called. */
@@ -175,29 +175,11 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 
 [data-app-sidebar] [data-testid="sidebar-project-folder"] > button {
   --project-header-gap: 8px;
-  --project-count-width: 18px;
   height: 36px;
   min-height: 36px;
   border-radius: 8px;
   padding-inline: 10px 8px;
   column-gap: var(--project-header-gap);
-
-  & > .tabular-nums {
-    inline-size: var(--project-count-width);
-    text-align: center;
-  }
-
-  &:not(:has(> .tabular-nums))::after {
-    margin-inline-end: calc(var(--project-count-width) + var(--project-header-gap));
-  }
-
-  &::after {
-    padding-inline: 0;
-    background: transparent;
-    color: var(--sidebar-muted-foreground);
-    font-size: 11px;
-    font-weight: 400;
-  }
 }
 
 /* Folder & Chats thread rows: 40px row pitch, 36px centered capsule, guide at x24, title x38. */

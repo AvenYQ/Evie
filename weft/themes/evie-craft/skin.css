@@ -405,12 +405,21 @@
   background: var(--cf-sel-bg);
 }
 
-/* Engraved environment pill */
+/* Engraved environment pill & project machine tag */
 [data-environment-identification="pill"] {
   background: var(--cf-well) !important;
   border-color: transparent !important;
   box-shadow: var(--cf-well-shadow) !important;
   color: var(--sidebar-muted-foreground) !important;
+}
+[data-app-sidebar] button[data-sidebar-row^="folder:"][data-computer-name]::after {
+  padding: 1px 5.5px;
+  border-radius: 4.5px;
+  background: var(--cf-well);
+  box-shadow: var(--cf-well-shadow);
+  color: var(--sidebar-muted-foreground);
+  font-size: 10px;
+  font-weight: 500;
 }
 
 /* ===== 4. Matte Tactile Controls, Bubbles, Timeline, Code & Usage Panel ===== */

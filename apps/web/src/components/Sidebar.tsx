@@ -3927,10 +3927,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           />,
                         );
                         if (projectsGroupOpen) {
-                          // Name each project's computer only while the list mixes computers.
-                          const showFolderComputers = projectGroupsSpanEnvironments(
-                            projectFolders.map((folder) => folder.group),
-                          );
+                          // Name each project's computer whenever multiple computers are paired or mixed in the list.
+                          const showFolderComputers =
+                            computerNames.size > 1 ||
+                            projectGroupsSpanEnvironments(
+                              projectFolders.map((folder) => folder.group),
+                            );
                           for (const folder of projectFolders) {
                             const folderRow = sidebarFolderRowId(folder.group.projectKey);
                             const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
