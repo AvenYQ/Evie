@@ -12,6 +12,7 @@
   --evie-tile: #f1f0f5;
   --evie-paper: #ffffff;
   --evie-bubble-deep: #cbb8fa;
+  --weft-suggestion-style: stardust;
 }
 
 :root.dark {

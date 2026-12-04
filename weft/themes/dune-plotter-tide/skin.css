@@ -56,7 +56,10 @@
 
 :root {
   --weft-tick-color: #5b6b8c;
+  --weft-suggestion-style: blueprint;
+  --weft-suggestion-secondary: #3b7088;
 }
 :root.dark {
   --weft-tick-color: #aab6d0;
+  --weft-suggestion-secondary: #8fc4d8;
 }

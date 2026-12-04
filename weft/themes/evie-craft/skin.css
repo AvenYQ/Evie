@@ -101,8 +101,14 @@
     transparent 13px
   );
 
-  /* Shared Weft tokens (sidebar tick fallback & banner fusion) */
+  /* Shared Weft tokens (sidebar tick, caret, suggestion motion & banner fusion) */
   --weft-tick-color: #242426;
+  --weft-suggestion-style: craft;
+  --weft-suggestion-secondary: #e7d6b4;
+  --weft-suggestion-rim-color: #9b9282;
+  --weft-suggestion-bloom-color: #cbbba0;
+  --weft-suggestion-rim-opacity: 0.62;
+  --weft-suggestion-bloom-opacity: 0.24;
   --weft-composer-radius: var(--cf-r-sm);
   --weft-composer-surface: #f4f3ef;
   --weft-composer-border: rgb(var(--cf-ink) / 11%);
@@ -181,6 +187,11 @@
   );
 
   --weft-tick-color: #d0cfcb;
+  --weft-suggestion-secondary: #f5e8cc;
+  --weft-suggestion-rim-color: #dcd4c4;
+  --weft-suggestion-bloom-color: #d6cbb6;
+  --weft-suggestion-rim-opacity: 0.76;
+  --weft-suggestion-bloom-opacity: 0.34;
   --weft-composer-surface: #1b1b1c;
   --weft-composer-border: rgb(255 255 255 / 8%);
   --weft-composer-shadow: var(--cf-paper-shadow);

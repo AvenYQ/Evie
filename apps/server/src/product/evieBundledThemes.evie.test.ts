@@ -22,16 +22,35 @@ const CUSTOM_OVERRIDE: EnvironmentThemeFile = {
 };
 
 describe("evie bundled themes", () => {
-  it("bundles every custom Evie theme including evie-craft and evie", () => {
+  it("bundles the 6 custom Evie themes without redundant t3-classic and declares signature tokens", () => {
     const ids = EVIE_BUNDLED_THEMES.map((theme) => theme.id);
-    assert.include(ids, "evie-craft");
-    assert.include(ids, "evie");
-    assert.include(ids, "t3-classic");
-    assert.isAtLeast(EVIE_BUNDLED_THEMES.length, 7);
+    assert.deepEqual(ids, [
+      "dune-dunes",
+      "dune-garden",
+      "dune-halftone",
+      "dune-plotter-tide",
+      "evie",
+      "evie-craft",
+    ]);
+    assert.notInclude(ids, "t3-classic");
+
+    const byId = new Map(EVIE_BUNDLED_THEMES.map((theme) => [theme.id, theme]));
     for (const theme of EVIE_BUNDLED_THEMES) {
       assert.isDefined(theme.css);
       assert.isAbove(theme.css.length, 0);
+      assert.include(theme.css, "--weft-suggestion-style:");
     }
+    assert.include(byId.get("dune-garden")?.css ?? "", "--weft-tick-color: #5d7a4a");
+    assert.include(byId.get("dune-garden")?.css ?? "", "--weft-suggestion-style: botanical");
+    assert.include(byId.get("dune-plotter-tide")?.css ?? "", "--weft-tick-color: #5b6b8c");
+    assert.include(byId.get("dune-plotter-tide")?.css ?? "", "--weft-suggestion-style: blueprint");
+    assert.include(byId.get("dune-halftone")?.css ?? "", "--weft-tick-color: #3f62a0");
+    assert.include(byId.get("dune-halftone")?.css ?? "", "--weft-suggestion-style: halftone");
+    assert.include(byId.get("dune-dunes")?.css ?? "", "--weft-tick-color: #c8573a");
+    assert.include(byId.get("dune-dunes")?.css ?? "", "--weft-suggestion-style: dunes");
+    assert.include(byId.get("evie")?.css ?? "", "--weft-suggestion-style: stardust");
+    assert.include(byId.get("evie-craft")?.css ?? "", "--weft-tick-color: #242426");
+    assert.include(byId.get("evie-craft")?.css ?? "", "--weft-suggestion-style: craft");
   });
 
   it.effect(

@@ -2,6 +2,11 @@
 
 :root {
   --weft-tick-color: var(--app-theme-accent, var(--primary));
+  --weft-caret-color: var(--weft-tick-color, var(--app-theme-accent, var(--primary)));
+  --weft-suggestion-accent: var(
+    --weft-caret-color,
+    var(--weft-tick-color, var(--app-theme-accent, var(--primary)))
+  );
   /* Motion tokens; mirrored in motion.ts. */
   --weft-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --weft-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -12,7 +17,7 @@
   --weft-dur-layout: 250ms;
 }
 
-/* Theme skins may declare --weft-tick-color to override the default accent color. */
+/* Theme skins may declare --weft-tick-color, --weft-caret-color, --weft-suggestion-accent, or --weft-suggestion-style to override defaults. */
 
 /* Startup scene (bootScene.ts): above toasts (z 9999), never catches a click. */
 [data-weft-boot] {

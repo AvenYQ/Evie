@@ -7,6 +7,7 @@ import {
   type ComposerPromptEditorHandle,
 } from "~/components/ComposerPromptEditorTiptap";
 import "~/index.css";
+import { applyThemeCss } from "~/themeCss";
 import { fakeTimers, render } from "../../test/render";
 import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
 
@@ -338,6 +339,62 @@ describe("startCometCaret", () => {
       expect(draw.fillRects.length).toBeGreaterThan(0);
     } finally {
       stop();
+    }
+  });
+
+  it("prioritizes --weft-caret-color and --weft-tick-color over --app-theme-accent and updates live on theme CSS changes", async () => {
+    using draw = spyCanvas2d();
+    using _timers = fakeTimers();
+    const root = document.documentElement;
+    const styleEl = document.createElement("style");
+    document.head.appendChild(styleEl);
+
+    try {
+      await using screen = await render(<TestComposer />, { router: false });
+      using _caret = startCaretDisposable();
+      const editor = screen.container.querySelector<HTMLElement>(
+        '[data-testid="composer-editor"]',
+      )!;
+
+      // Simulate dune-garden dark mode: theme.json accent is coral (#EC8A6C), skin sets --weft-tick-color to botanical green (#a8c48e).
+      root.classList.add("dark");
+      root.dataset.themeId = "dune-garden";
+      root.style.setProperty("--app-theme-accent", "#EC8A6C");
+      styleEl.textContent = ":root.dark { --weft-tick-color: #a8c48e; }";
+      await Promise.resolve();
+
+      editor.focus();
+      vi.advanceTimersByTime(32);
+      expect(draw.fillRects.at(-1)?.fillStyle).toBe("#a8c48e");
+
+      // Live <style> edit switching to dune-halftone twilight indigo immediately updates the focused caret.
+      draw.fillRects.length = 0;
+      root.dataset.themeId = "dune-halftone";
+      styleEl.textContent = ":root.dark { --weft-tick-color: #9fb0da; }";
+      await Promise.resolve();
+      vi.advanceTimersByTime(32);
+      expect(draw.fillRects.at(-1)?.fillStyle).toBe("#9fb0da");
+
+      // Explicit --weft-caret-color takes highest precedence, including nested var() + color-mix().
+      draw.fillRects.length = 0;
+      styleEl.textContent =
+        ":root.dark { --weft-tick-color: #9fb0da; --custom-caret: #5d7a4a; --weft-caret-color: var(--custom-caret); }";
+      await Promise.resolve();
+      vi.advanceTimersByTime(32);
+      expect(draw.fillRects.at(-1)?.fillStyle).toBe("#5d7a4a");
+
+      // Adopted stylesheet update (how applyThemeCss mounts bundled theme skins) updates on next frame.
+      draw.fillRects.length = 0;
+      styleEl.textContent = "";
+      applyThemeCss(":root.dark { --weft-tick-color: #aab6d0; }");
+      vi.advanceTimersByTime(32);
+      expect(draw.fillRects.at(-1)?.fillStyle).toBe("#aab6d0");
+    } finally {
+      applyThemeCss(undefined);
+      styleEl.remove();
+      root.classList.remove("dark");
+      delete root.dataset.themeId;
+      root.style.removeProperty("--app-theme-accent");
     }
   });
 });

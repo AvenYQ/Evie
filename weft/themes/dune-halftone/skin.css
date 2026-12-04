@@ -56,3 +56,13 @@
   --send-lift: 0 2px 6px rgba(0, 0, 0, 0.35);
   --send-stop: #e8724a;
 }
+
+:root {
+  --weft-tick-color: #3f62a0;
+  --weft-suggestion-style: halftone;
+  --weft-suggestion-secondary: #c96848;
+}
+:root.dark {
+  --weft-tick-color: #9fb0da;
+  --weft-suggestion-secondary: #e89b78;
+}

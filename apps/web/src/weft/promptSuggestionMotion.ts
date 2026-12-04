@@ -1,5 +1,20 @@
 import "./prompt-suggestion-motion.css";
 import { readWeftCoBreathWave, setCometCaretSuppressed } from "./cometCaret";
+import {
+  DEFAULT_DARK_ACCENT_RGB,
+  DEFAULT_LIGHT_ACCENT_RGB,
+  observeWeftThemeChanges,
+  resolveOptionalThemeColorRgb,
+  resolvePromptSuggestionStyle,
+  resolveThemeColorRgb,
+  resolveThemeNumberToken,
+  type PromptSuggestionStyle,
+  type Rgb,
+  WEFT_SUGGESTION_ACCENT_PROPS,
+  WEFT_SUGGESTION_SECONDARY_PROPS,
+} from "./themeTokens";
+
+export { resolvePromptSuggestionStyle, type PromptSuggestionStyle };
 
 const SURFACE_SELECTOR = '[data-chat-composer-main-surface="true"]';
 const EDITOR_STAGE_SELECTOR = '[data-weft-editor-stage="true"]';
@@ -18,13 +33,27 @@ const MAX_TRAIL_MOTES = 260;
 const MAX_VAPOR_LENGTH = 280;
 const MAX_VAPOR_NEWLINES = 3;
 
-const DEFAULT_DARK_RGB: Rgb = { r: 158, g: 124, b: 248 };
-const DEFAULT_LIGHT_RGB: Rgb = { r: 107, g: 44, b: 245 };
+const HALFTONE_COS = Math.cos((18 * Math.PI) / 180);
+const HALFTONE_SIN = Math.sin((18 * Math.PI) / 180);
 
-interface Rgb {
-  readonly r: number;
-  readonly g: number;
-  readonly b: number;
+const STYLE_DEFAULT_SECONDARY: Readonly<
+  Record<PromptSuggestionStyle, { readonly light: Rgb; readonly dark: Rgb }>
+> = {
+  stardust: { light: DEFAULT_LIGHT_ACCENT_RGB, dark: DEFAULT_DARK_ACCENT_RGB },
+  botanical: { light: { r: 196, g: 169, b: 90 }, dark: { r: 230, g: 216, b: 162 } },
+  dunes: { light: { r: 185, g: 144, b: 76 }, dark: { r: 235, g: 211, b: 167 } },
+  halftone: { light: { r: 201, g: 104, b: 72 }, dark: { r: 232, g: 155, b: 120 } },
+  blueprint: { light: { r: 59, g: 112, b: 136 }, dark: { r: 143, g: 196, b: 216 } },
+  craft: { light: { r: 231, g: 214, b: 180 }, dark: { r: 245, g: 232, b: 204 } },
+};
+
+interface ResolvedSuggestionTheme {
+  readonly style: PromptSuggestionStyle;
+  readonly primary: Rgb;
+  readonly secondary: Rgb;
+  readonly light: boolean;
+  readonly rimScale: number;
+  readonly bloomScale: number;
 }
 
 interface LineSegment {
@@ -50,6 +79,9 @@ interface TrailMote {
   readonly phase: number;
   readonly twinkleSpeed: number;
   readonly bright: boolean;
+  readonly useSecondary: boolean;
+  readonly angle: number;
+  readonly style: PromptSuggestionStyle;
 }
 
 interface AcceptGlideState {
@@ -139,6 +171,14 @@ function hash2d(gx: number, gy: number): number {
   return n - Math.floor(n);
 }
 
+function liftTowardWhite(rgb: Rgb, amount: number): Rgb {
+  return {
+    r: Math.min(255, Math.round(rgb.r + (255 - rgb.r) * amount)),
+    g: Math.min(255, Math.round(rgb.g + (255 - rgb.g) * amount)),
+    b: Math.min(255, Math.round(rgb.b + (255 - rgb.b) * amount)),
+  };
+}
+
 function watchReducedMotion(onChange: (reduced: boolean) => void): () => void {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     onChange(false);
@@ -168,87 +208,48 @@ function watchReducedMotion(onChange: (reduced: boolean) => void): () => void {
   };
 }
 
-let colorProbeCtx: CanvasRenderingContext2D | null | undefined;
-let cachedAccentKey: string | null = null;
-let cachedAccentRgb: Rgb | null = null;
-
-function parseCssColorToRgb(raw: string): Rgb | null {
-  const text = raw.trim();
-  if (!text) return null;
-  const hex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(text);
-  if (hex !== null) {
-    const digits = hex[1]!;
-    if (digits.length === 3) {
-      return {
-        r: Number.parseInt(digits[0]! + digits[0]!, 16),
-        g: Number.parseInt(digits[1]! + digits[1]!, 16),
-        b: Number.parseInt(digits[2]! + digits[2]!, 16),
-      };
-    }
-    return {
-      r: Number.parseInt(digits.slice(0, 2), 16),
-      g: Number.parseInt(digits.slice(2, 4), 16),
-      b: Number.parseInt(digits.slice(4, 6), 16),
-    };
-  }
-  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(text);
-  if (rgb !== null) {
-    return {
-      r: Math.max(0, Math.min(255, Number(rgb[1]))),
-      g: Math.max(0, Math.min(255, Number(rgb[2]))),
-      b: Math.max(0, Math.min(255, Number(rgb[3]))),
-    };
-  }
-  if (colorProbeCtx === undefined && typeof document !== "undefined") {
-    const c = document.createElement("canvas");
-    c.width = 1;
-    c.height = 1;
-    colorProbeCtx = c.getContext("2d", { willReadFrequently: true });
-  }
-  if (!colorProbeCtx) return null;
-  colorProbeCtx.clearRect(0, 0, 1, 1);
-  colorProbeCtx.fillStyle = "rgba(0, 0, 0, 0)";
-  colorProbeCtx.fillStyle = text;
-  colorProbeCtx.fillRect(0, 0, 1, 1);
-  const [r, g, b, a] = colorProbeCtx.getImageData(0, 0, 1, 1).data;
-  if (a === 0 || r === undefined || g === undefined || b === undefined) return null;
-  return { r, g, b };
-}
-
-function resolveThemeAccentRgb(): Rgb {
-  const isDark = document.documentElement.classList.contains("dark");
-  const fallback = isDark ? DEFAULT_DARK_RGB : DEFAULT_LIGHT_RGB;
-  try {
-    const rootStyle = window.getComputedStyle(document.documentElement);
-    const raw =
-      rootStyle.getPropertyValue("--app-theme-accent").trim() ||
-      rootStyle.getPropertyValue("--primary").trim();
-    if (!raw) return fallback;
-    const key = `${isDark ? "d" : "l"}|${raw}`;
-    if (key === cachedAccentKey && cachedAccentRgb !== null) return cachedAccentRgb;
-    let resolved = parseCssColorToRgb(raw);
-    if (resolved === null) {
-      const probe = document.createElement("span");
-      probe.style.display = "none";
-      probe.style.color = "var(--app-theme-accent, var(--primary))";
-      (document.body ?? document.documentElement).appendChild(probe);
-      const computed = window.getComputedStyle(probe).color;
-      probe.remove();
-      resolved = parseCssColorToRgb(computed);
-    }
-    if (resolved !== null) {
-      cachedAccentKey = key;
-      cachedAccentRgb = resolved;
-      return resolved;
-    }
-    return fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 function isLightSurface(): boolean {
   return !document.documentElement.classList.contains("dark");
+}
+
+function resolveSuggestionTheme(): ResolvedSuggestionTheme {
+  const light = isLightSurface();
+  const style = resolvePromptSuggestionStyle();
+  const primary = resolveThemeColorRgb(
+    WEFT_SUGGESTION_ACCENT_PROPS,
+    "suggestion-accent",
+    DEFAULT_LIGHT_ACCENT_RGB,
+    DEFAULT_DARK_ACCENT_RGB,
+  );
+  const explicitSecondary = resolveOptionalThemeColorRgb(
+    WEFT_SUGGESTION_SECONDARY_PROPS,
+    "suggestion-secondary",
+  );
+  const styleSecondary = STYLE_DEFAULT_SECONDARY[style];
+  const secondary =
+    explicitSecondary ??
+    (style === "stardust"
+      ? liftTowardWhite(primary, light ? 0.16 : 0.48)
+      : light
+        ? styleSecondary.light
+        : styleSecondary.dark);
+
+  const defaultRimScale = style === "craft" ? (light ? 0.62 : 0.76) : 1;
+  const defaultBloomScale = style === "craft" ? (light ? 0.24 : 0.34) : 1;
+  const rimScale = resolveThemeNumberToken(
+    "--weft-suggestion-rim-opacity",
+    defaultRimScale,
+    0,
+    1.5,
+  );
+  const bloomScale = resolveThemeNumberToken(
+    "--weft-suggestion-bloom-opacity",
+    defaultBloomScale,
+    0,
+    1.5,
+  );
+
+  return { style, primary, secondary, light, rimScale, bloomScale };
 }
 
 function measureFocusedCaretInSurface(
@@ -402,6 +403,35 @@ function buildLineSegments(
   return { segments, totalLength: Math.max(1, cursor) };
 }
 
+function drawFourPointGlint(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  outerR: number,
+  innerR: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x, y - outerR);
+  ctx.lineTo(x + innerR, y - innerR);
+  ctx.lineTo(x + outerR, y);
+  ctx.lineTo(x + innerR, y + innerR);
+  ctx.lineTo(x, y + outerR);
+  ctx.lineTo(x - innerR, y + innerR);
+  ctx.lineTo(x - outerR, y);
+  ctx.lineTo(x - innerR, y - innerR);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawCrosshairTick(ctx: CanvasRenderingContext2D, x: number, y: number, arm: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x - arm, y);
+  ctx.lineTo(x + arm, y);
+  ctx.moveTo(x, y - arm);
+  ctx.lineTo(x, y + arm);
+  ctx.stroke();
+}
+
 class PromptSuggestionSurfaceController {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
@@ -414,6 +444,7 @@ class PromptSuggestionSurfaceController {
   private disposed = false;
   private reducedMotion = false;
   private windowHidden = false;
+  private appliedStyle: PromptSuggestionStyle | null = null;
 
   private pointerInCard = false;
   private pointerX = 0;
@@ -435,6 +466,7 @@ class PromptSuggestionSurfaceController {
     this.canvas.className = "weft-suggestion-canvas";
     this.canvas.setAttribute("aria-hidden", "true");
     this.ctx = this.canvas.getContext("2d");
+    this.syncStyleAttribute(resolvePromptSuggestionStyle());
 
     this.rimGlow = document.createElement("div");
     this.rimGlow.className = "weft-suggestion-rim";
@@ -480,6 +512,18 @@ class PromptSuggestionSurfaceController {
     }
 
     this.checkWorkAndWake();
+  }
+
+  handleThemeChange(): void {
+    if (this.disposed) return;
+    this.syncStyleAttribute(resolvePromptSuggestionStyle());
+    this.checkWorkAndWake();
+  }
+
+  private syncStyleAttribute(style: PromptSuggestionStyle): void {
+    if (this.appliedStyle === style) return;
+    this.appliedStyle = style;
+    this.canvas.dataset.weftSuggestionStyle = style;
   }
 
   setReducedMotion(reduced: boolean): void {
@@ -801,29 +845,23 @@ class PromptSuggestionSurfaceController {
     return { width: rect.width, height: rect.height };
   }
 
-  private drawNebulaAndMicroDots(
+  private drawEllipticalWash(
     ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
+    pxCx: number,
+    pxCy: number,
     rx: number,
     ry: number,
-    intensity: number,
-    now: number,
     rgb: Rgb,
-    light: boolean,
+    baseAlpha: number,
+    innerRgb: Rgb = rgb,
   ): void {
-    if (intensity <= 0.01 || rx <= 1 || ry <= 1) return;
-    const pxCx = cx + CANVAS_PAD_X;
-    const pxCy = cy + CANVAS_PAD_Y;
-
     ctx.save();
     ctx.translate(pxCx, pxCy);
     ctx.scale(1, ry / rx);
-    const baseAlpha = (light ? 0.14 : 0.34) * intensity;
     const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
     grad.addColorStop(
       0,
-      `rgba(${rgb.r},${rgb.g},${rgb.b},${Math.min(0.68, baseAlpha).toFixed(3)})`,
+      `rgba(${innerRgb.r},${innerRgb.g},${innerRgb.b},${Math.min(0.68, baseAlpha).toFixed(3)})`,
     );
     grad.addColorStop(
       0.42,
@@ -839,6 +877,62 @@ class PromptSuggestionSurfaceController {
     ctx.arc(0, 0, rx, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+
+  private drawStyledAura(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    intensity: number,
+    now: number,
+    coBreath: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    if (intensity <= 0.01 || rx <= 1 || ry <= 1) return;
+    switch (theme.style) {
+      case "botanical":
+        this.drawBotanicalAura(ctx, cx, cy, rx, ry, intensity, now, theme);
+        return;
+      case "dunes":
+        this.drawDunesAura(ctx, cx, cy, rx, ry, intensity, now, theme);
+        return;
+      case "halftone":
+        this.drawHalftoneAura(ctx, cx, cy, rx, ry, intensity, now, coBreath, theme);
+        return;
+      case "blueprint":
+        this.drawBlueprintAura(ctx, cx, cy, rx, ry, intensity, now, theme);
+        return;
+      case "craft":
+        this.drawCraftAura(ctx, cx, cy, rx, ry, intensity, now, theme);
+        return;
+      case "stardust":
+      default:
+        this.drawStardustAura(ctx, cx, cy, rx, ry, intensity, now, theme);
+    }
+  }
+
+  private drawStardustAura(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    intensity: number,
+    now: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { primary: rgb, light } = theme;
+    this.drawEllipticalWash(
+      ctx,
+      cx + CANVAS_PAD_X,
+      cy + CANVAS_PAD_Y,
+      rx,
+      ry,
+      rgb,
+      (light ? 0.14 : 0.34) * intensity,
+    );
 
     const step = 7.1;
     const minX = Math.floor((cx - rx) / step) * step;
@@ -875,6 +969,400 @@ class PromptSuggestionSurfaceController {
     }
   }
 
+  /** `dune-garden`: soft organic sage glow + slowly rising sunlit botanical pollen & diamond glints. */
+  private drawBotanicalAura(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    intensity: number,
+    now: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { primary, secondary, light } = theme;
+    const warmCenter: Rgb = {
+      r: Math.round(primary.r * 0.72 + secondary.r * 0.28),
+      g: Math.round(primary.g * 0.72 + secondary.g * 0.28),
+      b: Math.round(primary.b * 0.72 + secondary.b * 0.28),
+    };
+    this.drawEllipticalWash(
+      ctx,
+      cx + CANVAS_PAD_X,
+      cy + CANVAS_PAD_Y,
+      rx * 1.04,
+      ry * 1.08,
+      primary,
+      (light ? 0.13 : 0.28) * intensity,
+      warmCenter,
+    );
+
+    const step = 9.2;
+    const riseShift = now * 0.0045;
+    const minIx = Math.floor((cx - rx) / step) - 1;
+    const maxIx = Math.ceil((cx + rx) / step) + 1;
+    const minIy = Math.floor((cy - ry + riseShift) / step) - 1;
+    const maxIy = Math.ceil((cy + ry + riseShift) / step) + 1;
+    const darkLeaf = liftTowardWhite(primary, 0.34);
+    const darkPollen = liftTowardWhite(secondary, 0.28);
+
+    for (let ix = minIx; ix <= maxIx; ix += 1) {
+      for (let iy = minIy; iy <= maxIy; iy += 1) {
+        const h1 = hash2d(ix * 11.3, iy * 23.7);
+        if (h1 > 0.52) continue;
+        const h2 = hash2d(ix * 17.9 + 5.1, iy * 31.3 + 2.7);
+        const sway = Math.sin(now * (0.00065 + h2 * 0.00035) + iy * 0.7 + h1 * 6.28) * 2.2;
+        const x = ix * step + (h1 - 0.5) * step * 0.6 + sway;
+        const y = iy * step - riseShift + (h2 - 0.5) * step * 0.55;
+        const ndx = (x - cx) / rx;
+        const ndy = (y - cy) / ry;
+        const dist = Math.sqrt(ndx * ndx + ndy * ndy);
+        if (dist >= 1) continue;
+
+        const falloff = Math.pow(1 - dist, 1.7);
+        const shimmer =
+          0.32 + 0.68 * (0.5 + 0.5 * Math.sin(now * (0.0014 + h2 * 0.0014) + h1 * 14));
+        const alpha = (light ? 0.46 : 0.8) * falloff * shimmer * intensity;
+        if (alpha < 0.025) continue;
+
+        const isPollen = h2 > 0.64;
+        const color = isPollen ? (light ? secondary : darkPollen) : light ? primary : darkLeaf;
+        const px = x + CANVAS_PAD_X;
+        const py = y + CANVAS_PAD_Y;
+
+        ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+        if (isPollen && h2 > 0.8) {
+          if (!light && alpha > 0.26) {
+            ctx.fillStyle = `rgba(${secondary.r},${secondary.g},${secondary.b},${(alpha * 0.22).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+          }
+          drawFourPointGlint(ctx, px, py, 1.55 + h1 * 0.8, 0.42);
+        } else {
+          ctx.beginPath();
+          ctx.arc(px, py, 0.62 + h2 * 0.58, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  /** `dune-dunes`: warm terracotta horizon haze + windblown crisp micro pixel-square dither sand grains. */
+  private drawDunesAura(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    intensity: number,
+    now: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { primary, secondary, light } = theme;
+    const warmHaze: Rgb = {
+      r: Math.round(primary.r * 0.7 + secondary.r * 0.3),
+      g: Math.round(primary.g * 0.7 + secondary.g * 0.3),
+      b: Math.round(primary.b * 0.7 + secondary.b * 0.3),
+    };
+    this.drawEllipticalWash(
+      ctx,
+      cx + CANVAS_PAD_X,
+      cy + CANVAS_PAD_Y,
+      rx * 1.08,
+      ry * 0.92,
+      primary,
+      (light ? 0.13 : 0.28) * intensity,
+      warmHaze,
+    );
+
+    const step = 6.6;
+    const windShift = now * 0.009;
+    const minIx = Math.floor((cx - rx - windShift) / step) - 1;
+    const maxIx = Math.ceil((cx + rx - windShift) / step) + 1;
+    const minIy = Math.floor((cy - ry) / step) - 1;
+    const maxIy = Math.ceil((cy + ry) / step) + 1;
+    const darkTerra = liftTowardWhite(primary, 0.26);
+    const darkSand = liftTowardWhite(secondary, 0.22);
+
+    for (let ix = minIx; ix <= maxIx; ix += 1) {
+      for (let iy = minIy; iy <= maxIy; iy += 1) {
+        const h1 = hash2d(ix * 13.7, iy * 29.3);
+        const bayerBias = (((ix & 1) << 1) | (iy & 1)) * 0.04;
+        if (h1 > 0.52 + bayerBias) continue;
+        const h2 = hash2d(ix * 23.1 + 3.7, iy * 11.9 + 8.3);
+        const x = ix * step + windShift + (h1 - 0.5) * step * 0.52;
+        const y =
+          iy * step +
+          (h2 - 0.5) * step * 0.52 +
+          Math.sin(now * 0.0011 + ix * 0.65 + h1 * 6.28) * 0.95;
+        const ndx = (x - cx) / rx;
+        const ndy = (y - cy) / ry;
+        const dist = Math.sqrt(ndx * ndx + ndy * ndy);
+        if (dist >= 1) continue;
+
+        const falloff = Math.pow(1 - dist, 1.75);
+        const glint = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(now * (0.0018 + h2 * 0.0016) + h1 * 11));
+        const alpha = (light ? 0.48 : 0.82) * falloff * glint * intensity;
+        if (alpha < 0.025) continue;
+
+        const isSand = h2 > 0.52;
+        const color = isSand ? (light ? secondary : darkSand) : light ? primary : darkTerra;
+        const size = h2 > 0.78 ? 1.7 : 1.25;
+        ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+        ctx.fillRect(
+          Math.round(x + CANVAS_PAD_X - size * 0.5),
+          Math.round(y + CANVAS_PAD_Y - size * 0.5),
+          size,
+          size,
+        );
+      }
+    }
+  }
+
+  /** `dune-halftone`: ordered 18°-angled risograph halftone screen whose dot radii breathe cleanly. */
+  private drawHalftoneAura(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    intensity: number,
+    now: number,
+    coBreath: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { primary, secondary, light } = theme;
+    this.drawEllipticalWash(
+      ctx,
+      cx + CANVAS_PAD_X,
+      cy + CANVAS_PAD_Y,
+      rx,
+      ry,
+      primary,
+      (light ? 0.09 : 0.22) * intensity,
+    );
+
+    const pitch = 7.4;
+    const bound = Math.hypot(rx, ry);
+    const cu = cx * HALFTONE_COS + cy * HALFTONE_SIN;
+    const cv = -cx * HALFTONE_SIN + cy * HALFTONE_COS;
+    const minIu = Math.floor((cu - bound) / pitch);
+    const maxIu = Math.ceil((cu + bound) / pitch);
+    const minIv = Math.floor((cv - bound) / pitch);
+    const maxIv = Math.ceil((cv + bound) / pitch);
+
+    const ink = light ? primary : liftTowardWhite(primary, 0.24);
+    const overprint = light ? secondary : liftTowardWhite(secondary, 0.18);
+    const breathScale = 0.72 + 0.28 * coBreath;
+
+    for (let iu = minIu; iu <= maxIu; iu += 1) {
+      const u = iu * pitch;
+      for (let iv = minIv; iv <= maxIv; iv += 1) {
+        const v = iv * pitch;
+        const x = u * HALFTONE_COS - v * HALFTONE_SIN;
+        const y = u * HALFTONE_SIN + v * HALFTONE_COS;
+        const ndx = (x - cx) / rx;
+        const ndy = (y - cy) / ry;
+        const dist = Math.sqrt(ndx * ndx + ndy * ndy);
+        if (dist >= 1) continue;
+
+        const falloff = Math.pow(1 - dist, 1.35);
+        const ripple = 0.86 + 0.14 * Math.sin(now * 0.002 - iu * 0.42 - iv * 0.26);
+        const radius = (0.36 + 1.34 * falloff * breathScale * ripple) * Math.min(1.08, intensity);
+        if (radius < 0.28) continue;
+
+        const alpha = (light ? 0.42 : 0.74) * Math.pow(falloff, 0.65) * intensity;
+        if (alpha < 0.025) continue;
+
+        const px = x + CANVAS_PAD_X;
+        const py = y + CANVAS_PAD_Y;
+
+        if (falloff > 0.62) {
+          ctx.fillStyle = `rgba(${overprint.r},${overprint.g},${overprint.b},${(alpha * (light ? 0.28 : 0.24)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px + 1.15, py + 0.85, radius * 0.72, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = `rgba(${ink.r},${ink.g},${ink.b},${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  /** `dune-plotter-tide`: technical pen-plotter tide contours + snapped drafting micro-crosshairs & points. */
+  private drawBlueprintAura(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    intensity: number,
+    now: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { primary, secondary, light } = theme;
+    this.drawEllipticalWash(
+      ctx,
+      cx + CANVAS_PAD_X,
+      cy + CANVAS_PAD_Y,
+      rx,
+      ry * 0.88,
+      primary,
+      (light ? 0.1 : 0.22) * intensity,
+    );
+
+    const pxCx = cx + CANVAS_PAD_X;
+    const pxCy = cy + CANVAS_PAD_Y;
+    const lineColor = light ? primary : liftTowardWhite(primary, 0.22);
+    const tintColor = light ? secondary : liftTowardWhite(secondary, 0.2);
+
+    // Delicate horizontal tide-contour rule lines fading cleanly at both ends
+    ctx.save();
+    ctx.lineWidth = 0.75;
+    const contourOffsets = [-0.46, 0.46];
+    for (let k = 0; k < contourOffsets.length; k += 1) {
+      const yOff = contourOffsets[k]! * ry * 0.72 + Math.sin(now * 0.0012 + k * 2.1) * 1.4;
+      const halfSpan = rx * 0.82;
+      const grad = ctx.createLinearGradient(pxCx - halfSpan, 0, pxCx + halfSpan, 0);
+      const lineAlpha = (light ? 0.16 : 0.24) * intensity;
+      grad.addColorStop(0, `rgba(${lineColor.r},${lineColor.g},${lineColor.b},0)`);
+      grad.addColorStop(
+        0.5,
+        `rgba(${lineColor.r},${lineColor.g},${lineColor.b},${lineAlpha.toFixed(3)})`,
+      );
+      grad.addColorStop(1, `rgba(${lineColor.r},${lineColor.g},${lineColor.b},0)`);
+      ctx.strokeStyle = grad;
+      ctx.beginPath();
+      const segments = 12;
+      for (let s = 0; s <= segments; s += 1) {
+        const u = s / segments;
+        const x = pxCx - halfSpan + halfSpan * 2 * u;
+        const wave =
+          Math.sin(u * Math.PI * 2 + now * 0.0014 + k * 1.7) * 1.35 * Math.sin(u * Math.PI);
+        const y = pxCy + yOff + wave;
+        if (s === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // World-locked snapped technical drafting grid of micro-crosshairs and calibration ticks
+    const step = 11;
+    const minIx = Math.floor((cx - rx) / step);
+    const maxIx = Math.ceil((cx + rx) / step);
+    const minIy = Math.floor((cy - ry) / step);
+    const maxIy = Math.ceil((cy + ry) / step);
+    ctx.lineWidth = 0.85;
+
+    for (let ix = minIx; ix <= maxIx; ix += 1) {
+      const gx = ix * step;
+      for (let iy = minIy; iy <= maxIy; iy += 1) {
+        const gy = iy * step;
+        const ndx = (gx - cx) / rx;
+        const ndy = (gy - cy) / ry;
+        const dist = Math.sqrt(ndx * ndx + ndy * ndy);
+        if (dist >= 1) continue;
+
+        const falloff = Math.pow(1 - dist, 1.55);
+        const sweep = 0.48 + 0.52 * (0.5 + 0.5 * Math.sin(now * 0.0018 - ix * 0.55 + iy * 0.35));
+        const alpha = (light ? 0.46 : 0.78) * falloff * sweep * intensity;
+        if (alpha < 0.025) continue;
+
+        const px = gx + CANVAS_PAD_X;
+        const py = gy + CANVAS_PAD_Y;
+        const isCross = ((ix + iy) & 1) === 0;
+        const color = isCross ? lineColor : tintColor;
+
+        if (isCross) {
+          ctx.strokeStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+          drawCrosshairTick(ctx, px, py, 1.9 + falloff * 0.7);
+        } else {
+          ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, 0.72 + falloff * 0.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /** `evie-craft`: restrained warm desk-lamp paper sheen + subtle micro paper-grain shimmer (no sparkles). */
+  private drawCraftAura(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    intensity: number,
+    now: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { primary, secondary, light } = theme;
+    const pxCx = cx + CANVAS_PAD_X;
+    const pxCy = cy + CANVAS_PAD_Y;
+
+    // Grazing overhead lamp wash biased slightly above the text line
+    this.drawEllipticalWash(
+      ctx,
+      pxCx,
+      pxCy - 2,
+      rx * 1.06,
+      ry * 0.94,
+      secondary,
+      (light ? 0.24 : 0.17) * intensity,
+      secondary,
+    );
+    // Subtle neutral graphite/warm-stone depth anchor right behind the ghost copy
+    this.drawEllipticalWash(
+      ctx,
+      pxCx,
+      pxCy,
+      rx * 0.72,
+      ry * 0.64,
+      primary,
+      (light ? 0.045 : 0.075) * intensity,
+      primary,
+    );
+
+    // World-locked ultra-fine cotton-paper / cardstock micro-fibers catching grazing lamp light
+    const stepX = 11;
+    const stepY = 5.5;
+    const minIx = Math.floor((cx - rx) / stepX);
+    const maxIx = Math.ceil((cx + rx) / stepX);
+    const minIy = Math.floor((cy - ry) / stepY);
+    const maxIy = Math.ceil((cy + ry) / stepY);
+    const grainColor = light ? primary : secondary;
+
+    for (let ix = minIx; ix <= maxIx; ix += 1) {
+      for (let iy = minIy; iy <= maxIy; iy += 1) {
+        const h1 = hash2d(ix * 19.1, iy * 37.7);
+        if (h1 > 0.36) continue;
+        const h2 = hash2d(ix * 7.3 + 4.2, iy * 13.9 + 9.1);
+        const x = ix * stepX + (h1 - 0.5) * stepX * 0.7;
+        const y = iy * stepY + (h2 - 0.5) * stepY * 0.6;
+        const ndx = (x - cx) / rx;
+        const ndy = (y - cy) / ry;
+        const dist = Math.sqrt(ndx * ndx + ndy * ndy);
+        if (dist >= 1) continue;
+
+        const falloff = Math.pow(1 - dist, 1.9);
+        const sheen = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(now * 0.0012 + h1 * 10));
+        const alpha = (light ? 0.13 : 0.19) * falloff * sheen * intensity;
+        if (alpha < 0.015) continue;
+
+        const fiberLen = 2.0 + h2 * 2.4;
+        ctx.fillStyle = `rgba(${grainColor.r},${grainColor.g},${grainColor.b},${alpha.toFixed(3)})`;
+        ctx.fillRect(x + CANVAS_PAD_X - fiberLen * 0.5, y + CANVAS_PAD_Y, fiberLen, 0.75);
+      }
+    }
+  }
+
   private spawnTrailMotes(
     prevX: number,
     curX: number,
@@ -882,28 +1370,335 @@ class PromptSuggestionSurfaceController {
     height: number,
     velocityNorm: number,
     now: number,
+    style: PromptSuggestionStyle,
   ): void {
     const span = Math.max(6, Math.abs(curX - prevX));
     const minX = Math.min(prevX, curX);
-    const count = Math.max(1, Math.min(14, Math.round(span / 5.5 + velocityNorm * 1.6)));
-    for (let i = 0; i < count; i += 1) {
-      const spreadY = (Math.random() + Math.random() - 1) * height * 1.18;
-      this.trailMotes.push({
-        x: minX + span * Math.random() - Math.random() * 5,
-        y: centerY + spreadY,
-        vx: -(0.08 + Math.random() * 0.34) - velocityNorm * 0.18,
-        vy: (Math.random() - 0.52) * 0.28,
-        r: 0.45 + Math.random() * 0.72,
-        born: now,
-        life: 460 + Math.random() * 520,
-        phase: Math.random() * Math.PI * 2,
-        twinkleSpeed: 0.011 + Math.random() * 0.014,
-        bright: Math.random() > 0.48,
-      });
+
+    if (style === "craft") {
+      const count = Math.max(1, Math.min(4, Math.round(span / 14 + velocityNorm * 0.6)));
+      for (let i = 0; i < count; i += 1) {
+        const spreadY = (Math.random() - 0.5) * height * 0.85;
+        this.trailMotes.push({
+          x: minX + span * Math.random(),
+          y: centerY + spreadY,
+          vx: -(0.04 + Math.random() * 0.08),
+          vy: 0,
+          r: 1.4 + Math.random() * 1.4,
+          born: now,
+          life: 220 + Math.random() * 140,
+          phase: Math.random() * Math.PI * 2,
+          twinkleSpeed: 0.005,
+          bright: Math.random() > 0.55,
+          useSecondary: Math.random() > 0.5,
+          angle: 0,
+          style,
+        });
+      }
+    } else if (style === "halftone") {
+      const pitch = 7.4;
+      const count = Math.max(1, Math.min(9, Math.round(span / 7.5 + velocityNorm * 1.1)));
+      for (let i = 0; i < count; i += 1) {
+        const rx = minX + span * Math.random();
+        const ry = centerY + (Math.random() + Math.random() - 1) * height * 0.9;
+        const u = Math.round((rx * HALFTONE_COS + ry * HALFTONE_SIN) / pitch) * pitch;
+        const v = Math.round((-rx * HALFTONE_SIN + ry * HALFTONE_COS) / pitch) * pitch;
+        const sx = u * HALFTONE_COS - v * HALFTONE_SIN;
+        const sy = u * HALFTONE_SIN + v * HALFTONE_COS;
+        this.trailMotes.push({
+          x: sx,
+          y: sy,
+          vx: -0.02,
+          vy: 0,
+          r: 0.85 + Math.random() * 0.85,
+          born: now,
+          life: 380 + Math.random() * 340,
+          phase: Math.random() * Math.PI * 2,
+          twinkleSpeed: 0.004,
+          bright: Math.random() > 0.65,
+          useSecondary: Math.random() > 0.8,
+          angle: 0,
+          style,
+        });
+      }
+    } else if (style === "blueprint") {
+      const grid = 5.5;
+      const count = Math.max(1, Math.min(8, Math.round(span / 8.5 + velocityNorm)));
+      for (let i = 0; i < count; i += 1) {
+        const sx = Math.round((minX + span * Math.random()) / grid) * grid;
+        const sy =
+          Math.round((centerY + (Math.random() + Math.random() - 1) * height * 0.9) / grid) * grid;
+        this.trailMotes.push({
+          x: sx,
+          y: sy,
+          vx: -0.02,
+          vy: 0,
+          r: 1.5 + Math.random() * 0.9,
+          born: now,
+          life: 400 + Math.random() * 320,
+          phase: Math.random() * Math.PI * 2,
+          twinkleSpeed: 0.005,
+          bright: Math.random() > 0.52,
+          useSecondary: Math.random() > 0.55,
+          angle: 0,
+          style,
+        });
+      }
+    } else if (style === "botanical") {
+      const count = Math.max(1, Math.min(10, Math.round(span / 7 + velocityNorm * 1.2)));
+      for (let i = 0; i < count; i += 1) {
+        const spreadY = (Math.random() + Math.random() - 1) * height * 1.08;
+        this.trailMotes.push({
+          x: minX + span * Math.random() - Math.random() * 4,
+          y: centerY + spreadY,
+          vx: -(0.04 + Math.random() * 0.18) - velocityNorm * 0.08,
+          vy: -(0.06 + Math.random() * 0.18),
+          r: 0.65 + Math.random() * 0.95,
+          born: now,
+          life: 540 + Math.random() * 480,
+          phase: Math.random() * Math.PI * 2,
+          twinkleSpeed: 0.007 + Math.random() * 0.008,
+          bright: Math.random() > 0.58,
+          useSecondary: Math.random() > 0.58,
+          angle: (Math.random() - 0.5) * 1.4,
+          style,
+        });
+      }
+    } else if (style === "dunes") {
+      const count = Math.max(1, Math.min(12, Math.round(span / 6 + velocityNorm * 1.4)));
+      for (let i = 0; i < count; i += 1) {
+        const spreadY = (Math.random() + Math.random() - 1) * height * 1.05;
+        this.trailMotes.push({
+          x: minX + span * Math.random() - Math.random() * 4,
+          y: centerY + spreadY,
+          vx: -(0.12 + Math.random() * 0.24) - velocityNorm * 0.1,
+          vy: (Math.random() - 0.58) * 0.22,
+          r: 1.15 + Math.random() * 0.85,
+          born: now,
+          life: 440 + Math.random() * 420,
+          phase: Math.random() * Math.PI * 2,
+          twinkleSpeed: 0.009 + Math.random() * 0.009,
+          bright: Math.random() > 0.52,
+          useSecondary: Math.random() > 0.52,
+          angle: 0,
+          style,
+        });
+      }
+    } else {
+      const count = Math.max(1, Math.min(14, Math.round(span / 5.5 + velocityNorm * 1.6)));
+      for (let i = 0; i < count; i += 1) {
+        const spreadY = (Math.random() + Math.random() - 1) * height * 1.18;
+        this.trailMotes.push({
+          x: minX + span * Math.random() - Math.random() * 5,
+          y: centerY + spreadY,
+          vx: -(0.08 + Math.random() * 0.34) - velocityNorm * 0.18,
+          vy: (Math.random() - 0.52) * 0.28,
+          r: 0.45 + Math.random() * 0.72,
+          born: now,
+          life: 460 + Math.random() * 520,
+          phase: Math.random() * Math.PI * 2,
+          twinkleSpeed: 0.011 + Math.random() * 0.014,
+          bright: Math.random() > 0.48,
+          useSecondary: false,
+          angle: 0,
+          style,
+        });
+      }
     }
+
     if (this.trailMotes.length > MAX_TRAIL_MOTES) {
       this.trailMotes.splice(0, this.trailMotes.length - MAX_TRAIL_MOTES);
     }
+  }
+
+  private drawTrailMotes(
+    ctx: CanvasRenderingContext2D,
+    now: number,
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { primary, secondary, light } = theme;
+    for (let i = this.trailMotes.length - 1; i >= 0; i -= 1) {
+      const m = this.trailMotes[i]!;
+      const age = now - m.born;
+      if (age >= m.life) {
+        this.trailMotes.splice(i, 1);
+        continue;
+      }
+      const progress = age / m.life;
+
+      if (m.style === "botanical") {
+        m.x += m.vx + Math.sin(age * 0.006 + m.phase) * 0.13;
+        m.y += m.vy;
+        m.vx *= 0.975;
+        m.vy *= 0.982;
+      } else if (m.style === "dunes") {
+        m.vx = m.vx * 0.955 + 0.012;
+        m.y += m.vy;
+        m.x += m.vx;
+        m.vy *= 0.965;
+      } else if (m.style === "halftone" || m.style === "blueprint" || m.style === "craft") {
+        m.x += m.vx;
+        m.y += m.vy;
+        m.vx *= 0.94;
+      } else {
+        m.x += m.vx;
+        m.y += m.vy;
+        m.vx *= 0.965;
+        m.vy *= 0.975;
+      }
+
+      const twinkle =
+        m.style === "halftone" || m.style === "blueprint" || m.style === "craft"
+          ? 1
+          : 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(age * m.twinkleSpeed + m.phase));
+      const baseOpacity = m.style === "craft" ? (light ? 0.28 : 0.42) : light ? 0.55 : 0.92;
+      const alpha = baseOpacity * Math.min(1, age / 55) * Math.pow(1 - progress, 1.65) * twinkle;
+      if (alpha < 0.02) continue;
+
+      const baseColor = m.useSecondary ? secondary : primary;
+      const color =
+        light || !m.bright
+          ? baseColor
+          : liftTowardWhite(baseColor, m.style === "stardust" ? 0.65 : 0.34);
+      const px = m.x + CANVAS_PAD_X;
+      const py = m.y + CANVAS_PAD_Y;
+
+      if (m.style === "dunes") {
+        const size = Math.max(1, m.r * (1 - progress * 0.32));
+        ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+        ctx.fillRect(Math.round(px - size * 0.5), Math.round(py - size * 0.5), size, size);
+      } else if (m.style === "halftone") {
+        const r = Math.max(0.25, m.r * (1 - progress * 0.72));
+        ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (m.style === "blueprint") {
+        if (m.bright) {
+          ctx.strokeStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+          ctx.lineWidth = 0.85;
+          drawCrosshairTick(ctx, px, py, m.r * (1 - progress * 0.3));
+        } else {
+          ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(0.45, m.r * 0.45 * (1 - progress * 0.35)), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (m.style === "botanical") {
+        ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+        if (m.bright && m.useSecondary) {
+          drawFourPointGlint(ctx, px, py, m.r * 1.45 * (1 - progress * 0.25), m.r * 0.36);
+        } else if (typeof ctx.ellipse === "function") {
+          const rx = m.r * (1 - progress * 0.25);
+          ctx.beginPath();
+          ctx.ellipse(px, py, rx * 1.25, rx * 0.72, m.angle + progress * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(px, py, m.r * (1 - progress * 0.25), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (m.style === "craft") {
+        const len = Math.max(1.2, m.r * (1 - progress * 0.35));
+        ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+        ctx.fillRect(px - len * 0.5, py, len, 0.85);
+      } else {
+        if (m.bright && !light && alpha > 0.25) {
+          ctx.fillStyle = `rgba(${primary.r},${primary.g},${primary.b},${(alpha * 0.24).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, m.r * 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, m.r * (1 - progress * 0.28), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  private drawGlideCaret(
+    ctx: CanvasRenderingContext2D,
+    glideCaret: {
+      readonly x: number;
+      readonly y: number;
+      readonly height: number;
+      readonly env: number;
+    },
+    theme: ResolvedSuggestionTheme,
+  ): void {
+    const { style, primary: rgb, secondary, light } = theme;
+    const px = glideCaret.x + CANVAS_PAD_X;
+    const py = glideCaret.y + CANVAS_PAD_Y;
+
+    ctx.save();
+    if (style === "craft") {
+      if (glideCaret.env > 0.01) {
+        const feather = ctx.createLinearGradient(px - 22, py, px + 2, py);
+        const sheenColor = light ? secondary : liftTowardWhite(secondary, 0.15);
+        feather.addColorStop(0, `rgba(${sheenColor.r},${sheenColor.g},${sheenColor.b},0)`);
+        feather.addColorStop(
+          1,
+          `rgba(${sheenColor.r},${sheenColor.g},${sheenColor.b},${((light ? 0.26 : 0.22) * glideCaret.env).toFixed(3)})`,
+        );
+        ctx.fillStyle = feather;
+        ctx.fillRect(px - 22, py - 1, 24, glideCaret.height + 2);
+      }
+      ctx.shadowColor = `rgba(${rgb.r},${rgb.g},${rgb.b},${light ? 0.18 : 0.42})`;
+      ctx.shadowBlur = (light ? 2.5 : 4.5) + (light ? 1 : 2) * glideCaret.env;
+      ctx.fillStyle = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+      ctx.fillRect(px - 1, py, 2, glideCaret.height);
+      ctx.restore();
+      return;
+    }
+
+    if (glideCaret.env > 0.01) {
+      const haloColor = style === "botanical" && !light ? secondary : rgb;
+      const cg = ctx.createRadialGradient(
+        px,
+        py + glideCaret.height * 0.5,
+        0,
+        px,
+        py + glideCaret.height * 0.5,
+        20,
+      );
+      cg.addColorStop(
+        0,
+        `rgba(${haloColor.r},${haloColor.g},${haloColor.b},${((light ? 0.22 : 0.46) * glideCaret.env).toFixed(3)})`,
+      );
+      cg.addColorStop(1, `rgba(${haloColor.r},${haloColor.g},${haloColor.b},0)`);
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(px, py + glideCaret.height * 0.5, 20, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.shadowColor = `rgba(${rgb.r},${rgb.g},${rgb.b},${light ? 0.38 : 0.84})`;
+    ctx.shadowBlur = (light ? 6 : 11) + (light ? 3 : 5) * glideCaret.env;
+    const mix = !light ? glideCaret.env : 0;
+    const caretColor = liftTowardWhite(rgb, 0.48 * mix);
+    ctx.fillStyle = `rgb(${caretColor.r},${caretColor.g},${caretColor.b})`;
+
+    if (style === "dunes") {
+      ctx.fillRect(px - 1, py, 2, glideCaret.height);
+    } else if (style === "blueprint") {
+      ctx.fillRect(px - 1, py, 2, glideCaret.height);
+      if (glideCaret.env > 0.05) {
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = `rgba(${caretColor.r},${caretColor.g},${caretColor.b},${(0.75 * glideCaret.env).toFixed(3)})`;
+        ctx.fillRect(px - 2.5, py, 5, 0.9);
+        ctx.fillRect(px - 2.5, py + glideCaret.height - 0.9, 5, 0.9);
+      }
+    } else {
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(px - 1, py, 2, glideCaret.height, 1);
+      } else {
+        ctx.rect(px - 1, py, 2, glideCaret.height);
+      }
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private applyMaterializeMask(
@@ -961,8 +1756,8 @@ class PromptSuggestionSurfaceController {
     const { width, height } = this.resizeCanvas();
     ctx.clearRect(0, 0, width, height);
 
-    const rgb = resolveThemeAccentRgb();
-    const light = isLightSurface();
+    const theme = resolveSuggestionTheme();
+    this.syncStyleAttribute(theme.style);
     const surfaceRect = this.surface.getBoundingClientRect();
 
     const breathWave = readWeftCoBreathWave(now);
@@ -983,7 +1778,7 @@ class PromptSuggestionSurfaceController {
       this.pointerSmoothY += (this.pointerY - this.pointerSmoothY) * 0.18;
     }
 
-    // 1) Waiting suggestion: crisp pale co-breathing text + surrounding stardust + caret/mouse co-breath
+    // 1) Waiting suggestion: crisp pale co-breathing text + themed aura + caret/mouse co-breath
     const suggestionTextEl = this.acceptGlide === null ? this.findSuggestionText() : null;
     const suggestionContent = suggestionTextEl?.textContent ?? "";
     if (suggestionTextEl && suggestionContent.length > 0) {
@@ -1005,7 +1800,7 @@ class PromptSuggestionSurfaceController {
       const auraBreath = 0.58 + 0.42 * coBreath + this.hoverMix * 0.14;
       const lineRects = measureElementLineRects(suggestionTextEl, surfaceRect);
       for (const rect of lineRects) {
-        this.drawNebulaAndMicroDots(
+        this.drawStyledAura(
           ctx,
           rect.x + rect.w * 0.5,
           rect.y + rect.h * 0.5,
@@ -1013,15 +1808,15 @@ class PromptSuggestionSurfaceController {
           Math.max(28, rect.h * 1.5),
           rev * auraBreath,
           now,
-          rgb,
-          light,
+          coBreath,
+          theme,
         );
       }
 
       if (isFocused && editor) {
         const caretPt = measureFocusedCaretInSurface(this.surface, editor);
         if (caretPt) {
-          this.drawNebulaAndMicroDots(
+          this.drawStyledAura(
             ctx,
             caretPt.x + 8,
             caretPt.y,
@@ -1029,14 +1824,14 @@ class PromptSuggestionSurfaceController {
             24,
             rev * (0.38 + 0.62 * coBreath) * 0.72,
             now,
-            rgb,
-            light,
+            coBreath,
+            theme,
           );
         }
       }
 
       if (this.hoverMix > 0.02) {
-        this.drawNebulaAndMicroDots(
+        this.drawStyledAura(
           ctx,
           this.pointerSmoothX,
           this.pointerSmoothY,
@@ -1044,15 +1839,15 @@ class PromptSuggestionSurfaceController {
           30,
           rev * this.hoverMix * (0.42 + 0.58 * coBreath) * 0.68,
           now,
-          rgb,
-          light,
+          coBreath,
+          theme,
         );
       }
     } else if (this.acceptGlide === null) {
       this.lastSuggestionText = null;
     }
 
-    // 2) Active 820ms Tab accept glide: curved caret + moving nebula + synced text reveal + trailing motes
+    // 2) Active 820ms Tab accept glide: curved caret + moving aura + synced text reveal + trailing motes
     let glideCaret: {
       readonly x: number;
       readonly y: number;
@@ -1100,7 +1895,7 @@ class PromptSuggestionSurfaceController {
         const nebulaCy = glide.idleCy + (curY - 2 - glide.idleCy) * handoff;
         const env =
           (0.94 + 0.14 * Math.sin(Math.min(1, rawT) * Math.PI)) * (1 - smoothstep(0.58, 1, rawT));
-        this.drawNebulaAndMicroDots(
+        this.drawStyledAura(
           ctx,
           nebulaCx,
           nebulaCy,
@@ -1108,8 +1903,8 @@ class PromptSuggestionSurfaceController {
           34,
           env,
           now,
-          rgb,
-          light,
+          coBreath,
+          theme,
         );
 
         if (curX - glide.lastMoteSpawnX >= 4.5 || deltaX > 1.2) {
@@ -1120,6 +1915,7 @@ class PromptSuggestionSurfaceController {
             seg.height,
             Math.min(1.5, deltaX / 7.5),
             now,
+            theme.style,
           );
           glide.lastMoteSpawnX = curX;
         }
@@ -1150,8 +1946,11 @@ class PromptSuggestionSurfaceController {
 
         const rimRx = 140 + easedPos * 64 + tailSpread * 180;
         const rimRy = 86 + easedPos * 26 + tailSpread * 68;
-        const rimAlpha = Math.min(1, (light ? 0.72 : 0.96) * intensity);
-        const bloomAlpha = Math.min(0.65, (light ? 0.2 : 0.44) * intensity);
+        const rimAlpha = Math.min(1, (theme.light ? 0.72 : 0.96) * intensity * theme.rimScale);
+        const bloomAlpha = Math.min(
+          0.65,
+          (theme.light ? 0.2 : 0.44) * intensity * theme.bloomScale,
+        );
 
         this.rimGlow.style.setProperty("--weft-rim-x", `${rimX.toFixed(1)}px`);
         this.rimGlow.style.setProperty("--weft-rim-rx", `${rimRx.toFixed(1)}px`);
@@ -1165,83 +1964,12 @@ class PromptSuggestionSurfaceController {
       }
     }
 
-    // 4) Render drifting trailing stardust motes
-    for (let i = this.trailMotes.length - 1; i >= 0; i -= 1) {
-      const m = this.trailMotes[i]!;
-      const age = now - m.born;
-      if (age >= m.life) {
-        this.trailMotes.splice(i, 1);
-        continue;
-      }
-      const progress = age / m.life;
-      m.x += m.vx;
-      m.y += m.vy;
-      m.vx *= 0.965;
-      m.vy *= 0.975;
-      const alpha =
-        (light ? 0.55 : 0.92) *
-        Math.min(1, age / 55) *
-        Math.pow(1 - progress, 1.65) *
-        (0.45 + 0.55 * (0.5 + 0.5 * Math.sin(age * m.twinkleSpeed + m.phase)));
-      if (alpha < 0.02) continue;
+    // 4) Render drifting themed trailing motes
+    this.drawTrailMotes(ctx, now, theme);
 
-      const cr = light ? rgb.r : m.bright ? Math.min(255, Math.round(rgb.r * 0.35 + 170)) : rgb.r;
-      const cg = light ? rgb.g : m.bright ? Math.min(255, Math.round(rgb.g * 0.35 + 170)) : rgb.g;
-      const cb = light ? rgb.b : m.bright ? Math.min(255, Math.round(rgb.b * 0.35 + 170)) : rgb.b;
-      const px = m.x + CANVAS_PAD_X;
-      const py = m.y + CANVAS_PAD_Y;
-
-      if (m.bright && !light && alpha > 0.25) {
-        ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${(alpha * 0.24).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(px, py, m.r * 2.1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = `rgba(${cr},${cg},${cb},${alpha.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, m.r * (1 - progress * 0.28), 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 5) Render clean luminous gliding caret while Tab accept is in flight
+    // 5) Render themed gliding caret while Tab accept is in flight
     if (glideCaret) {
-      const px = glideCaret.x + CANVAS_PAD_X;
-      const py = glideCaret.y + CANVAS_PAD_Y;
-      ctx.save();
-      if (glideCaret.env > 0.01) {
-        const cg = ctx.createRadialGradient(
-          px,
-          py + glideCaret.height * 0.5,
-          0,
-          px,
-          py + glideCaret.height * 0.5,
-          20,
-        );
-        cg.addColorStop(
-          0,
-          `rgba(${rgb.r},${rgb.g},${rgb.b},${((light ? 0.24 : 0.5) * glideCaret.env).toFixed(3)})`,
-        );
-        cg.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
-        ctx.fillStyle = cg;
-        ctx.beginPath();
-        ctx.arc(px, py + glideCaret.height * 0.5, 20, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.shadowColor = `rgba(${rgb.r},${rgb.g},${rgb.b},${light ? 0.4 : 0.88})`;
-      ctx.shadowBlur = (light ? 7 : 12) + (light ? 3 : 5) * glideCaret.env;
-      const mix = !light ? glideCaret.env : 0;
-      const hr = Math.min(255, Math.round(rgb.r + (255 - rgb.r) * 0.5 * mix));
-      const hg = Math.min(255, Math.round(rgb.g + (255 - rgb.g) * 0.5 * mix));
-      const hb = Math.min(255, Math.round(rgb.b + (255 - rgb.b) * 0.5 * mix));
-      ctx.fillStyle = `rgb(${hr},${hg},${hb})`;
-      ctx.beginPath();
-      if (typeof ctx.roundRect === "function") {
-        ctx.roundRect(px - 1, py, 2, glideCaret.height, 1);
-      } else {
-        ctx.rect(px - 1, py, 2, glideCaret.height);
-      }
-      ctx.fill();
-      ctx.restore();
+      this.drawGlideCaret(ctx, glideCaret, theme);
     }
 
     if (this.hasActiveWork()) {
@@ -1253,7 +1981,7 @@ class PromptSuggestionSurfaceController {
 class PromptSuggestionMotionManager {
   private readonly controllers = new Map<HTMLElement, PromptSuggestionSurfaceController>();
   private readonly domObserver: MutationObserver | null;
-  private readonly themeObserver: MutationObserver | null;
+  private readonly unwatchTheme: () => void;
   private readonly unwatchReduced: () => void;
   private reducedMotion = false;
   private disposed = false;
@@ -1275,18 +2003,12 @@ class PromptSuggestionMotionManager {
       this.domObserver = null;
     }
 
-    if (typeof MutationObserver === "function") {
-      this.themeObserver = new MutationObserver(() => {
-        cachedAccentKey = null;
-        cachedAccentRgb = null;
-      });
-      this.themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["class", "style", "data-theme-id"],
-      });
-    } else {
-      this.themeObserver = null;
-    }
+    this.unwatchTheme = observeWeftThemeChanges(() => {
+      if (this.disposed) return;
+      for (const ctrl of this.controllers.values()) {
+        ctrl.handleThemeChange();
+      }
+    });
 
     document.addEventListener("visibilitychange", this.onVisibilityChange);
     this.scan();
@@ -1339,8 +2061,8 @@ class PromptSuggestionMotionManager {
     this.disposed = true;
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     this.unwatchReduced();
+    this.unwatchTheme();
     this.domObserver?.disconnect();
-    this.themeObserver?.disconnect();
     for (const ctrl of this.controllers.values()) {
       ctrl.dispose();
     }

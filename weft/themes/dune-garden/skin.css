@@ -75,7 +75,10 @@
 
 :root {
   --weft-tick-color: #5d7a4a;
+  --weft-suggestion-style: botanical;
+  --weft-suggestion-secondary: #c4a95a;
 }
 :root.dark {
   --weft-tick-color: #a8c48e;
+  --weft-suggestion-secondary: #e6d8a2;
 }

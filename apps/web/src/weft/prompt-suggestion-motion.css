@@ -1,10 +1,18 @@
-/* Evie Prompt Suggestion Motion — co-breathing stardust, curved Tab glide, and traveling rim glow. */
+/* Evie Prompt Suggestion Motion — theme-adaptive co-breathing aura, curved Tab glide, and traveling rim glow. */
 
 html[data-weft] [data-weft-prompt-suggestion="true"] {
-  --weft-suggestion-accent: var(--app-theme-accent, var(--primary));
+  --_weft-suggestion-hue: var(
+    --weft-suggestion-accent,
+    var(--weft-caret-color, var(--weft-tick-color, var(--app-theme-accent, var(--primary))))
+  );
   --weft-suggestion-color: color-mix(
     in srgb,
-    color-mix(in srgb, var(--foreground) 62%, var(--weft-suggestion-accent) 38%) 54%,
+    color-mix(
+        in srgb,
+        var(--foreground) var(--weft-suggestion-text-fg-mix, 62%),
+        var(--_weft-suggestion-hue) var(--weft-suggestion-text-accent-mix, 38%)
+      )
+      var(--weft-suggestion-text-alpha, 54%),
     transparent
   );
   word-spacing: 0.01px;
@@ -28,7 +36,7 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
   }
 }
 
-/* Canvas layer inside [data-chat-composer-main-surface="true"] for stardust aura, gliding caret & trailing motes */
+/* Canvas layer inside [data-chat-composer-main-surface="true"] for themed aura, gliding caret & trailing motes */
 .weft-suggestion-canvas {
   position: absolute;
   inset: -22px -14px;
@@ -40,6 +48,13 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
 
 /* Traveling 1px specular border highlight coupled to the Tab glide curve */
 .weft-suggestion-rim {
+  --_weft-rim-hue: var(
+    --weft-suggestion-rim-color,
+    var(
+      --weft-suggestion-accent,
+      var(--weft-caret-color, var(--weft-tick-color, var(--app-theme-accent, var(--primary))))
+    )
+  );
   position: absolute;
   inset: -1px;
   border-radius: inherit;
@@ -49,9 +64,9 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
   opacity: 0;
   background: radial-gradient(
     var(--weft-rim-rx, 160px) var(--weft-rim-ry, 92px) at var(--weft-rim-x, 50%) 30%,
-    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 92%, #ffffff 24%) 0%,
-    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 52%, transparent) 46%,
-    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 16%, transparent) 74%,
+    color-mix(in srgb, var(--_weft-rim-hue) 92%, #ffffff 24%) 0%,
+    color-mix(in srgb, var(--_weft-rim-hue) 52%, transparent) 46%,
+    color-mix(in srgb, var(--_weft-rim-hue) 16%, transparent) 74%,
     transparent 100%
   );
   -webkit-mask:
@@ -65,18 +80,29 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
   will-change: opacity, background;
 }
 
+html[data-theme-id="evie-craft"] .weft-suggestion-rim {
+  padding: 1px;
+}
+
 /* Soft outer bloom gliding behind the composer card */
 .weft-suggestion-bloom {
+  --_weft-bloom-hue: var(
+    --weft-suggestion-bloom-color,
+    var(
+      --weft-suggestion-accent,
+      var(--weft-caret-color, var(--weft-tick-color, var(--app-theme-accent, var(--primary))))
+    )
+  );
   position: absolute;
   inset: -14px;
-  border-radius: calc(1rem + 12px);
+  border-radius: calc(var(--weft-composer-radius, 1rem) + 12px);
   pointer-events: none;
   z-index: 0;
   opacity: 0;
   background: radial-gradient(
     var(--weft-bloom-rx, 196px) var(--weft-bloom-ry, 102px) at var(--weft-rim-x, 50%) 34%,
-    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 42%, transparent) 0%,
-    color-mix(in srgb, var(--app-theme-accent, var(--primary)) 16%, transparent) 48%,
+    color-mix(in srgb, var(--_weft-bloom-hue) 42%, transparent) 0%,
+    color-mix(in srgb, var(--_weft-bloom-hue) 16%, transparent) 48%,
     transparent 76%
   );
   filter: blur(12px);
@@ -105,9 +131,18 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
 }
 
 .weft-suggestion-mat-remainder {
+  --_weft-suggestion-hue: var(
+    --weft-suggestion-accent,
+    var(--weft-caret-color, var(--weft-tick-color, var(--app-theme-accent, var(--primary))))
+  );
   color: color-mix(
     in srgb,
-    color-mix(in srgb, var(--foreground) 62%, var(--app-theme-accent, var(--primary)) 38%) 54%,
+    color-mix(
+        in srgb,
+        var(--foreground) var(--weft-suggestion-text-fg-mix, 62%),
+        var(--_weft-suggestion-hue) var(--weft-suggestion-text-accent-mix, 38%)
+      )
+      var(--weft-suggestion-text-alpha, 54%),
     transparent
   );
 }

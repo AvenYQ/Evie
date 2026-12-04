@@ -1,4 +1,12 @@
 import "./comet-caret.css";
+import {
+  DEFAULT_DARK_ACCENT_HEX,
+  DEFAULT_LIGHT_ACCENT_HEX,
+  hexToRgbChannels,
+  observeWeftThemeChanges,
+  resolveThemeColorHex,
+  WEFT_CARET_COLOR_PROPS,
+} from "./themeTokens";
 
 type CursorSize = "small" | "medium" | "large";
 
@@ -42,9 +50,6 @@ interface DrawnSnapshot {
   readonly moving: boolean;
   readonly hasTrail: boolean;
 }
-
-const DEFAULT_LIGHT_COLOR = "#6b2cf5";
-const DEFAULT_DARK_COLOR = "#9e7cf8";
 
 const COMET_WIDTH: Readonly<Record<CursorSize, number>> = {
   small: 1.5,
@@ -115,101 +120,18 @@ function watchReducedMotion(onChange: (reduced: boolean) => void): () => void {
   };
 }
 
-function normalizeCaretColor(value: string): string | null {
-  const text = value.trim();
-  const hex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(text);
-  if (hex !== null) {
-    const digits = hex[1]!.toLowerCase();
-    if (digits.length === 3) {
-      return `#${digits
-        .split("")
-        .map((digit) => digit + digit)
-        .join("")}`;
-    }
-    return `#${digits}`;
-  }
-  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(text);
-  if (rgb !== null) {
-    return `#${[rgb[1], rgb[2], rgb[3]]
-      .map((channel) =>
-        Math.max(0, Math.min(255, Number(channel)))
-          .toString(16)
-          .padStart(2, "0"),
-      )
-      .join("")}`;
-  }
-  return null;
-}
-
-let colorProbe: CanvasRenderingContext2D | null | undefined;
-
-/** Turns any CSS colour (hex, rgb, hsl, oklch, color-mix…) into #rrggbb by painting one pixel. */
-function cssColorToHex(value: string): string | null {
-  const text = value.trim();
-  if (text === "") return null;
-  const simple = normalizeCaretColor(text);
-  if (simple !== null) return simple;
-  if (colorProbe === undefined) {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1;
-    canvas.height = 1;
-    colorProbe = canvas.getContext("2d", { willReadFrequently: true });
-  }
-  if (!colorProbe) return null;
-  colorProbe.clearRect(0, 0, 1, 1);
-  colorProbe.fillStyle = "rgba(0, 0, 0, 0)";
-  colorProbe.fillStyle = text;
-  colorProbe.beginPath();
-  colorProbe.rect(0, 0, 1, 1);
-  colorProbe.fill();
-  const [r, g, b, a] = colorProbe.getImageData(0, 0, 1, 1).data;
-  if (a === 0) return null;
-  return normalizeCaretColor(`rgb(${r}, ${g}, ${b})`);
-}
-
-let cachedAccentKey: string | null = null;
-let cachedAccentHex: string | null = null;
-
 /**
- * The caret wears the current theme's accent. Built-in themes don't set --app-theme-accent, so
- * fall back to their --primary; the fixed violet is only a last resort when neither resolves.
+ * The caret wears the current theme's signature accent along `--weft-caret-color` ->
+ * `--weft-tick-color` -> `--app-theme-accent` -> `--primary`, falling back to Evie violet only
+ * when none of those resolve.
  */
 function themeAccentColor(): string {
-  const isDark = document.documentElement.classList.contains("dark");
-  const fallback = isDark ? DEFAULT_DARK_COLOR : DEFAULT_LIGHT_COLOR;
-  try {
-    const rootStyle = window.getComputedStyle(document.documentElement);
-    const raw =
-      rootStyle.getPropertyValue("--app-theme-accent").trim() ||
-      rootStyle.getPropertyValue("--primary").trim();
-    if (raw === "") return fallback;
-    const cacheKey = `${isDark ? "d" : "l"}|${raw}`;
-    if (cacheKey === cachedAccentKey && cachedAccentHex !== null) {
-      return cachedAccentHex;
-    }
-
-    let resolvedHex = cssColorToHex(raw);
-    if (resolvedHex === null) {
-      // Fallback for CSS expressions containing nested var() references that Canvas 2D cannot parse directly.
-      const host = document.body ?? document.documentElement;
-      const probe = document.createElement("span");
-      probe.style.display = "none";
-      probe.style.color = "var(--app-theme-accent, var(--primary))";
-      host.appendChild(probe);
-      const computed = window.getComputedStyle(probe).color;
-      probe.remove();
-      resolvedHex = cssColorToHex(computed);
-    }
-
-    if (resolvedHex !== null) {
-      cachedAccentKey = cacheKey;
-      cachedAccentHex = resolvedHex;
-      return resolvedHex;
-    }
-    return fallback;
-  } catch {
-    return fallback;
-  }
+  return resolveThemeColorHex(
+    WEFT_CARET_COLOR_PROPS,
+    "caret",
+    DEFAULT_LIGHT_ACCENT_HEX,
+    DEFAULT_DARK_ACCENT_HEX,
+  );
 }
 
 function fixedCursorSettings(enabled = true): CursorSettings {
@@ -219,13 +141,6 @@ function fixedCursorSettings(enabled = true): CursorSettings {
     color: themeAccentColor(),
     size: "medium",
   };
-}
-
-function hexToRgbChannels(hex: string): string {
-  const r = Number.parseInt(hex.slice(1, 3), 16);
-  const g = Number.parseInt(hex.slice(3, 5), 16);
-  const b = Number.parseInt(hex.slice(5, 7), 16);
-  return `${r}, ${g}, ${b}`;
 }
 
 // Measure the browser's actual collapsed-range glyph height (not line-height) so an empty
@@ -321,7 +236,7 @@ class CursorEngine {
   private overlay: HTMLCanvasElement | undefined = undefined;
   private ctx: CanvasRenderingContext2D | undefined = undefined;
   private unwatchReduced: () => void = () => {};
-  private themeObserver: MutationObserver | null = null;
+  private unwatchTheme: () => void = () => {};
   private raf = 0;
   private running = false;
   private dpr = 1;
@@ -411,21 +326,15 @@ class CursorEngine {
     window.addEventListener("focus", this.onWindowFocus);
     window.addEventListener("resize", this.onResize, { passive: true });
 
-    if (typeof MutationObserver === "function") {
-      this.themeObserver = new MutationObserver(() => {
-        if (this.disposed) return;
-        const nextColor = themeAccentColor();
-        if (nextColor !== this.settings.color) {
-          this.settings = { ...this.settings, color: nextColor };
-          this.colorRgb = hexToRgbChannels(nextColor);
-          this.lastDrawn = null;
-        }
-      });
-      this.themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["class", "style", "data-theme-id"],
-      });
-    }
+    this.unwatchTheme = observeWeftThemeChanges(() => {
+      if (this.disposed) return;
+      const changed = this.syncThemeColor();
+      if (!changed || !this.active || this.suppressed || this.windowBlurred) return;
+      if (this.focusedComposer() !== null) {
+        if (this.running) this.renderOnce();
+        else this.resume();
+      }
+    });
 
     this.unwatchReduced = watchReducedMotion((reduced) => {
       this.reduced = reduced;
@@ -554,8 +463,8 @@ class CursorEngine {
     this.disposed = true;
     this.clearIdleTimer();
     this.clearWatchdog();
-    this.themeObserver?.disconnect();
-    this.themeObserver = null;
+    this.unwatchTheme();
+    this.unwatchTheme = () => {};
     this.unwatchReduced();
     this.unwatchReduced = () => {};
     if (this.overlay !== undefined) {
@@ -583,6 +492,15 @@ class CursorEngine {
     this.raf = cursorRaf(this.loop);
   };
 
+  private syncThemeColor(): boolean {
+    const nextColor = themeAccentColor();
+    if (nextColor === this.settings.color) return false;
+    this.settings = { ...this.settings, color: nextColor };
+    this.colorRgb = hexToRgbChannels(nextColor);
+    this.lastDrawn = null;
+    return true;
+  }
+
   renderOnce(): void {
     const ctx = this.ctx;
     if (this.disposed) return;
@@ -595,6 +513,7 @@ class CursorEngine {
       return;
     }
 
+    this.syncThemeColor();
     this.resize();
 
     const composer = this.focusedComposer();

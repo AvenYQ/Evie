@@ -69,3 +69,13 @@
   opacity: 0.82;
   pointer-events: none;
 }
+
+:root {
+  --weft-tick-color: #c8573a;
+  --weft-suggestion-style: dunes;
+  --weft-suggestion-secondary: #b9904c;
+}
+:root.dark {
+  --weft-tick-color: #e06a48;
+  --weft-suggestion-secondary: #ebd3a7;
+}
