@@ -4,7 +4,7 @@ import {
   TASK_STATUSES,
   type InstructionUpdates,
 } from "@t3tools/tasks-contracts/v1";
-import { gtFallback } from "gt-react";
+import { gtFallback } from "../i18n/gtFallback.ts";
 import { assert, describe, test } from "vite-plus/test";
 
 import { DEFAULT_STATUS_GROUP_ORDER, LEGACY_STATUS_GROUP_ORDER } from "../ui/taskStatusGroups.ts";

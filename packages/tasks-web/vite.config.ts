@@ -21,7 +21,7 @@ export default defineConfig({
       {
         find: /^gt-react$/,
         replacement: NodeURL.fileURLToPath(
-          new URL("./node_modules/gt-react/dist/index.client.mjs", import.meta.url),
+          new URL("./node_modules/gt-react/dist/testing.mjs", import.meta.url),
         ),
       },
     ],

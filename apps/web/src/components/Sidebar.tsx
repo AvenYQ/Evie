@@ -3332,10 +3332,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const projectScopeFilterLabel =
     scopedProjectGroups.length > 0
-      ? gt("Projects: {projects}", {
-          projects: scopedProjectGroups.map((project) => project.displayName).join(", "),
-        })
-      : gt("Filter projects");
+      ? gt`Projects: ${{ projects: scopedProjectGroups.map((project) => project.displayName).join(", ") }}`
+      : gt`Filter projects`;
 
   const projectScopeFilterControl =
     projectGroups.length > 0 ? (
@@ -3396,8 +3394,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           render={<TooltipScrollDismissArea holdPositionOnExit />}
         >
           <ComboboxSearchInput
-            aria-label={gt("Search projects")}
-            placeholder={gt("Search projects...")}
+            aria-label={gt`Search projects`}
+            placeholder={gt`Search projects...`}
             value={projectScopeMenuState.query}
             onKeyDown={(event) => {
               if (
@@ -3503,9 +3501,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           variant="ghost-muted"
                           tabIndex={-1}
                           aria-hidden="true"
-                          title={gt("Project settings for {project}", {
-                            project: project.displayName,
-                          })}
+                          title={gt`Project settings for ${{ project: project.displayName }}`}
                           onPointerDown={(event) => event.stopPropagation()}
                           onClick={(event) => {
                             void handleProjectSettings(event, project);
@@ -3843,7 +3839,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const newChatAction = (
                       <SidebarHeaderIconButton
                         data-testid="sidebar-chats-new-button"
-                        label={gt("New chat")}
+                        label={gt`New chat`}
                         className="size-6"
                         disabled={projects.length === 0}
                         onClick={handleNewChatClick}
@@ -3880,7 +3876,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key="section-chats"
                           testId="sidebar-chats-header"
                           toggleTestId="sidebar-chats-toggle"
-                          label={gt("Chats")}
+                          label={gt`Chats`}
                           expanded={chatsOpen}
                           onToggle={() => toggleSectionOpen("chats", !chatsOpen)}
                           actions={
@@ -3912,7 +3908,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             key="section-projects-group"
                             testId="sidebar-projects-group-header"
                             toggleTestId="sidebar-projects-group-toggle"
-                            label={gt("Projects")}
+                            label={gt`Projects`}
                             expanded={projectsGroupOpen}
                             onToggle={() => toggleSectionOpen("projects-group", !projectsGroupOpen)}
                             actions={
@@ -3920,7 +3916,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 {projectScopeFilterControl}
                                 <SidebarHeaderIconButton
                                   data-testid="sidebar-projects-add-button"
-                                  label={gt("Add project")}
+                                  label={gt`Add project`}
                                   className="size-6"
                                   onClick={openAddProjectCommandPalette}
                                 >
@@ -3997,7 +3993,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             testId="sidebar-chats-header"
                             toggleTestId="sidebar-chats-toggle"
                             className="mt-2"
-                            label={gt("Chats")}
+                            label={gt`Chats`}
                             expanded={chatsOpen}
                             onToggle={() => toggleSectionOpen("chats", !chatsOpen)}
                             actions={newChatAction}

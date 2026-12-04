@@ -14,7 +14,7 @@ import {
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 import { Link } from "@tanstack/react-router";
-import { useGT, useLocale, useMessages } from "gt-react";
+import { part, plural, useGT, useLocale, useMessages } from "gt-react";
 import { ArrowUpRightIcon } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
@@ -229,7 +229,7 @@ function UsageBar({
   const timeLeft =
     window.timeLeftPercent === null
       ? null
-      : gt("{timeLeft}% of the window left", { timeLeft: window.timeLeftPercent });
+      : gt`${{ timeLeft: window.timeLeftPercent }}% of the window left`;
   return (
     <div
       data-weft-lg="tube"
@@ -484,14 +484,14 @@ function WeftUsageLimitsContent({
   return (
     <ThreadDetailsSection
       headingId="weft-usage-heading"
-      title={gt("Usage limits")}
+      title={gt`Usage limits`}
       showHeading={false}
     >
       <div data-weft-usage="">
         <div data-weft-lg="head">
-          <span data-weft-lg="title">{gt("Usage limits")}</span>
+          <span data-weft-lg="title">{gt`Usage limits`}</span>
           <Link to="/usage" data-weft-lg="link">
-            <span>{gt("Open usage")}</span>
+            <span>{gt`Open usage`}</span>
             <ArrowUpRightIcon className="size-3" aria-hidden />
           </Link>
         </div>
@@ -501,7 +501,7 @@ function WeftUsageLimitsContent({
           data-weft-lg="ring-bar"
           data-count={Math.min(cards.length, 4)}
           role="tablist"
-          aria-label={gt("Usage limits")}
+          aria-label={gt`Usage limits`}
         >
           {cards.map((card) => {
             const isActive = card.instanceId === activeCard.instanceId;
@@ -578,10 +578,7 @@ function WeftUsageLimitsContent({
 
               <UsageBar
                 window={primary}
-                label={gt("{label}: {left}% left", {
-                  label: primary.label,
-                  left: primary.remainingPercent,
-                })}
+                label={gt`${{ label: primary.label }}: ${{ left: primary.remainingPercent }}% left`}
               />
             </div>
           ) : (
@@ -598,9 +595,13 @@ function WeftUsageLimitsContent({
                   window.label,
                   reset ? weftMessages.resetsIn(reset) : null,
                   window.accountsCount > 1
-                    ? gt("{count, plural, one {{count} account} other {{count} accounts}}", {
-                        count: window.accountsCount,
-                      })
+                    ? gt`${plural(
+                        { count: window.accountsCount },
+                        {
+                          one: part`${{ count: window.accountsCount }} account`,
+                          other: part`${{ count: window.accountsCount }} accounts`,
+                        },
+                      )}`
                     : null,
                 ].filter((part): part is string => part !== null);
 
@@ -618,10 +619,7 @@ function WeftUsageLimitsContent({
                     <UsageBar
                       window={window}
                       thin
-                      label={gt("{label}: {left}% left", {
-                        label: window.label,
-                        left: window.remainingPercent,
-                      })}
+                      label={gt`${{ label: window.label }}: ${{ left: window.remainingPercent }}% left`}
                     />
                   </div>
                 );
@@ -631,9 +629,7 @@ function WeftUsageLimitsContent({
                   <Tooltip key={window.id}>
                     <TooltipTrigger render={row} />
                     <TooltipPopup side="left" sideOffset={14}>
-                      {gt("{timeLeft}% of the window left", {
-                        timeLeft: window.timeLeftPercent,
-                      })}
+                      {gt`${{ timeLeft: window.timeLeftPercent }}% of the window left`}
                     </TooltipPopup>
                   </Tooltip>
                 );

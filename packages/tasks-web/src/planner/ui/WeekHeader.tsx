@@ -1,4 +1,4 @@
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, n, part, plural, useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 import {
   ChevronLeftIcon,
@@ -65,12 +65,12 @@ function PlannerSettings(props: {
   return (
     <Popover>
       <PopoverTrigger render={<Button size="sm" variant="ghost" className="justify-start" />}>
-        {gt("Settings")}
+        {gt`Settings`}
       </PopoverTrigger>
       <PopoverPopup align="end" side="left" width="sm">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label>{gt("Week starts on")}</Label>
+            <Label>{gt`Week starts on`}</Label>
             <Select
               value={String(preferences.weekStartDay)}
               onValueChange={(value) => {
@@ -90,7 +90,7 @@ function PlannerSettings(props: {
             </Select>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label>{gt("Default task duration")}</Label>
+            <Label>{gt`Default task duration`}</Label>
             <Select
               value={String(preferences.defaultTaskDuration)}
               onValueChange={(value) => {
@@ -112,7 +112,7 @@ function PlannerSettings(props: {
             </Select>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label>{gt("Default routine duration")}</Label>
+            <Label>{gt`Default routine duration`}</Label>
             <Select
               value={String(preferences.defaultRoutineDuration)}
               onValueChange={(value) => {
@@ -134,7 +134,7 @@ function PlannerSettings(props: {
             </Select>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label>{gt("Card style")}</Label>
+            <Label>{gt`Card style`}</Label>
             <ToggleGroup
               value={[preferences.cardStyle]}
               onValueChange={(value) => {
@@ -143,15 +143,15 @@ function PlannerSettings(props: {
               }}
             >
               <ToggleGroupItem value="classic">
-                {gt("Classic", { $context: "card style" })}
+                {gt({ context: "card style" })`Classic`}
               </ToggleGroupItem>
               <ToggleGroupItem value="modern">
-                {gt("Modern", { $context: "card style" })}
+                {gt({ context: "card style" })`Modern`}
               </ToggleGroupItem>
             </ToggleGroup>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label>{gt("Calendar slot height")}</Label>
+            <Label>{gt`Calendar slot height`}</Label>
             <ToggleGroup
               value={[String(preferences.slotHeight)]}
               onValueChange={(value) => {
@@ -167,7 +167,7 @@ function PlannerSettings(props: {
             </ToggleGroup>
           </div>
           <Label className="flex items-center justify-between gap-3">
-            {gt("Show schedule counters")}
+            {gt`Show schedule counters`}
             <Switch
               checked={preferences.showProgress}
               onCheckedChange={(checked) => props.onChange({ showProgress: checked })}
@@ -234,15 +234,15 @@ export function WeekHeader(props: {
     return (
       <WorkspacePageHeader {...header}>
         <h2 className="text-sm font-semibold text-foreground">
-          {gt("Selected", { $context: "heading of the selected entries" })}{" "}
+          {gt({ context: "heading of the selected entries" })`Selected`}{" "}
           <span className="font-medium text-muted-foreground tabular-nums">
-            {gt("{count, plural, one {# item} other {# items}}", { count: props.selectedCount })}
+            {gt`${plural({ count: props.selectedCount }, { one: part`${n} item`, other: part`${n} items` })}`}
           </span>
         </h2>
         <div className="flex items-center gap-1">
           <Popover open={moveOpen} onOpenChange={setMoveOpen}>
             <PopoverTrigger render={<Button size="sm" variant="ghost" disabled={none} />}>
-              {gt("Move", { $context: "button that moves the selected entries to a date" })}
+              {gt({ context: "button that moves the selected entries to a date" })`Move`}
             </PopoverTrigger>
             <PopoverPopup align="end">
               <Calendar
@@ -268,7 +268,7 @@ export function WeekHeader(props: {
             }}
           >
             <PopoverTrigger render={<Button size="sm" variant="ghost" disabled={none} />}>
-              {gt("Copy", { $context: "button that copies the selected entries to dates" })}
+              {gt({ context: "button that copies the selected entries to dates" })`Copy`}
             </PopoverTrigger>
             <PopoverPopup align="end">
               <div className="flex flex-col gap-3">
@@ -285,14 +285,14 @@ export function WeekHeader(props: {
                     if (value === "top" || value === "bottom") setCopyAt(value);
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label={gt("Position")}>
+                  <SelectTrigger size="sm" aria-label={gt`Position`}>
                     <SelectValue>
-                      {copyAt === "top" ? gt("Position: At top") : gt("Position: At bottom")}
+                      {copyAt === "top" ? gt`Position: At top` : gt`Position: At bottom`}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    <SelectItem value="bottom">{gt("At bottom")}</SelectItem>
-                    <SelectItem value="top">{gt("At top")}</SelectItem>
+                    <SelectItem value="bottom">{gt`At bottom`}</SelectItem>
+                    <SelectItem value="top">{gt`At top`}</SelectItem>
                   </SelectPopup>
                 </Select>
                 <div className="flex gap-2">
@@ -303,7 +303,7 @@ export function WeekHeader(props: {
                     disabled={copyDates.length === 0}
                     onClick={() => setCopyDates([])}
                   >
-                    {gt("Clear")}
+                    {gt`Clear`}
                   </Button>
                   <Button
                     className="flex-1"
@@ -315,17 +315,17 @@ export function WeekHeader(props: {
                       setCopyDates([]);
                     }}
                   >
-                    {gt("Copy", { $context: "button that copies the selected entries to dates" })}
+                    {gt({ context: "button that copies the selected entries to dates" })`Copy`}
                   </Button>
                 </div>
               </div>
             </PopoverPopup>
           </Popover>
           <Button size="sm" variant="destructive" disabled={none} onClick={() => setDeleting(true)}>
-            {gt("Delete")}
+            {gt`Delete`}
           </Button>
           <IconAction
-            label={gt("Cancel")}
+            label={gt`Cancel`}
             size="icon-sm"
             onClick={() => props.onSelectionModeChange(false)}
           >
@@ -334,11 +334,14 @@ export function WeekHeader(props: {
         </div>
         <ConfirmDeleteDialog
           open={deleting}
-          title={gt("Delete selected entries")}
-          description={gt(
-            "{count, plural, one {# entry is taken off the schedule. The tasks stay.} other {# entries are taken off the schedule. The tasks stay.}}",
+          title={gt`Delete selected entries`}
+          description={gt`${plural(
             { count: props.selectedCount },
-          )}
+            {
+              one: part`${n} entry is taken off the schedule. The tasks stay.`,
+              other: part`${n} entries are taken off the schedule. The tasks stay.`,
+            },
+          )}`}
           onOpenChange={setDeleting}
           onConfirm={props.onDeleteSelected}
         />
@@ -353,7 +356,7 @@ export function WeekHeader(props: {
       </h2>
       <div className="flex items-center gap-1">
         <IconAction
-          label={gt("Previous week")}
+          label={gt`Previous week`}
           variant="outline"
           size="icon-sm"
           onClick={() => props.onNavigate("previous-week")}
@@ -361,7 +364,7 @@ export function WeekHeader(props: {
           <ChevronsLeftIcon />
         </IconAction>
         <IconAction
-          label={gt("Previous day")}
+          label={gt`Previous day`}
           variant="outline"
           size="icon-sm"
           className="@max-[22rem]:hidden"
@@ -370,10 +373,10 @@ export function WeekHeader(props: {
           <ChevronLeftIcon />
         </IconAction>
         <Button size="sm" variant="outline" onClick={() => props.onNavigate("today")}>
-          {gt("Today")}
+          {gt`Today`}
         </Button>
         <IconAction
-          label={gt("Next day")}
+          label={gt`Next day`}
           variant="outline"
           size="icon-sm"
           className="@max-[22rem]:hidden"
@@ -382,7 +385,7 @@ export function WeekHeader(props: {
           <ChevronRightIcon />
         </IconAction>
         <IconAction
-          label={gt("Next week")}
+          label={gt`Next week`}
           variant="outline"
           size="icon-sm"
           onClick={() => props.onNavigate("next-week")}
@@ -391,7 +394,7 @@ export function WeekHeader(props: {
         </IconAction>
         <Popover open={menuOpen} onOpenChange={setMenuOpen}>
           <PopoverTrigger
-            render={<Button size="icon-sm" variant="outline" aria-label={gt("View options")} />}
+            render={<Button size="icon-sm" variant="outline" aria-label={gt`View options`} />}
           >
             <MoreHorizontalIcon />
           </PopoverTrigger>
@@ -401,7 +404,7 @@ export function WeekHeader(props: {
                 <PopoverTrigger
                   render={<Button size="sm" variant="ghost" className="justify-start" />}
                 >
-                  {gt("Go to date")}
+                  {gt`Go to date`}
                 </PopoverTrigger>
                 <PopoverPopup align="end" side="left">
                   <Calendar
@@ -427,11 +430,11 @@ export function WeekHeader(props: {
                   props.onSelectionModeChange(true);
                 }}
               >
-                {gt("Select items")}
+                {gt`Select items`}
               </Button>
               <PlannerSettings onChange={props.onPreferencesChange} />
               <span className="px-2 pt-2 text-xs font-semibold text-muted-foreground">
-                {gt("Days shown")}
+                {gt`Days shown`}
               </span>
               <ToggleGroup
                 className="w-full"
@@ -449,7 +452,7 @@ export function WeekHeader(props: {
                 ))}
               </ToggleGroup>
               <span className="px-2 pt-2 text-xs font-semibold text-muted-foreground">
-                {gt("View", { $context: "heading: how the week is shown" })}
+                {gt({ context: "heading: how the week is shown" })`View`}
               </span>
               <ToggleGroup
                 className="w-full"
@@ -461,10 +464,10 @@ export function WeekHeader(props: {
                 }}
               >
                 <ToggleGroupItem value="queue" className="flex-1">
-                  {gt("Queue", { $context: "week view that lists each day's entries in order" })}
+                  {gt({ context: "week view that lists each day's entries in order" })`Queue`}
                 </ToggleGroupItem>
                 <ToggleGroupItem value="calendar" className="flex-1">
-                  {gt("Calendar", { $context: "week view with entries placed by time" })}
+                  {gt({ context: "week view with entries placed by time" })`Calendar`}
                 </ToggleGroupItem>
               </ToggleGroup>
             </div>

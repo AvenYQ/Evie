@@ -143,10 +143,10 @@ import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 
-const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
+const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string | Msg> = {
   turn: msg("Wait for the full response"),
   paragraph: msg("Show finished paragraphs"),
-  live: msg("Live", { $context: "response streaming mode" }),
+  live: msg({ context: "response streaming mode" })`Live`,
 };
 
 const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string> = {
@@ -531,10 +531,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Render math`]
       : []),
     ...(settings.blurInTextEnabled !== DEFAULT_UNIFIED_SETTINGS.blurInTextEnabled
-      ? [gt("Blur-in text")]
+      ? [gt`Blur-in text`]
       : []),
     ...(settings.animatedCaretEnabled !== DEFAULT_UNIFIED_SETTINGS.animatedCaretEnabled
-      ? [gt("Animated caret")]
+      ? [gt`Animated caret`]
       : []),
     ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
       ? [gt`Panel animations`]

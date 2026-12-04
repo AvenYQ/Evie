@@ -7,7 +7,7 @@ import {
 } from "react";
 import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, InfoIcon, XIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { n, part, plural, useGT, useMessages } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
 import {
@@ -148,9 +148,9 @@ function BotRouteContent({
   }
   if (botId) {
     return (
-      <WorkspaceViewLayout title={gt("Bot")} onNavigateBack={back} navigateOnEscape={false}>
+      <WorkspaceViewLayout title={gt`Bot`} onNavigateBack={back} navigateOnEscape={false}>
         <p className="py-6 text-sm text-muted-foreground">
-          {failed ? gt("Couldn't load bots.") : loaded ? gt("This bot no longer exists.") : ""}
+          {failed ? gt`Couldn't load bots.` : loaded ? gt`This bot no longer exists.` : ""}
         </p>
       </WorkspaceViewLayout>
     );
@@ -179,6 +179,7 @@ function BotForm({
   readonly onBack: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   // The bot's own computer, even when the sidebar shows another one.
   const snapshots = useSidebarProjectSnapshots(false);
   const projects = useMemo(
@@ -192,7 +193,7 @@ function BotForm({
   const [id] = useState(
     () => bot?.agent.id ?? TaskAgentId.make(threadId ? `bot:${threadId}` : `bot:${randomUUID()}`),
   );
-  const [name, setName] = useState(bot?.agent.name ?? source?.title ?? gt("New bot"));
+  const [name, setName] = useState(bot?.agent.name ?? source?.title ?? gt`New bot`);
   // A rename made elsewhere, such as in the chat or by an agent, shows here unless the field
   // holds typing not saved yet. Left stale, the next save of another field would undo it.
   const [savedName, setSavedName] = useState(bot?.agent.name);
@@ -300,16 +301,13 @@ function BotForm({
       setError(cause);
       toastManager.add({
         type: "error",
-        title: gt("Couldn't save the bot"),
+        title: gt`Couldn't save the bot`,
         description: errorToastDescription(
           cause,
           undefined,
-          gt("Couldn't save {name}'s settings: {reason}. Try again.", {
-            name: input.name,
-            reason: errorReason(cause, gt),
-          }),
+          gt`Couldn't save ${{ name: input.name }}'s settings: ${{ reason: errorReason(cause, gt) }}. Try again.`,
         ),
-        actionProps: { children: gt("Retry"), onClick: () => retrySave.current() },
+        actionProps: { children: gt`Retry`, onClick: () => retrySave.current() },
       });
       throw cause;
     }
@@ -353,9 +351,7 @@ function BotForm({
       const ready = await waitForThreadShell(scopeThreadRef(environmentId, saved.threadId));
       if (!ready) {
         throw new Error(
-          gt(
-            "The bot was saved, but its chat has not reached this client. Reconnect and open it from Bots.",
-          ),
+          gt`The bot was saved, but its chat has not reached this client. Reconnect and open it from Bots.`,
         );
       }
       await navigate({
@@ -398,12 +394,12 @@ function BotForm({
 
   return (
     <WorkspaceViewLayout
-      title={bot ? bot.agent.name : threadId ? gt("Turn into bot") : gt("New bot")}
+      title={bot ? bot.agent.name : threadId ? gt`Turn into bot` : gt`New bot`}
       onNavigateBack={onBack}
       navigateOnEscape={false}
       inset={false}
       leadingAction={{
-        ariaLabel: gt("Back"),
+        ariaLabel: gt`Back`,
         track: "bots.back",
         icon: <ArrowLeftIcon className="size-4" />,
         onClick: onBack,
@@ -412,9 +408,9 @@ function BotForm({
         bot
           ? undefined
           : {
-              ariaLabel: gt("Create bot"),
+              ariaLabel: gt`Create bot`,
               track: "bots.create_save",
-              label: busy ? gt("Creating…") : gt("Create bot"),
+              label: busy ? gt`Creating…` : gt`Create bot`,
               hideIcon: true,
               disabled: !editable || draft === null,
               onClick: create,
@@ -424,7 +420,7 @@ function BotForm({
       <WorkspacePageContainer>
         <BotError error={error} className="px-3 sm:px-4" />
         {bot && restoreNotices.length > 0 ? (
-          <SettingsSection title={gt("Problems")} hideTitle>
+          <SettingsSection title={gt`Problems`} hideTitle>
             {restoreNotices.map((notice) => (
               <SettingsRow
                 key={notice.id}
@@ -439,7 +435,7 @@ function BotForm({
                       if (draft) void act(() => client.save(draft));
                     }}
                   >
-                    {gt("Save again")}
+                    {gt`Save again`}
                   </Button>
                 }
               >
@@ -450,12 +446,12 @@ function BotForm({
             ))}
           </SettingsSection>
         ) : null}
-        <SettingsSection title={gt("Name")} hideTitle>
-          <SettingsRow title={gt("Name")}>
+        <SettingsSection title={gt`Name`} hideTitle>
+          <SettingsRow title={gt`Name`}>
             <div className="pt-1.5 pb-2">
               <Input
-                aria-label={gt("Name")}
-                placeholder={gt("Name")}
+                aria-label={gt`Name`}
+                placeholder={gt`Name`}
                 value={name}
                 disabled={!editable}
                 aria-invalid={name.trim() === ""}
@@ -466,13 +462,13 @@ function BotForm({
           </SettingsRow>
         </SettingsSection>
 
-        <SettingsSection title={gt("Instructions")} hideTitle>
-          <SettingsRow title={gt("Instructions")}>
+        <SettingsSection title={gt`Instructions`} hideTitle>
+          <SettingsRow title={gt`Instructions`}>
             <div className="pt-1 pb-2 text-sm text-foreground [&_textarea]:resize-none [&_textarea]:px-0">
               <Textarea
                 unstyled
-                aria-label={gt("Instructions")}
-                placeholder={gt("What the bot does and how")}
+                aria-label={gt`Instructions`}
+                placeholder={gt`What the bot does and how`}
                 value={instructions}
                 disabled={!editable}
                 aria-invalid={instructions.trim() === ""}
@@ -483,9 +479,9 @@ function BotForm({
           </SettingsRow>
         </SettingsSection>
 
-        <SettingsSection title={gt("Model")} hideTitle>
+        <SettingsSection title={gt`Model`} hideTitle>
           <SettingsRow
-            title={gt("Model")}
+            title={gt`Model`}
             control={
               selection ? (
                 <div className="flex items-center gap-1">
@@ -522,14 +518,14 @@ function BotForm({
                 </div>
               ) : (
                 <span className="text-sm text-muted-foreground">
-                  {gt("Configure a provider first")}
+                  {gt`Configure a provider first`}
                 </span>
               )
             }
           />
           <SettingsRow
-            title={gt("Permissions")}
-            description={gt("For the bot's chat and its background tasks.")}
+            title={gt`Permissions`}
+            description={gt`For the bot's chat and its background tasks.`}
             control={
               <Select
                 value={runtimeMode}
@@ -538,9 +534,9 @@ function BotForm({
                   if (value) setRuntimeMode(value);
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt("Permissions")}>
+                <SelectTrigger size="sm" aria-label={gt`Permissions`}>
                   <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <SelectValue>{runtimeModeConfig[runtimeMode].label}</SelectValue>
+                  <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   {runtimeModeOptions.map((mode) => {
@@ -551,10 +547,10 @@ function BotForm({
                         <div className="grid gap-0.5">
                           <span className="inline-flex items-center gap-1.5 font-medium">
                             <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                            {option.label}
+                            {m(option.label)}
                           </span>
                           <span className="text-xs leading-4 text-muted-foreground">
-                            {option.description}
+                            {m(option.description)}
                           </span>
                         </div>
                       </SelectItem>
@@ -566,12 +562,10 @@ function BotForm({
           />
         </SettingsSection>
 
-        <SettingsSection id={PROJECTS_SECTION_ID} title={gt("Project")} hideTitle>
+        <SettingsSection id={PROJECTS_SECTION_ID} title={gt`Project`} hideTitle>
           <SettingsRow
-            title={gt("Project")}
-            description={gt(
-              "Where the bot works. Its chat moves with it, and its memory stays the same.",
-            )}
+            title={gt`Project`}
+            description={gt`Where the bot works. Its chat moves with it, and its memory stays the same.`}
             control={
               <Select
                 value={selectedProjectOption?.id ?? projectId ?? ""}
@@ -581,12 +575,12 @@ function BotForm({
                   if (next && next !== selectedProjectOption) setProjectId(next.id);
                 }}
               >
-                <SelectTrigger aria-label={gt("Project")} className="min-w-48">
+                <SelectTrigger aria-label={gt`Project`} className="min-w-48">
                   <SelectValue>
                     {selectedProject ? (
                       <ProjectLabel project={selectedProject} />
                     ) : (
-                      gt("Choose a project")
+                      gt`Choose a project`
                     )}
                   </SelectValue>
                 </SelectTrigger>
@@ -611,12 +605,10 @@ function BotForm({
               editable={editable}
               onMemoryModeChange={setMemoryMode}
             />
-            <SettingsSection
-              title={gt("Remove", { $context: "settings section that removes a bot" })}
-            >
+            <SettingsSection title={gt({ context: "settings section that removes a bot" })`Remove`}>
               <SettingsRow
-                title={gt("Remove bot")}
-                description={gt("Deletes its memory. Its chat returns to Threads.")}
+                title={gt`Remove bot`}
+                description={gt`Deletes its memory. Its chat returns to Threads.`}
                 control={
                   <Button
                     variant="destructive-outline"
@@ -629,7 +621,7 @@ function BotForm({
                       );
                     }}
                   >
-                    {gt("Remove", { $context: "button that removes a bot" })}
+                    {gt({ context: "button that removes a bot" })`Remove`}
                   </Button>
                 }
               />
@@ -645,18 +637,16 @@ function BotForm({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt("Delete bot and its memory?")}</AlertDialogTitle>
+            <AlertDialogTitle>{gt`Delete bot and its memory?`}</AlertDialogTitle>
             <AlertDialogDescription>
-              {gt(
-                "{name} is a bot. Deleting it also deletes its {count, plural, one {# memory} other {# memories}}, and its chat becomes a normal chat.",
-                { name: bot?.agent.name ?? "", count: removal ?? 0 },
-              )}
+              {gt`${{ name: bot?.agent.name ?? "" }} is a bot. Deleting it also deletes its ${plural(
+                { count: removal ?? 0 },
+                { one: part`${n} memory`, other: part`${n} memories` },
+              )}, and its chat becomes a normal chat.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              {gt("Cancel")}
-            </AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>{gt`Cancel`}</AlertDialogClose>
             <Button
               variant="destructive"
               onClick={() => {
@@ -664,7 +654,7 @@ function BotForm({
                 remove();
               }}
             >
-              {gt("Delete")}
+              {gt`Delete`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -677,11 +667,11 @@ function BotForm({
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt("Can't use this chat")}</AlertDialogTitle>
+            <AlertDialogTitle>{gt`Can't use this chat`}</AlertDialogTitle>
             <AlertDialogDescription>{adoptRefusal}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>{gt("OK")}</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>{gt`OK`}</AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
@@ -744,12 +734,12 @@ function MemorySections({
   const gt = useGT();
   const modes: Record<BotMemoryMode, { label: string; description: string }> = {
     evie: {
-      label: gt("Evie memory"),
-      description: gt("Evie saves facts and gives them to the bot in every chat."),
+      label: gt`Evie memory`,
+      description: gt`Evie saves facts and gives them to the bot in every chat.`,
     },
     agent: {
-      label: gt("Managed by the agent"),
-      description: gt("For agents with a memory of their own. Evie doesn't save or send facts."),
+      label: gt`Managed by the agent`,
+      description: gt`For agents with a memory of their own. Evie doesn't save or send facts.`,
     },
   };
   const managed = memoryMode === "agent";
@@ -794,17 +784,15 @@ function MemorySections({
   const inContext = new Set(context.selected.map((entry) => entry.id));
   return (
     <SettingsSection
-      title={gt("Memory", { $context: "bot memory section heading" })}
+      title={gt({ context: "bot memory section heading" })`Memory`}
       titleAction={
-        <InfoTip label={gt("About memory")}>
-          {gt(
-            "Up to 200 facts the bot saves in its chat. The chat's context holds what fits the budget, your facts first, and the bot reads the rest when needed. The bot cannot change or forget facts you edited.",
-          )}
+        <InfoTip label={gt`About memory`}>
+          {gt`Up to 200 facts the bot saves in its chat. The chat's context holds what fits the budget, your facts first, and the bot reads the rest when needed. The bot cannot change or forget facts you edited.`}
         </InfoTip>
       }
     >
       <SettingsRow
-        title={gt("Who keeps memory")}
+        title={gt`Who keeps memory`}
         description={modes[memoryMode].description}
         control={
           <Select
@@ -814,7 +802,7 @@ function MemorySections({
               if (value) onMemoryModeChange(value);
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt("Who keeps memory")}>
+            <SelectTrigger size="sm" aria-label={gt`Who keeps memory`}>
               <SelectValue>{modes[memoryMode].label}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -835,20 +823,21 @@ function MemorySections({
       {managed ? (
         context.entries.length > 0 ? (
           <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground sm:px-4">
-            {gt(
-              "The agent manages its own memory. Facts saved before stay here, and the bot gets them again if you switch back to Evie memory.",
-            )}
+            {gt`The agent manages its own memory. Facts saved before stay here, and the bot gets them again if you switch back to Evie memory.`}
           </p>
         ) : null
       ) : context.selected.length < context.entries.length ? (
         <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground sm:px-4">
-          {gt(
-            "{outside} of {count, plural, one {# fact} other {# facts}} {outside, plural, one {doesn't fit the chat's context. The bot can still look it up.} other {don't fit the chat's context. The bot can still look them up.}}",
+          {gt`${{ outside: context.entries.length - context.selected.length }} of ${plural(
+            { count: context.entries.length },
+            { one: part`${n} fact`, other: part`${n} facts` },
+          )} ${plural(
+            { outside: context.entries.length - context.selected.length },
             {
-              outside: context.entries.length - context.selected.length,
-              count: context.entries.length,
+              one: "doesn't fit the chat's context. The bot can still look it up.",
+              other: "don't fit the chat's context. The bot can still look them up.",
             },
-          )}
+          )}`}
         </p>
       ) : null}
       {context.entries.map((entry) => (
@@ -863,7 +852,7 @@ function MemorySections({
           onDelete={() => {
             const text = entry.text.length > 200 ? `${entry.text.slice(0, 199)}…` : entry.text;
             void ensureLocalApi()
-              .dialogs.confirm(gt("Delete this memory?\n{text}", { text }), {
+              .dialogs.confirm(gt`Delete this memory?\n${{ text }}`, {
                 variant: "destructive",
               })
               .then((confirmed) => {
@@ -875,7 +864,7 @@ function MemorySections({
       ))}
       {entries?.length === 0 && !managed ? (
         <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
-          {gt("No memories yet. Say “Remember: …” in the chat.")}
+          {gt`No memories yet. Say “Remember: …” in the chat.`}
         </p>
       ) : null}
       <BotError error={error} className="px-3 py-3 sm:px-4" />
@@ -942,7 +931,7 @@ function MemoryEntry({
           <div className="text-sm text-foreground [&_textarea]:min-h-0 [&_textarea]:resize-none [&_textarea]:p-0">
             <Textarea
               unstyled
-              aria-label={gt("Memory text")}
+              aria-label={gt`Memory text`}
               autoFocus
               maxLength={2000}
               value={text}
@@ -971,7 +960,7 @@ function MemoryEntry({
           </button>
         )}
         <p className="truncate text-xs text-muted-foreground">
-          {editing ? gt("Enter to save · Esc to cancel") : formatRelativeTimeLabel(entry.updatedAt)}
+          {editing ? gt`Enter to save · Esc to cancel` : formatRelativeTimeLabel(entry.updatedAt)}
         </p>
       </div>
       {editing ? null : (
@@ -981,7 +970,7 @@ function MemoryEntry({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Delete memory")}
+                aria-label={gt`Delete memory`}
                 disabled={disabled}
                 className="opacity-0 group-focus-within/memory:opacity-100 group-any-hover/memory:opacity-100 pointer-coarse:opacity-100"
                 onClick={onDelete}
@@ -990,7 +979,7 @@ function MemoryEntry({
               </Button>
             }
           />
-          <TooltipPopup side="top">{gt("Delete memory")}</TooltipPopup>
+          <TooltipPopup side="top">{gt`Delete memory`}</TooltipPopup>
         </Tooltip>
       )}
     </div>

@@ -23,7 +23,7 @@ export function WeftTextGenerationSettingsRows() {
         resetAction={
           settings.blurInTextEnabled !== DEFAULT_CLIENT_SETTINGS.blurInTextEnabled ? (
             <SettingResetButton
-              ariaLabel={gt("Reset blur-in text to default")}
+              ariaLabel={gt`Reset blur-in text to default`}
               onClick={() =>
                 updateSettings({ blurInTextEnabled: DEFAULT_CLIENT_SETTINGS.blurInTextEnabled })
               }
@@ -34,7 +34,7 @@ export function WeftTextGenerationSettingsRows() {
           <Switch
             checked={settings.blurInTextEnabled}
             onCheckedChange={(checked) => updateSettings({ blurInTextEnabled: Boolean(checked) })}
-            aria-label={gt("Blur-in text")}
+            aria-label={gt`Blur-in text`}
           />
         }
       />
@@ -44,7 +44,7 @@ export function WeftTextGenerationSettingsRows() {
         resetAction={
           settings.animatedCaretEnabled !== DEFAULT_CLIENT_SETTINGS.animatedCaretEnabled ? (
             <SettingResetButton
-              ariaLabel={gt("Reset animated caret to default")}
+              ariaLabel={gt`Reset animated caret to default`}
               onClick={() =>
                 updateSettings({
                   animatedCaretEnabled: DEFAULT_CLIENT_SETTINGS.animatedCaretEnabled,
@@ -59,7 +59,7 @@ export function WeftTextGenerationSettingsRows() {
             onCheckedChange={(checked) =>
               updateSettings({ animatedCaretEnabled: Boolean(checked) })
             }
-            aria-label={gt("Animated caret")}
+            aria-label={gt`Animated caret`}
           />
         }
       />

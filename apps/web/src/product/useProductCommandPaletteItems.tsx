@@ -38,7 +38,7 @@ export function useProductCommandPaletteItems(): CommandPaletteActionItem[] {
       kind: "action",
       value: `action:product-nav:${item.id}`,
       searchTerms: [label, item.id, item.path, "open"],
-      title: gt("Open {label}", { label }),
+      title: gt`Open ${{ label }}`,
       icon: <Icon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/$", params: { _splat: item.path.slice(1) } });
@@ -56,7 +56,7 @@ export function useProductCommandPaletteItems(): CommandPaletteActionItem[] {
             kind: "action",
             value: `action:open-panel-surface:${surface.id}`,
             searchTerms: [label, "panel", "side panel", "open"],
-            title: gt("Open {label} in the panel", { label }),
+            title: gt`Open ${{ label }} in the panel`,
             icon: <Icon className={ITEM_ICON_CLASS} />,
             run: async () => {
               const ref = chatRef(target);

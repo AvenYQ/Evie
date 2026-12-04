@@ -2,7 +2,8 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
-import { gtFallback, msg, type useGT } from "gt-react";
+import { msg, type useGT } from "gt-react";
+import { gtFallback } from "../i18n/gtFallback.ts";
 import { type Bot, type TaskAgent, type TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import { useThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { environmentThreadShells } from "../../../../apps/web/src/state/threads.ts";
@@ -130,13 +131,13 @@ type GT = ReturnType<typeof useGT>;
 export const errorText = (error: unknown, gt: GT = gtFallback) => {
   const { reason } = describeError(error);
   return reason === undefined
-    ? gt("Something went wrong. Try again.")
+    ? gt`Something went wrong. Try again.`
     : `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`;
 };
 
 /** The reason inside a sentence, such as "Couldn't save Nova's settings: <reason>." */
 export const errorReason = (error: unknown, gt: GT = gtFallback) =>
-  describeError(error).reason ?? gt("something went wrong");
+  describeError(error).reason ?? gt`something went wrong`;
 
 /**
  * A server without the bots methods, such as another computer on an older version, rejects

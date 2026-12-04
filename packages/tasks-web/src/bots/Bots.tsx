@@ -227,14 +227,14 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
         testId="sidebar-bots-header"
         toggleTestId="sidebar-bots-toggle"
         className="mt-2"
-        label={gt("Bots")}
+        label={gt`Bots`}
         expanded={open}
         onToggle={() => {}}
         actions={
           <SidebarHeaderIconButton
             data-testid="sidebar-bots-new-button"
             data-track="bots.create"
-            label={gt("New bot")}
+            label={gt`New bot`}
             className="size-6"
             disabled
             onClick={() => {}}
@@ -287,7 +287,7 @@ function UnavailableComputerBots({ environmentId }: { readonly environmentId: En
         testId="sidebar-bots-header"
         toggleTestId="sidebar-bots-toggle"
         className="mt-2"
-        label={gt("Bots")}
+        label={gt`Bots`}
         expanded
         onToggle={() => {}}
       />
@@ -298,8 +298,8 @@ function UnavailableComputerBots({ environmentId }: { readonly environmentId: En
           className="list-none px-3 py-1 text-xs text-sidebar-muted-foreground"
         >
           {name
-            ? gt("Bots need a newer Evie on {name}.", { name })
-            : gt("Bots need a newer Evie on this computer.")}
+            ? gt`Bots need a newer Evie on ${{ name }}.`
+            : gt`Bots need a newer Evie on this computer.`}
         </li>
       ) : (
         lastBots.map((bot) => (
@@ -353,14 +353,14 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
         testId="sidebar-bots-header"
         toggleTestId="sidebar-bots-toggle"
         className="mt-2"
-        label={gt("Bots")}
+        label={gt`Bots`}
         expanded={open}
         onToggle={toggle}
         actions={
           <SidebarHeaderIconButton
             data-testid="sidebar-bots-new-button"
             data-track="bots.create"
-            label={gt("New bot")}
+            label={gt`New bot`}
             className="size-6"
             disabled={!canWrite}
             onClick={create}
@@ -388,7 +388,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
               data-thread-selection-safe=""
               className="list-none px-9 py-1.5 text-xs text-sidebar-muted-foreground"
             >
-              {gt("No bots in this project")}
+              {gt`No bots in this project`}
             </li>
           ) : null}
         </>
@@ -470,7 +470,7 @@ export function BotRow({
     setRenaming(null);
     const trimmed = title.trim();
     if (trimmed.length === 0) {
-      toastManager.add({ type: "warning", title: gt("Bot name cannot be empty") });
+      toastManager.add({ type: "warning", title: gt`Bot name cannot be empty` });
       return;
     }
     if (trimmed === bot.agent.name) return;
@@ -482,16 +482,13 @@ export function BotRow({
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: gt("Couldn't save the bot"),
+          title: gt`Couldn't save the bot`,
           description: errorToastDescription(
             error,
             undefined,
-            gt("Couldn't save {name}'s settings: {reason}. Try again.", {
-              name: bot.agent.name,
-              reason: errorReason(error, gt),
-            }),
+            gt`Couldn't save ${{ name: bot.agent.name }}'s settings: ${{ reason: errorReason(error, gt) }}. Try again.`,
           ),
-          actionProps: { children: gt("Retry"), onClick: () => commitRename(trimmed) },
+          actionProps: { children: gt`Retry`, onClick: () => commitRename(trimmed) },
         });
       }
     });
@@ -564,7 +561,7 @@ export function BotRow({
             autoFocus
             value={renaming}
             dir="auto"
-            aria-label={gt("Bot name")}
+            aria-label={gt`Bot name`}
             onChange={(event) => setRenaming(event.target.value)}
             onFocus={(event) => event.currentTarget.select()}
             onKeyDown={(event) => {
@@ -641,7 +638,7 @@ export function BotRow({
               <TaskThreadTasksButton
                 environmentId={environmentId}
                 threadId={bot.threadId}
-                label={gt("Tasks for {name}", { name: bot.agent.name })}
+                label={gt`Tasks for ${{ name: bot.agent.name }}`}
                 className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
                 onOpenChange={setTasksMenuOpen}
               />
@@ -651,7 +648,7 @@ export function BotRow({
                 render={
                   <button
                     type="button"
-                    aria-label={gt("Settings for {name}", { name: bot.agent.name })}
+                    aria-label={gt`Settings for ${{ name: bot.agent.name }}`}
                     data-testid={`sidebar-bot-settings-${bot.agent.id}`}
                     className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     onClick={(event) => {
@@ -664,9 +661,7 @@ export function BotRow({
               >
                 <SettingsIcon aria-hidden className="size-3.5" />
               </TooltipTrigger>
-              <TooltipPopup side="top">
-                {gt("Settings for {name}", { name: bot.agent.name })}
-              </TooltipPopup>
+              <TooltipPopup side="top">{gt`Settings for ${{ name: bot.agent.name }}`}</TooltipPopup>
             </Tooltip>
           </span>
         </span>
@@ -687,7 +682,7 @@ export function BotRow({
             entry === "settings" ? (
               <MenuItem key={entry} onClick={onSettings}>
                 <SettingsIcon />
-                {gt("Settings")}
+                {gt`Settings`}
               </MenuItem>
             ) : (
               <TaskThreadTasksSubmenu

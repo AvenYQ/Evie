@@ -449,7 +449,7 @@ function ProjectDetail({
     window.desktopBridge !== undefined &&
     member.environmentId === primaryEnvironmentId;
   const changeFolder = async (member: SidebarProjectGroupMember) => {
-    const failureTitle = gt("Failed to change project folder");
+    const failureTitle = gt`Failed to change project folder`;
     if (checkProjectAccess([member], failureTitle)) return;
     const api = readLocalApi();
     if (!api) return;
@@ -473,7 +473,7 @@ function ProjectDetail({
       toastManager.add({
         type: "warning",
         title: failureTitle,
-        description: gt('"{title}" already uses this folder.', { title: owner.title }),
+        description: gt`"${{ title: owner.title }}" already uses this folder.`,
       });
       return;
     }
@@ -492,9 +492,9 @@ function ProjectDetail({
           variant="outline"
           disabled={!editableIds.has(member.environmentId)}
           onClick={() => void changeFolder(member)}
-          aria-label={gt("Change folder for {path}", { path: member.workspaceRoot })}
+          aria-label={gt`Change folder for ${{ path: member.workspaceRoot }}`}
         >
-          {gt("Change folder…")}
+          {gt`Change folder…`}
         </Button>
       ) : null}
       {hasMultipleCheckouts ? (

@@ -11,13 +11,13 @@ export function SidebarBotsSetting() {
   return (
     <SettingsRow
       devicePreference
-      title={gt("Show bots in the sidebar")}
-      description={gt("List your bots above projects in the sidebar.")}
+      title={gt`Show bots in the sidebar`}
+      description={gt`List your bots above projects in the sidebar.`}
       control={
         <Switch
           checked={shown}
           onCheckedChange={(checked) => setShown(Boolean(checked))}
-          aria-label={gt("Show bots in the sidebar")}
+          aria-label={gt`Show bots in the sidebar`}
         />
       }
     />
