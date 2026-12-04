@@ -1,49 +1,163 @@
 #!/usr/bin/env bash
 # Evie macOS 本地代码签名工具：
-# 用一张本机长期有效的自签 Code Signing 证书给 Evie.app 签名，使 Designated Requirement
-# 固定在证书指纹上而不是每次编译都会变的 cdhash，从而在自动更新后保留 TCC 权限（文件夹、录屏等）
-# 和钥匙串（evie Safe Storage）访问授权。
+# 优先使用带真实 TeamIdentifier 的 Apple 签名证书（Developer ID Application 或免费 Xcode
+# Apple Development），使 TCC（文件夹、录屏等）和钥匙串 partition_id（teamid:...）在自动更新后
+# 全部持久保留；若未配置 Apple 证书，可回退到本机自签证书（Evie Local Signing，可保留 TCC 权限）。
 #
 # 用法：
-#   local-signing.sh setup [--force]                  创建并信任本机签名证书（幂等）
+#   local-signing.sh use-apple                        检测并固定本机 Apple Development / Developer ID 证书（自动补装 Xcode WWDR G3）
+#   local-signing.sh setup [--force]                  优先启用已有 Apple 证书，否则创建并信任本机自签证书（幂等）
 #   local-signing.sh sign [--optional] [--after-quit] [app_path]
 #                                                     给指定 .app 签名（默认 /Applications/Evie.app）
-#   local-signing.sh status [app_path]                查看证书与当前 App 签名状态
+#   local-signing.sh status [app_path]                查看证书、TeamIdentifier 与当前 App 签名状态
 set -euo pipefail
 
 SIGN_DIR="${EVIE_LOCAL_SIGNING_DIR:-$HOME/.evie/signing}"
 KEYCHAIN="$SIGN_DIR/codesign.keychain-db"
 PASS_FILE="$SIGN_DIR/keychain-pass"
 CERT_FILE="$SIGN_DIR/evie-local-signing.cer"
-IDENTITY="${EVIE_LOCAL_SIGNING_IDENTITY:-Evie Local Signing}"
+IDENTITY_FILE="$SIGN_DIR/identity"
+DEFAULT_SELF_SIGNED_IDENTITY="Evie Local Signing"
+EXPLICIT_IDENTITY="${EVIE_LOCAL_SIGNING_IDENTITY:-}"
 DEFAULT_APP="/Applications/Evie.app"
 
 SELF_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 
+sh_quote() {
+  local s="$1"
+  local sq="'\\''"
+  printf "'%s'" "${s//\'/$sq}"
+}
+
+pick_identity_line() {
+  local target="$1"
+  local mode="$2"
+  /usr/bin/awk -v target="$target" -v mode="$mode" '
+    $2 ~ /^[0-9A-Fa-f]{40}$/ {
+      if (mode == "exact" && (toupper($2) == toupper(target) || index($0, "\"" target "\""))) {
+        hash = $2
+        sub(/^[^"]*"/, "")
+        sub(/"[^"]*$/, "")
+        print hash "\t" $0
+        exit
+      }
+      if (mode == "prefix" && index($0, "\"" target)) {
+        hash = $2
+        sub(/^[^"]*"/, "")
+        sub(/"[^"]*$/, "")
+        print hash "\t" $0
+        exit
+      }
+    }
+  '
+}
+
+ensure_wwdr_g3() {
+  local wwdr_cer="/Applications/Xcode.app/Contents/SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/AppleWWDRCA-2030.cer"
+  [[ -f "$wwdr_cer" ]] || return 0
+  # Only import if there is an Apple Development / Developer ID identity present but not yet valid.
+  local valid_apple=""
+  valid_apple="$(
+    /usr/bin/security find-identity -v -p codesigning 2>/dev/null \
+      | pick_identity_line "Apple Development:" prefix || true
+  )"
+  [[ -z "$valid_apple" ]] || return 0
+
+  local raw_apple=""
+  raw_apple="$(
+    /usr/bin/security find-identity -p codesigning 2>/dev/null \
+      | pick_identity_line "Apple Development:" prefix || true
+  )"
+  [[ -n "$raw_apple" ]] || return 0
+
+  /usr/bin/security add-certificates -k "$HOME/Library/Keychains/login.keychain-db" "$wwdr_cer" >/dev/null 2>&1 || true
+}
+
+# Prints "<sha1>\t<cn>\t<keychain_or_empty>"
 find_identity() {
-  local hash=""
+  local picked=""
+  local pin=""
+
   if [[ -f "$KEYCHAIN" && -f "$PASS_FILE" ]]; then
     /usr/bin/security unlock-keychain -p "$(cat "$PASS_FILE")" "$KEYCHAIN" >/dev/null 2>&1 || true
-    hash="$(
-      /usr/bin/security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null \
-        | /usr/bin/awk -v name="$IDENTITY" 'index($0, "\"" name "\"") && $2 ~ /^[0-9A-Fa-f]{40}$/ { print $2; exit }'
-    )"
-    if [[ -n "$hash" ]]; then
-      printf '%s\t%s\n' "$hash" "$KEYCHAIN"
+  fi
+
+  if [[ -n "$EXPLICIT_IDENTITY" ]]; then
+    picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "$EXPLICIT_IDENTITY" exact || true)"
+    if [[ -n "$picked" ]]; then
+      printf '%s\t\n' "$picked"
+      return 0
+    fi
+    if [[ -f "$KEYCHAIN" ]]; then
+      picked="$(/usr/bin/security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | pick_identity_line "$EXPLICIT_IDENTITY" exact || true)"
+      if [[ -n "$picked" ]]; then
+        printf '%s\t%s\n' "$picked" "$KEYCHAIN"
+        return 0
+      fi
+    fi
+    return 1
+  fi
+
+  if [[ -f "$IDENTITY_FILE" ]]; then
+    pin="$(/usr/bin/awk 'NF { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "$IDENTITY_FILE" 2>/dev/null || true)"
+  fi
+
+  if [[ -n "$pin" ]]; then
+    picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "$pin" exact || true)"
+    if [[ -n "$picked" ]]; then
+      printf '%s\t\n' "$picked"
+      return 0
+    fi
+    if [[ -f "$KEYCHAIN" ]]; then
+      picked="$(/usr/bin/security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | pick_identity_line "$pin" exact || true)"
+      if [[ -n "$picked" ]]; then
+        printf '%s\t%s\n' "$picked" "$KEYCHAIN"
+        return 0
+      fi
+    fi
+  fi
+
+  picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "Developer ID Application:" prefix || true)"
+  if [[ -n "$picked" ]]; then
+    printf '%s\t\n' "$picked"
+    return 0
+  fi
+
+  picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "Apple Development:" prefix || true)"
+  if [[ -n "$picked" ]]; then
+    printf '%s\t\n' "$picked"
+    return 0
+  fi
+
+  if [[ -f "$KEYCHAIN" ]]; then
+    picked="$(/usr/bin/security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | pick_identity_line "$DEFAULT_SELF_SIGNED_IDENTITY" exact || true)"
+    if [[ -n "$picked" ]]; then
+      printf '%s\t%s\n' "$picked" "$KEYCHAIN"
       return 0
     fi
   fi
 
-  hash="$(
-    /usr/bin/security find-identity -v -p codesigning 2>/dev/null \
-      | /usr/bin/awk -v name="$IDENTITY" 'index($0, "\"" name "\"") && $2 ~ /^[0-9A-Fa-f]{40}$/ { print $2; exit }'
-  )"
-  if [[ -n "$hash" ]]; then
-    printf '%s\t\n' "$hash"
+  picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "$DEFAULT_SELF_SIGNED_IDENTITY" exact || true)"
+  if [[ -n "$picked" ]]; then
+    printf '%s\t\n' "$picked"
     return 0
   fi
 
   return 1
+}
+
+cert_team_id() {
+  local cn="$1"
+  local kc="${2:-}"
+  local pem=""
+  if [[ -n "$kc" ]]; then
+    pem="$(/usr/bin/security find-certificate -c "$cn" -p "$kc" 2>/dev/null || true)"
+  else
+    pem="$(/usr/bin/security find-certificate -c "$cn" -p 2>/dev/null || true)"
+  fi
+  [[ -n "$pem" ]] || return 0
+  printf '%s\n' "$pem" | /usr/bin/openssl x509 -noout -subject 2>/dev/null \
+    | /usr/bin/sed -nE 's/.*OU=([A-Z0-9]{10})([^A-Z0-9]|$).*/\1/p' | head -1 || true
 }
 
 running_pid_for_app() {
@@ -61,6 +175,35 @@ running_pid_for_app() {
   return 1
 }
 
+cmd_use_apple() {
+  ensure_wwdr_g3
+
+  local picked=""
+  picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "Developer ID Application:" prefix || true)"
+  if [[ -z "$picked" ]]; then
+    picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "Apple Development:" prefix || true)"
+  fi
+  if [[ -z "$picked" ]]; then
+    echo "✗ 未检测到有效的 Developer ID Application 或 Apple Development 证书。" >&2
+    echo "  请在 Xcode → Settings → Accounts 登录免费 Apple ID → Manage Certificates → + → Apple Development，然后重新运行。" >&2
+    exit 1
+  fi
+
+  local hash="${picked%%$'\t'*}"
+  local cn="${picked#*$'\t'}"
+  local team_id
+  team_id="$(cert_team_id "$cn")"
+
+  mkdir -p "$SIGN_DIR"
+  chmod 700 "$SIGN_DIR"
+  printf '%s\n' "$cn" > "$IDENTITY_FILE"
+  chmod 644 "$IDENTITY_FILE"
+
+  echo "✓ 已固定使用 Apple 签名证书：${cn}"
+  echo "  SHA-1: ${hash}${team_id:+  TeamIdentifier: ${team_id}}"
+  echo "  配置文件：${IDENTITY_FILE}"
+}
+
 cmd_setup() {
   local force=0
   while [[ $# -gt 0 ]]; do
@@ -71,16 +214,31 @@ cmd_setup() {
     shift
   done
 
+  ensure_wwdr_g3
+
   if [[ "$force" -eq 0 ]]; then
+    local apple_picked=""
+    apple_picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "Developer ID Application:" prefix || true)"
+    if [[ -z "$apple_picked" ]]; then
+      apple_picked="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | pick_identity_line "Apple Development:" prefix || true)"
+    fi
+    if [[ -n "$apple_picked" ]]; then
+      cmd_use_apple
+      return 0
+    fi
+
     local existing=""
     if existing="$(find_identity)"; then
       local hash="${existing%%$'\t'*}"
-      echo "✓ 本机已存在有效的代码签名证书：${IDENTITY} (${hash})，保持不变以免重置系统权限。"
-      echo "  如需强行重新生成，请显式传 --force。"
+      local rest="${existing#*$'\t'}"
+      local cn="${rest%%$'\t'*}"
+      echo "✓ 本机已存在有效的代码签名证书：${cn} (${hash})，保持不变以免重置系统权限。"
+      echo "  如需强行重新生成自签证书，请显式传 --force；若要升级到带 TeamIdentifier 的免费 Apple Development 证书，在 Xcode 生成后运行：${SELF_PATH} use-apple"
       return 0
     fi
   fi
 
+  local self_id="${EXPLICIT_IDENTITY:-$DEFAULT_SELF_SIGNED_IDENTITY}"
   mkdir -p "$SIGN_DIR"
   chmod 700 "$SIGN_DIR"
 
@@ -95,7 +253,7 @@ x509_extensions = v3_codesign
 prompt = no
 
 [dn]
-CN = $IDENTITY
+CN = $self_id
 O = Evie Local
 
 [v3_codesign]
@@ -119,14 +277,14 @@ EOF
   if ! openssl pkcs12 -export -legacy \
     -inkey "$tmpdir/key.pem" \
     -in "$CERT_FILE" \
-    -name "$IDENTITY" \
+    -name "$self_id" \
     -passout "pass:$p12_pass" \
     -out "$tmpdir/identity.p12" 2>/dev/null; then
     openssl pkcs12 -export \
       -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 \
       -inkey "$tmpdir/key.pem" \
       -in "$CERT_FILE" \
-      -name "$IDENTITY" \
+      -name "$self_id" \
       -passout "pass:$p12_pass" \
       -out "$tmpdir/identity.p12"
   fi
@@ -149,13 +307,7 @@ EOF
 
   local verified
   verified="$(find_identity)" || { echo "✗ 证书导入后未通过有效性校验" >&2; exit 1; }
-  echo "✓ 本机代码签名证书已就绪：${IDENTITY} (${verified%%$'\t'*})"
-}
-
-sh_quote() {
-  local s="$1"
-  local sq="'\\''"
-  printf "'%s'" "${s//\'/$sq}"
+  echo "✓ 本机自签证书已就绪：${self_id} (${verified%%$'\t'*})"
 }
 
 cmd_sign() {
@@ -178,18 +330,22 @@ cmd_sign() {
     exit 1
   fi
 
+  ensure_wwdr_g3
+
   local found=""
   if ! found="$(find_identity)"; then
     if [[ "$optional" -eq 1 ]]; then
-      echo "· 未检测到本机代码签名证书（${IDENTITY}），跳过本地重签。"
+      echo "· 未检测到本机代码签名证书，跳过本地重签。"
       return 0
     fi
-    echo "✗ 未检测到有效的本机代码签名证书（${IDENTITY}），请先运行：${SELF_PATH} setup" >&2
+    echo "✗ 未检测到有效的本机代码签名证书，请先运行：${SELF_PATH} setup" >&2
     exit 1
   fi
 
   local hash="${found%%$'\t'*}"
-  local kc="${found#*$'\t'}"
+  local rest="${found#*$'\t'}"
+  local cn="${rest%%$'\t'*}"
+  local kc="${rest#*$'\t'}"
 
   local running_pid=""
   if running_pid="$(running_pid_for_app "$app_path")"; then
@@ -238,35 +394,50 @@ EOF
 
   local dr
   dr="$(/usr/bin/codesign -d -r - "$app_path" 2>&1 | grep 'designated =>' || true)"
-  echo "✓ 已用 ${IDENTITY} (${hash}) 签名并校验通过：${app_path}"
+  echo "✓ 已用 ${cn} (${hash}) 签名并校验通过：${app_path}"
   [[ -n "$dr" ]] && echo "  $dr"
 }
 
 cmd_status() {
   local app_path="${1:-$DEFAULT_APP}"
+  ensure_wwdr_g3
+
   local found=""
   local expected_hash=""
+  local expected_cn=""
+  local expected_kc=""
+  local team_id=""
   if found="$(find_identity)"; then
     expected_hash="${found%%$'\t'*}"
-    local kc="${found#*$'\t'}"
-    echo "证书状态：有效（${IDENTITY}，SHA-1: ${expected_hash}，钥匙串: ${kc:-默认搜索列表}）"
+    local rest="${found#*$'\t'}"
+    expected_cn="${rest%%$'\t'*}"
+    expected_kc="${rest#*$'\t'}"
+    team_id="$(cert_team_id "$expected_cn" "$expected_kc")"
+    echo "证书状态：有效（${expected_cn}，SHA-1: ${expected_hash}，钥匙串: ${expected_kc:-默认搜索列表}）"
+    if [[ -n "$team_id" ]]; then
+      echo "团队标识：${team_id}（✓ 钥匙串 partition_id 可固定为 teamid:${team_id}，更新不再弹钥匙串密码）"
+    else
+      echo "团队标识：无（⚠ 自签证书可保留文件夹/录屏权限，但钥匙串 partition_id 仍按 cdhash 校验）"
+    fi
   else
-    echo "证书状态：未配置或未信任（期望：${IDENTITY}）"
+    echo "证书状态：未配置或未信任"
   fi
 
   if [[ -d "$app_path" ]]; then
     echo "应用路径：$app_path"
-    /usr/bin/codesign -dvvv "$app_path" 2>&1 | grep -E '^(Identifier|Signature|Authority|TeamIdentifier|CodeDirectory)=' || true
+    local sig_info
+    sig_info="$(/usr/bin/codesign -dvvv "$app_path" 2>&1 || true)"
+    printf '%s\n' "$sig_info" | grep -E '^(Identifier|Signature|Authority|TeamIdentifier)=' || true
     local dr
     dr="$(/usr/bin/codesign -d -r - "$app_path" 2>&1 | grep 'designated =>' || true)"
     echo "指定要求：${dr:-（无）}"
-    if [[ -n "$expected_hash" ]]; then
-      local lower_hash
-      lower_hash="$(printf '%s' "$expected_hash" | tr '[:upper:]' '[:lower:]')"
-      if printf '%s' "$dr" | grep -qi "$lower_hash"; then
-        echo "匹配结果：✓ 已使用本机固定证书签名"
+    if [[ -n "$expected_cn" ]]; then
+      local app_authority
+      app_authority="$(printf '%s\n' "$sig_info" | /usr/bin/awk -F= '/^Authority=/{print $2; exit}')"
+      if [[ "$app_authority" == "$expected_cn" ]]; then
+        echo "匹配结果：✓ 已使用当前选定证书签名"
       else
-        echo "匹配结果：✗ 尚未用本机固定证书签名（退出 Evie 后运行 local-signing.sh sign 即可）"
+        echo "匹配结果：✗ 当前应用签名（${app_authority:-adhoc}）与本机首选证书不一致（退出 Evie 后运行 local-signing.sh sign 即可切换）"
       fi
     fi
   else
@@ -275,11 +446,12 @@ cmd_status() {
 }
 
 case "${1:-}" in
+  use-apple) shift; cmd_use_apple "$@" ;;
   setup) shift; cmd_setup "$@" ;;
   sign) shift; cmd_sign "$@" ;;
   status) shift; cmd_status "$@" ;;
   *)
-    echo "用法：$0 {setup [--force] | sign [--optional] [--after-quit] [app_path] | status [app_path]}" >&2
+    echo "用法：$0 {use-apple | setup [--force] | sign [--optional] [--after-quit] [app_path] | status [app_path]}" >&2
     exit 1
     ;;
 esac

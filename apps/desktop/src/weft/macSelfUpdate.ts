@@ -36,6 +36,7 @@ export const EVIE_LOCAL_SIGNING_IDENTITY = "Evie Local Signing";
 const EVIE_LOCAL_SIGNING_SUBDIR = "signing";
 const EVIE_LOCAL_SIGNING_KEYCHAIN = "codesign.keychain-db";
 const EVIE_LOCAL_SIGNING_PASS_FILE = "keychain-pass";
+const EVIE_LOCAL_SIGNING_IDENTITY_FILE = "identity";
 
 export function swapScript(input: {
   readonly pid: number;
@@ -53,7 +54,39 @@ export function swapScript(input: {
     input.signingDir !== undefined
       ? quote(input.signingDir)
       : `"\${HOME}/${EVIE_HOME_DIRECTORY_NAME}/${EVIE_LOCAL_SIGNING_SUBDIR}"`;
-  const signingIdentity = input.signingIdentity ?? EVIE_LOCAL_SIGNING_IDENTITY;
+  const explicitIdentity = input.signingIdentity;
+  const fallbackIdentity = explicitIdentity ?? EVIE_LOCAL_SIGNING_IDENTITY;
+  const identityLookupBlock =
+    explicitIdentity !== undefined
+      ? `sign_hash="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | sign_pick "$sign_name" exact)"
+if [ -z "$sign_hash" ] && [ -f "$sign_kc" ]; then
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning "$sign_kc" 2>/dev/null | sign_pick "$sign_name" exact)"
+  if [ -n "$sign_hash" ]; then sign_kc_arg="$sign_kc"; fi
+fi`
+      : `sign_pin=""
+if [ -f "$sign_id_file" ]; then
+  sign_pin="$(/usr/bin/awk 'NF { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "$sign_id_file" 2>/dev/null)"
+fi
+if [ -n "$sign_pin" ]; then
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | sign_pick "$sign_pin" exact)"
+  if [ -z "$sign_hash" ] && [ -f "$sign_kc" ]; then
+    sign_hash="$(/usr/bin/security find-identity -v -p codesigning "$sign_kc" 2>/dev/null | sign_pick "$sign_pin" exact)"
+    if [ -n "$sign_hash" ]; then sign_kc_arg="$sign_kc"; fi
+  fi
+fi
+if [ -z "$sign_hash" ]; then
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | sign_pick "Developer ID Application:" prefix)"
+fi
+if [ -z "$sign_hash" ]; then
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | sign_pick "Apple Development:" prefix)"
+fi
+if [ -z "$sign_hash" ] && [ -f "$sign_kc" ]; then
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning "$sign_kc" 2>/dev/null | sign_pick "$sign_name" exact)"
+  if [ -n "$sign_hash" ]; then sign_kc_arg="$sign_kc"; fi
+fi
+if [ -z "$sign_hash" ]; then
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | sign_pick "$sign_name" exact)"
+fi`;
   return `#!/bin/sh
 exec >>${quote(log)} 2>&1
 echo "$(date) swap: waiting for ${pid}"
@@ -67,17 +100,22 @@ done
 sign_dir=${signingDirExpr}
 sign_kc="$sign_dir/${EVIE_LOCAL_SIGNING_KEYCHAIN}"
 sign_pass="$sign_dir/${EVIE_LOCAL_SIGNING_PASS_FILE}"
-sign_name=${quote(signingIdentity)}
+sign_id_file="$sign_dir/${EVIE_LOCAL_SIGNING_IDENTITY_FILE}"
+sign_name=${quote(fallbackIdentity)}
 sign_hash=""
 sign_kc_arg=""
 if [ -f "$sign_kc" ] && [ -f "$sign_pass" ]; then
   /usr/bin/security unlock-keychain -p "$(cat "$sign_pass")" "$sign_kc" >/dev/null 2>&1
-  sign_hash="$(/usr/bin/security find-identity -v -p codesigning "$sign_kc" 2>/dev/null | /usr/bin/awk -v name="$sign_name" 'index($0, "\\"" name "\\"") && $2 ~ /^[0-9A-Fa-f]{40}$/ { print $2; exit }')"
-  if [ -n "$sign_hash" ]; then sign_kc_arg="$sign_kc"; fi
 fi
-if [ -z "$sign_hash" ]; then
-  sign_hash="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | /usr/bin/awk -v name="$sign_name" 'index($0, "\\"" name "\\"") && $2 ~ /^[0-9A-Fa-f]{40}$/ { print $2; exit }')"
-fi
+sign_pick() {
+  /usr/bin/awk -v target="$1" -v mode="$2" '
+    $2 ~ /^[0-9A-Fa-f]{40}$/ {
+      if (mode == "exact" && (toupper($2) == toupper(target) || index($0, "\\"" target "\\""))) { print $2; exit }
+      if (mode == "prefix" && index($0, "\\"" target)) { print $2; exit }
+    }
+  '
+}
+${identityLookupBlock}
 if [ -n "$sign_hash" ]; then
   if [ -n "$sign_kc_arg" ]; then
     /usr/bin/codesign --force --deep --sign "$sign_hash" --keychain "$sign_kc_arg" ${quote(from)}

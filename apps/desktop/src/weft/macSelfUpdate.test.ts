@@ -61,6 +61,9 @@ describe("macSelfUpdate", () => {
     });
     expect(script).toContain(`sign_dir='/Users/alice'\\''s/.evie/signing'`);
     expect(script).toContain(`sign_name='${EVIE_LOCAL_SIGNING_IDENTITY}'`);
+    expect(script).toContain(`sign_id_file="$sign_dir/identity"`);
+    expect(script).toContain(`sign_pick "Developer ID Application:" prefix`);
+    expect(script).toContain(`sign_pick "Apple Development:" prefix`);
     expect(script).toContain(
       `/usr/bin/security unlock-keychain -p "$(cat "$sign_pass")" "$sign_kc"`,
     );
@@ -68,12 +71,25 @@ describe("macSelfUpdate", () => {
       `/usr/bin/codesign --force --deep --sign "$sign_hash" --keychain "$sign_kc_arg" '/tmp/new/Evie.app'`,
     );
     expect(script).toContain(`/usr/bin/codesign --force --deep --sign - '/tmp/new/Evie.app'`);
+    expect(script.indexOf(`sign_pick "Apple Development:" prefix`)).toBeLessThan(
+      script.indexOf(`sign_pick "$sign_name" exact`),
+    );
     expect(script.indexOf(`/usr/bin/codesign --force --deep --sign "$sign_hash"`)).toBeGreaterThan(
       script.indexOf("while kill -0 99"),
     );
     expect(script.indexOf(`/usr/bin/codesign --force --deep --sign "$sign_hash"`)).toBeLessThan(
       script.indexOf(`mv '/Applications/Evie.app' "$old"`),
     );
+    const pinnedScript = swapScript({
+      pid: 99,
+      from: "/tmp/new/Evie.app",
+      to: "/Applications/Evie.app",
+      log: "/tmp/swap.log",
+      reopen: false,
+      signingIdentity: "Apple Development: dev@example.com (TEAM123456)",
+    });
+    expect(pinnedScript).toContain(`sign_name='Apple Development: dev@example.com (TEAM123456)'`);
+    expect(pinnedScript).not.toContain(`sign_pick "Apple Development:" prefix`);
     const defaultScript = swapScript({
       pid: 99,
       from: "/tmp/new/Evie.app",
