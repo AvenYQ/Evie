@@ -52,8 +52,9 @@ describe("EvieEmptyGreeting layout and draft centering", () => {
     const headingRect = heading.getBoundingClientRect();
     const headingStyle = getComputedStyle(heading);
 
-    expect(Math.round(markRect.width)).toBe(46);
-    expect(Math.round(markRect.height)).toBe(46);
+    expect(mark.dataset.evieVariant).toBe("full");
+    expect(Math.round(markRect.width)).toBe(60);
+    expect(Math.round(markRect.height)).toBe(60);
     expect(markRect.right).toBeLessThanOrEqual(headingRect.left);
     expect(Math.abs(headingRect.left - markRect.right - 12)).toBeLessThan(4);
     expect(parseFloat(headingStyle.fontSize)).toBe(22);
@@ -62,11 +63,11 @@ describe("EvieEmptyGreeting layout and draft centering", () => {
       Math.abs(markRect.top + markRect.height / 2 - (headingRect.top + headingRect.height / 2)),
     ).toBeLessThan(6);
 
-    // Narrow viewport: heading wraps while the duck remains 46px to its left.
+    // Narrow viewport: heading wraps while the full-body duck remains 60px to its left.
     container.style.width = "240px";
     const narrowMark = mark.getBoundingClientRect();
     const narrowHeading = heading.getBoundingClientRect();
-    expect(Math.round(narrowMark.width)).toBe(46);
+    expect(Math.round(narrowMark.width)).toBe(60);
     expect(narrowMark.right).toBeLessThanOrEqual(narrowHeading.left);
     expect(narrowHeading.height).toBeGreaterThan(parseFloat(headingStyle.lineHeight) * 1.4);
   });
@@ -87,6 +88,14 @@ describe("EvieEmptyGreeting layout and draft centering", () => {
     expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(
       heading.getBoundingClientRect().left,
     );
+  });
+
+  it("hops when the full-body plush duck is clicked", async () => {
+    await using screen = await render(<EvieEmptyGreeting target={null} />, { router: false });
+    const mascot = screen.container.querySelector<HTMLElement>("[data-evie-mascot]")!;
+    const duck = mascot.querySelector<SVGGElement>('[data-part="duck"]')!;
+    mascot.click();
+    expect(duck.getAnimations().length).toBeGreaterThan(0);
   });
 
   it("centers the Evie greeting + composer + meta stack vertically and prevents short-window top clipping", async () => {

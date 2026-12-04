@@ -52,7 +52,7 @@ describe("startWeftBootScene", () => {
     expect(getComputedStyle(cover).pointerEvents).toBe("none");
   });
 
-  it("waits at rest, then hops, pops the beak and blinks before fading out", async () => {
+  it("waits at rest, then hops and settles before fading out", async () => {
     using scene = mount();
     const cover = scene.cover()!;
     scene.appears("<div></div>");
@@ -61,21 +61,12 @@ describe("startWeftBootScene", () => {
 
     scene.appears();
     await vi.waitFor(() => {
-      expect(animationsIn(cover)).toHaveLength(5);
+      expect(animationsIn(cover)).toHaveLength(2);
     });
     const duck = cover.querySelector('[data-evie-part="duck"]')!;
-    const beak = cover.querySelector('[data-evie-part="beak"]')!;
-    const leftEye = cover.querySelector('[data-evie-part="eye-left"]')!;
-    const rightEye = cover.querySelector('[data-evie-part="eye-right"]')!;
+    const svg = cover.querySelector<SVGSVGElement>("[data-weft-boot-mark] > svg")!;
+    expect(getComputedStyle(svg).overflow).toBe("visible");
     expect(duck.getAnimations()[0]!.effect?.getTiming().delay).toBe(80);
-    expect(beak.getAnimations()[0]!.effect?.getTiming().delay).toBe(520);
-    for (const eye of [leftEye, rightEye]) {
-      const [blink] = eye.getAnimations();
-      expect(blink!.effect?.getTiming().iterations).toBe(1);
-      expect(
-        (blink!.effect as KeyframeEffect).getKeyframes().map((frame) => frame.transform),
-      ).toEqual(["scaleY(1)", "scaleY(0.05)", "scaleY(0.05)", "scaleY(1)"]);
-    }
     expect(getComputedStyle(scene.root).transform).toBe("none");
     expect(getComputedStyle(scene.root).opacity).toBe("1");
 
@@ -165,7 +156,7 @@ describe("startWeftBootScene", () => {
     expect(animationsIn(cover)).toHaveLength(0);
     // Past the 5s fallback, plus the two frames it waits before playing.
     vi.advanceTimersByTime(200);
-    expect(animationsIn(cover)).toHaveLength(5);
+    expect(animationsIn(cover)).toHaveLength(2);
   });
 
   it("centers the mark when the logo has not been laid out yet", () => {
@@ -188,7 +179,7 @@ describe("startWeftBootScene", () => {
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.waitFor(() => {
-      expect(animationsIn(cover)).toHaveLength(5);
+      expect(animationsIn(cover)).toHaveLength(2);
     });
   });
 

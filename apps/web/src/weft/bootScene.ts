@@ -2,25 +2,29 @@ import evieMark from "./evie-mark.svg?raw";
 
 // The body-level cover survives React replacing the shell without transforming the app beneath it.
 const MARK_SIZE = 124;
-const FADE_DELAY_MS = 960;
+const FADE_DELAY_MS = 820;
 const FADE_MS = 240;
 const REDUCED_MS = 160;
 const REVEAL_EASE = "cubic-bezier(.24,.76,.24,1)";
-// Evie crouches, hops and lands in place, then blinks; the shell already shows her at rest.
+// Evie crouches on her little feet, hops joyfully into the air and lands with a soft settle; the shell already shows her at rest.
 const HOP: Keyframe[] = [
-  { transform: "translate(0px, 0px) scale(1, 1)", offset: 0, easing: "ease-in-out" },
+  { transform: "translate(0px, 0px) scale(1, 1) rotate(0deg)", offset: 0, easing: "ease-in-out" },
   {
-    transform: "translate(0px, 10px) scale(1.06, 0.92)",
-    offset: 0.2,
+    transform: "translate(0px, 10px) scale(1.07, 0.91) rotate(0deg)",
+    offset: 0.18,
     easing: "cubic-bezier(.2,.8,.3,1)",
   },
   {
-    transform: "translate(0px, -92px) scale(0.97, 1.04)",
-    offset: 0.55,
+    transform: "translate(0px, -72px) scale(0.96, 1.05) rotate(-4deg)",
+    offset: 0.52,
     easing: "cubic-bezier(.5,0,.8,.4)",
   },
-  { transform: "translate(0px, 6px) scale(1.04, 0.95)", offset: 0.82, easing: "ease-out" },
-  { transform: "translate(0px, 0px) scale(1, 1)", offset: 1 },
+  {
+    transform: "translate(0px, 5px) scale(1.05, 0.94) rotate(2deg)",
+    offset: 0.78,
+    easing: "ease-out",
+  },
+  { transform: "translate(0px, 0px) scale(1, 1) rotate(0deg)", offset: 1 },
 ];
 // Some first screens render nothing while they decide (FirstRunGate waits up to 4s after settings
 // hydrate); after this long the cover leaves anyway.
@@ -120,24 +124,7 @@ export function startWeftBootScene(doc: Document = document) {
         }).finished.then(finish, finish);
         return;
       }
-      playPart("duck", HOP, { duration: 560, delay: 80, easing: "linear" });
-      playPart(
-        "beak",
-        [
-          { transform: "scale(1)" },
-          { transform: "scale(1.22)", offset: 0.45 },
-          { transform: "scale(1)" },
-        ],
-        { duration: 240, delay: 520 },
-      );
-      const blinkFrames: Keyframe[] = [
-        { transform: "scaleY(1)", offset: 0, easing: "ease-in" },
-        { transform: "scaleY(0.05)", offset: 0.38 },
-        { transform: "scaleY(0.05)", offset: 0.49, easing: "ease-out" },
-        { transform: "scaleY(1)", offset: 1 },
-      ];
-      playPart("eye-left", blinkFrames, { duration: 150, delay: 750 });
-      playPart("eye-right", blinkFrames, { duration: 150, delay: 750 });
+      playPart("duck", HOP, { duration: 640, delay: 80, easing: "linear" });
       play(overlay, [{ opacity: 1 }, { opacity: 0 }], {
         duration: FADE_MS,
         delay: FADE_DELAY_MS,

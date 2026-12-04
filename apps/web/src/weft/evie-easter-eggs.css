@@ -12,10 +12,10 @@
   animation: evie-egg-heart 1.3s cubic-bezier(0.2, 0.8, 0.3, 1) both;
 }
 [data-egg-heart="violet"] {
-  fill: #6b2cf5;
+  fill: #e87a5d;
 }
 [data-egg-heart="lime"] {
-  fill: #bdf72b;
+  fill: #f4be44;
 }
 
 @keyframes evie-egg-heart {
@@ -43,16 +43,16 @@
   animation: evie-egg-bit 1.4s cubic-bezier(0.15, 0.7, 0.4, 1) both;
 }
 [data-egg-bit="0"] {
-  background: #6b2cf5;
+  background: #f0a830;
 }
 [data-egg-bit="1"] {
-  background: #bdf72b;
+  background: #fce388;
 }
 [data-egg-bit="2"] {
-  background: #23123e;
+  background: #e87a5d;
 }
 [data-egg-bit="3"] {
-  background: #c9b6ff;
+  background: #3b3834;
 }
 
 @keyframes evie-egg-bit {
@@ -72,7 +72,7 @@
   top: -22px;
   font-size: 11px;
   font-weight: 700;
-  color: #6b2cf5;
+  color: #c77b16;
   white-space: nowrap;
   animation: evie-egg-badge 1.8s ease-out both;
 }

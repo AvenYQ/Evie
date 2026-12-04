@@ -1,5 +1,5 @@
 import { useMessages } from "gt-react";
-import { use, useEffect, useState, type ReactNode } from "react";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { useComposerDraftStore, type ComposerThreadTarget } from "../composerDraftStore";
 import { HiddenThreadContext } from "../components/chat/backgroundThread";
 import { EvieToolMark } from "./EvieToolMark";
@@ -8,10 +8,26 @@ import { useIsEvieTheme } from "./useIsEvieTheme";
 import { useEvieDress } from "./evieEasterEggs";
 import "./evie-empty-greeting.css";
 
+const POKE_HOP: Keyframe[] = [
+  { transform: "translateY(0) scale(1, 1)", offset: 0, easing: "ease-in-out" },
+  {
+    transform: "translateY(4px) scale(1.07, 0.91)",
+    offset: 0.18,
+    easing: "cubic-bezier(.2,.8,.3,1)",
+  },
+  {
+    transform: "translateY(-18px) scale(0.96, 1.05)",
+    offset: 0.52,
+    easing: "cubic-bezier(.5,0,.8,.4)",
+  },
+  { transform: "translateY(2px) scale(1.04, 0.95)", offset: 0.82, easing: "ease-out" },
+  { transform: "translateY(0) scale(1, 1)", offset: 1 },
+];
+
 function observeGreeting(element: HTMLDivElement | null) {
   if (!element) return;
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const eyes = element.querySelectorAll('[data-part="eye"]');
+  const duck = element.querySelector('[data-part="duck"]');
   let visible = false;
   let entered = false;
   let timer: number | undefined;
@@ -36,19 +52,20 @@ function observeGreeting(element: HTMLDivElement | null) {
       );
     }
     entered = true;
-    if (motion.matches) return;
+    if (motion.matches || !duck) return;
     timer = window.setInterval(() => {
-      animations = Array.from(eyes, (eye) =>
-        eye.animate(
+      animations = [
+        duck.animate(
           [
-            { transform: "scaleY(1)" },
-            { transform: "scaleY(.08)", offset: 0.4 },
-            { transform: "scaleY(1)" },
+            { transform: "translateY(0) rotate(0deg)" },
+            { transform: "translateY(-2px) rotate(-3deg)", offset: 0.35 },
+            { transform: "translateY(0) rotate(2deg)", offset: 0.7 },
+            { transform: "translateY(0) rotate(0deg)" },
           ],
-          { duration: 500, easing: "ease-out" },
+          { duration: 680, easing: "ease-in-out" },
         ),
-      );
-    }, 7000);
+      ];
+    }, 7500);
   }
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry?.isIntersecting ?? false;
@@ -86,6 +103,7 @@ function Greeting({
   const m = useMessages();
   const [greeting] = useState(pickEvieGreeting);
   const dress = useEvieDress();
+  const mascotRef = useRef<HTMLSpanElement | null>(null);
   const typing = useComposerDraftStore(
     (store) => target !== null && !!store.getComposerDraft(target)?.prompt.length,
   );
@@ -95,6 +113,11 @@ function Greeting({
       localStorage.setItem(lastGreetingKey, greeting.line);
     } catch {}
   }, [greeting]);
+  function handlePoke() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const duck = mascotRef.current?.querySelector('[data-part="duck"]');
+    duck?.animate(POKE_HOP, { duration: 540, easing: "linear" });
+  }
   return (
     <div
       data-evie-greeting=""
@@ -102,7 +125,14 @@ function Greeting({
       className="flex min-w-0 max-w-full flex-col items-center gap-2 px-4"
     >
       <div ref={observeGreeting} className="flex max-w-full items-center justify-center gap-3">
-        <EvieToolMark className="size-11.5 shrink-0" dress={dress} />
+        <span
+          ref={mascotRef}
+          data-evie-mascot=""
+          onClick={handlePoke}
+          className="inline-flex shrink-0 cursor-pointer select-none"
+        >
+          <EvieToolMark variant="full" className="size-15 shrink-0" dress={dress} />
+        </span>
         <h1 className="min-w-0 text-left leading-snug font-semibold tracking-tight text-balance">
           {m(greeting.line)}
         </h1>

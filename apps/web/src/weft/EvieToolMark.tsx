@@ -1,106 +1,114 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import { observeVisibleAnimation } from "../lib/visibleAnimation";
 import type { EvieDress } from "./evieEasterEggs";
+import evieFullbodyUrl from "./evie-fullbody.webp";
+import evieHeadUrl from "./evie-head.webp";
 import "./evie-tool-mark.css";
 
-const BODY =
-  "M 324 340 L 700 340 A 112 112 0 0 1 812 452 L 812 704 C 764 698, 702 736, 694 830 L 324 830 A 112 112 0 0 1 212 718 L 212 452 A 112 112 0 0 1 324 340 Z";
-const TUFT = "M 486 372 L 478 344 C 430 276 352 214 296 214 C 238 214 218 276 252 318 L 262 372 Z";
-const TAIL =
-  "M 300 400 C 268 352 232 330 196 336 C 142 346 138 432 196 452 C 214 458 232 458 250 452 L 300 452 Z";
-const BEAK = "M 812 704 C 764 698, 702 736, 694 830 L 700 830 A 112 112 0 0 0 812 718 Z";
-const LEFT_EYE = "M 278.0 548 A 116 118 0 1 0 506.0 548 Z";
-const LEFT_PUPIL = "M 413.1 548 A 42 54 0 1 0 494.9 548 Z";
-const RIGHT_EYE = "M 529.9 548 A 98 102 0 1 0 722.1 548 Z";
-const RIGHT_PUPIL = "M 641.8 548 A 37 48 0 1 0 714.2 548 Z";
 const BIG_SPARK =
-  "M 820 120 L 840 175 L 895 195 L 840 215 L 820 270 L 800 215 L 745 195 L 800 175 Z";
+  "M 86 8 L 88.5 14.5 L 95 17 L 88.5 19.5 L 86 26 L 83.5 19.5 L 77 17 L 83.5 14.5 Z";
 const SMALL_SPARK =
-  "M 150 150 L 163 186 L 199 199 L 163 212 L 150 248 L 137 212 L 101 199 L 137 186 Z";
-const CAP =
-  "M 320 352 C 336 236 470 168 630 168 C 780 168 866 236 884 326 C 828 280 750 290 712 352 Z";
-const CAP_STAR =
-  "M 520 240 l 10 22 l 24 3 l -18 16 l 5 24 l -21 -12 l -21 12 l 5 -24 l -18 -16 l 24 -3 Z";
-const LEFT_LENS = "M 258 516 L 522 516 L 510 610 C 498 690 296 690 282 610 Z";
-const RIGHT_LENS = "M 520 516 L 742 516 L 730 606 C 718 676 548 676 536 606 Z";
+  "M 14 14 L 15.8 18.7 L 20.5 20.5 L 15.8 22.3 L 14 27 L 12.2 22.3 L 7.5 20.5 L 12.2 18.7 Z";
+
+function DressOverlay({
+  variant,
+  dress,
+}: {
+  readonly variant: "head" | "full";
+  readonly dress: EvieDress;
+}) {
+  if (dress === null) return null;
+  // Exact head-space transform so both 16/20px big-head and 60px full-body duck wear tailored accessories.
+  const headTransform = variant === "full" ? "translate(13.5 -1.5) scale(0.73)" : undefined;
+  return (
+    <g transform={headTransform}>
+      {dress === "night" ? (
+        <g data-part="cap">
+          <path
+            data-part="cap-cloth"
+            d="M 24 29 C 28 11 45 4 64 5 C 78 6 86 14 89 24 C 81 18 71 19 66 25 Z"
+          />
+          <rect
+            data-part="cap-band"
+            x="22"
+            y="22.5"
+            width="52"
+            height="8.2"
+            rx="4.1"
+            transform="rotate(-5 48 26.6)"
+          />
+          <circle data-part="cap-pom" cx="89" cy="24.5" r="4.6" />
+          <path
+            data-part="cap-pom"
+            d="M 52 11.2 l 1.2 2.6 l 2.8 0.3 l -2.1 1.9 l 0.6 2.8 l -2.5 -1.4 l -2.5 1.4 l 0.6 -2.8 l -2.1 -1.9 l 2.8 -0.3 Z"
+          />
+        </g>
+      ) : (
+        <g data-part="shades" transform="rotate(-5 55 56)">
+          <path
+            data-part="lens"
+            d="M 21.5 51.5 L 49.5 51.5 L 48.2 61.5 C 47 68.5 25.5 68.5 23.5 61.5 Z"
+          />
+          <path
+            data-part="lens"
+            d="M 61.5 51.5 L 85.5 51.5 L 84.3 61 C 83 67.5 64 67.5 62.5 61 Z"
+          />
+          <rect data-part="bridge" x="48.5" y="52.5" width="14" height="3.2" rx="1.6" />
+          <path data-part="glint" d="M 26.5 56 L 34 56" />
+          <path data-part="glint" d="M 66 56 L 72.5 56" />
+        </g>
+      )}
+    </g>
+  );
+}
 
 /**
- * Evie's duck on its own tool rows (`work`: pecks and looks around) and on thinking rows
- * (`think`: rolls its eyes and sparkles). It moves only while live, then blinks once.
+ * Evie's plush buttercream duck:
+ * - `variant="head"` (default): big-head logo mark for 16px tool/thinking rows and 20px sidebar.
+ * - `variant="full"`: standing full-body plush duck for interactive empty greeting surfaces.
+ * Moves only while live, then settles once with a small happy nod.
  */
 export function EvieToolMark({
   className,
   live = false,
   mood = "work",
   dress = null,
+  variant = "head",
 }: {
   className?: string;
   live?: boolean | undefined;
   mood?: "work" | "think";
   /** Easter eggs: a night cap late at night, sunglasses on Friday. */
   dress?: EvieDress;
+  variant?: "head" | "full";
 }) {
-  const id = useId();
-  // A row that mounts finished stays still; only one that was running blinks when it ends.
+  // A row that mounts finished stays still; only one that was running settles once when it ends.
   const [sawLive, setSawLive] = useState(live);
   if (live && !sawLive) setSawLive(true);
   const state = live ? "live" : sawLive ? "settled" : undefined;
+  const href = variant === "full" ? evieFullbodyUrl : evieHeadUrl;
   return (
     <svg
-      viewBox="126 130 740 740"
+      viewBox="0 0 100 100"
       className={className}
       data-evie-tool-mark={state ?? ""}
       data-evie-mood={mood}
       data-evie-dress={dress ?? undefined}
+      data-evie-variant={variant}
       ref={live ? observeVisibleAnimation : undefined}
       aria-hidden
     >
-      <defs>
-        <clipPath id={`${id}-l`}>
-          <path d={LEFT_EYE} />
-        </clipPath>
-        <clipPath id={`${id}-r`}>
-          <path d={RIGHT_EYE} />
-        </clipPath>
-      </defs>
       <g data-part="duck">
-        <g transform="translate(13 -58) rotate(-10 512 560)">
-          <g data-part="body">
-            <path d={BODY} />
-            <path d={TUFT} />
-            <path d={TAIL} />
-          </g>
-          <path data-part="beak" d={BEAK} />
-          <g data-part="eye">
-            <path d={LEFT_EYE} data-part="white" />
-            <g clipPath={`url(#${id}-l)`}>
-              <path data-part="pupil" d={LEFT_PUPIL} />
-            </g>
-          </g>
-          <g data-part="eye">
-            <path d={RIGHT_EYE} data-part="white" />
-            <g clipPath={`url(#${id}-r)`}>
-              <path data-part="pupil" d={RIGHT_PUPIL} />
-            </g>
-          </g>
-          {dress === "night" ? (
-            <g data-part="cap">
-              <path data-part="cap-cloth" d={CAP} />
-              <rect data-part="cap-band" x="300" y="318" width="430" height="58" rx="29" />
-              <circle data-part="cap-pom" cx="884" cy="332" r="44" />
-              <path data-part="cap-pom" d={CAP_STAR} />
-            </g>
-          ) : dress === "friday" ? (
-            <g data-part="shades">
-              <path data-part="lens" d={LEFT_LENS} />
-              <path data-part="lens" d={RIGHT_LENS} />
-              <rect data-part="lens" x="500" y="516" width="40" height="18" />
-              <path data-part="glint" d="M 300 540 L 360 540" />
-              <path data-part="glint" d="M 560 540 L 610 540" />
-            </g>
-          ) : null}
-        </g>
+        <image
+          href={href}
+          x="0"
+          y="0"
+          width="100"
+          height="100"
+          preserveAspectRatio="xMidYMid meet"
+        />
+        <DressOverlay variant={variant} dress={dress} />
       </g>
       {mood === "think" ? (
         <g data-part="sparks">
