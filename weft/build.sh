@@ -63,6 +63,7 @@ done
 rm -rf "/Applications/$APP_NAME.app"
 ditto "$APP" "/Applications/$APP_NAME.app"
 xattr -cr "/Applications/$APP_NAME.app"
+"$REPO/weft/local-signing.sh" sign --optional "/Applications/$APP_NAME.app"
 touch "/Applications/$APP_NAME.app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/$APP_NAME.app" 2>/dev/null || true
 # Clean up previous bundle names from earlier iterations (Weft / Tide / KiKi / YaYa).

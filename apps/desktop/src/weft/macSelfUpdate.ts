@@ -10,6 +10,7 @@ import type * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Electron from "electron";
+import { EVIE_HOME_DIRECTORY_NAME } from "@t3tools/shared/evieIdentity";
 import { CancellationToken, type Provider, type UpdateInfo } from "electron-updater";
 import type { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
 
@@ -31,6 +32,11 @@ export function bundleOf(execPath: string): string | undefined {
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
+export const EVIE_LOCAL_SIGNING_IDENTITY = "Evie Local Signing";
+const EVIE_LOCAL_SIGNING_SUBDIR = "signing";
+const EVIE_LOCAL_SIGNING_KEYCHAIN = "codesign.keychain-db";
+const EVIE_LOCAL_SIGNING_PASS_FILE = "keychain-pass";
+
 export function swapScript(input: {
   readonly pid: number;
   readonly from: string;
@@ -38,9 +44,16 @@ export function swapScript(input: {
   readonly target?: string;
   readonly log: string;
   readonly reopen: boolean;
+  readonly signingDir?: string;
+  readonly signingIdentity?: string;
 }): string {
   const { pid, from, to, log, reopen } = input;
   const dest = input.target ?? to;
+  const signingDirExpr =
+    input.signingDir !== undefined
+      ? quote(input.signingDir)
+      : `"\${HOME}/${EVIE_HOME_DIRECTORY_NAME}/${EVIE_LOCAL_SIGNING_SUBDIR}"`;
+  const signingIdentity = input.signingIdentity ?? EVIE_LOCAL_SIGNING_IDENTITY;
   return `#!/bin/sh
 exec >>${quote(log)} 2>&1
 echo "$(date) swap: waiting for ${pid}"
@@ -50,6 +63,34 @@ while kill -0 ${pid} 2>/dev/null; do
   if [ "$i" -gt 3000 ]; then echo "$(date) swap: the app did not quit, nothing changed"; exit 0; fi
   sleep 0.2
 done
+/usr/bin/xattr -dr com.apple.quarantine ${quote(from)} 2>/dev/null
+sign_dir=${signingDirExpr}
+sign_kc="$sign_dir/${EVIE_LOCAL_SIGNING_KEYCHAIN}"
+sign_pass="$sign_dir/${EVIE_LOCAL_SIGNING_PASS_FILE}"
+sign_name=${quote(signingIdentity)}
+sign_hash=""
+sign_kc_arg=""
+if [ -f "$sign_kc" ] && [ -f "$sign_pass" ]; then
+  /usr/bin/security unlock-keychain -p "$(cat "$sign_pass")" "$sign_kc" >/dev/null 2>&1
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning "$sign_kc" 2>/dev/null | /usr/bin/awk -v name="$sign_name" 'index($0, "\\"" name "\\"") && $2 ~ /^[0-9A-Fa-f]{40}$/ { print $2; exit }')"
+  if [ -n "$sign_hash" ]; then sign_kc_arg="$sign_kc"; fi
+fi
+if [ -z "$sign_hash" ]; then
+  sign_hash="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | /usr/bin/awk -v name="$sign_name" 'index($0, "\\"" name "\\"") && $2 ~ /^[0-9A-Fa-f]{40}$/ { print $2; exit }')"
+fi
+if [ -n "$sign_hash" ]; then
+  if [ -n "$sign_kc_arg" ]; then
+    /usr/bin/codesign --force --deep --sign "$sign_hash" --keychain "$sign_kc_arg" ${quote(from)}
+  else
+    /usr/bin/codesign --force --deep --sign "$sign_hash" ${quote(from)}
+  fi
+  if [ $? -eq 0 ]; then
+    echo "$(date) swap: signed with local identity $sign_hash"
+  else
+    echo "$(date) swap: local signing failed, restoring ad-hoc signature"
+    /usr/bin/codesign --force --deep --sign - ${quote(from)} 2>/dev/null
+  fi
+fi
 old=${quote(`${to}.old-${Date.now()}`)}
 if mv ${quote(to)} "$old"; then
   if mv ${quote(from)} ${quote(dest)}; then
@@ -200,6 +241,11 @@ export async function installMacUpdate(reopen: boolean, quit: () => void): Promi
       target,
       log: NodePath.join(prepared.work, "swap.log"),
       reopen,
+      signingDir: NodePath.join(
+        Electron.app.getPath("home"),
+        EVIE_HOME_DIRECTORY_NAME,
+        EVIE_LOCAL_SIGNING_SUBDIR,
+      ),
     }),
     { mode: 0o755 },
   );

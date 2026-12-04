@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { bundleOf, pickMacZip, swapScript } from "./macSelfUpdate.ts";
+import { EVIE_LOCAL_SIGNING_IDENTITY, bundleOf, pickMacZip, swapScript } from "./macSelfUpdate.ts";
 
 const file = (name: string) => ({
   url: new URL(`https://example.test/v1/${name}`),
@@ -48,5 +48,39 @@ describe("macSelfUpdate", () => {
     });
     expect(renamed).toContain(`mv '/tmp/new/Evie.app' '/Applications/Evie.app'`);
     expect(renamed).toContain(`/usr/bin/open '/Applications/Evie.app'`);
+  });
+
+  it("re-signs the unpacked bundle with the local certificate before swapping into place", () => {
+    const script = swapScript({
+      pid: 99,
+      from: "/tmp/new/Evie.app",
+      to: "/Applications/Evie.app",
+      log: "/tmp/swap.log",
+      reopen: true,
+      signingDir: "/Users/alice's/.evie/signing",
+    });
+    expect(script).toContain(`sign_dir='/Users/alice'\\''s/.evie/signing'`);
+    expect(script).toContain(`sign_name='${EVIE_LOCAL_SIGNING_IDENTITY}'`);
+    expect(script).toContain(
+      `/usr/bin/security unlock-keychain -p "$(cat "$sign_pass")" "$sign_kc"`,
+    );
+    expect(script).toContain(
+      `/usr/bin/codesign --force --deep --sign "$sign_hash" --keychain "$sign_kc_arg" '/tmp/new/Evie.app'`,
+    );
+    expect(script).toContain(`/usr/bin/codesign --force --deep --sign - '/tmp/new/Evie.app'`);
+    expect(script.indexOf(`/usr/bin/codesign --force --deep --sign "$sign_hash"`)).toBeGreaterThan(
+      script.indexOf("while kill -0 99"),
+    );
+    expect(script.indexOf(`/usr/bin/codesign --force --deep --sign "$sign_hash"`)).toBeLessThan(
+      script.indexOf(`mv '/Applications/Evie.app' "$old"`),
+    );
+    const defaultScript = swapScript({
+      pid: 99,
+      from: "/tmp/new/Evie.app",
+      to: "/Applications/Evie.app",
+      log: "/tmp/swap.log",
+      reopen: false,
+    });
+    expect(defaultScript).toContain('sign_dir="${HOME}/.evie/signing"');
   });
 });
