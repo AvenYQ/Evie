@@ -21,6 +21,7 @@ git fetch -q --no-tags upstream 'refs/tags/v*-nightly.*:refs/tags/v*-nightly.*' 
 VERSION="$(weft_nightly_version)"
 
 pnpm install --frozen-lockfile
+node "$REPO/weft/build-themes.mjs" --check
 rm -rf "$OUT"
 WEFT_PRODUCT_NAME="$APP_NAME" WEFT_DISPLAY_NAME="$APP_NAME" WEFT_MAC_ICON_PNG="weft/assets/evie-macos-1024.png" WEFT_MAC_ICON_COMPOSER="weft/assets/Evie.icon" node scripts/build-desktop-artifact.ts \
   --platform mac --target zip --arch "$(uname -m | sed 's/x86_64/x64/')" --build-version "$VERSION" --output-dir "$OUT"

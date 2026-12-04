@@ -1,0 +1,80 @@
+import { DEFAULT_SERVER_SETTINGS, EnvironmentThemeFile } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import * as ServerConfig from "../config.ts";
+import * as EnvironmentTheme from "../environmentTheme.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { EVIE_BUNDLED_THEMES, EvieBundledThemesLive } from "./evieBundledThemes.ts";
+
+const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
+
+const CUSTOM_OVERRIDE: EnvironmentThemeFile = {
+  version: 1,
+  name: "Evie Craft Override",
+  appearance: "light",
+  colors: { canvas: "#fafafa", accent: "#111111" },
+};
+
+describe("evie bundled themes", () => {
+  it("bundles every custom Evie theme including evie-craft and evie", () => {
+    const ids = EVIE_BUNDLED_THEMES.map((theme) => theme.id);
+    assert.include(ids, "evie-craft");
+    assert.include(ids, "evie");
+    assert.include(ids, "t3-classic");
+    assert.isAtLeast(EVIE_BUNDLED_THEMES.length, 7);
+    for (const theme of EVIE_BUNDLED_THEMES) {
+      assert.isDefined(theme.css);
+      assert.isAbove(theme.css.length, 0);
+    }
+  });
+
+  it.effect(
+    "serves bundled themes from an empty userdata themes directory and lets disk files override them",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "evie-bundled-themes-" });
+
+        const serviceLayer = EnvironmentTheme.layer.pipe(
+          Layer.provide(EvieBundledThemesLive),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+          Layer.provideMerge(
+            Layer.mock(ServerSettingsService)({
+              updateSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+            }),
+          ),
+          Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* EnvironmentTheme.EnvironmentThemeService;
+          const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
+
+          const initial = yield* service.current;
+          assert.deepEqual(
+            initial.map((theme) => theme.id),
+            EVIE_BUNDLED_THEMES.map((theme) => theme.id),
+          );
+
+          const overridePath = path.join(environmentThemesDir, "evie-craft.json");
+          yield* fs.writeFileString(overridePath, encodeThemeFile(CUSTOM_OVERRIDE));
+          const overridden = yield* service.current;
+          assert.equal(
+            overridden.find((theme) => theme.id === "evie-craft")?.name,
+            "Evie Craft Override",
+          );
+
+          yield* fs.remove(overridePath);
+          const restored = yield* service.current;
+          assert.equal(restored.find((theme) => theme.id === "evie-craft")?.name, "Evie 工艺");
+        }).pipe(Effect.provide(serviceLayer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});

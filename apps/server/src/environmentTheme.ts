@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "./config.ts";
+import { EvieBundledThemes, mergeBundledEnvironmentThemes } from "./product/evieBundledThemes.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
 
@@ -344,6 +345,7 @@ const make = Effect.gen(function* () {
   const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const bundledThemes = Option.getOrElse(yield* Effect.serviceOption(EvieBundledThemes), () => []);
   // Sequence numbers let subscribers drop queued events older than their initial snapshot.
   const changes = yield* PubSub.sliding<PublishedThemes>(1);
   const published = yield* Ref.make<PublishedThemes>({ seq: 0, themes: [] });
@@ -355,10 +357,11 @@ const make = Effect.gen(function* () {
 
   const refresh = refreshSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const themes = yield* readPublishedThemes(
+      const publishedThemes = yield* readPublishedThemes(
         environmentThemesDir,
         Ref.set(pathMissing, true),
       ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+      const themes = mergeBundledEnvironmentThemes(bundledThemes, publishedThemes);
       // Compare the whole value so new fields cannot silently miss republishes.
       const [changed, next] = yield* Ref.modify(
         published,

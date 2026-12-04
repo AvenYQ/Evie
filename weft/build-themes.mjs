@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-// Compiles weft/themes/* into ~/.evie/userdata/themes/*.json (or --out <dir>).
-// Usage:
-//   node weft/build-themes.mjs            # build & install to ~/.evie/userdata/themes
-//   node weft/build-themes.mjs --check    # validate only (no writes)
+// Compiles weft/themes/* into apps/server/src/product/evieBundledThemes.generated.json.
+// Flags: --check (verify limits & sync), --install-user (write to ~/.evie/userdata/themes), --out <dir>.
 
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -11,27 +9,40 @@ import * as NodeURL from "node:url";
 
 const MAX_CSS_CHARS = 100_000;
 const SCRIPT_DIR = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+const REPO_DIR = NodePath.resolve(SCRIPT_DIR, "..");
 const THEMES_SRC_DIR = NodePath.join(SCRIPT_DIR, "themes");
 const PARTIALS_DIR = NodePath.join(THEMES_SRC_DIR, "partials");
+const BUNDLED_MANIFEST_PATH = NodePath.join(
+  REPO_DIR,
+  "apps",
+  "server",
+  "src",
+  "product",
+  "evieBundledThemes.generated.json",
+);
 
 const args = process.argv.slice(2);
 const checkOnly = args.includes("--check");
+const installUser = args.includes("--install-user");
 const outIdx = args.indexOf("--out");
 const outDir =
   outIdx !== -1 && args[outIdx + 1]
     ? NodePath.resolve(args[outIdx + 1])
-    : NodePath.join(NodeOS.homedir(), ".evie", "userdata", "themes");
+    : installUser
+      ? NodePath.join(NodeOS.homedir(), ".evie", "userdata", "themes")
+      : null;
 
 const entries = NodeFS.readdirSync(THEMES_SRC_DIR, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name !== "partials")
   .map((entry) => entry.name)
   .sort();
 
-if (!checkOnly) {
+if (!checkOnly && outDir !== null) {
   NodeFS.mkdirSync(outDir, { recursive: true });
 }
 
 let failed = false;
+const bundled = [];
 
 for (const id of entries) {
   const dir = NodePath.join(THEMES_SRC_DIR, id);
@@ -58,7 +69,9 @@ for (const id of entries) {
   }
 
   const output = { ...themeBase, css };
-  if (!checkOnly) {
+  bundled.push({ id, ...output });
+
+  if (!checkOnly && outDir !== null) {
     NodeFS.writeFileSync(
       NodePath.join(outDir, `${id}.json`),
       `${JSON.stringify(output, null, 2)}\n`,
@@ -68,6 +81,26 @@ for (const id of entries) {
   const margin = MAX_CSS_CHARS - css.length;
   console.log(
     `✓ ${id} (${themeBase.name}): ${css.length.toLocaleString()} chars (headroom: ${margin.toLocaleString()})`,
+  );
+}
+
+const serializedBundle = `${JSON.stringify(bundled, null, 2)}\n`;
+if (checkOnly) {
+  const currentBundle = NodeFS.existsSync(BUNDLED_MANIFEST_PATH)
+    ? NodeFS.readFileSync(BUNDLED_MANIFEST_PATH, "utf8")
+    : null;
+  if (currentBundle !== serializedBundle) {
+    console.error(
+      `✗ Bundled theme manifest is out of date: ${NodePath.relative(REPO_DIR, BUNDLED_MANIFEST_PATH)}`,
+    );
+    console.error("  Run `node weft/build-themes.mjs` to regenerate it.");
+    failed = true;
+  }
+} else if (!failed) {
+  NodeFS.mkdirSync(NodePath.dirname(BUNDLED_MANIFEST_PATH), { recursive: true });
+  NodeFS.writeFileSync(BUNDLED_MANIFEST_PATH, serializedBundle, "utf8");
+  console.log(
+    `✓ bundled ${bundled.length} themes into ${NodePath.relative(REPO_DIR, BUNDLED_MANIFEST_PATH)}`,
   );
 }
 
