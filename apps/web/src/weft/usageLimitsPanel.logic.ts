@@ -80,11 +80,6 @@ export function weftUsageTone(left: number): WeftUsageTone {
   return "ok";
 }
 
-function antigravityQuotaFamily(id: string): string {
-  if (!id.startsWith("gemini")) return "shared";
-  return id.includes("argon") ? "argon" : id.includes("carbon") ? "carbon" : "gemini";
-}
-
 /** Matches `agy usage` bucket ids (`gemini-*`, `3p-*`) to the active thread model. */
 function antigravityWindowLimitsModel(
   window: { readonly id: string },
@@ -92,7 +87,13 @@ function antigravityWindowLimitsModel(
 ): boolean {
   const base = model?.slice(model.lastIndexOf("/") + 1);
   if (base === undefined || !/^(gemini|claude|gpt)/.test(base)) return true;
-  return antigravityQuotaFamily(window.id) === antigravityQuotaFamily(base);
+  const windowIsGemini = window.id.startsWith("gemini");
+  const modelIsGemini = base.startsWith("gemini");
+  if (windowIsGemini !== modelIsGemini) return false;
+  if (!windowIsGemini) return true;
+  if (window.id.includes("argon")) return base.includes("argon");
+  if (window.id.includes("carbon")) return base.includes("carbon");
+  return true;
 }
 
 function resolveDisplayName(provider: ServerProvider): string {
@@ -129,7 +130,11 @@ function orderWindowsForDisplay(
   if (windows.length <= 1) return windows;
   const copy = [...windows];
   if (driver === "antigravity" && isCurrent) {
-    copy.sort((a, b) => Number(b.matchesCurrentModel) - Number(a.matchesCurrentModel));
+    copy.sort(
+      (a, b) =>
+        Number(b.matchesCurrentModel) - Number(a.matchesCurrentModel) ||
+        windowOrderRank(a) - windowOrderRank(b),
+    );
     return copy;
   }
   copy.sort((a, b) => windowOrderRank(a) - windowOrderRank(b));
@@ -171,7 +176,14 @@ function pickRingWindows(
   if (windows.length === 1) return { shortWindow: null, longWindow: windows[0]! };
 
   if (driver === "antigravity") {
-    const active = windows.find((w) => w.matchesCurrentModel) ?? primary ?? windows[0]!;
+    const matching = windows.filter((w) => w.matchesCurrentModel);
+    const scope = matching.length > 0 ? matching : windows;
+    const session = scope.find((w) => w.kind === "session") ?? null;
+    const weekly = scope.find((w) => w.kind === "weekly" && w.id !== session?.id) ?? null;
+    if (session && weekly) {
+      return { shortWindow: session, longWindow: weekly };
+    }
+    const active = matching[0] ?? primary ?? windows[0]!;
     const others = windows.filter((w) => w.id !== active.id);
     const tightestOther =
       others.length > 0
@@ -262,11 +274,17 @@ export function resolveAllAgentUsageCards(input: {
       resetCreditsCount = resolved.limits.resetCredits?.availableCount ?? 0;
       const notice = limitsNotice(resolved.limits, resolve);
       if (notice !== null) {
+        const unavailable = resolved.limits.unavailable;
+        const actionableUnsupported =
+          unavailable?.reason === "unsupported" &&
+          Boolean(unavailable.message?.trim()) &&
+          !resolved.limits.externalUsage;
+        // A bare unsupported means the account has no subscription limits.
+        if (unavailable?.reason === "unsupported" && !actionableUnsupported) continue;
         unavailableNotice = notice;
-        if (isCurrent && resolved.limits.unavailable?.reason === "probeFailed")
+        if (isCurrent && (unavailable?.reason === "probeFailed" || actionableUnsupported)) {
           currentFailed = true;
-        // An account without subscription limits has nothing to show.
-        if (resolved.limits.unavailable?.reason === "unsupported") continue;
+        }
       } else {
         windows = resolved.limits.windows.map((window) => {
           const left = remainingPercent(window);

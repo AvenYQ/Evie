@@ -305,6 +305,76 @@ describe("resolveAllAgentUsageCards", () => {
     expect(cards).toEqual([]);
   });
 
+  it("keeps actionable unsupported notices (like Antigravity re-sign-in) visible for the current agent", () => {
+    const codex = makeProvider({
+      id: "codex",
+      driver: "codex",
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 10 }],
+      },
+    });
+    const antigravity = makeProvider({
+      id: "antigravity",
+      driver: "antigravity",
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: {
+          reason: "unsupported",
+          message: "Sign in with Google to see Antigravity limits.",
+        },
+      },
+    });
+
+    const cards = resolveAllAgentUsageCards({
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      providers: [codex, antigravity],
+      sources: [],
+      now,
+    });
+
+    expect(cards.map((card) => card.instanceId)).toEqual(["antigravity", "codex"]);
+    expect(cards[0]?.unavailableNotice).toBe("Sign in with Google to see Antigravity limits.");
+  });
+
+  it("matches agy usage gemini-* buckets to all Gemini 4 models and splits 5h/weekly onto the ring", () => {
+    const antigravity = makeProvider({
+      id: "antigravity",
+      driver: "antigravity",
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "3p-5h", kind: "session", label: "Claude and GPT models · 5-hour", usedPercent: 5 },
+          { id: "gemini-5h", kind: "session", label: "Gemini Models · 5-hour", usedPercent: 20 },
+          { id: "gemini-weekly", kind: "weekly", label: "Gemini Models · Weekly", usedPercent: 55 },
+        ],
+      },
+    });
+
+    const cards = resolveAllAgentUsageCards({
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-carbon",
+      providers: [antigravity],
+      sources: [],
+      now,
+    });
+
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.windows.map((window) => window.id)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+      "3p-5h",
+    ]);
+    expect(cards[0]?.windows[0]?.matchesCurrentModel).toBe(true);
+    expect(cards[0]?.windows[1]?.matchesCurrentModel).toBe(true);
+    expect(cards[0]?.windows[2]?.matchesCurrentModel).toBe(false);
+    expect(cards[0]?.shortWindow?.id).toBe("gemini-5h");
+    expect(cards[0]?.longWindow?.id).toBe("gemini-weekly");
+    expect(cards[0]?.primary?.id).toBe("gemini-weekly");
+  });
+
   it("resolves pooled hub limits for a custom-endpoint provider", () => {
     const pooledClaude = makeProvider({
       id: "claudeAgent",
