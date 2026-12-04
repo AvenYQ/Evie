@@ -1,5 +1,6 @@
 import "./platen-composer.css";
 import { observeResize } from "../lib/observeResize";
+import { appliedThemeId, EVIE_CRAFT_THEME_ID } from "./evieThemes";
 
 const SURFACE_SELECTOR = '[data-chat-composer-main-surface="true"]';
 const EDITOR_SELECTOR =
@@ -9,6 +10,10 @@ const LAMP_STORAGE_KEY = "weft:platen-lamp";
 const SOUND_STORAGE_KEY = "weft:platen-sound";
 const CAPSULE_EDGE_MARGIN = 40;
 const TOP_RAIL_Y = 13;
+const CAPSULE_HALF_WIDTH = 20;
+const CAPSULE_HALF_HEIGHT = 7;
+const BEAM_HALF_WIDTH = 110;
+const BEAM_RAIL_OFFSET = 4;
 
 function readStorage(key: string, fallback: boolean): boolean {
   try {
@@ -29,17 +34,36 @@ function writeStorage(key: string, enabled: boolean): void {
   }
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
+function watchReducedMotion(onChange: (reduced: boolean) => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    onChange(false);
+    return () => {};
   }
+  let query: MediaQueryList | null = null;
+  try {
+    query = window.matchMedia("(prefers-reduced-motion: reduce)");
+  } catch {
+    onChange(false);
+    return () => {};
+  }
+  if (!query) {
+    onChange(false);
+    return () => {};
+  }
+  const update = () => onChange(query.matches);
+  if (typeof query.addEventListener === "function") query.addEventListener("change", update);
+  else if (typeof query.addListener === "function") query.addListener(update);
+  update();
+  return () => {
+    if (typeof query.removeEventListener === "function")
+      query.removeEventListener("change", update);
+    else if (typeof query.removeListener === "function") query.removeListener(update);
+  };
 }
 
 class PlatenAudio {
   private ctx: AudioContext | null = null;
+  private strikeNoiseBuffer: AudioBuffer | null = null;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
@@ -60,18 +84,26 @@ class PlatenAudio {
     return this.ctx;
   }
 
+  private getStrikeNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.strikeNoiseBuffer && this.strikeNoiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.strikeNoiseBuffer;
+    }
+    const length = Math.max(1, Math.floor(ctx.sampleRate * 0.018));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (length * 0.25));
+    }
+    this.strikeNoiseBuffer = buffer;
+    return buffer;
+  }
+
   playStrike(freq = 195, volume = 0.036): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const length = Math.max(1, Math.floor(ctx.sampleRate * 0.018));
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (length * 0.25));
-    }
     const source = ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = this.getStrikeNoiseBuffer(ctx);
 
     const filter = ctx.createBiquadFilter();
     filter.type = "bandpass";
@@ -118,6 +150,7 @@ class PlatenAudio {
   }
 
   dispose(): void {
+    this.strikeNoiseBuffer = null;
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
@@ -177,34 +210,46 @@ function measureCaretInSurface(surface: HTMLElement, editor: HTMLElement): Caret
 
 class PlatenComposerInstance {
   private readonly layer: HTMLDivElement;
+  private readonly beam: HTMLDivElement;
+  private readonly capsuleTrack: HTMLDivElement;
   private readonly capsule: HTMLButtonElement;
   private readonly strikesLayer: HTMLDivElement;
   private readonly audio = new PlatenAudio();
   private readonly unobserveSurface: () => void;
-  private unobserveEditor: (() => void) | null = null;
+  private readonly unwatchReduced: () => void;
+  private readonly impactTimers = new Set<number>();
 
   private editor: HTMLElement | null = null;
   private form: HTMLFormElement | null = null;
 
   private lampOn: boolean;
   private soundOn: boolean;
+  private reducedMotion = false;
   private composing = false;
   private bellRung = false;
+  private disposed = false;
 
+  private surfaceWidth = 0;
   private targetX = CAPSULE_EDGE_MARGIN;
   private currentX = CAPSULE_EDGE_MARGIN;
   private velX = 0;
   private returning = false;
   private rafId: number | null = null;
+  private caretSyncRaf: number | null = null;
+  private lastInputMeasureAt = -Infinity;
 
   private strikeTimer: number | null = null;
   private dipTimer: number | null = null;
   private bumpTimer: number | null = null;
   private feedTimer: number | null = null;
+  private enterCheckTimer: number | null = null;
 
   constructor(private readonly surface: HTMLElement) {
     this.lampOn = readStorage(LAMP_STORAGE_KEY, true);
     this.soundOn = readStorage(SOUND_STORAGE_KEY, false);
+    this.unwatchReduced = watchReducedMotion((reduced) => {
+      this.reducedMotion = reduced;
+    });
 
     this.surface.dataset.weftPlaten = "true";
     this.surface.dataset.weftPlatenLamp = this.lampOn ? "on" : "off";
@@ -218,11 +263,8 @@ class PlatenComposerInstance {
     const slot = document.createElement("div");
     slot.className = "weft-platen-slot";
 
-    const vignette = document.createElement("div");
-    vignette.className = "weft-platen-vignette";
-
-    const beam = document.createElement("div");
-    beam.className = "weft-platen-beam";
+    this.beam = document.createElement("div");
+    this.beam.className = "weft-platen-beam";
 
     this.strikesLayer = document.createElement("div");
     this.strikesLayer.className = "weft-platen-strikes";
@@ -230,8 +272,8 @@ class PlatenComposerInstance {
     const rail = document.createElement("div");
     rail.className = "weft-platen-rail";
 
-    const capsuleTrack = document.createElement("div");
-    capsuleTrack.className = "weft-platen-capsule-track";
+    this.capsuleTrack = document.createElement("div");
+    this.capsuleTrack.className = "weft-platen-capsule-track";
 
     this.capsule = document.createElement("button");
     this.capsule.type = "button";
@@ -259,9 +301,9 @@ class PlatenComposerInstance {
     emitter.className = "weft-platen-emitter";
 
     this.capsule.append(hammer, housing, emitter);
-    capsuleTrack.appendChild(this.capsule);
+    this.capsuleTrack.appendChild(this.capsule);
 
-    this.layer.append(slot, vignette, beam, this.strikesLayer, rail, capsuleTrack);
+    this.layer.append(slot, this.beam, this.strikesLayer, rail, this.capsuleTrack);
     this.surface.appendChild(this.layer);
 
     this.capsule.addEventListener("pointerdown", this.onCapsulePointerDown);
@@ -269,13 +311,17 @@ class PlatenComposerInstance {
     this.capsule.addEventListener("contextmenu", this.onCapsuleContextMenu);
     document.addEventListener("selectionchange", this.onSelectionChange);
 
+    this.surfaceWidth = this.surface.clientWidth;
     this.unobserveSurface = observeResize(this.surface, () => {
-      this.syncLayout();
+      this.syncWidth();
     });
 
     this.bindEditor();
-    this.syncLayout();
-    this.applyCoordinates(this.currentX, 40);
+    this.applyPosition(this.currentX);
+  }
+
+  ownsNode(node: Node): boolean {
+    return node === this.layer || this.layer.contains(node);
   }
 
   private updateCapsuleTitle(): void {
@@ -285,37 +331,38 @@ class PlatenComposerInstance {
   }
 
   bindEditor(): void {
-    const nextEditor = this.surface.querySelector<HTMLElement>(EDITOR_SELECTOR);
-    if (nextEditor !== this.editor) {
-      this.unbindEditorListeners();
-      this.editor = nextEditor;
-      if (this.editor) {
-        this.editor.addEventListener("focus", this.onFocus);
-        this.editor.addEventListener("blur", this.onBlur);
-        this.editor.addEventListener("input", this.onInput);
-        this.editor.addEventListener("keydown", this.onKeyDown);
-        this.editor.addEventListener("keyup", this.onCaretEvent);
-        this.editor.addEventListener("click", this.onCaretEvent);
-        this.editor.addEventListener("compositionstart", this.onCompositionStart);
-        this.editor.addEventListener("compositionend", this.onCompositionEnd);
-        this.unobserveEditor = observeResize(this.editor, () => {
-          this.syncLayout();
-        });
+    const editorStillValid =
+      this.editor !== null && this.editor.isConnected && this.surface.contains(this.editor);
+    if (!editorStillValid) {
+      const nextEditor = this.surface.querySelector<HTMLElement>(EDITOR_SELECTOR);
+      if (nextEditor !== this.editor) {
+        this.unbindEditorListeners();
+        this.editor = nextEditor;
+        if (this.editor) {
+          this.editor.addEventListener("focus", this.onFocus);
+          this.editor.addEventListener("blur", this.onBlur);
+          this.editor.addEventListener("input", this.onInput);
+          this.editor.addEventListener("keydown", this.onKeyDown);
+          this.editor.addEventListener("keyup", this.onCaretEvent);
+          this.editor.addEventListener("click", this.onCaretEvent);
+          this.editor.addEventListener("compositionstart", this.onCompositionStart);
+          this.editor.addEventListener("compositionend", this.onCompositionEnd);
 
-        if (document.activeElement === this.editor) {
-          this.surface.dataset.weftPlatenFocused = "true";
+          if (document.activeElement === this.editor) {
+            this.surface.dataset.weftPlatenFocused = "true";
+          }
         }
       }
     }
 
-    const nextForm = this.surface.closest<HTMLFormElement>("form");
-    if (nextForm !== this.form) {
-      this.form?.removeEventListener("submit", this.onFormSubmit);
-      this.form = nextForm;
-      this.form?.addEventListener("submit", this.onFormSubmit);
+    if (!this.form || !this.form.isConnected) {
+      const nextForm = this.surface.closest<HTMLFormElement>("form");
+      if (nextForm !== this.form) {
+        this.form?.removeEventListener("submit", this.onFormSubmit);
+        this.form = nextForm;
+        this.form?.addEventListener("submit", this.onFormSubmit);
+      }
     }
-
-    this.syncLayout();
   }
 
   private unbindEditorListeners(): void {
@@ -328,19 +375,25 @@ class PlatenComposerInstance {
     this.editor.removeEventListener("click", this.onCaretEvent);
     this.editor.removeEventListener("compositionstart", this.onCompositionStart);
     this.editor.removeEventListener("compositionend", this.onCompositionEnd);
-    this.unobserveEditor?.();
-    this.unobserveEditor = null;
+  }
+
+  private getSurfaceWidth(): number {
+    if (this.surfaceWidth <= 0) {
+      this.surfaceWidth = this.surface.clientWidth;
+    }
+    return this.surfaceWidth;
   }
 
   private clampX(rawX: number): number {
-    const width = this.surface.clientWidth;
+    const width = this.getSurfaceWidth();
     if (width <= CAPSULE_EDGE_MARGIN * 2) return width * 0.5;
     return Math.max(CAPSULE_EDGE_MARGIN, Math.min(width - CAPSULE_EDGE_MARGIN, rawX));
   }
 
-  private syncLayout(): void {
-    this.surface.style.setProperty("--weft-platen-rail-y", `${TOP_RAIL_Y}px`);
-
+  private syncWidth(): void {
+    const nextWidth = this.surface.clientWidth;
+    if (nextWidth === this.surfaceWidth) return;
+    this.surfaceWidth = nextWidth;
     const clamped = this.clampX(this.targetX);
     if (clamped !== this.targetX) {
       this.targetX = clamped;
@@ -348,19 +401,21 @@ class PlatenComposerInstance {
     }
   }
 
-  private applyCoordinates(x: number, y?: number): void {
-    this.surface.style.setProperty("--weft-platen-lx", `${x.toFixed(1)}px`);
-    if (y !== undefined) {
-      this.surface.style.setProperty("--weft-platen-ly", `${y.toFixed(1)}px`);
-    }
+  /**
+   * Moves only the two compositor-promoted decorative nodes instead of writing a CSS custom
+   * property onto the composer root (which would invalidate styles across the entire Tiptap tree).
+   */
+  private applyPosition(x: number): void {
+    this.capsuleTrack.style.transform = `translate3d(${(x - CAPSULE_HALF_WIDTH).toFixed(1)}px, ${TOP_RAIL_Y - CAPSULE_HALF_HEIGHT}px, 0)`;
+    this.beam.style.transform = `translate3d(${(x - BEAM_HALF_WIDTH).toFixed(1)}px, ${TOP_RAIL_Y + BEAM_RAIL_OFFSET}px, 0)`;
   }
 
   private ensureAnimation(): void {
-    if (prefersReducedMotion()) {
+    if (this.reducedMotion) {
       this.currentX = this.targetX;
       this.velX = 0;
       this.returning = false;
-      this.applyCoordinates(this.currentX);
+      this.applyPosition(this.currentX);
       return;
     }
     if (this.rafId !== null) return;
@@ -369,6 +424,8 @@ class PlatenComposerInstance {
 
   private readonly stepSpring = (): void => {
     this.rafId = null;
+    if (this.disposed) return;
+
     const stiffness = this.returning ? 0.13 : 0.28;
     const damping = this.returning ? 0.72 : 0.66;
     const force = (this.targetX - this.currentX) * stiffness;
@@ -380,17 +437,26 @@ class PlatenComposerInstance {
       this.currentX = this.targetX;
       this.velX = 0;
       this.returning = false;
-      this.applyCoordinates(this.currentX);
+      this.applyPosition(this.currentX);
       return;
     }
 
-    this.applyCoordinates(this.currentX);
+    this.applyPosition(this.currentX);
     this.rafId = window.requestAnimationFrame(this.stepSpring);
   };
 
+  private scheduleCaretSync(): void {
+    if (this.disposed || this.caretSyncRaf !== null) return;
+    if (performance.now() - this.lastInputMeasureAt < 8) return;
+    this.caretSyncRaf = window.requestAnimationFrame(() => {
+      this.caretSyncRaf = null;
+      if (this.disposed) return;
+      this.updateCaretTarget(false);
+    });
+  }
+
   private updateCaretTarget(strike: boolean): void {
     if (!this.editor) return;
-    this.syncLayout();
     const point = measureCaretInSurface(this.surface, this.editor);
     if (!point) return;
 
@@ -400,12 +466,13 @@ class PlatenComposerInstance {
       if (this.soundOn) this.audio.playReturn();
     }
     this.targetX = nextX;
-    this.applyCoordinates(this.currentX, point.y);
     this.ensureAnimation();
 
-    const width = this.surface.clientWidth || 1;
+    const width = this.getSurfaceWidth() || 1;
     const nearEdge = nextX > width * 0.84;
-    this.capsule.dataset.bell = nearEdge ? "true" : "false";
+    if ((this.capsule.dataset.bell === "true") !== nearEdge) {
+      this.capsule.dataset.bell = nearEdge ? "true" : "false";
+    }
     if (nearEdge && !this.bellRung) {
       this.bellRung = true;
       if (this.soundOn) this.audio.playBell();
@@ -426,7 +493,7 @@ class PlatenComposerInstance {
       this.strikeTimer = null;
     }, 68);
 
-    if (!prefersReducedMotion()) {
+    if (!this.reducedMotion) {
       this.surface.dataset.weftPlatenDip = "true";
       if (this.dipTimer !== null) window.clearTimeout(this.dipTimer);
       this.dipTimer = window.setTimeout(() => {
@@ -439,16 +506,26 @@ class PlatenComposerInstance {
       dot.style.left = `${impactX.toFixed(1)}px`;
       dot.style.top = `${impactY.toFixed(1)}px`;
       this.strikesLayer.appendChild(dot);
-      window.setTimeout(() => dot.remove(), 175);
+
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        this.impactTimers.delete(timer);
+        dot.remove();
+      };
+      const timer = window.setTimeout(cleanup, 200);
+      this.impactTimers.add(timer);
+      dot.addEventListener("animationend", cleanup, { once: true });
     }
   }
 
   private triggerLineBump(): void {
-    if (prefersReducedMotion()) return;
-    delete this.surface.dataset.weftPlatenLineBump;
-    void this.surface.offsetWidth;
+    if (this.reducedMotion) return;
+    if (this.bumpTimer !== null) {
+      window.clearTimeout(this.bumpTimer);
+      delete this.surface.dataset.weftPlatenLineBump;
+      void this.surface.offsetWidth;
+    }
     this.surface.dataset.weftPlatenLineBump = "true";
-    if (this.bumpTimer !== null) window.clearTimeout(this.bumpTimer);
     this.bumpTimer = window.setTimeout(() => {
       delete this.surface.dataset.weftPlatenLineBump;
       this.bumpTimer = null;
@@ -507,6 +584,7 @@ class PlatenComposerInstance {
 
   private readonly onCompositionEnd = (): void => {
     this.composing = false;
+    this.lastInputMeasureAt = performance.now();
     this.updateCaretTarget(true);
     if (this.soundOn) this.audio.playStrike(200, 0.036);
   };
@@ -517,8 +595,11 @@ class PlatenComposerInstance {
       this.returning = true;
       if (this.soundOn) this.audio.playReturn();
     } else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      if (this.enterCheckTimer !== null) window.clearTimeout(this.enterCheckTimer);
       // Allow time for submit or clear if the composer sends on Enter.
-      window.setTimeout(() => {
+      this.enterCheckTimer = window.setTimeout(() => {
+        this.enterCheckTimer = null;
+        if (this.disposed) return;
         if (this.editor && this.editor.textContent?.trim() === "") {
           this.triggerFeed();
         }
@@ -538,16 +619,17 @@ class PlatenComposerInstance {
       else this.audio.playStrike(195, 0.036);
     }
 
+    this.lastInputMeasureAt = performance.now();
     this.updateCaretTarget(isInsert);
   };
 
   private readonly onCaretEvent = (): void => {
-    this.updateCaretTarget(false);
+    this.scheduleCaretSync();
   };
 
   private readonly onSelectionChange = (): void => {
     if (!this.editor || document.activeElement !== this.editor) return;
-    this.updateCaretTarget(false);
+    this.scheduleCaretSync();
   };
 
   private readonly onFormSubmit = (): void => {
@@ -555,11 +637,17 @@ class PlatenComposerInstance {
   };
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     if (this.rafId !== null) window.cancelAnimationFrame(this.rafId);
+    if (this.caretSyncRaf !== null) window.cancelAnimationFrame(this.caretSyncRaf);
     if (this.strikeTimer !== null) window.clearTimeout(this.strikeTimer);
     if (this.dipTimer !== null) window.clearTimeout(this.dipTimer);
     if (this.bumpTimer !== null) window.clearTimeout(this.bumpTimer);
     if (this.feedTimer !== null) window.clearTimeout(this.feedTimer);
+    if (this.enterCheckTimer !== null) window.clearTimeout(this.enterCheckTimer);
+    for (const timer of this.impactTimers) window.clearTimeout(timer);
+    this.impactTimers.clear();
 
     this.unbindEditorListeners();
     this.form?.removeEventListener("submit", this.onFormSubmit);
@@ -569,6 +657,7 @@ class PlatenComposerInstance {
     document.removeEventListener("selectionchange", this.onSelectionChange);
 
     this.unobserveSurface();
+    this.unwatchReduced();
     this.audio.dispose();
     this.layer.remove();
 
@@ -578,18 +667,93 @@ class PlatenComposerInstance {
     delete this.surface.dataset.weftPlatenDip;
     delete this.surface.dataset.weftPlatenLineBump;
     delete this.surface.dataset.weftPlatenFeeding;
-    this.surface.style.removeProperty("--weft-platen-lx");
-    this.surface.style.removeProperty("--weft-platen-ly");
-    this.surface.style.removeProperty("--weft-platen-rail-y");
   }
 }
 
-export function startPlatenComposer(root: ParentNode = document): () => void {
+function hasElementMutation(
+  records: readonly MutationRecord[],
+  owned: (node: Node) => boolean,
+): boolean {
+  for (const record of records) {
+    if (owned(record.target)) continue;
+    for (const node of record.addedNodes) {
+      if (node.nodeType === Node.ELEMENT_NODE) return true;
+    }
+    for (const node of record.removedNodes) {
+      if (node.nodeType === Node.ELEMENT_NODE) return true;
+    }
+  }
+  return false;
+}
+
+/** The typewriter is part of the Evie craft theme only; every other theme keeps a plain composer. */
+function isPlatenThemeActive(): boolean {
+  return appliedThemeId() === EVIE_CRAFT_THEME_ID;
+}
+
+export function startPlatenComposer(
+  root: ParentNode = document,
+  isActive: () => boolean = isPlatenThemeActive,
+): () => void {
   if (typeof document === "undefined") return () => {};
 
   const instances = new Map<HTMLElement, PlatenComposerInstance>();
+  const observerTarget = root instanceof Document ? (root.body ?? root.documentElement) : root;
+  let observingDom = false;
+  let reconcileRaf: number | null = null;
+  let disposed = false;
+
+  const isOwnedByAnyInstance = (node: Node): boolean => {
+    for (const instance of instances.values()) {
+      if (instance.ownsNode(node)) return true;
+    }
+    return false;
+  };
+
+  const cancelScheduledReconcile = (): void => {
+    if (reconcileRaf !== null) {
+      window.cancelAnimationFrame(reconcileRaf);
+      reconcileRaf = null;
+    }
+  };
+
+  const domObserver =
+    typeof MutationObserver === "function" && observerTarget
+      ? new MutationObserver((records) => {
+          if (disposed || reconcileRaf !== null) return;
+          if (!hasElementMutation(records, isOwnedByAnyInstance)) return;
+          reconcileRaf = window.requestAnimationFrame(() => {
+            reconcileRaf = null;
+            if (!disposed) reconcile();
+          });
+        })
+      : null;
+
+  const setDomObservation = (active: boolean): void => {
+    if (!domObserver || !observerTarget) return;
+    if (active && !observingDom) {
+      domObserver.observe(observerTarget, { childList: true, subtree: true });
+      observingDom = true;
+    } else if (!active && observingDom) {
+      domObserver.disconnect();
+      observingDom = false;
+    }
+  };
 
   const reconcile = (): void => {
+    cancelScheduledReconcile();
+    const active = isActive();
+    setDomObservation(active);
+
+    if (!active) {
+      if (instances.size === 0) return;
+      for (const instance of instances.values()) {
+        instance.dispose();
+      }
+      instances.clear();
+      return;
+    }
+
     const surfaces = new Set(root.querySelectorAll<HTMLElement>(SURFACE_SELECTOR));
 
     for (const [surface, instance] of instances) {
@@ -610,21 +774,23 @@ export function startPlatenComposer(root: ParentNode = document): () => void {
 
   reconcile();
 
-  const observerTarget = root instanceof Document ? (root.body ?? root.documentElement) : root;
-  const observer =
-    typeof MutationObserver === "function" && observerTarget
+  // Switching themes mounts or removes the typewriter without a reload.
+  const themeObserver =
+    typeof MutationObserver === "function"
       ? new MutationObserver(() => {
-          reconcile();
+          if (!disposed) reconcile();
         })
       : null;
-
-  observer?.observe(observerTarget, {
-    childList: true,
-    subtree: true,
+  themeObserver?.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme-id"],
   });
 
   return () => {
-    observer?.disconnect();
+    disposed = true;
+    cancelScheduledReconcile();
+    setDomObservation(false);
+    themeObserver?.disconnect();
     for (const instance of instances.values()) {
       instance.dispose();
     }

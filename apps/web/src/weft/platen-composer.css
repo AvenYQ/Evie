@@ -1,31 +1,30 @@
-/* Inkrail-inspired typewriter composer for Evie (top-mounted, downward-facing):
- * - Horizontal brushed metal rail seated along the top of the composer (never occluded by IME candidates)
- * - Porcelain (light) / Graphite (dark) carriage capsule with downward T-hammer
- * - Downward warm lamp beam illuminating the active typing region
+/* Matte Minimalist Paper-Ruler Composer for Evie 工艺 (top-mounted, downward-facing):
+ * - Ultra-slim engraved matte rail seated along the top of the cotton-paper sheet
+ * - Low-profile matte ceramic (light) / warm graphite (dark) cursor with fine T-striker
+ * - Soft close-range paper glow (zero harsh chrome, zero dark spotlight vignette)
  * - Zero upstream component edits; mounted from apps/web/src/weft/platenComposer.ts */
 
 [data-chat-composer-main-surface="true"][data-weft-platen="true"] {
   --weft-platen-lamp-r: 255;
-  --weft-platen-lamp-g: 204;
-  --weft-platen-lamp-b: 136;
-  --weft-platen-lx: 48px;
-  --weft-platen-ly: 54px;
-  --weft-platen-rail-y: 13px;
-  --weft-platen-slot-bg: #dadadf;
+  --weft-platen-lamp-g: 244;
+  --weft-platen-lamp-b: 224;
+  --weft-platen-slot-bg: #d9d8d3;
+  --weft-platen-beam-opacity: 0.22;
   transition: transform 65ms ease-out;
 }
 
 :root.dark [data-chat-composer-main-surface="true"][data-weft-platen="true"] {
-  --weft-platen-slot-bg: #0a0a0c;
+  --weft-platen-slot-bg: #0b0b0c;
+  --weft-platen-beam-opacity: 0.34;
 }
 
-/* Reserve clean top headroom for the rail, capsule, and downward T-hammer */
+/* Reserve balanced top headroom for the slim paper ruler and fine striker */
 [data-chat-composer-main-surface="true"][data-weft-platen="true"]
   > [data-chat-composer-surface="true"]:not([data-chat-composer-mobile-collapsed="true"]) {
-  padding-top: 28px;
+  padding-top: 24px;
 }
 
-/* Hide rail/lamp when mobile composer is collapsed */
+/* Hide ruler/lamp when mobile composer is collapsed */
 [data-chat-composer-main-surface="true"][data-weft-platen="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
   )
@@ -33,9 +32,9 @@
   display: none;
 }
 
-/* Subtle tray micro-dip on strike & micro-bump on Shift+Enter line feed */
+/* Subtle sheet micro-dip on strike & micro-bump on Shift+Enter line feed */
 [data-chat-composer-main-surface="true"][data-weft-platen-dip="true"] {
-  transform: translateY(0.55px);
+  transform: translateY(0.45px);
 }
 
 @keyframes weft-platen-line-bump {
@@ -43,7 +42,7 @@
     transform: translateY(0);
   }
   42% {
-    transform: translateY(-1.5px);
+    transform: translateY(-1.2px);
   }
   100% {
     transform: translateY(0);
@@ -59,21 +58,22 @@
   inset: 0;
   border-radius: inherit;
   overflow: hidden;
+  contain: layout style paint;
   pointer-events: none;
   z-index: 3;
 }
 
-/* Top carved paper feed slot (briefly deepens on send, echoing Evie's carved header slot) */
+/* Top carved paper feed slot (briefly deepens on send, echoing the carved header slot) */
 .weft-platen-slot {
   position: absolute;
-  left: 16px;
-  right: 16px;
+  left: 14px;
+  right: 14px;
   top: 0;
   height: 2px;
   border-radius: 0 0 2px 2px;
   background: var(--weft-platen-slot-bg);
   box-shadow:
-    inset 0 1px 1.5px rgb(0 0 0 / 24%),
+    inset 0 1px 1.25px rgb(0 0 0 / 20%),
     0 0.5px 0 rgb(255 255 255 / 72%);
   opacity: 0;
   transition:
@@ -84,90 +84,38 @@
 :root.dark .weft-platen-slot {
   box-shadow:
     inset 0 1px 1.5px rgb(0 0 0 / 85%),
-    0 0.5px 0 rgb(255 255 255 / 8%);
+    0 0.5px 0 rgb(255 255 255 / 7%);
 }
 
 [data-weft-platen-feeding="true"] .weft-platen-slot {
-  opacity: 0.95;
+  opacity: 0.9;
   height: 3px;
 }
 
-/* ===== Downward Lamp Optical Layers (cast DOWN from the top carriage onto the typed text) ===== */
-.weft-platen-vignette {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  transition: opacity 320ms ease;
-  background: radial-gradient(
-    280px 150px at var(--weft-platen-lx) var(--weft-platen-ly),
-    rgb(0 0 0 / 0%) 0%,
-    rgb(0 0 0 / 12%) 46%,
-    rgb(0 0 0 / 42%) 100%
-  );
-}
-
-:root.dark
-  [data-chat-composer-main-surface="true"][data-weft-platen-focused="true"][data-weft-platen-lamp="on"]
-  .weft-platen-vignette {
-  opacity: 1;
-}
-
+/* ===== Soft Close-Range Paper Glow ===== */
 .weft-platen-beam {
   position: absolute;
   left: 0;
   top: 0;
-  width: 340px;
-  height: 170px;
-  transform: translate3d(
-    calc(var(--weft-platen-lx) - 170px),
-    calc(var(--weft-platen-rail-y) + 6px),
-    0
+  width: 220px;
+  height: 96px;
+  transform: translate3d(-70px, 17px, 0);
+  background: radial-gradient(
+    ellipse 92px 66px at 50% 0%,
+    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.34) 0%,
+    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.12) 44%,
+    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0) 92%
   );
-  background:
-    radial-gradient(
-      ellipse 132px 92px at 50% 4%,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.34) 0%,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.14)
-        40%,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.03)
-        72%,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0) 95%
-    ),
-    conic-gradient(
-      from 142deg at 50% 0%,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0) 0deg,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.045)
-        14deg,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.11)
-        28deg,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.14)
-        38deg,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.11)
-        48deg,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.045)
-        62deg,
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0) 76deg
-    );
-  -webkit-mask-image: linear-gradient(
-    180deg,
-    rgb(0 0 0 / 96%) 0%,
-    rgb(0 0 0 / 54%) 55%,
-    rgb(0 0 0 / 0%) 100%
-  );
-  mask-image: linear-gradient(
-    180deg,
-    rgb(0 0 0 / 96%) 0%,
-    rgb(0 0 0 / 54%) 55%,
-    rgb(0 0 0 / 0%) 100%
-  );
+  -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / 92%) 0%, rgb(0 0 0 / 0%) 100%);
+  mask-image: linear-gradient(180deg, rgb(0 0 0 / 92%) 0%, rgb(0 0 0 / 0%) 100%);
   opacity: 0;
   mix-blend-mode: multiply;
-  will-change: transform, opacity;
-  transition: opacity 280ms ease;
+  transition: opacity 240ms ease;
 }
 
 [data-weft-platen-focused="true"][data-weft-platen-lamp="on"] .weft-platen-beam {
-  opacity: 0.42;
+  opacity: var(--weft-platen-beam-opacity, 0.22);
+  will-change: transform;
 }
 
 :root.dark .weft-platen-beam {
@@ -175,31 +123,23 @@
 }
 
 :root.dark [data-weft-platen-focused="true"][data-weft-platen-lamp="on"] .weft-platen-beam {
-  opacity: 0.96;
+  opacity: var(--weft-platen-beam-opacity, 0.34);
 }
 
-/* ===== Brushed Cylindrical Metal Rail (top-mounted) ===== */
+/* ===== Slim Engraved Matte Rail Track (non-metallic) ===== */
 .weft-platen-rail {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  top: 0;
-  height: 6px;
-  border-radius: 4px;
-  transform: translate3d(0, calc(var(--weft-platen-rail-y) - 3px), 0);
-  background: linear-gradient(
-    180deg,
-    #b7b9be 0%,
-    #f3f4f6 28%,
-    #d4d6dc 58%,
-    #9fa2a9 86%,
-    #7e8188 100%
-  );
+  left: 14px;
+  right: 14px;
+  top: 11.75px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: #dfddd7;
   box-shadow:
-    inset 0 0.5px 0 rgb(255 255 255 / 72%),
-    0 2px 4px rgb(24 24 27 / 14%);
-  opacity: 0.78;
-  transition: opacity 220ms ease;
+    inset 0 1px 1px rgb(24 24 27 / 16%),
+    0 0.5px 0 rgb(255 255 255 / 80%);
+  opacity: 0.85;
+  transition: opacity 200ms ease;
 }
 
 [data-weft-platen-focused="true"] .weft-platen-rail {
@@ -207,32 +147,25 @@
 }
 
 :root.dark .weft-platen-rail {
-  background: linear-gradient(
-    180deg,
-    #25272b 0%,
-    #575b63 26%,
-    #383b42 56%,
-    #1e2024 85%,
-    #131417 100%
-  );
+  background: #121213;
   box-shadow:
-    inset 0 0.5px 0 rgb(255 255 255 / 16%),
-    0 2.5px 6px rgb(0 0 0 / 55%);
+    inset 0 1px 1.25px rgb(0 0 0 / 82%),
+    0 0.5px 0 rgb(255 255 255 / 7%);
 }
 
-/* Precision rail end-caps */
+/* Understated matte end-stops */
 .weft-platen-rail::before,
 .weft-platen-rail::after {
   content: "";
   position: absolute;
-  top: -2px;
-  width: 7px;
-  height: 10px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, #64686f, #36393f, #1d1f24);
+  top: -1.5px;
+  width: 3px;
+  height: 5.5px;
+  border-radius: 1.5px;
+  background: #c8c6bf;
   box-shadow:
-    inset 0 0 0 0.5px rgb(255 255 255 / 16%),
-    0 1px 2px rgb(0 0 0 / 26%);
+    0 0 0 0.5px rgb(24 24 27 / 14%),
+    0 0.5px 1px rgb(24 24 27 / 14%);
 }
 
 .weft-platen-rail::before {
@@ -245,31 +178,27 @@
 
 :root.dark .weft-platen-rail::before,
 :root.dark .weft-platen-rail::after {
-  background: linear-gradient(90deg, #43464d, #24262b, #121316);
+  background: #333336;
   box-shadow:
-    inset 0 0 0 0.5px rgb(255 255 255 / 12%),
-    0 1px 3px rgb(0 0 0 / 65%);
+    0 0 0 0.5px rgb(255 255 255 / 10%),
+    0 1px 2px rgb(0 0 0 / 55%);
 }
 
-/* ===== Carriage Capsule + Downward T-Hammer ===== */
+/* ===== Low-Profile Matte Cursor + Fine Downward Striker ===== */
 .weft-platen-capsule-track {
   position: absolute;
   top: 0;
   left: 0;
   will-change: transform;
-  transform: translate3d(
-    calc(var(--weft-platen-lx) - 24px),
-    calc(var(--weft-platen-rail-y) - 9px),
-    0
-  );
+  transform: translate3d(20px, 6px, 0);
 }
 
 .weft-platen-capsule {
   position: relative;
   display: block;
-  width: 48px;
-  height: 18px;
-  border-radius: 9px;
+  width: 40px;
+  height: 14px;
+  border-radius: 7px;
   border: 0;
   padding: 0;
   pointer-events: auto;
@@ -277,117 +206,108 @@
   background: transparent;
 }
 
-/* Soft drop shadow under the capsule */
+/* Whisper-soft contact shadow (gradient, zero blur filter overhead) */
 .weft-platen-capsule::before {
   content: "";
   position: absolute;
-  left: 4px;
-  right: 4px;
+  left: 2px;
+  right: 2px;
   bottom: -4px;
-  height: 6px;
+  height: 7px;
   border-radius: 50%;
-  background: rgb(24 24 27 / 22%);
-  filter: blur(3px);
+  background: radial-gradient(ellipse at 50% 50%, rgb(24 24 27 / 15%) 0%, rgb(24 24 27 / 0%) 72%);
   pointer-events: none;
 }
 
 :root.dark .weft-platen-capsule::before {
-  background: rgb(0 0 0 / 56%);
+  background: radial-gradient(ellipse at 50% 50%, rgb(0 0 0 / 48%) 0%, rgb(0 0 0 / 0%) 72%);
 }
 
-/* Porcelain (light) / Graphite (dark) capsule housing */
+/* Matte ceramic (light) / warm graphite (dark) cursor body */
 .weft-platen-housing {
   position: absolute;
   inset: 0;
-  border-radius: 9px;
-  background:
-    linear-gradient(
-      180deg,
-      rgb(255 255 255 / 88%) 0%,
-      rgb(255 255 255 / 12%) 34%,
-      transparent 56%,
-      rgb(0 0 0 / 8%) 86%,
-      rgb(0 0 0 / 16%) 100%
-    ),
-    #f3f3f1;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #f8f6f0 0%, #eeece5 100%);
   box-shadow:
-    inset 0 0 0 0.75px rgb(24 24 27 / 18%),
-    inset 0 1px 0 rgb(255 255 255 / 95%),
-    0 2px 4px rgb(24 24 27 / 16%);
+    0 0 0 0.5px rgb(24 24 27 / 16%),
+    inset 0 1px 0 rgb(255 255 255 / 88%),
+    0 1.5px 3px rgb(24 24 27 / 13%);
   transition: filter 140ms ease;
 }
 
 :root.dark .weft-platen-housing {
-  background:
-    linear-gradient(
-      180deg,
-      rgb(255 255 255 / 16%) 0%,
-      rgb(255 255 255 / 3%) 34%,
-      transparent 58%,
-      rgb(0 0 0 / 28%) 88%,
-      rgb(0 0 0 / 48%) 100%
-    ),
-    #26272c;
+  background: linear-gradient(180deg, #2d2d2e 0%, #242425 100%);
   box-shadow:
-    inset 0 0 0 0.75px rgb(255 255 255 / 16%),
-    inset 0 1px 0 rgb(255 255 255 / 18%),
-    0 2px 6px rgb(0 0 0 / 62%);
+    0 0 0 0.5px rgb(255 255 255 / 12%),
+    inset 0 1px 0 rgb(255 255 255 / 9%),
+    0 2px 4px rgb(0 0 0 / 56%);
 }
 
 .weft-platen-capsule:hover .weft-platen-housing {
   filter: brightness(1.04);
 }
 
-/* Three signature micro indicator dots (first dot glows Evie lime when lamp is on) */
+/* Three micro index dots */
 .weft-platen-dots {
   position: absolute;
-  left: 11px;
+  left: 8.5px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   pointer-events: none;
 }
 
 .weft-platen-dots i {
   display: block;
-  width: 3px;
-  height: 3px;
+  width: 2.5px;
+  height: 2.5px;
   border-radius: 50%;
-  background: #a1a4ac;
-  box-shadow: inset 0 0.5px 0.5px rgb(0 0 0 / 25%);
+  background: #b0aea7;
+  box-shadow: inset 0 0.5px 0.5px rgb(0 0 0 / 20%);
 }
 
 .weft-platen-dots i:first-child {
-  background: #84cc16;
+  background: #c5c2ba;
   transition:
-    background 180ms ease,
+    background-color 180ms ease,
     box-shadow 180ms ease;
 }
 
 [data-weft-platen-focused="true"][data-weft-platen-lamp="on"] .weft-platen-dots i:first-child {
-  background: #bdf72b;
-  box-shadow: 0 0 5px rgb(189 247 43 / 90%);
+  background: #fff9ea;
+  box-shadow:
+    0 0 3px rgb(255 244 218 / 90%),
+    0 0 0 0.5px rgb(24 24 27 / 22%);
 }
 
 [data-weft-platen-lamp="off"] .weft-platen-dots i:first-child {
-  background: #7e8189;
+  background: #8a8882;
   box-shadow: none;
 }
 
 :root.dark .weft-platen-dots i:not(:first-child) {
-  background: #5c606a;
+  background: #55555a;
 }
 
-/* Subtle horizontal recessed groove on the right side of the capsule */
+:root.dark
+  [data-weft-platen-focused="true"][data-weft-platen-lamp="on"]
+  .weft-platen-dots
+  i:first-child {
+  background: #f5ebd6;
+  box-shadow: 0 0 4px rgb(255 242 214 / 75%);
+}
+
+/* Fine horizontal score on the right side of the cursor */
 .weft-platen-housing::after {
   content: "";
   position: absolute;
-  right: 9px;
+  right: 7.5px;
   top: 50%;
-  width: 11px;
-  height: 1.5px;
+  width: 9px;
+  height: 1px;
   border-radius: 1px;
   transform: translateY(-50%);
   background: rgb(24 24 27 / 16%);
@@ -395,25 +315,22 @@
 }
 
 :root.dark .weft-platen-housing::after {
-  background: rgb(255 255 255 / 16%);
-  box-shadow: 0 -0.5px 0 rgb(0 0 0 / 50%);
+  background: rgb(255 255 255 / 14%);
+  box-shadow: 0 -0.5px 0 rgb(0 0 0 / 45%);
 }
 
-/* Bottom emitter slit on the capsule casting light DOWNWARD */
+/* Subtle bottom emitter slit casting warm paper glow */
 .weft-platen-emitter {
   position: absolute;
-  bottom: -1px;
+  bottom: -0.5px;
   left: 50%;
-  width: 16px;
-  height: 2.5px;
+  width: 11px;
+  height: 1.25px;
   transform: translateX(-50%);
-  border-radius: 2px;
+  border-radius: 1px;
   background: rgb(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b));
-  box-shadow:
-    0 0 6px
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.95),
-    0 2px 10px
-      rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.8);
+  box-shadow: 0 1px 5px
+    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.55);
   opacity: 0;
   transition:
     opacity 180ms ease,
@@ -423,31 +340,31 @@
 }
 
 [data-weft-platen-focused="true"][data-weft-platen-lamp="on"] .weft-platen-emitter {
-  opacity: 0.72;
+  opacity: 0.45;
 }
 
 :root.dark [data-weft-platen-focused="true"][data-weft-platen-lamp="on"] .weft-platen-emitter {
-  opacity: 1;
+  opacity: 0.52;
 }
 
 .weft-platen-capsule[data-striking="true"] .weft-platen-emitter {
-  filter: brightness(1.35);
+  filter: brightness(1.25);
 }
 
 .weft-platen-capsule[data-bell="true"] .weft-platen-emitter {
-  width: 24px;
+  width: 18px;
 }
 
-/* Downward inverted-T typewriter hammer (facing down toward the editor) */
+/* Fine matte downward T-striker */
 .weft-platen-hammer {
   position: absolute;
   left: 50%;
-  bottom: -10px;
-  width: 2.5px;
-  height: 11px;
-  margin-left: -1.25px;
+  bottom: -7px;
+  width: 1.5px;
+  height: 7px;
+  margin-left: -0.75px;
   border-radius: 1px;
-  background: linear-gradient(90deg, #52565e, #a8adb5, #3d4047);
+  background: #8e8c85;
   transition: transform 60ms cubic-bezier(0.2, 0.9, 0.3, 1);
   pointer-events: none;
 }
@@ -455,27 +372,26 @@
 .weft-platen-hammer::before {
   content: "";
   position: absolute;
-  left: -4.25px;
-  bottom: -1px;
-  width: 11px;
-  height: 2.5px;
+  left: -2.75px;
+  bottom: -0.5px;
+  width: 7px;
+  height: 1.75px;
   border-radius: 1px;
-  background: linear-gradient(180deg, #b8bdc6, #4b4f57);
-  box-shadow: 0 1px 1.5px rgb(0 0 0 / 24%);
+  background: #706e68;
+  box-shadow: 0 0.5px 1px rgb(0 0 0 / 18%);
 }
 
 :root.dark .weft-platen-hammer {
-  background: linear-gradient(90deg, #3a3d45, #898e99, #2b2e34);
+  background: #67676b;
 }
 
 :root.dark .weft-platen-hammer::before {
-  background: linear-gradient(180deg, #9da2ad, #363940);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 60%);
+  background: #848489;
+  box-shadow: 0 1px 1.5px rgb(0 0 0 / 55%);
 }
 
-/* Strikes DOWNWARD toward the text being typed */
 .weft-platen-capsule[data-striking="true"] .weft-platen-hammer {
-  transform: translateY(3.5px);
+  transform: translateY(2.5px);
 }
 
 /* Ink impact pulse right where the character lands */
@@ -487,21 +403,20 @@
 
 .weft-platen-impact {
   position: absolute;
-  width: 16px;
-  height: 16px;
-  margin-left: -8px;
-  margin-top: -8px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgb(24 24 27 / 13%) 0%, rgb(24 24 27 / 0%) 72%);
-  animation: weft-platen-impact-fade 165ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  background: radial-gradient(circle, rgb(24 24 27 / 10%) 0%, rgb(24 24 27 / 0%) 72%);
+  animation: weft-platen-impact-fade 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 :root.dark .weft-platen-impact {
   background: radial-gradient(
     circle,
-    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.28) 0%,
-    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.08) 45%,
-    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0) 74%
+    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0.2) 0%,
+    rgba(var(--weft-platen-lamp-r), var(--weft-platen-lamp-g), var(--weft-platen-lamp-b), 0) 72%
   );
 }
 
@@ -511,7 +426,7 @@
     opacity: 1;
   }
   100% {
-    transform: scale(1.45);
+    transform: scale(1.4);
     opacity: 0;
   }
 }
@@ -519,8 +434,7 @@
 @media (prefers-reduced-motion: reduce) {
   [data-chat-composer-main-surface="true"][data-weft-platen="true"],
   .weft-platen-hammer,
-  .weft-platen-beam,
-  .weft-platen-vignette {
+  .weft-platen-beam {
     transition: none !important;
     animation: none !important;
   }

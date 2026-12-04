@@ -1,0 +1,849 @@
+/* Evie 工艺 — Matte Tactile Workstation
+ *
+ * One coherent physical language across light and dark:
+ *   L0 Recessed chat well (#ECECEB / #111112)
+ *   L1 Matte housing & sidebar (#F4F4F3 / #18181A)
+ *   L2 Elevated paper & soft-touch keycaps (#FBF9F4 / #1C1C1B)
+ *
+ * Three concentric radii:
+ *   --cf-r-lg: 10px (chat well, floating cards, code blocks)
+ *   --cf-r-md: 8px  (sidebar rows, search well, bubbles, keycaps, usage subcards)
+ *   --cf-r-sm: 6px  (cotton paper composer, inset return keycap, micro toolbar buttons)
+ */
+
+/* ===== 1. Semantic Craft Tokens ===== */
+
+:root {
+  --cf-gap: 8px;
+  --cf-bar: var(--workspace-topbar-height);
+  --cf-r-lg: 10px;
+  --cf-r-md: 8px;
+  --cf-r-sm: 6px;
+  --cf-ink: 24 24 27;
+
+  /* Recessed channels, milled sidebar groove & wells */
+  --cf-groove: #e4e4e2;
+  --cf-groove-shadow: inset 0 1px 1.25px rgb(var(--cf-ink) / 14%), 0 0.5px 0 rgb(255 255 255 / 80%);
+  --cf-channel-bg: linear-gradient(90deg, #d5d4cf 0%, #dfded9 58%, #e5e4e0 100%);
+  --cf-channel-shadow:
+    inset 1px 1px 2px rgb(var(--cf-ink) / 22%), inset 0 0 0 0.5px rgb(var(--cf-ink) / 11%),
+    0.5px 0.5px 0 rgb(255 255 255 / 92%);
+  --cf-shuttle-bg: linear-gradient(90deg, #ffffff 0%, #f6f5f1 62%, #e4e2dc 100%);
+  --cf-shuttle-shadow:
+    0 0 0 0.5px rgb(var(--cf-ink) / 22%), inset 0 1px 0.5px rgb(255 255 255 / 98%),
+    inset 0 -1px 1px rgb(var(--cf-ink) / 12%), 0 1px 2px rgb(var(--cf-ink) / 30%),
+    0 2.5px 4px -1px rgb(var(--cf-ink) / 20%);
+  --cf-well: #eaeae8;
+  --cf-well-shadow:
+    inset 0 1.5px 3px rgb(var(--cf-ink) / 10%), inset 0 0.5px 0.5px rgb(var(--cf-ink) / 7%),
+    0 0.5px 0 rgb(255 255 255 / 85%);
+  --cf-inset-rim:
+    inset 0 2px 5px rgb(var(--cf-ink) / 8%), inset 0 1px 1px rgb(var(--cf-ink) / 5%),
+    inset 0 0 0 1px rgb(var(--cf-ink) / 4.5%);
+
+  /* Sidebar states (flat Apple-style translucent fill — no rim, no shadow) */
+  --cf-hover-bg: rgb(0 0 0 / 4%);
+  --cf-sel-bg: rgb(0 0 0 / 7%);
+  --cf-cap-inset: 22px;
+
+  /* Matte tactile keys & floating paper cards */
+  --cf-key-bg: linear-gradient(180deg, #ffffff, #f5f4f1);
+  --cf-key-edge: 0 0 0 0.5px rgb(var(--cf-ink) / 12%);
+  --cf-key-lift: 0 1px 1.5px rgb(var(--cf-ink) / 10%), 0 4px 8px -4px rgb(var(--cf-ink) / 18%);
+  --cf-key-sink:
+    inset 0 1px 2px rgb(var(--cf-ink) / 15%), inset 0 0 0 0.5px rgb(var(--cf-ink) / 8%);
+  --cf-card-bg: linear-gradient(180deg, #fcfbf9, #f7f6f3);
+  --cf-card-shadow:
+    0 0 0 0.5px rgb(var(--cf-ink) / 10%), 0 1px 2px rgb(var(--cf-ink) / 6%),
+    0 10px 22px -14px rgb(var(--cf-ink) / 22%);
+  --cf-float-shadow:
+    0 0 0 0.5px rgb(var(--cf-ink) / 10%), 0 2px 4px rgb(var(--cf-ink) / 5%),
+    0 18px 34px -18px rgb(var(--cf-ink) / 24%);
+
+  /* Cotton paper composer (cloud layer rasterized at 300x150 and upscaled to 600x300 — 75% fewer SVG filter pixels) */
+  --cf-paper: #fbf9f4;
+  --cf-paper-shadow:
+    0 0 0 0.5px rgb(var(--cf-ink) / 11%), 0 1px 2px rgb(var(--cf-ink) / 7%),
+    0 10px 22px -12px rgb(var(--cf-ink) / 22%);
+  --cf-paper-focus-shadow:
+    0 0 0 0.5px rgb(var(--cf-ink) / 15%), 0 2px 4px rgb(var(--cf-ink) / 8%),
+    0 14px 28px -14px rgb(var(--cf-ink) / 26%);
+  --cf-paper-grain:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='p' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.78' numOctaves='3' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' lighting-color='%23fff' surfaceScale='1.4' result='l'%3E%3CfeDistantLight azimuth='225' elevation='60'/%3E%3C/feDiffuseLighting%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='.09' intercept='.91'/%3E%3CfeFuncG type='linear' slope='.09' intercept='.91'/%3E%3CfeFuncB type='linear' slope='.09' intercept='.91'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23p)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Cfilter id='c'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.024 .04' numOctaves='3' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .42 0 0 0 0 .36 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='300' height='150' filter='url(%23c)'/%3E%3C/svg%3E");
+  --cf-paper-blend: multiply, normal;
+
+  /* Soft-touch primary keycap */
+  --cf-keycap-bg: linear-gradient(180deg, #363638 0%, #202022 58%, #171719 100%);
+  --cf-keycap-fg: #f4f3ef;
+  --cf-keycap-shadow:
+    0 1px 1px rgb(var(--cf-ink) / 28%), 0 6px 12px -6px rgb(var(--cf-ink) / 42%),
+    inset 0 1px 1.5px rgb(255 255 255 / 12%), inset 0 -1.5px 2.5px rgb(0 0 0 / 35%);
+  --cf-keycap-press-shadow: 0 0.5px 1px rgb(var(--cf-ink) / 26%), inset 0 1px 3px rgb(0 0 0 / 48%);
+  --cf-keycap-inset-bg: linear-gradient(180deg, #2b2b2d, #222224);
+  --cf-keycap-inset-shadow: inset 0 1px 2px rgb(0 0 0 / 55%), 0 0.5px 0 rgb(255 255 255 / 7%);
+  --cf-return-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13 3.5v4.2a2 2 0 0 1-2 2H3.6M6.4 6.6 3.3 9.7l3.1 3.1' fill='none' stroke='%23f4f3ef' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --cf-stop-dot: #e2556b;
+
+  /* Scrollbar & code surfaces */
+  --cf-track-bg: rgb(var(--cf-ink) / 4.5%);
+  --cf-track-shadow: inset 0 1px 2px rgb(var(--cf-ink) / 10%);
+  --cf-thumb-bg: #faf9f7;
+  --cf-thumb-hover: #ffffff;
+  --cf-thumb-shadow:
+    inset 0 0 0 0.5px rgb(var(--cf-ink) / 18%), inset 0 -1px 1px rgb(var(--cf-ink) / 8%);
+  --cf-code-sep: rgb(var(--cf-ink) / 8%);
+  --cf-header-slot-bg: #dededc;
+  --cf-header-shade: linear-gradient(
+    180deg,
+    rgb(0 0 0 / 7%) 0,
+    rgb(0 0 0 / 2.5%) 4px,
+    transparent 13px
+  );
+
+  /* Shared Weft tokens (sidebar tick fallback & banner fusion) */
+  --weft-tick-color: #242426;
+  --weft-composer-radius: var(--cf-r-sm);
+  --weft-composer-surface: #f4f3ef;
+  --weft-composer-border: rgb(var(--cf-ink) / 11%);
+  --weft-composer-shadow: var(--cf-paper-shadow);
+  --weft-composer-main-bg: var(--cf-paper);
+}
+
+:root.dark {
+  --cf-groove: #0e0e10;
+  --cf-groove-shadow: inset 0 1px 1.5px rgb(0 0 0 / 85%), 0 0.5px 0 rgb(255 255 255 / 6.5%);
+  --cf-channel-bg: linear-gradient(90deg, #0a0a0c 0%, #101012 62%, #151518 100%);
+  --cf-channel-shadow:
+    inset 1px 1px 2.5px rgb(0 0 0 / 90%), inset 0 0 0 0.5px rgb(0 0 0 / 62%),
+    0.5px 0.5px 0 rgb(255 255 255 / 8.5%);
+  --cf-shuttle-bg: linear-gradient(90deg, #dfddd7 0%, #c4c2bc 58%, #9f9d97 100%);
+  --cf-shuttle-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 72%), inset 0 1px 0.5px rgb(255 255 255 / 62%),
+    inset 0 -1px 1px rgb(0 0 0 / 28%), 0 1px 2.5px rgb(0 0 0 / 86%),
+    0 2.5px 4px -1px rgb(0 0 0 / 70%);
+  --cf-well: #131315;
+  --cf-well-shadow: inset 0 1.5px 3px rgb(0 0 0 / 72%), 0 0.5px 0 rgb(255 255 255 / 5.5%);
+  --cf-inset-rim: inset 0 2px 6px rgb(0 0 0 / 60%), inset 0 0 0 1px rgb(0 0 0 / 42%);
+
+  --cf-hover-bg: rgb(255 255 255 / 5%);
+  --cf-sel-bg: rgb(255 255 255 / 10%);
+
+  --cf-key-bg: linear-gradient(180deg, #2e2e31, #262629);
+  --cf-key-edge: 0 0 0 0.5px rgb(255 255 255 / 8%), inset 0 1px 0 rgb(255 255 255 / 6%);
+  --cf-key-lift: 0 1px 2px rgb(0 0 0 / 52%), 0 5px 10px -4px rgb(0 0 0 / 58%);
+  --cf-key-sink: inset 0 1px 3px rgb(0 0 0 / 74%), inset 0 0 0 0.5px rgb(0 0 0 / 40%);
+  --cf-card-bg: linear-gradient(180deg, #222225, #1d1d20);
+  --cf-card-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 42%),
+    0 10px 20px -12px rgb(0 0 0 / 68%);
+  --cf-float-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 8%), 0 2px 6px rgb(0 0 0 / 45%),
+    0 20px 36px -16px rgb(0 0 0 / 72%);
+
+  /* Dark heavy matte cardstock (sRGB-filtered micro tooth — deep velvety charcoal, never washed-out leather) */
+  --cf-paper: #1c1c1b;
+  --cf-paper-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 58%),
+    0 10px 22px -12px rgb(0 0 0 / 78%);
+  --cf-paper-focus-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 12%), 0 2px 5px rgb(0 0 0 / 64%),
+    0 14px 28px -14px rgb(0 0 0 / 85%);
+  --cf-paper-grain:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='p' x='0' y='0' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='3' stitchTiles='stitch' result='n'/%3E%3CfeDiffuseLighting in='n' lighting-color='%23fff' surfaceScale='1.1' result='l'%3E%3CfeDistantLight azimuth='225' elevation='62'/%3E%3C/feDiffuseLighting%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='.032' intercept='0'/%3E%3CfeFuncG type='linear' slope='.032' intercept='0'/%3E%3CfeFuncB type='linear' slope='.032' intercept='0'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23p)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='150'%3E%3Cfilter id='c' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.024 .04' numOctaves='3' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .54 0 0 0 0 .50 0 0 0 .025 0'/%3E%3C/filter%3E%3Crect width='300' height='150' filter='url(%23c)'/%3E%3C/svg%3E");
+  --cf-paper-blend: screen, normal;
+
+  /* Low-glare warm stone PBT keycap — poised against deep charcoal cardstock without glare */
+  --cf-keycap-bg: linear-gradient(180deg, #c9c7c1 0%, #bcbab4 58%, #b0aea8 100%);
+  --cf-keycap-fg: #151516;
+  --cf-keycap-shadow:
+    0 1px 1px rgb(0 0 0 / 58%), 0 6px 12px -6px rgb(0 0 0 / 70%),
+    inset 0 1px 1.5px rgb(255 255 255 / 38%), inset 0 -1.5px 2px rgb(0 0 0 / 14%);
+  --cf-keycap-press-shadow: 0 0.5px 1px rgb(0 0 0 / 58%), inset 0 1px 2.5px rgb(0 0 0 / 26%);
+  --cf-keycap-inset-bg: linear-gradient(180deg, #abaaa4, #b5b4ae);
+  --cf-keycap-inset-shadow: inset 0 1px 2px rgb(0 0 0 / 24%), 0 0.5px 0 rgb(255 255 255 / 35%);
+  --cf-return-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13 3.5v4.2a2 2 0 0 1-2 2H3.6M6.4 6.6 3.3 9.7l3.1 3.1' fill='none' stroke='%23161617' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --cf-stop-dot: #c8324d;
+
+  --cf-track-bg: rgb(0 0 0 / 35%);
+  --cf-track-shadow: inset 0 1px 2px rgb(0 0 0 / 62%);
+  --cf-thumb-bg: #36363a;
+  --cf-thumb-hover: #46464b;
+  --cf-thumb-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 10%);
+  --cf-code-sep: rgb(255 255 255 / 7%);
+  --cf-header-slot-bg: #0b0b0c;
+  --cf-header-shade: linear-gradient(
+    180deg,
+    rgb(0 0 0 / 38%) 0,
+    rgb(0 0 0 / 12%) 4px,
+    transparent 13px
+  );
+
+  --weft-tick-color: #d0cfcb;
+  --weft-composer-surface: #1b1b1c;
+  --weft-composer-border: rgb(255 255 255 / 8%);
+  --weft-composer-shadow: var(--cf-paper-shadow);
+  --weft-composer-main-bg: var(--cf-paper);
+}
+
+/* ===== 2. Workstation Frame (One Housing, Recessed Chat Well) ===== */
+
+[data-slot="sidebar-wrapper"],
+[data-slot="sidebar-container"] {
+  background: var(--sidebar) !important;
+  border: 0 !important;
+}
+
+[data-slot="sidebar-container"] {
+  padding: var(--cf-gap) 0 var(--cf-gap) var(--cf-gap) !important;
+}
+
+[data-slot="sidebar-inner"] {
+  --workspace-topbar-height: calc(var(--cf-bar) - 2 * var(--cf-gap));
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-slot="sidebar-inset"] {
+  --workspace-topbar-height: calc(var(--cf-bar) - 2 * var(--cf-gap));
+  margin: var(--cf-gap);
+  height: calc(100svh - 2 * var(--cf-gap));
+  min-height: 0 !important;
+  overflow: hidden;
+  border-radius: var(--cf-r-lg) !important;
+  box-shadow: none !important;
+}
+
+[data-slot="sidebar-inner"] .fixed,
+[data-slot="sidebar-inset"] .fixed {
+  --workspace-topbar-height: var(--cf-bar);
+}
+
+/* Recessed well rim floats over content so scrolled text tucks cleanly behind the bevel */
+[data-slot="sidebar-inset"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: var(--cf-inset-rim);
+}
+
+/* Knurled dimple resize grip */
+[data-slot="sidebar-rail"]::after {
+  top: 50% !important;
+  bottom: auto !important;
+  width: 6px !important;
+  height: 18px !important;
+  border-radius: 0;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(
+      circle at 50% 40%,
+      rgb(var(--cf-ink) / 26%) 0 0.8px,
+      transparent 1.2px
+    )
+    0 0 / 3px 4.5px !important;
+  box-shadow: none !important;
+  opacity: 0.78;
+  transition:
+    opacity 0.18s ease,
+    height 0.22s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+:root.dark [data-slot="sidebar-rail"]::after {
+  background: radial-gradient(circle at 50% 40%, rgb(255 255 255 / 28%) 0 0.8px, transparent 1.2px)
+    0 0 / 3px 4.5px !important;
+}
+[data-slot="sidebar-rail"]:hover::after {
+  height: 27px !important;
+  opacity: 1;
+}
+
+/* Scroll-linked paper slot under the chat header (compositor-only opacity, zero backdrop blur pass) */
+[data-chat-column] {
+  timeline-scope: --cf-chat;
+}
+[data-chat-column] .messages-timeline-scroll {
+  scroll-timeline: --cf-chat y;
+}
+[data-chat-header] {
+  z-index: 20;
+}
+[data-chat-header]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+  background: var(--cf-header-slot-bg);
+  box-shadow: var(--cf-groove-shadow);
+  opacity: 0;
+  animation: cf-header-slot linear both;
+  animation-timeline: --cf-chat;
+  animation-range: 0px 44px;
+}
+[data-chat-header]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 13px;
+  pointer-events: none;
+  background: var(--cf-header-shade);
+  opacity: 0;
+  animation: cf-header-slot linear both;
+  animation-timeline: --cf-chat;
+  animation-range: 0px 44px;
+}
+@keyframes cf-header-slot {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ===== 3. Quiet Tactile Sidebar ===== */
+
+[data-app-sidebar] {
+  font-weight: 400;
+}
+
+/* Strict weight hierarchy: level-1 navigation & section labels 600, projects & threads 400 */
+[data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-button"],
+[data-app-sidebar]
+  :where([data-testid="sidebar-nav-section"])
+  [data-sidebar="menu-button"][data-active="true"],
+[data-app-sidebar] [data-weft-section],
+[data-app-sidebar] [data-weft-section] :where(span, a, p, button, div),
+[data-app-sidebar] button[data-sidebar-row^="shelf:"] {
+  font-weight: 600 !important;
+  color: var(--sidebar-foreground);
+}
+[data-app-sidebar] button[data-sidebar-row^="folder:"],
+[data-app-sidebar] button[data-sidebar-row^="folder:"] :where(span, a, p, button, div, input),
+[data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"],
+[data-app-sidebar]
+  [data-sidebar-row][data-sidebar-parent^="folder:"]
+  :where(span, a, p, button, div, input) {
+  font-weight: 400 !important;
+}
+
+/* Search well */
+[data-app-sidebar] div.rounded-md:has(input[type="search"][role="combobox"]) {
+  background: var(--cf-well) !important;
+  box-shadow: var(--cf-well-shadow) !important;
+}
+
+/* 2px engraved section grooves */
+[data-app-sidebar] [data-weft-section]::before,
+[data-app-sidebar] .mt-auto::before {
+  inset-inline: 10px !important;
+  height: 2px !important;
+  border-radius: 1px;
+  background: var(--cf-groove) !important;
+  box-shadow: var(--cf-groove-shadow) !important;
+}
+
+/* Top nav rows share the exact same flat translucent hover & selection as thread rows */
+[data-app-sidebar]
+  [data-testid="sidebar-nav-section"]
+  [data-sidebar="menu-button"]:hover:not([data-active="true"]) {
+  background: var(--cf-hover-bg) !important;
+}
+[data-app-sidebar]
+  [data-testid="sidebar-nav-section"]
+  [data-sidebar="menu-button"][data-active="true"] {
+  background: var(--cf-sel-bg) !important;
+  box-shadow: none !important;
+}
+
+/* Milled 5px recessed groove + physical 3px tactile ceramic/warm-stone shuttle sliding inside */
+[data-weft-guide],
+[data-weft-guide-curtain] {
+  width: 5px !important;
+  margin-left: -2.5px;
+  border-radius: 999px;
+  background: var(--cf-channel-bg) !important;
+  box-shadow: var(--cf-channel-shadow) !important;
+}
+[data-weft-indicator="hover-tick"] {
+  display: none !important;
+}
+[data-weft-indicator="selected-tick"] {
+  width: 3px !important;
+  margin-left: 0 !important;
+  border-radius: 999px !important;
+  background: var(--cf-shuttle-bg) !important;
+  box-shadow: var(--cf-shuttle-shadow) !important;
+}
+
+/* Thread capsules sit cleanly right of the guide groove, flat translucent fill */
+[data-weft-indicator$="capsule"] {
+  background: none !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+}
+[data-weft-indicator$="capsule"]::after {
+  content: none !important;
+}
+[data-weft-indicator$="capsule"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 var(--cf-cap-inset);
+  border-radius: var(--cf-r-md);
+}
+[data-weft-indicator="hover-capsule"]::before {
+  background: var(--cf-hover-bg);
+}
+[data-weft-indicator="selected-capsule"]::before {
+  background: var(--cf-sel-bg);
+}
+
+/* Engraved environment pill */
+[data-environment-identification="pill"] {
+  background: var(--cf-well) !important;
+  border-color: transparent !important;
+  box-shadow: var(--cf-well-shadow) !important;
+  color: var(--sidebar-muted-foreground) !important;
+}
+
+/* ===== 4. Matte Tactile Controls, Bubbles, Timeline, Code & Usage Panel ===== */
+
+svg.lucide {
+  stroke-width: 1.75;
+}
+
+/* Standard tactile buttons & header layout toggles */
+[data-slot="button"][class*="bg-popover"]:not(.rounded-full),
+[data-slot="button"].bg-secondary {
+  background: var(--cf-key-bg) !important;
+  border-color: transparent !important;
+  box-shadow: var(--cf-key-edge), var(--cf-key-lift) !important;
+  transition:
+    box-shadow 0.14s ease,
+    transform 0.14s ease,
+    background-color 0.14s ease;
+}
+[data-slot="button"].border-transparent:not(.bg-secondary):not(.bg-primary):not(.text-white):not(
+    .underline-offset-4
+  ):is(:hover, [data-pressed]):not(:disabled) {
+  background: var(--cf-key-bg) !important;
+  box-shadow: var(--cf-key-edge), var(--cf-key-lift) !important;
+}
+:is(
+    [data-slot="button"][class*="bg-popover"],
+    [data-slot="button"].bg-secondary,
+    [data-slot="button"].border-transparent:not(.bg-primary):not(.text-white)
+  ):active:not(:disabled) {
+  background: var(--cf-well) !important;
+  box-shadow: var(--cf-key-sink) !important;
+  transform: translateY(0.5px);
+}
+[data-slot="button"].bg-primary:not(:disabled) {
+  background: var(--cf-keycap-bg) !important;
+  color: var(--cf-keycap-fg) !important;
+  box-shadow: var(--cf-keycap-shadow) !important;
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out;
+}
+[data-slot="button"].bg-primary:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--cf-keycap-press-shadow) !important;
+}
+
+[data-panel-layout-controls] {
+  background: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin-inline-end: 4px !important;
+  gap: 4px !important;
+}
+[data-panel-layout-controls] [data-slot="toggle"] {
+  height: 26px !important;
+  min-width: 28px;
+  border-radius: var(--cf-r-md) !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+[data-panel-layout-controls] [data-slot="toggle"]:hover:not([data-pressed]),
+[data-panel-layout-controls] [data-slot="toggle"][data-pressed] {
+  background: var(--cf-key-bg) !important;
+  box-shadow: var(--cf-key-edge), var(--cf-key-lift) !important;
+  color: var(--foreground) !important;
+}
+
+/* User message bubble: crisp matte paper card floating cleanly above the recessed well */
+[data-user-message-bubble] {
+  border-radius: var(--cf-r-md) var(--cf-r-md) 4px var(--cf-r-md) !important;
+  background: var(--cf-card-bg) !important;
+  border-color: transparent !important;
+  box-shadow: var(--cf-card-shadow) !important;
+}
+
+/* Timeline "Worked for N" engraved divider (light & dark symmetric) */
+:is([data-timeline-row-kind="turn-fold"], [data-timeline-row-kind="working"]) > div {
+  position: relative;
+  border-bottom-color: transparent !important;
+}
+:is([data-timeline-row-kind="turn-fold"], [data-timeline-row-kind="working"]) > div::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--cf-groove);
+  box-shadow: var(--cf-groove-shadow);
+  pointer-events: none;
+}
+
+/* Images as matted prints */
+[data-image-gallery] img,
+[data-work-entry-id] img {
+  padding: 3px;
+  border-color: transparent !important;
+  border-radius: var(--cf-r-md) !important;
+  background: var(--surface);
+  box-shadow: var(--cf-card-shadow);
+}
+
+/* Code blocks: matte paper sheet with concentric 10px/6px radii */
+html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
+  border-color: transparent !important;
+  border-radius: var(--cf-r-lg) !important;
+  background-color: var(--code-background) !important;
+  box-shadow: var(--cf-card-shadow) !important;
+}
+html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
+  padding-block: 6px !important;
+  padding-right: 6px !important;
+  box-shadow: 0 1px 0 var(--cf-code-sep);
+}
+.chat-markdown-codeblock-header [role="toolbar"] {
+  gap: 4px;
+}
+.chat-markdown-codeblock-header [role="toolbar"] [data-slot="button"] {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  border-radius: var(--cf-r-sm) !important;
+}
+.chat-markdown pre {
+  box-shadow: none !important;
+}
+
+/* Right details floating card: unified matte workstation card (no conflicting liquid glass) */
+html [data-thread-details-panel] [data-thread-details-card] {
+  border-radius: var(--cf-r-lg) !important;
+  background: var(--cf-card-bg) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--cf-float-shadow) !important;
+}
+[data-thread-details-card] section:not(:has(> div:last-child:empty)) ~ section,
+[data-thread-details-card]
+  [data-thread-details-unit]:has([data-thread-details-block]:not(:empty))
+  ~ [data-thread-details-unit] {
+  border-top-color: transparent !important;
+  position: relative;
+}
+[data-thread-details-card] section:not(:has(> div:last-child:empty)) ~ section::before,
+[data-thread-details-card]
+  [data-thread-details-unit]:has([data-thread-details-block]:not(:empty))
+  ~ [data-thread-details-unit]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 1px;
+  pointer-events: none;
+  background: var(--cf-groove);
+  box-shadow: var(--cf-groove-shadow);
+}
+
+/* Usage panel inside craft theme: matte graphite rings, bars & muted industrial heatmap */
+[data-weft-usage] {
+  --lg-ok: #3a3a3f;
+  --lg-ok-glow: transparent;
+  --lg-sub-bg: var(--cf-well);
+  --lg-pill-bg: rgb(var(--cf-ink) / 3.5%);
+  --lg-pill-active: var(--cf-key-bg);
+  --lg-rim: rgb(var(--cf-ink) / 11%);
+  --lg-rim-soft: rgb(var(--cf-ink) / 8%);
+  --lg-rim-active: rgb(var(--cf-ink) / 16%);
+  --lg-spec: rgb(255 255 255 / 75%);
+  --lg-divider: rgb(var(--cf-ink) / 8%);
+  --lg-track: rgb(var(--cf-ink) / 9%);
+  --lg-ring-track: rgb(var(--cf-ink) / 11%);
+  --lg-cell-empty: rgb(var(--cf-ink) / 6%);
+
+  /* Muted architectural ink tones for light matte paper (legible legend, zero neon) */
+  --weft-heat-codex-1: #d4dce0;
+  --weft-heat-codex-2: #9fb3bd;
+  --weft-heat-codex-3: #648291;
+  --weft-heat-codex-4: #365363;
+  --weft-heat-claude-1: #e4d9cf;
+  --weft-heat-claude-2: #c9ae97;
+  --weft-heat-claude-3: #a47c5b;
+  --weft-heat-claude-4: #764e2f;
+  --weft-heat-antigravity-1: #dad8e2;
+  --weft-heat-antigravity-2: #aea9c2;
+  --weft-heat-antigravity-3: #7d779a;
+  --weft-heat-antigravity-4: #514b6e;
+  --weft-heat-pi-1: #d2deda;
+  --weft-heat-pi-2: #9bb5ac;
+  --weft-heat-pi-3: #62897c;
+  --weft-heat-pi-4: #385e52;
+  --weft-heat-opencode-1: #d6dde1;
+  --weft-heat-opencode-2: #a4b5be;
+  --weft-heat-opencode-3: #6d8694;
+  --weft-heat-opencode-4: #415b6a;
+  --weft-heat-grok-1: #dcdcdc;
+  --weft-heat-grok-2: #b4b4b6;
+  --weft-heat-grok-3: #838387;
+  --weft-heat-grok-4: #4c4c50;
+  --weft-heat-cursor-1: #d9d9dc;
+  --weft-heat-cursor-2: #afafb5;
+  --weft-heat-cursor-3: #7c7c85;
+  --weft-heat-cursor-4: #474750;
+  --weft-heat-muse-1: #d5dbe4;
+  --weft-heat-muse-2: #9fb0c7;
+  --weft-heat-muse-3: #6680a3;
+  --weft-heat-muse-4: #3b5478;
+}
+:root.dark [data-weft-usage] {
+  --lg-ok: #c8c7c2;
+  --lg-ok-glow: transparent;
+  --lg-sub-bg: #171719;
+  --lg-pill-bg: rgb(255 255 255 / 3.5%);
+  --lg-pill-active: var(--cf-key-bg);
+  --lg-rim: rgb(255 255 255 / 11%);
+  --lg-rim-soft: rgb(255 255 255 / 7%);
+  --lg-rim-active: rgb(255 255 255 / 16%);
+  --lg-spec: rgb(255 255 255 / 8%);
+  --lg-divider: rgb(255 255 255 / 7%);
+  --lg-track: rgb(255 255 255 / 9%);
+  --lg-ring-track: rgb(255 255 255 / 12%);
+  --lg-cell-empty: rgb(255 255 255 / 5.5%);
+
+  /* Muted architectural ink tones for dark charcoal card */
+  --weft-heat-codex-1: #233038;
+  --weft-heat-codex-2: #365263;
+  --weft-heat-codex-3: #577f96;
+  --weft-heat-codex-4: #8cb4ca;
+  --weft-heat-claude-1: #36281f;
+  --weft-heat-claude-2: #5d402e;
+  --weft-heat-claude-3: #90654a;
+  --weft-heat-claude-4: #c59779;
+  --weft-heat-antigravity-1: #2b2938;
+  --weft-heat-antigravity-2: #484461;
+  --weft-heat-antigravity-3: #716b94;
+  --weft-heat-antigravity-4: #a49ec7;
+  --weft-heat-pi-1: #21322c;
+  --weft-heat-pi-2: #34574b;
+  --weft-heat-pi-3: #538575;
+  --weft-heat-pi-4: #85b8a8;
+  --weft-heat-opencode-1: #243038;
+  --weft-heat-opencode-2: #39515e;
+  --weft-heat-opencode-3: #5c7d90;
+  --weft-heat-opencode-4: #90b1c4;
+  --weft-heat-grok-1: #2a2a2e;
+  --weft-heat-grok-2: #46464c;
+  --weft-heat-grok-3: #707078;
+  --weft-heat-grok-4: #a5a5ae;
+  --weft-heat-cursor-1: #2b2b30;
+  --weft-heat-cursor-2: #484850;
+  --weft-heat-cursor-3: #72727e;
+  --weft-heat-cursor-4: #a8a8b4;
+  --weft-heat-muse-1: #242d3b;
+  --weft-heat-muse-2: #3a4c68;
+  --weft-heat-muse-3: #5d78a0;
+  --weft-heat-muse-4: #91add4;
+}
+[data-weft-usage]
+  :is([data-weft-lg="ring-btn"], [data-weft-lg="focus-card"], [data-weft-lg="heat-card"]) {
+  border-radius: var(--cf-r-md);
+}
+[data-weft-usage] [data-weft-lg="tube"] {
+  box-shadow: var(--cf-track-shadow);
+}
+[data-weft-usage] [data-weft-lg="tube-fill"] {
+  box-shadow: none;
+}
+
+/* Scrollbars (native & Radix ScrollArea — fully dark-paired) */
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+  background: transparent;
+}
+::-webkit-scrollbar-track {
+  margin-block: 10px;
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
+  background-color: var(--cf-track-bg);
+  box-shadow: var(--cf-track-shadow);
+}
+::-webkit-scrollbar-thumb {
+  min-height: 36px;
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
+  background-color: var(--cf-thumb-bg);
+  box-shadow: var(--cf-thumb-shadow);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--cf-thumb-hover);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+[data-slot="scroll-area-thumb"] {
+  background: var(--cf-thumb-bg) !important;
+  box-shadow: var(--cf-thumb-shadow) !important;
+}
+[data-slot="scroll-area-scrollbar"] {
+  border-radius: 6px;
+}
+
+/* ===== 5. Hero Focal Point: Cotton Paper Composer & Tactile Keycaps ===== */
+
+/* Align wrapper shell & host to the paper sheet's 6px radius (no 16px ghost border behind) */
+[data-slot="composer-shell"]::before,
+[data-slot="composer-host"] {
+  border-radius: var(--cf-r-sm) !important;
+  box-shadow: none !important;
+}
+[data-slot="composer-host"]::after {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Plain cotton paper sheet (texture preserved during banner fusion via background-color override in weft.css) */
+[data-chat-composer-main-surface] {
+  border-radius: var(--cf-r-sm) !important;
+  background-color: var(--cf-paper) !important;
+  background-image: var(--cf-paper-grain) !important;
+  background-size:
+    220px 220px,
+    600px 300px !important;
+  background-blend-mode: var(--cf-paper-blend) !important;
+  border-color: transparent !important;
+  box-shadow: var(--cf-paper-shadow) !important;
+  transition:
+    box-shadow 0.16s ease,
+    transform 65ms ease-out;
+}
+[data-chat-composer-form]:focus-within [data-chat-composer-main-surface] {
+  box-shadow: var(--cf-paper-focus-shadow) !important;
+}
+
+/* All composer primary action keycaps share exact 32px height & 8px radius (zero height jump) */
+[data-chat-composer-form] button[data-composer-action] {
+  height: 32px !important;
+  min-height: 32px !important;
+  border-radius: var(--cf-r-md) !important;
+  color: var(--cf-keycap-fg) !important;
+  background: var(--cf-keycap-bg) !important;
+  box-shadow: var(--cf-keycap-shadow) !important;
+  transform: none !important;
+  transition:
+    transform 0.08s ease-out,
+    box-shadow 0.08s ease-out,
+    opacity 0.14s ease-out !important;
+}
+[data-chat-composer-form] button[data-composer-action]:hover:not(:disabled) {
+  transform: none !important;
+  filter: brightness(1.04);
+}
+[data-chat-composer-form] button[data-composer-action]:active:not(:disabled) {
+  transform: translateY(1px) !important;
+  box-shadow: var(--cf-keycap-press-shadow) !important;
+}
+[data-chat-composer-form] button[data-composer-action]:disabled {
+  opacity: 0.36 !important;
+  box-shadow: 0 1px 1px rgb(var(--cf-ink) / 16%) !important;
+}
+
+/* Primary Send keycap: localized label + inset 6px return keycap */
+[data-chat-composer-form] button[data-composer-action="send"] {
+  width: auto !important;
+  min-width: 0 !important;
+  padding: 0 4px 0 11px !important;
+  gap: 7px !important;
+}
+[data-chat-composer-form] button[data-composer-action="send"] > svg {
+  display: none !important;
+}
+[data-chat-composer-form] button[data-composer-action="send"]::before {
+  content: "Send";
+  font:
+    500 12.5px / 1 var(--font-sans, -apple-system),
+    "PingFang SC",
+    sans-serif;
+  letter-spacing: 0.02em;
+}
+:root:lang(zh) [data-chat-composer-form] button[data-composer-action="send"]::before {
+  content: "发送";
+}
+:root:lang(ja) [data-chat-composer-form] button[data-composer-action="send"]::before {
+  content: "送信";
+}
+[data-chat-composer-form] button[data-composer-action="send"]::after {
+  content: "";
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--cf-r-sm);
+  background:
+    var(--cf-return-icon) center / 12px 12px no-repeat,
+    var(--cf-keycap-inset-bg);
+  box-shadow: var(--cf-keycap-inset-shadow);
+}
+
+/* Square icon keycaps: stop, steer, queue, edit, resume, busy */
+[data-chat-composer-form]
+  button:is(
+    [data-composer-action="stop"],
+    [data-composer-action="steer"],
+    [data-composer-action="queue"],
+    [data-composer-action="edit"],
+    [data-composer-action="resume"],
+    [data-composer-action="busy"]
+  ) {
+  width: 32px !important;
+  padding: 0 !important;
+}
+
+/* Stop keycap carries a restrained crimson square so Interrupt is distinct at a glance */
+[data-chat-composer-form] button[data-composer-action="stop"] {
+  color: var(--cf-stop-dot) !important;
+}
+
+/* Pending question submit pill keeps its real label untouched */
+[data-chat-composer-form] button[data-composer-action="pending"] {
+  width: auto !important;
+  padding-inline: 14px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-composer-main-surface],
+  [data-chat-composer-form] button[data-composer-action],
+  [data-slot="button"].bg-primary,
+  [data-slot="sidebar-rail"]::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

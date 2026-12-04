@@ -190,48 +190,12 @@ html.dark [data-weft-motion] {
   }
 }
 
-/* ===== Weft Right Details Card: Smoked Obsidian Liquid Glass ===== */
-
-html [data-thread-details-panel] [data-thread-details-card] {
-  position: relative;
-  border-radius: 20px !important;
-  background: linear-gradient(
-    168deg,
-    rgb(255 255 255 / 78%) 0%,
-    color-mix(in srgb, var(--tide-glass-tint, var(--card)) 62%, transparent) 52%,
-    color-mix(in srgb, var(--tide-glass-tint, var(--card)) 70%, transparent) 100%
-  ) !important;
-  backdrop-filter: blur(22px) saturate(1.6) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
-  box-shadow:
-    0 0 0 0.75px rgb(15 23 42 / 8%),
-    inset 0 1px 0 rgb(255 255 255 / 92%),
-    inset 0 -1px 0 rgb(15 23 42 / 5%),
-    0 18px 38px -12px rgb(24 34 64 / 15%),
-    0 4px 12px -2px rgb(24 34 64 / 7%) !important;
-}
-
-html.dark [data-thread-details-panel] [data-thread-details-card] {
-  background: linear-gradient(
-    168deg,
-    rgb(30 32 42 / 68%) 0%,
-    rgb(15 16 22 / 80%) 52%,
-    rgb(10 11 16 / 88%) 100%
-  ) !important;
-  backdrop-filter: blur(24px) saturate(1.45) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(1.45) !important;
-  box-shadow:
-    0 0 0 0.75px rgb(255 255 255 / 12%),
-    inset 0 1px 0 rgb(255 255 255 / 14%),
-    inset 0 -1px 0 rgb(0 0 0 / 35%),
-    0 22px 44px -12px rgb(0 0 0 / 68%),
-    0 4px 14px -2px rgb(0 0 0 / 40%) !important;
-}
+/* ===== Weft Right Details Card Entrance ===== */
 
 /* The inline card arrives instead of popping in. An animation, not a transition, so the
    stock top transition (on only while the find bar is open) stays as it is. Never fill
    forwards: an opacity animation left attached makes this element the backdrop root, and
-   the card's frosted blur then sees nothing behind it. */
+   any frosted blur then sees nothing behind it. */
 @media (prefers-reduced-motion: no-preference) {
   html [data-thread-details-panel="inline"] {
     animation: weft-details-in var(--weft-dur-layout) var(--weft-ease-out) backwards;
@@ -244,55 +208,26 @@ html.dark [data-thread-details-panel] [data-thread-details-card] {
   }
 }
 
-/* Hover-only pointer-tracking caustic sheen across the unified glass card */
-html [data-thread-details-panel] [data-thread-details-card]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0;
-  transition: opacity var(--weft-dur-hover) ease-out;
-  background: radial-gradient(
-    110px circle at var(--weft-mx, 50%) var(--weft-my, 50%),
-    rgb(255 255 255 / 18%),
-    transparent 64%
-  );
-}
-html.dark [data-thread-details-panel] [data-thread-details-card]::before {
-  background: radial-gradient(
-    110px circle at var(--weft-mx, 50%) var(--weft-my, 50%),
-    rgb(255 255 255 / 6%),
-    transparent 64%
-  );
-}
-html [data-thread-details-panel] [data-thread-details-card][data-weft-hover="true"]:hover::before {
-  opacity: 1;
-}
-html [data-thread-details-panel] [data-thread-details-card] > * {
-  position: relative;
-  z-index: 1;
-}
-
-/* ===== Weft Smoked Glass Usage Panel (Split Rings + Focus Card + Heatmap) ===== */
+/* ===== Weft Usage Panel (Split Rings + Focus Card + Heatmap) =====
+   Layout is global; every theme gets neutral surfaces tinted from its own foreground,
+   and individual themes may override --lg-* and --weft-heat-* tokens in their skin CSS. */
 
 [data-weft-usage] {
   --lg-fg: var(--foreground);
   --lg-fg-2: color-mix(in srgb, var(--foreground) 62%, transparent);
   --lg-fg-3: color-mix(in srgb, var(--foreground) 44%, transparent);
-  --lg-sub-bg: linear-gradient(180deg, rgb(255 255 255 / 72%) 0%, rgb(255 255 255 / 38%) 100%);
-  --lg-pill-bg: rgb(15 23 42 / 4%);
-  --lg-pill-active: linear-gradient(180deg, rgb(255 255 255 / 96%) 0%, rgb(255 255 255 / 74%) 100%);
-  --lg-rim: rgb(15 23 42 / 11%);
-  --lg-rim-soft: rgb(15 23 42 / 8%);
-  --lg-rim-active: rgb(15 23 42 / 16%);
-  --lg-spec: rgb(255 255 255 / 92%);
-  --lg-divider: rgb(15 23 42 / 8%);
-  --lg-track: rgb(15 23 42 / 9%);
-  --lg-ring-track: rgb(15 23 42 / 11%);
-  --lg-pin: rgb(15 23 42 / 55%);
-  --lg-cell-empty: rgb(15 23 42 / 6%);
+  --lg-sub-bg: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --lg-pill-bg: color-mix(in srgb, var(--foreground) 4%, transparent);
+  --lg-pill-active: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --lg-rim: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --lg-rim-soft: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --lg-rim-active: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --lg-spec: transparent;
+  --lg-divider: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --lg-track: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --lg-ring-track: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --lg-pin: color-mix(in srgb, var(--foreground) 55%, transparent);
+  --lg-cell-empty: color-mix(in srgb, var(--foreground) 6%, transparent);
   --lg-ok: #16b84b;
   --lg-ok-glow: rgb(22 184 75 / 22%);
   --lg-warn: #d9820b;
@@ -307,25 +242,6 @@ html [data-thread-details-panel] [data-thread-details-card] > * {
 }
 
 html.dark [data-weft-usage] {
-  --lg-fg: #f5f7fa;
-  --lg-fg-2: rgb(245 247 250 / 62%);
-  --lg-fg-3: rgb(245 247 250 / 38%);
-  --lg-sub-bg: linear-gradient(180deg, rgb(255 255 255 / 4.8%) 0%, rgb(255 255 255 / 1.6%) 100%);
-  --lg-pill-bg: rgb(255 255 255 / 4%);
-  --lg-pill-active: linear-gradient(
-    180deg,
-    rgb(255 255 255 / 14%) 0%,
-    rgb(255 255 255 / 5.5%) 100%
-  );
-  --lg-rim: rgb(255 255 255 / 13%);
-  --lg-rim-soft: rgb(255 255 255 / 7.5%);
-  --lg-rim-active: rgb(255 255 255 / 24%);
-  --lg-spec: rgb(255 255 255 / 14%);
-  --lg-divider: rgb(255 255 255 / 7.5%);
-  --lg-track: rgb(255 255 255 / 9%);
-  --lg-ring-track: rgb(255 255 255 / 13%);
-  --lg-pin: rgb(255 255 255 / 72%);
-  --lg-cell-empty: rgb(255 255 255 / 5.5%);
   --lg-ok: #22e55b;
   --lg-ok-glow: rgb(34 229 91 / 36%);
   --lg-warn: #f5a623;
@@ -501,7 +417,7 @@ html.dark [data-weft-usage] {
   color: var(--lg-err);
 }
 
-/* Focused smoked-glass quota card */
+/* Focused quota & KPI card */
 [data-weft-usage] [data-weft-lg="focus-card"] {
   border-radius: 14px;
   padding: 11px 11px 10px;
@@ -770,7 +686,10 @@ html.dark [data-weft-usage] {
   padding: 2px 7px;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 140ms ease;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
 }
 [data-weft-usage] [data-weft-lg="heat-tab"][data-active="true"] {
   background: var(--lg-pill-active);
@@ -852,9 +771,11 @@ html
     > [data-slot="composer-banner-attachment"]
       [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
   ) {
+  --weft-fused-radius: var(--weft-composer-radius, 16px);
+  --weft-fused-inner-radius: max(0px, calc(var(--weft-fused-radius) - 1px));
   --weft-fused-surface: var(
-    --chat-composer-glass-surface,
-    var(--app-theme-surface-raised, var(--card))
+    --weft-composer-surface,
+    var(--chat-composer-glass-surface, var(--app-theme-surface-raised, var(--card)))
   );
   --weft-fused-line: var(
     --weft-composer-border,
@@ -862,14 +783,14 @@ html
   );
   --weft-fused-divider: color-mix(in srgb, var(--foreground) 12%, transparent);
   border: 1px solid var(--weft-fused-line) !important;
-  border-radius: 16px !important;
+  border-radius: var(--weft-fused-radius) !important;
   background: color-mix(
     in srgb,
     var(--weft-fused-surface) var(--glass-opacity, 100%),
     transparent
   ) !important;
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  box-shadow: var(--shadow-composer, none) !important;
+  box-shadow: var(--weft-composer-shadow, var(--shadow-composer, none)) !important;
 
   & > [data-slot="composer-banner-attachment"] {
     width: 100% !important;
@@ -898,8 +819,8 @@ html
     > div
     > [data-slot="composer-banner-attachment"]:first-child
     > [data-composer-banner-surface="attached"][data-composer-banner-width="fill"] {
-    border-top-left-radius: 15px !important;
-    border-top-right-radius: 15px !important;
+    border-top-left-radius: var(--weft-fused-inner-radius) !important;
+    border-top-right-radius: var(--weft-fused-inner-radius) !important;
   }
   &
     > [data-slot="composer-banner-attachment"]:has(> [data-composer-shoulder-tab])
@@ -931,7 +852,7 @@ html
     margin-left: 0 !important;
     display: flex;
     align-items: flex-start;
-    border-radius: 0 15px 0 0 !important;
+    border-radius: 0 var(--weft-fused-inner-radius) 0 0 !important;
     border-left: 1px solid var(--weft-fused-divider);
     border-bottom: 1px solid var(--weft-fused-divider);
     background: color-mix(in srgb, var(--foreground) 4%, transparent);
@@ -941,9 +862,9 @@ html
     display: none !important;
   }
   & [data-chat-composer-main-surface] {
-    background: transparent !important;
+    background-color: var(--weft-composer-main-bg, transparent) !important;
     border: 0 !important;
-    border-radius: 0 0 15px 15px !important;
+    border-radius: 0 0 var(--weft-fused-inner-radius) var(--weft-fused-inner-radius) !important;
     backdrop-filter: none !important;
     box-shadow: none !important;
   }
@@ -1013,15 +934,15 @@ html
   [data-weft-motion] > [data-testid="sidebar-project-folder"] svg.lucide-chevron-down {
     transition: none;
   }
-  [data-weft-usage] [data-weft-lg="pill"],
-  [data-weft-usage] [data-weft-lg="mini-wrap"],
-  [data-weft-usage] [data-weft-lg="drawer"],
-  [data-weft-usage] [data-weft-lg="drawer-content"],
-  [data-weft-usage] [data-weft-lg="chevron"],
-  [data-weft-usage] [data-weft-lg="tube-fill"] {
+  [data-weft-usage] [data-weft-lg="ring-btn"],
+  [data-weft-usage] [data-weft-lg="ring-arc"],
+  [data-weft-usage] [data-weft-lg="tube-fill"],
+  [data-weft-usage] [data-weft-lg="heat-tab"],
+  [data-weft-usage] [data-weft-lg="heat-cell"] {
     transition: none !important;
   }
-  [data-weft-usage] [data-weft-lg="pill"] {
+  [data-weft-usage] [data-weft-lg="ring-btn"],
+  [data-weft-usage] [data-weft-lg="heat-cell"] {
     transform: none !important;
   }
 }

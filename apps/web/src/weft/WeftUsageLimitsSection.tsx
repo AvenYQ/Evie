@@ -1,4 +1,9 @@
-import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ServerProvider,
+  UsageLimitSourceSnapshots,
+  UsageProviderKind,
+} from "@t3tools/contracts";
 import {
   enumerateDays,
   formatDayShort,
@@ -7,10 +12,11 @@ import {
   makeWindow,
 } from "@t3tools/shared/usageFormat";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
+import type { DailyTotals } from "@t3tools/shared/usageMerge";
 import { Link } from "@tanstack/react-router";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { ArrowUpRightIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { getDisplayModelName } from "../components/chat/providerIconUtils";
 import { ThreadDetailsSection } from "../components/chat/ThreadDetailsSection";
@@ -37,7 +43,33 @@ import {
 const HEATMAP_WEEKS = 14;
 const HEATMAP_DAYS = HEATMAP_WEEKS * 7;
 
-/** Per-provider low-saturation luxury palettes (levels 1..4) for dark/light glass heatmaps. */
+const EMPTY_PROVIDERS: readonly ServerProvider[] = [];
+const EMPTY_SOURCES: UsageLimitSourceSnapshots = [];
+
+// Stable identity caches so `useUsage` does not re-merge 14 weeks of usage on every re-render.
+let cachedHeatmapDay = "";
+let cachedHeatmapWindow: ReturnType<typeof makeWindow> | null = null;
+function getHeatmapWindow(todayKey: string) {
+  if (cachedHeatmapWindow !== null && cachedHeatmapDay === todayKey) {
+    return cachedHeatmapWindow;
+  }
+  cachedHeatmapDay = todayKey;
+  cachedHeatmapWindow = makeWindow(HEATMAP_DAYS, new Date(`${todayKey}T12:00:00Z`), "day");
+  return cachedHeatmapWindow;
+}
+
+let cachedEnvId: EnvironmentId | null = null;
+let cachedEnvFilter: ReadonlySet<EnvironmentId> | null = null;
+function getSingleEnvFilter(environmentId: EnvironmentId): ReadonlySet<EnvironmentId> {
+  if (cachedEnvFilter !== null && cachedEnvId === environmentId) {
+    return cachedEnvFilter;
+  }
+  cachedEnvId = environmentId;
+  cachedEnvFilter = new Set<EnvironmentId>([environmentId]);
+  return cachedEnvFilter;
+}
+
+/** Per-provider fallback heatmap palettes (levels 1..4); themes may override via --weft-heat-*. */
 const PROVIDER_HEAT_PALETTES: Readonly<
   Record<UsageProviderKind, readonly [string, string, string, string]>
 > = {
@@ -50,6 +82,10 @@ const PROVIDER_HEAT_PALETTES: Readonly<
   cursor: ["#28282f", "#4c4c58", "#79798a", "#b0b0c2"],
   muse: ["#112752", "#1c4da6", "#2c78f2", "#66a6ff"],
 };
+
+function providerHeatColor(provider: UsageProviderKind, level: 1 | 2 | 3 | 4): string {
+  return `var(--weft-heat-${provider}-${level}, ${PROVIDER_HEAT_PALETTES[provider][level - 1]})`;
+}
 
 const SHORT_PROVIDER_NAMES: Partial<Readonly<Record<UsageProviderKind, string>>> = {
   codex: "Codex",
@@ -219,24 +255,178 @@ function UsageBar({
 }
 
 /**
- * Weft: Smoked Liquid Glass usage & quota panel for the right details sidebar.
- * Features Codex-style asymmetric split quota rings (top short 5h arc + bottom long weekly arc),
- * a focused smoked-glass quota & KPI card, and a dual-mode (dominant multi-agent / current) calendar heatmap.
+ * Isolated heatmap card so high-frequency pointer hover across the 98 day cells only updates
+ * this card instead of re-rendering the quota rings, tooltips, and usage subscription above.
  */
-export function WeftUsageLimitsSection({
+function UsageHeatmapCard({
+  heatmapDays,
+  daily,
+  activeCard,
+  locale,
+}: {
+  readonly heatmapDays: readonly string[];
+  readonly daily: readonly DailyTotals[];
+  readonly activeCard: WeftAgentUsageCard;
+  readonly locale: string;
+}) {
+  const weftMessages = useWeftMessages();
+  const [heatMode, setHeatMode] = useState<"all" | "current">("all");
+  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+
+  const activeUsageProvider = activeCard.usageProvider ?? null;
+  const heatmap = buildActivityHeatmap(
+    heatmapDays,
+    daily,
+    heatMode === "current" ? activeUsageProvider : null,
+  );
+  if (!heatmap.hasAnyActivity) return null;
+
+  const cellByDay = new Map<string, WeftHeatmapCell>();
+  for (const column of heatmap.columns) {
+    for (const cell of column) {
+      cellByDay.set(cell.day, cell);
+    }
+  }
+  const hoveredCell = hoveredDay !== null ? (cellByDay.get(hoveredDay) ?? null) : null;
+
+  const handleGridMouseOver = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const day = target.dataset.heatDay ?? null;
+    if (day !== null && day !== hoveredDay) {
+      setHoveredDay(day);
+    }
+  };
+
+  return (
+    <div data-weft-lg="heat-card">
+      <div data-weft-lg="heat-head">
+        <span data-weft-lg="heat-title">{weftMessages.tokenActivity}</span>
+        <div data-weft-lg="heat-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={heatMode === "all"}
+            data-weft-lg="heat-tab"
+            data-active={heatMode === "all" ? "true" : undefined}
+            onClick={() => {
+              setHeatMode("all");
+              setHoveredDay(null);
+            }}
+          >
+            {weftMessages.allDominant}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={heatMode === "current"}
+            data-weft-lg="heat-tab"
+            data-active={heatMode === "current" ? "true" : undefined}
+            onClick={() => {
+              setHeatMode("current");
+              setHoveredDay(null);
+            }}
+          >
+            {weftMessages.currentAgent}
+          </button>
+        </div>
+      </div>
+
+      <div
+        data-weft-lg="heat-grid"
+        style={{ gridTemplateColumns: `repeat(${heatmap.columns.length}, minmax(0, 1fr))` }}
+        onMouseOver={handleGridMouseOver}
+        onMouseLeave={() => setHoveredDay(null)}
+      >
+        {heatmap.columns.map((column, colIdx) => (
+          <div key={column[0]?.day ?? colIdx} data-weft-lg="heat-col">
+            {column.map((cell) => {
+              const color =
+                cell.level > 0 && cell.dominantProvider !== null
+                  ? providerHeatColor(cell.dominantProvider, cell.level as 1 | 2 | 3 | 4)
+                  : undefined;
+              return (
+                <span
+                  key={cell.day}
+                  data-weft-lg="heat-cell"
+                  data-heat-day={cell.day}
+                  data-level={cell.level}
+                  style={color ? { backgroundColor: color } : undefined}
+                />
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      <div data-weft-lg="heat-foot">
+        {hoveredCell !== null ? (
+          <span data-weft-lg="heat-detail">
+            <span>{formatDayShort(hoveredCell.day, locale)}</span>
+            {hoveredCell.totalTokens > 0 && hoveredCell.dominantProvider !== null ? (
+              <>
+                <span>·</span>
+                <strong
+                  style={{
+                    color: providerHeatColor(hoveredCell.dominantProvider, 4),
+                  }}
+                >
+                  {weftMessages.dominantLabel(
+                    SHORT_PROVIDER_NAMES[hoveredCell.dominantProvider] ??
+                      PROVIDER_PRESENTATION[hoveredCell.dominantProvider].label,
+                  )}
+                </strong>
+                <span>·</span>
+                <span>{formatTokens(hoveredCell.totalTokens)}</span>
+              </>
+            ) : (
+              <>
+                <span>·</span>
+                <span>{weftMessages.noActivity}</span>
+              </>
+            )}
+          </span>
+        ) : heatMode === "all" ? (
+          <div data-weft-lg="heat-legend">
+            {heatmap.activeProviders.slice(0, 4).map((provider) => (
+              <span key={provider} data-weft-lg="heat-leg-item">
+                <i
+                  data-weft-lg="heat-leg-dot"
+                  style={{ backgroundColor: providerHeatColor(provider, 4) }}
+                />
+                <span>
+                  {SHORT_PROVIDER_NAMES[provider] ?? PROVIDER_PRESENTATION[provider].label}
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <span>
+            {shortCardName(activeCard)} · {weftMessages.recentWeeks(HEATMAP_WEEKS)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type WeftUsageLimitsProps = Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+  readonly environmentId: EnvironmentId;
+};
+
+function WeftUsageLimitsContent({
   environmentId,
   providerInstanceId = null,
   model = null,
-  providers = [],
-  sources = [],
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
+  providers = EMPTY_PROVIDERS,
+  sources = EMPTY_SOURCES,
+  now,
+  todayKey,
+}: WeftUsageLimitsProps & { readonly now: number; readonly todayKey: string }) {
   const gt = useGT();
   const locale = useLocale();
   const weftMessages = useWeftMessages();
   const messages = useMessages();
-  const nowMinute = useNowMinute();
-  const now = Date.parse(`${nowMinute}:00Z`);
-  const todayKey = nowMinute.slice(0, 10);
 
   const currentModel =
     model === null
@@ -255,9 +445,9 @@ export function WeftUsageLimitsSection({
     resolve: messages,
   });
 
-  // Subscribe to 14-week daily usage for the active environment to power the KPI strip & calendar heatmap.
-  const heatmapWindow = makeWindow(HEATMAP_DAYS, new Date(`${todayKey}T12:00:00Z`), "day");
-  const envFilter = new Set<EnvironmentId>([environmentId]);
+  // Subscribe to 14-week daily usage for the active environment with stable references.
+  const heatmapWindow = getHeatmapWindow(todayKey);
+  const envFilter = getSingleEnvFilter(environmentId);
   const usage = useUsage(heatmapWindow, envFilter);
   const mergedUsage = usage.shown?.merged ?? usage.merged;
   const shownWindow = usage.shown?.window ?? heatmapWindow;
@@ -273,89 +463,13 @@ export function WeftUsageLimitsSection({
     cards[0] ??
     null;
 
-  const [heatMode, setHeatMode] = useState<"all" | "current">("all");
-  const [hoveredCell, setHoveredCell] = useState<WeftHeatmapCell | null>(null);
-  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
+  if (cards.length === 0 || activeCard === null) return null;
 
-  // Upgrade the enclosing floating right card into Smoked Liquid Glass with subtle hover sheen.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds pointermove/pointerleave caustic variables onto the enclosing details card DOM node
-  useEffect(() => {
-    const card = hostEl?.closest<HTMLElement>("[data-thread-details-card]");
-    if (!card) return;
-    card.dataset.weftGlassCard = "";
-    const view = card.ownerDocument.defaultView;
-    let frame = 0;
-    let pointer: { x: number; y: number } | null = null;
-    const clearHover = () => {
-      if (frame) view?.cancelAnimationFrame(frame);
-      frame = 0;
-      delete card.dataset.weftHover;
-    };
-    const paint = () => {
-      frame = 0;
-      if (pointer === null) return;
-      const rect = card.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const x = ((pointer.x - rect.left) / rect.width) * 100;
-      const y = ((pointer.y - rect.top) / rect.height) * 100;
-      card.style.setProperty("--weft-mx", `${x.toFixed(1)}%`);
-      card.style.setProperty("--weft-my", `${y.toFixed(1)}%`);
-      card.dataset.weftHover = "true";
-    };
-    const onPointerMove = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse") return;
-      if (view?.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      pointer = { x: event.clientX, y: event.clientY };
-      if (!frame && view) frame = view.requestAnimationFrame(paint);
-    };
-    card.addEventListener("pointermove", onPointerMove, { passive: true });
-    card.addEventListener("pointerleave", clearHover, { passive: true });
-    card.addEventListener("pointercancel", clearHover, { passive: true });
-    window.addEventListener("blur", clearHover);
-    return () => {
-      card.removeEventListener("pointermove", onPointerMove);
-      card.removeEventListener("pointerleave", clearHover);
-      card.removeEventListener("pointercancel", clearHover);
-      window.removeEventListener("blur", clearHover);
-      clearHover();
-      delete card.dataset.weftGlassCard;
-      card.style.removeProperty("--weft-mx");
-      card.style.removeProperty("--weft-my");
-    };
-  }, [hostEl]);
-
-  const activeUsageProvider = activeCard?.usageProvider ?? null;
   const activeProviderTotals = computeProviderWindowTotals(
     heatmapDays,
     mergedUsage.daily,
-    activeUsageProvider,
+    activeCard.usageProvider ?? null,
   );
-
-  const heatmap = buildActivityHeatmap(
-    heatmapDays,
-    mergedUsage.daily,
-    heatMode === "current" ? activeUsageProvider : null,
-  );
-
-  const selectedLimits = resolveThreadDetailsLimits(
-    providerInstanceId,
-    model,
-    providers,
-    sources,
-    now,
-  );
-  if (selectedLimits?.kind === "instance" && selectedLimits.limits.needsUsageAccess) {
-    return (
-      <ThreadDetailsUsage
-        environmentId={environmentId}
-        providerInstanceId={providerInstanceId}
-        model={model}
-        providers={providers}
-        sources={sources}
-      />
-    );
-  }
-  if (cards.length === 0 || activeCard === null) return null;
 
   const primary = activeCard.primary;
   const primaryReset = formatShortReset(primary, messages);
@@ -373,7 +487,7 @@ export function WeftUsageLimitsSection({
       title={gt("Usage limits")}
       showHeading={false}
     >
-      <div ref={setHostEl} data-weft-usage="">
+      <div data-weft-usage="">
         <div data-weft-lg="head">
           <span data-weft-lg="title">{gt("Usage limits")}</span>
           <Link to="/usage" data-weft-lg="link">
@@ -412,7 +526,6 @@ export function WeftUsageLimitsSection({
                 data-tone={tone}
                 onClick={() => {
                   setSelectedByScope((prev) => ({ ...prev, [scope]: card.instanceId }));
-                  setHoveredCell(null);
                 }}
               >
                 <QuotaSplitRing card={card} />
@@ -437,7 +550,7 @@ export function WeftUsageLimitsSection({
           })}
         </div>
 
-        {/* Focused smoked-glass quota & KPI card */}
+        {/* Focused quota & KPI card */}
         <div data-weft-lg="focus-card" data-tone={primary?.tone ?? "ok"}>
           {primary !== null ? (
             <div data-weft-lg="hero">
@@ -563,126 +676,61 @@ export function WeftUsageLimitsSection({
           ) : null}
         </div>
 
-        {/* Compact multi-agent dominant / current calendar heatmap */}
-        {heatmap.hasAnyActivity ? (
-          <div data-weft-lg="heat-card">
-            <div data-weft-lg="heat-head">
-              <span data-weft-lg="heat-title">{weftMessages.tokenActivity}</span>
-              <div data-weft-lg="heat-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={heatMode === "all"}
-                  data-weft-lg="heat-tab"
-                  data-active={heatMode === "all" ? "true" : undefined}
-                  onClick={() => {
-                    setHeatMode("all");
-                    setHoveredCell(null);
-                  }}
-                >
-                  {weftMessages.allDominant}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={heatMode === "current"}
-                  data-weft-lg="heat-tab"
-                  data-active={heatMode === "current" ? "true" : undefined}
-                  onClick={() => {
-                    setHeatMode("current");
-                    setHoveredCell(null);
-                  }}
-                >
-                  {weftMessages.currentAgent}
-                </button>
-              </div>
-            </div>
-
-            <div
-              data-weft-lg="heat-grid"
-              style={{ gridTemplateColumns: `repeat(${heatmap.columns.length}, minmax(0, 1fr))` }}
-              onMouseLeave={() => setHoveredCell(null)}
-            >
-              {heatmap.columns.map((column, colIdx) => (
-                <div key={column[0]?.day ?? colIdx} data-weft-lg="heat-col">
-                  {column.map((cell) => {
-                    const palette =
-                      cell.dominantProvider !== null
-                        ? PROVIDER_HEAT_PALETTES[cell.dominantProvider]
-                        : null;
-                    const color =
-                      cell.level > 0 && palette !== null ? palette[cell.level - 1] : undefined;
-                    return (
-                      <span
-                        key={cell.day}
-                        data-weft-lg="heat-cell"
-                        data-level={cell.level}
-                        style={
-                          color
-                            ? {
-                                backgroundColor: color,
-                                boxShadow: cell.level === 4 ? `0 0 5px ${color}88` : undefined,
-                              }
-                            : undefined
-                        }
-                        onMouseEnter={() => setHoveredCell(cell)}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-
-            <div data-weft-lg="heat-foot">
-              {hoveredCell !== null ? (
-                <span data-weft-lg="heat-detail">
-                  <span>{formatDayShort(hoveredCell.day, locale)}</span>
-                  {hoveredCell.totalTokens > 0 && hoveredCell.dominantProvider !== null ? (
-                    <>
-                      <span>·</span>
-                      <strong
-                        style={{
-                          color: PROVIDER_HEAT_PALETTES[hoveredCell.dominantProvider][3],
-                        }}
-                      >
-                        {weftMessages.dominantLabel(
-                          SHORT_PROVIDER_NAMES[hoveredCell.dominantProvider] ??
-                            PROVIDER_PRESENTATION[hoveredCell.dominantProvider].label,
-                        )}
-                      </strong>
-                      <span>·</span>
-                      <span>{formatTokens(hoveredCell.totalTokens)}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>·</span>
-                      <span>{weftMessages.noActivity}</span>
-                    </>
-                  )}
-                </span>
-              ) : heatMode === "all" ? (
-                <div data-weft-lg="heat-legend">
-                  {heatmap.activeProviders.slice(0, 4).map((provider) => (
-                    <span key={provider} data-weft-lg="heat-leg-item">
-                      <i
-                        data-weft-lg="heat-leg-dot"
-                        style={{ backgroundColor: PROVIDER_HEAT_PALETTES[provider][3] }}
-                      />
-                      <span>
-                        {SHORT_PROVIDER_NAMES[provider] ?? PROVIDER_PRESENTATION[provider].label}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <span>
-                  {shortCardName(activeCard)} · {weftMessages.recentWeeks(HEATMAP_WEEKS)}
-                </span>
-              )}
-            </div>
-          </div>
-        ) : null}
+        <UsageHeatmapCard
+          heatmapDays={heatmapDays}
+          daily={mergedUsage.daily}
+          activeCard={activeCard}
+          locale={locale}
+        />
       </div>
     </ThreadDetailsSection>
+  );
+}
+
+/**
+ * Weft: Theme-adaptive usage & quota panel for the right details sidebar.
+ * Features Codex-style asymmetric split quota rings (top short 5h arc + bottom long weekly arc),
+ * a focused quota & KPI card, and an isolated dual-mode (dominant multi-agent / current) calendar heatmap.
+ */
+export function WeftUsageLimitsSection({
+  environmentId,
+  providerInstanceId = null,
+  model = null,
+  providers = EMPTY_PROVIDERS,
+  sources = EMPTY_SOURCES,
+}: WeftUsageLimitsProps) {
+  const nowMinute = useNowMinute();
+  const now = Date.parse(`${nowMinute}:00Z`);
+  const todayKey = nowMinute.slice(0, 10);
+
+  const selectedLimits = resolveThreadDetailsLimits(
+    providerInstanceId,
+    model,
+    providers,
+    sources,
+    now,
+  );
+  if (selectedLimits?.kind === "instance" && selectedLimits.limits.needsUsageAccess) {
+    return (
+      <ThreadDetailsUsage
+        environmentId={environmentId}
+        providerInstanceId={providerInstanceId}
+        model={model}
+        providers={providers}
+        sources={sources}
+      />
+    );
+  }
+
+  return (
+    <WeftUsageLimitsContent
+      environmentId={environmentId}
+      providerInstanceId={providerInstanceId}
+      model={model}
+      providers={providers}
+      sources={sources}
+      now={now}
+      todayKey={todayKey}
+    />
   );
 }

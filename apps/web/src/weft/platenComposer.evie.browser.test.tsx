@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { startPlatenComposer } from "./platenComposer";
 
 function createComposerFixture(): {
@@ -10,6 +10,7 @@ function createComposerFixture(): {
 } {
   window.localStorage.removeItem("weft:platen-lamp");
   window.localStorage.removeItem("weft:platen-sound");
+  document.documentElement.setAttribute("data-theme-id", "evie-craft");
 
   const form = document.createElement("form");
   const mainSurface = document.createElement("div");
@@ -53,12 +54,13 @@ function createComposerFixture(): {
     [Symbol.dispose]() {
       stop();
       form.remove();
+      document.documentElement.removeAttribute("data-theme-id");
     },
   };
 }
 
 describe("platenComposer", () => {
-  it("mounts the rail, carriage capsule, and upward T-hammer on composer main surface", () => {
+  it("mounts the matte rail, carriage cursor, and downward T-striker without legacy vignette DOM", () => {
     using fixture = createComposerFixture();
 
     expect(fixture.mainSurface.dataset.weftPlaten).toBe("true");
@@ -67,6 +69,7 @@ describe("platenComposer", () => {
     expect(fixture.mainSurface.querySelector(".weft-platen-rail")).not.toBeNull();
     expect(fixture.mainSurface.querySelector(".weft-platen-hammer")).not.toBeNull();
     expect(fixture.mainSurface.querySelector("[data-weft-platen-capsule]")).not.toBeNull();
+    expect(fixture.mainSurface.querySelector(".weft-platen-vignette")).toBeNull();
   });
 
   it("toggles the lamp when clicking the carriage capsule and persists state", () => {
@@ -106,10 +109,35 @@ describe("platenComposer", () => {
     );
     expect(fixture.mainSurface.dataset.weftPlatenFocused).toBe("true");
     expect(capsule?.dataset.striking).toBe("true");
+    // Position updates move the promoted track/beam directly without invalidating composer root styles.
+    expect(fixture.mainSurface.style.getPropertyValue("--weft-platen-lx")).toBe("");
+    expect(fixture.mainSurface.style.getPropertyValue("--weft-platen-ly")).toBe("");
 
     fixture.stop();
 
     expect(fixture.mainSurface.dataset.weftPlaten).toBeUndefined();
     expect(fixture.mainSurface.querySelector("[data-weft-platen-layer]")).toBeNull();
+  });
+
+  it("exists only in the Evie craft theme and follows theme switches", async () => {
+    using fixture = createComposerFixture();
+    const layer = () => fixture.mainSurface.querySelector("[data-weft-platen-layer]");
+    expect(layer()).not.toBeNull();
+
+    document.documentElement.setAttribute("data-theme-id", "evie");
+    await vi.waitFor(() => {
+      expect(layer()).toBeNull();
+      expect(fixture.mainSurface.dataset.weftPlaten).toBeUndefined();
+    });
+
+    document.documentElement.removeAttribute("data-theme-id");
+    await vi.waitFor(() => {
+      expect(layer()).toBeNull();
+    });
+
+    document.documentElement.setAttribute("data-theme-id", "evie-craft");
+    await vi.waitFor(() => {
+      expect(layer()).not.toBeNull();
+    });
   });
 });

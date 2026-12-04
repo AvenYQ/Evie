@@ -52,7 +52,7 @@ export interface WeftAgentUsageCard {
   readonly unavailableNotice: string | null;
 }
 
-export function driverToUsageProvider(driver: ServerProvider["driver"]): UsageProviderKind | null {
+function driverToUsageProvider(driver: ServerProvider["driver"]): UsageProviderKind | null {
   switch (driver) {
     case "codex":
       return "codex";

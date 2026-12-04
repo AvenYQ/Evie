@@ -155,11 +155,11 @@ describe("startCometCaret", () => {
     editor.focus();
     vi.advanceTimersByTime(32);
 
-    // Focused empty editor draws the 2px medium comet head in Evie purple (#6b2cf5).
+    // Focused empty editor draws the 2px medium comet head wearing the built-in --primary color.
     expect(draw.fillRects.length).toBeGreaterThan(0);
     const initialHead = draw.fillRects.at(-1)!;
     expect(initialHead.w).toBe(2);
-    expect(initialHead.fillStyle).toBe("#6b2cf5");
+    expect(initialHead.fillStyle).toBe("#1b4ed8");
     expect(initialHead.h).toBeGreaterThan(10);
 
     // After 400ms idle, breathing dims alpha below 1.
@@ -324,6 +324,8 @@ describe("startCometCaret", () => {
       setCometCaretEnabled(false);
       expect(document.documentElement.classList.contains("weft-comet-caret-active")).toBe(false);
       expect(overlay.dataset.active).toBe("false");
+      expect(overlay.width).toBe(0);
+      expect(overlay.height).toBe(0);
       draw.fillRects.length = 0;
       vi.advanceTimersByTime(120);
       expect(draw.fillRects).toHaveLength(0);

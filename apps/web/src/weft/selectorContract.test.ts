@@ -4,6 +4,7 @@ import appSidebarLayoutSrc from "../components/AppSidebarLayout.tsx?raw";
 import commandSrc from "../components/ui/command.tsx?raw";
 import composerBannerSrc from "../components/chat/ComposerBanner.tsx?raw";
 import composerBannerStackSrc from "../components/chat/ComposerBannerStack.tsx?raw";
+import composerPrimaryActionsSrc from "../components/chat/ComposerPrimaryActions.tsx?raw";
 import composerStashBadgeSrc from "../components/chat/ComposerStashBadge.tsx?raw";
 import composerSurfaceSrc from "../components/chat/ComposerSurface.tsx?raw";
 import dialogSrc from "../components/ui/dialog.tsx?raw";
@@ -78,6 +79,15 @@ const CONTRACTS: ReadonlyArray<{
     file: "components/chat/ComposerStashBadge.tsx",
     source: composerStashBadgeSrc,
     tokens: ["data-composer-shoulder-tab"],
+  },
+  {
+    file: "components/chat/ComposerPrimaryActions.tsx",
+    source: composerPrimaryActionsSrc,
+    tokens: [
+      'data-composer-action="stop"',
+      'data-composer-action="pending"',
+      "data-composer-action={primaryAction}",
+    ],
   },
   {
     file: "components/chat/ComposerSurface.tsx",
