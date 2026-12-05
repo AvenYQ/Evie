@@ -555,14 +555,9 @@ function WeftUsageLimitsContent({
           {primary !== null ? (
             <div data-weft-lg="hero">
               <div data-weft-lg="hero-top">
-                <span data-weft-lg="hero-label">
-                  <span>{primary.label}</span>
-                  {activeCard.isCurrent && modelName ? (
-                    <span data-weft-lg="hero-tag">{modelName}</span>
-                  ) : null}
-                </span>
-                {primaryReset ? (
-                  <span data-weft-lg="hero-reset">{weftMessages.resetsIn(primaryReset)}</span>
+                <span data-weft-lg="hero-label">{primary.label}</span>
+                {activeCard.isCurrent && modelName ? (
+                  <span data-weft-lg="hero-tag">{modelName}</span>
                 ) : null}
               </div>
 
@@ -571,9 +566,14 @@ function WeftUsageLimitsContent({
                   <strong>{primary.remainingPercent}%</strong>
                   <span>{weftMessages.remaining}</span>
                 </div>
-                <span data-weft-lg="hero-used">
-                  {weftMessages.usedPercent(Math.max(0, 100 - primary.remainingPercent))}
-                </span>
+                <div data-weft-lg="hero-meta">
+                  {primaryReset ? (
+                    <span data-weft-lg="hero-reset">{weftMessages.resetsIn(primaryReset)}</span>
+                  ) : null}
+                  <span data-weft-lg="hero-used">
+                    {weftMessages.usedPercent(Math.max(0, 100 - primary.remainingPercent))}
+                  </span>
+                </div>
               </div>
 
               <UsageBar
@@ -591,8 +591,7 @@ function WeftUsageLimitsContent({
             <div data-weft-lg="subwins">
               {secondaryWindows.map((window) => {
                 const reset = formatShortReset(window, messages);
-                const details = [
-                  window.label,
+                const subMeta = [
                   reset ? weftMessages.resetsIn(reset) : null,
                   window.accountsCount > 1
                     ? gt`${plural(
@@ -603,7 +602,8 @@ function WeftUsageLimitsContent({
                         },
                       )}`
                     : null,
-                ].filter((part): part is string => part !== null);
+                ].filter((entry): entry is string => entry !== null);
+                const subMetaText = subMeta.join(" · ");
 
                 const row = (
                   <div
@@ -613,9 +613,12 @@ function WeftUsageLimitsContent({
                     data-active-model={window.matchesCurrentModel ? "true" : undefined}
                   >
                     <div data-weft-lg="subhead">
-                      <span>{details.join(" · ")}</span>
+                      <span>{window.label}</span>
                       <strong>{window.remainingPercent}%</strong>
                     </div>
+                    {subMetaText.length > 0 ? (
+                      <div data-weft-lg="submeta">{subMetaText}</div>
+                    ) : null}
                     <UsageBar
                       window={window}
                       thin

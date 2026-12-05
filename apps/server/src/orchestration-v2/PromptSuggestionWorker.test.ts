@@ -42,6 +42,7 @@ import {
   isLatestExecutedRun,
   layerWithOptions,
   repeatsUserAttachmentPrompt,
+  resolvePromptSuggestionCandidates,
 } from "./PromptSuggestionWorker.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -51,6 +52,7 @@ const THREAD_ID = ThreadId.make("thread:prompt-suggestion-test");
 const ANTIGRAVITY_INSTANCE = ProviderInstanceId.make("antigravity");
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
 const CLAUDE_INSTANCE = ProviderInstanceId.make("claudeAgent");
+const PI_INSTANCE = ProviderInstanceId.make("pi");
 
 function makeRun(
   overrides: Partial<OrchestrationV2Run> & { readonly id: RunId; readonly ordinal: number },
@@ -139,16 +141,19 @@ function makeProviderSnapshot(input: {
   readonly driver: string;
   readonly model: string;
   readonly enabled?: boolean;
+  readonly installed?: boolean;
+  readonly status?: ServerProvider["status"];
+  readonly auth?: ServerProvider["auth"];
 }): ServerProvider {
   return {
     instanceId: input.instanceId,
     driver: ProviderDriverKind.make(input.driver),
     displayName: input.driver,
     enabled: input.enabled ?? true,
-    installed: true,
+    installed: input.installed ?? true,
     version: "1.0.0",
-    status: "ready",
-    auth: { status: "authenticated" },
+    status: input.status ?? "ready",
+    auth: input.auth ?? { status: "authenticated" },
     checkedAt: "2026-12-04T08:00:00.000Z",
     supportsTextGeneration: true,
     slashCommands: [],
@@ -171,6 +176,7 @@ interface WorkerHarnessOptions {
   readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly settings?: Partial<ServerSettings>;
+  readonly providerSnapshots?: ReadonlyArray<ServerProvider>;
   readonly nativeOutcome?: (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -213,56 +219,35 @@ const makeWorkerHarness = (options: WorkerHarnessOptions = {}) =>
       ...options.settings,
     });
 
-    const instances = new Map<ProviderInstanceId, ProviderInstance>([
-      [
-        ANTIGRAVITY_INSTANCE,
+    const defaultSnapshots: ReadonlyArray<ServerProvider> = [
+      makeProviderSnapshot({
+        instanceId: ANTIGRAVITY_INSTANCE,
+        driver: "antigravity",
+        model: "gemini-4-neon",
+      }),
+      makeProviderSnapshot({
+        instanceId: CODEX_INSTANCE,
+        driver: "codex",
+        model: "gpt-5.4-mini",
+      }),
+      makeProviderSnapshot({
+        instanceId: CLAUDE_INSTANCE,
+        driver: "claudeAgent",
+        model: "claude-haiku-4-5",
+      }),
+    ];
+    const instances = new Map<ProviderInstanceId, ProviderInstance>(
+      (options.providerSnapshots ?? defaultSnapshots).map((snapshot) => [
+        snapshot.instanceId,
         {
-          instanceId: ANTIGRAVITY_INSTANCE,
-          driverKind: ProviderDriverKind.make("antigravity"),
+          instanceId: snapshot.instanceId,
+          driverKind: snapshot.driver,
           snapshot: {
-            getSnapshot: Effect.succeed(
-              makeProviderSnapshot({
-                instanceId: ANTIGRAVITY_INSTANCE,
-                driver: "antigravity",
-                model: "gemini-4-neon",
-              }),
-            ),
+            getSnapshot: Effect.succeed(snapshot),
           },
         } as ProviderInstance,
-      ],
-      [
-        CODEX_INSTANCE,
-        {
-          instanceId: CODEX_INSTANCE,
-          driverKind: ProviderDriverKind.make("codex"),
-          snapshot: {
-            getSnapshot: Effect.succeed(
-              makeProviderSnapshot({
-                instanceId: CODEX_INSTANCE,
-                driver: "codex",
-                model: "gpt-5.4-mini",
-              }),
-            ),
-          },
-        } as ProviderInstance,
-      ],
-      [
-        CLAUDE_INSTANCE,
-        {
-          instanceId: CLAUDE_INSTANCE,
-          driverKind: ProviderDriverKind.make("claudeAgent"),
-          snapshot: {
-            getSnapshot: Effect.succeed(
-              makeProviderSnapshot({
-                instanceId: CLAUDE_INSTANCE,
-                driver: "claudeAgent",
-                model: "claude-haiku-4-5",
-              }),
-            ),
-          },
-        } as ProviderInstance,
-      ],
-    ]);
+      ]),
+    );
 
     const workerLayer = layerWithOptions({
       codexNativeGracePeriod: options.codexNativeGracePeriod ?? "6 seconds",
@@ -457,6 +442,68 @@ describe("PromptSuggestionWorker pure helpers", () => {
     });
     assert.isTrue(repeatsUserAttachmentPrompt(withAttachment, "check this screenshot"));
     assert.isFalse(repeatsUserAttachmentPrompt(withAttachment, "fix the layout bug"));
+  });
+
+  it("orders distinct usable fallback providers and skips an uninstalled primary provider", () => {
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      textGenerationModelSelection: {
+        instanceId: CODEX_INSTANCE,
+        model: "gpt-5.4-mini",
+      },
+      providerInstances: {
+        [CLAUDE_INSTANCE]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: false,
+          config: {},
+        },
+        [PI_INSTANCE]: {
+          driver: ProviderDriverKind.make("pi"),
+          enabled: true,
+          config: {},
+        },
+        [ANTIGRAVITY_INSTANCE]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+    const candidates = resolvePromptSuggestionCandidates({
+      settings,
+      projectId: PROJECT_ID,
+      now: DateTime.toEpochMillis(NOW),
+      snapshots: [
+        makeProviderSnapshot({
+          instanceId: CODEX_INSTANCE,
+          driver: "codex",
+          model: "gpt-5.4-mini",
+          installed: false,
+          status: "error",
+        }),
+        makeProviderSnapshot({
+          instanceId: CLAUDE_INSTANCE,
+          driver: "claudeAgent",
+          model: "claude-haiku-5-5",
+          enabled: false,
+        }),
+        makeProviderSnapshot({
+          instanceId: PI_INSTANCE,
+          driver: "pi",
+          model: "default",
+        }),
+        makeProviderSnapshot({
+          instanceId: ANTIGRAVITY_INSTANCE,
+          driver: "antigravity",
+          model: "gemini-4-neon",
+        }),
+      ],
+    });
+
+    assert.deepEqual(
+      candidates.map((candidate) => candidate.instanceId),
+      [PI_INSTANCE, ANTIGRAVITY_INSTANCE],
+    );
   });
 });
 
@@ -695,6 +742,161 @@ describe("PromptSuggestionWorker", () => {
           assert.equal(calls.length, 2);
           assert.equal(calls[0]?.modelSelection.instanceId, CODEX_INSTANCE);
           assert.notEqual(calls[1]?.modelSelection.instanceId, CODEX_INSTANCE);
+        }),
+      ),
+  );
+
+  it.effect(
+    "skips an uninstalled primary provider and continues past a rate-limited fallback to the next healthy provider",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = makeRun({
+            id: RunId.make("run:ag:skip-uninstalled-and-429"),
+            ordinal: 1,
+            providerInstanceId: ANTIGRAVITY_INSTANCE,
+          });
+          const harness = yield* makeWorkerHarness({
+            runs: [run1],
+            messages: [
+              makeMessage({
+                id: run1.userMessageId,
+                runId: run1.id,
+                role: "user",
+                text: "排查一下排版问题",
+              }),
+              makeMessage({
+                id: MessageId.make("msg:a:ag-fallback"),
+                runId: run1.id,
+                role: "assistant",
+                text: "已经定位到右侧栏卡片的布局问题。",
+              }),
+            ],
+            settings: {
+              textGenerationModelSelection: {
+                instanceId: CODEX_INSTANCE,
+                model: "gpt-5.4-mini",
+              },
+              providerInstances: {
+                [CLAUDE_INSTANCE]: {
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  enabled: false,
+                  config: {},
+                },
+                [PI_INSTANCE]: {
+                  driver: ProviderDriverKind.make("pi"),
+                  enabled: true,
+                  config: {},
+                },
+                [ANTIGRAVITY_INSTANCE]: {
+                  driver: ProviderDriverKind.make("antigravity"),
+                  enabled: true,
+                  config: {},
+                },
+              },
+            },
+            providerSnapshots: [
+              makeProviderSnapshot({
+                instanceId: CODEX_INSTANCE,
+                driver: "codex",
+                model: "gpt-5.4-mini",
+                installed: false,
+                status: "error",
+              }),
+              makeProviderSnapshot({
+                instanceId: CLAUDE_INSTANCE,
+                driver: "claudeAgent",
+                model: "claude-haiku-5-5",
+                enabled: false,
+              }),
+              makeProviderSnapshot({
+                instanceId: PI_INSTANCE,
+                driver: "pi",
+                model: "default",
+              }),
+              makeProviderSnapshot({
+                instanceId: ANTIGRAVITY_INSTANCE,
+                driver: "antigravity",
+                model: "gemini-4-neon",
+              }),
+            ],
+            generateSuggestion: (input) =>
+              input.modelSelection.instanceId === PI_INSTANCE
+                ? Effect.fail(
+                    new TextGenerationError({
+                      operation: "generatePromptSuggestion",
+                      detail: "Pi could not generate text: the model provider returned HTTP 429.",
+                    }),
+                  )
+                : Effect.succeed({ suggestion: "直接帮我修掉右侧栏卡片排版" }),
+          });
+
+          yield* harness.emitRunEvent("run.updated", run1);
+          const item = yield* Queue.take(harness.published);
+          assert.equal(item.text, "直接帮我修掉右侧栏卡片排版");
+          const calls = yield* Ref.get(harness.generationCalls);
+          assert.deepEqual(
+            calls.map((call) => call.modelSelection.instanceId),
+            [PI_INSTANCE, ANTIGRAVITY_INSTANCE],
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "walks multiple runtime-failing providers in order until a healthy provider succeeds",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = makeRun({
+            id: RunId.make("run:ag:multi-hop-fallback"),
+            ordinal: 1,
+            providerInstanceId: ANTIGRAVITY_INSTANCE,
+          });
+          const harness = yield* makeWorkerHarness({
+            runs: [run1],
+            messages: [
+              makeMessage({
+                id: run1.userMessageId,
+                runId: run1.id,
+                role: "user",
+                text: "check tests",
+              }),
+              makeMessage({
+                id: MessageId.make("msg:a:multi"),
+                runId: run1.id,
+                role: "assistant",
+                text: "All green.",
+              }),
+            ],
+            settings: {
+              providerInstances: {
+                [ANTIGRAVITY_INSTANCE]: {
+                  driver: ProviderDriverKind.make("antigravity"),
+                  enabled: true,
+                  config: {},
+                },
+              },
+            },
+            generateSuggestion: (input) =>
+              input.modelSelection.instanceId === ANTIGRAVITY_INSTANCE
+                ? Effect.succeed({ suggestion: "Commit these changes" })
+                : Effect.fail(
+                    new TextGenerationError({
+                      operation: "generatePromptSuggestion",
+                      detail: `${input.modelSelection.instanceId} failed`,
+                    }),
+                  ),
+          });
+
+          yield* harness.emitRunEvent("run.updated", run1);
+          const item = yield* Queue.take(harness.published);
+          assert.equal(item.text, "Commit these changes");
+          const calls = yield* Ref.get(harness.generationCalls);
+          assert.deepEqual(
+            calls.map((call) => call.modelSelection.instanceId),
+            [CODEX_INSTANCE, CLAUDE_INSTANCE, ANTIGRAVITY_INSTANCE],
+          );
         }),
       ),
   );
