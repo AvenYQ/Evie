@@ -21,7 +21,9 @@ echo "==> 3/8 Evie 回归用例 (.evie.test)"
 vp test run .evie.test
 
 echo "==> 4/8 Tasks / Bots 包测试"
-vp run --filter @t3tools/tasks-contracts --filter @t3tools/tasks-server --filter @t3tools/tasks-web test
+vp run --filter @t3tools/tasks-contracts test
+vp run --filter @t3tools/tasks-server test
+vp run --filter @t3tools/tasks-web test
 
 echo "==> 5/8 Web 浏览器回归测试（src/weft + src/sidebarSections）与 Typecheck"
 (cd apps/web && vp test run src/weft src/sidebarSections --retry 2 && vp run typecheck)
