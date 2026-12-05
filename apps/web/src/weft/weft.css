@@ -235,7 +235,7 @@ html.dark [data-weft-motion] {
   }
 }
 
-/* ===== Weft Right Details Card, Right Panel & Bottom Terminal Drawer Motion ===== */
+/* ===== Weft Right Details Card & Chat Lane Reflow Motion ===== */
 
 /* The inline card arrives with an Apple iOS deceleration glide instead of popping in.
    An animation, not a transition, so the stock top transition (on only while the find bar
@@ -246,14 +246,19 @@ html.dark [data-weft-motion] {
     animation: weft-details-in 320ms var(--weft-ease-out) backwards;
   }
 
-  /* Smooth entrance glide for right panel & bottom terminal drawer even when global
-     panelAnimationDurationMs is 0ms — compositor-only so panel geometry stays immediate. */
-  html [data-panel-animations="false"] [data-preview-panel-mode="inline"] > div > div {
-    animation: weft-right-panel-in 280ms var(--weft-ease-out) backwards;
+  /* Smoothly re-center the chat timeline & composer in lockstep when toggling Thread Details
+     (or resizing adjacent panels) so the conversation lane glides instead of snapping. */
+  [data-panel-animations="true"] .chat-composer-lane,
+  [data-panel-animations="true"] [data-chat-canvas] .messages-timeline-scroll {
+    transition:
+      padding-inline-start var(--panel-animation-duration) var(--weft-ease-drawer),
+      padding-inline-end var(--panel-animation-duration) var(--weft-ease-drawer);
   }
-
-  html [data-panel-animations="false"] [data-thread-terminal-drawer][data-terminal-owner="drawer"] {
-    animation: weft-terminal-drawer-in 260ms var(--weft-ease-out) backwards;
+  [data-panel-animations="true"] .chat-scroll-to-bottom,
+  [data-panel-animations="true"] .chat-banner-lane {
+    transition:
+      inset-inline-start var(--panel-animation-duration) var(--weft-ease-drawer),
+      inset-inline-end var(--panel-animation-duration) var(--weft-ease-drawer);
   }
 
   [data-weft-disclosure-body] {
@@ -269,19 +274,7 @@ html.dark [data-weft-motion] {
 @keyframes weft-details-in {
   from {
     opacity: 0;
-    transform: translate3d(12px, -4px, 0) scale(0.975);
-  }
-}
-@keyframes weft-right-panel-in {
-  from {
-    opacity: 0.01;
-    transform: translate3d(14px, 0, 0);
-  }
-}
-@keyframes weft-terminal-drawer-in {
-  from {
-    opacity: 0.01;
-    transform: translate3d(0, 12px, 0);
+    transform: translate3d(18px, -4px, 0) scale(0.965);
   }
 }
 
@@ -1090,9 +1083,9 @@ html
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-theme-accent, var(--primary)) 22%, transparent);
 }
 
-/* Bot chats use a serene personal-assistant header (single centered Bot pill) distinct from
-   engineering project breadcrumbs; clicking the pill opens the right Bot cockpit on demand,
-   while keeping all three top-right workspace controls accessible and visually balanced. */
+/* Bot chats use a serene personal-assistant header (single centered Bot pill) with zero
+   top-right workspace controls or ThreadDetailsCard; clicking the Bot pill is the sole
+   toggle for the right-side Bot Cockpit. */
 [data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol > li:not(:last-child),
 [data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"])
   > ol
@@ -1105,10 +1098,22 @@ html
 [data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol > li:last-child {
   justify-content: center;
 }
-@media (min-width: 640px) {
-  [data-chat-header]:has([data-bot-chat-header="true"]) > div:has([data-bot-chat-header="true"]) {
-    padding-left: 6rem;
-  }
+[data-chat-header]:has([data-bot-chat-header="true"]) [data-workspace-titlebar-controls] {
+  display: none;
+}
+[data-chat-header]:has([data-bot-chat-header="true"]) > div:has([data-bot-chat-header="true"]) {
+  padding-right: 0;
+}
+[data-chat-workspace-layout]:has(> [data-chat-column] [data-bot-chat-header="true"])
+  > [data-workspace-titlebar-controls] {
+  display: none;
+}
+[data-chat-workspace-layout]:has(> [data-chat-column] [data-bot-chat-header="true"])
+  [data-right-panel-tabbar] {
+  padding-right: 0.75rem;
+}
+[data-chat-column]:has([data-bot-chat-header="true"]) [data-thread-details-panel="inline"] {
+  display: none;
 }
 
 /* Hide the host composer while inspecting an in-place Bot-to-Bot conversation overlay. */

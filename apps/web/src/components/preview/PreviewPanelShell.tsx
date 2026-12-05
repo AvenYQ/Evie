@@ -231,10 +231,19 @@ function PreviewPanelShellFrame(
           className={cn(
             "flex h-full min-h-0 min-w-0 flex-col",
             collapsible && !maximized && "shrink-0 [--resizable-width:inherit]",
+            collapsible &&
+              "[[data-panel-animations=true]_&]:transition-[opacity,transform] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-drawer motion-reduce:transition-none",
+            collapsible &&
+              open &&
+              "opacity-100 translate-x-0 [[data-panel-animations=true]_&]:starting:opacity-0 [[data-panel-animations=true]_&]:starting:translate-x-3",
+            collapsible && !open && "opacity-0 translate-x-3",
           )}
           style={
             collapsible && !maximized
-              ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
+              ? {
+                  width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)`,
+                  transitionDuration: suppressWidthTransition ? "0ms" : undefined,
+                }
               : undefined
           }
         >

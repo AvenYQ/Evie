@@ -29,7 +29,6 @@ import {
   WorkspaceBreadcrumbText,
 } from "../components/WorkspaceBreadcrumb";
 import { initializeI18n } from "../i18n/initializeI18n";
-import { selectThreadPanelOpen, useRightPanelStore } from "../rightPanelStore";
 
 initializeI18n();
 
@@ -382,7 +381,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     }
   });
 
-  it("resolves task_agent_run whispers to the minister Bot name and keeps all 3 top-right controls functional with ThreadDetailsCard closed by default on Bot chats", async () => {
+  it("resolves task_agent_run whispers to the minister Bot name and hides top-right controls and ThreadDetailsCard on Bot chats", async () => {
     const envId = EnvironmentId.make("local");
     const runThreadId = ThreadId.make("thread-run-stage2");
     const xuWithRun: Bot = {
@@ -423,9 +422,6 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       updatedAt: IsoDateTime.make("2026-12-06T00:10:00.000Z"),
       completedAt: IsoDateTime.make("2026-12-06T00:10:00.000Z"),
     } as unknown as Parameters<typeof BotMentionNotificationCard>[0]["notification"];
-
-    useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
-    const botThreadRef = { environmentId: envId, threadId: xuWithRun.threadId };
 
     await using screen = await render(
       <TooltipProvider>
@@ -468,42 +464,15 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       "[Evie文本审计-阶段2]18组盲法消融独立重复实验与盲化打包",
     );
 
-    // Top-right 3 controls & inline details panel are never CSS-hidden on Bot chats.
+    // Top-right 3 controls & inline details panel stay completely hidden on Bot chats;
+    // clicking the top Bot pill is the sole toggle for the Bot Cockpit.
     const controls = screen.container.querySelector<HTMLElement>(
       "[data-workspace-titlebar-controls]",
     );
     const inlineDetails = screen.container.querySelector<HTMLElement>(
       '[data-thread-details-panel="inline"]',
     );
-    expect(controls ? getComputedStyle(controls).display : "").not.toBe("none");
-    expect(inlineDetails ? getComputedStyle(inlineDetails).display : "").not.toBe("none");
-
-    // Bot chats default inline ThreadDetailsCard to closed, and clicking the top-right toggle opens & closes it.
-    expect(
-      selectThreadPanelOpen(
-        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-        botThreadRef,
-        "inline",
-        false,
-      ),
-    ).toBe(false);
-    useRightPanelStore.getState().toggleThreadPanel(botThreadRef, "inline", false);
-    expect(
-      selectThreadPanelOpen(
-        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-        botThreadRef,
-        "inline",
-        false,
-      ),
-    ).toBe(true);
-    useRightPanelStore.getState().toggleThreadPanel(botThreadRef, "inline", false);
-    expect(
-      selectThreadPanelOpen(
-        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-        botThreadRef,
-        "inline",
-        false,
-      ),
-    ).toBe(false);
+    expect(controls ? getComputedStyle(controls).display : "").toBe("none");
+    expect(inlineDetails ? getComputedStyle(inlineDetails).display : "").toBe("none");
   });
 });

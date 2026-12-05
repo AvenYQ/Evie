@@ -26,7 +26,6 @@ export function ThreadDetailsCard({
   threadRef,
   anchor,
   handle,
-  defaultInlineOpen = true,
   contentKey,
   onContextMenu,
   children,
@@ -34,8 +33,6 @@ export function ThreadDetailsCard({
   threadRef: ScopedThreadRef;
   anchor: RefObject<Element | null>;
   handle: ReturnType<typeof PopoverCreateHandle>;
-  /** Whether inline mode starts open when this thread has no explicit entry (false for Bot chats). */
-  defaultInlineOpen?: boolean;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
@@ -49,20 +46,10 @@ export function ThreadDetailsCard({
   const mode = placement ? "inline" : "popover";
   const topInset = canvas?.detailsCardTopInset ?? 0;
   const inlineOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(
-      state.threadPanelVisibilityByThreadKey,
-      threadRef,
-      "inline",
-      defaultInlineOpen,
-    ),
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
   const popoverOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(
-      state.threadPanelVisibilityByThreadKey,
-      threadRef,
-      "popover",
-      defaultInlineOpen,
-    ),
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
   );
   const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
   const [measurements, setMeasurements] = useState({
@@ -82,10 +69,8 @@ export function ThreadDetailsCard({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the popover flag in the right panel store when the derived mode turns inline
   useLayoutEffect(() => {
     if (mode === "inline" && popoverOpen)
-      useRightPanelStore
-        .getState()
-        .setThreadPanelOpen(threadRef, "popover", false, defaultInlineOpen);
-  }, [defaultInlineOpen, mode, popoverOpen, threadRef]);
+      useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false);
+  }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
   const threadKey = `${environmentId}:${threadId}`;
@@ -101,6 +86,11 @@ export function ThreadDetailsCard({
     if (inlineVisible) {
       const aside = inlineAsideRef.current;
       const parent = aside?.parentElement;
+      if (parent) {
+        for (const stale of parent.querySelectorAll("[data-weft-details-exit]")) {
+          stale.remove();
+        }
+      }
       prevInlineRef.current = aside && parent ? { threadKey, aside, parent } : null;
       return;
     }
@@ -132,9 +122,9 @@ export function ThreadDetailsCard({
     const animation = ghost.animate(
       [
         { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
-        { opacity: 0, transform: "translate3d(14px, -4px, 0) scale(0.97)" },
+        { opacity: 0, transform: "translate3d(18px, -4px, 0) scale(0.965)" },
       ],
-      { duration: 220, easing: EASE_DRAWER, fill: "forwards" },
+      { duration: 240, easing: EASE_DRAWER, fill: "forwards" },
     );
     animation.addEventListener("finish", () => ghost.remove(), { once: true });
     animation.addEventListener("cancel", () => ghost.remove(), { once: true });
@@ -225,9 +215,7 @@ export function ThreadDetailsCard({
           details.cancel();
           return;
         }
-        useRightPanelStore
-          .getState()
-          .setThreadPanelOpen(threadRef, "popover", open, defaultInlineOpen);
+        useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
       }}
     >
       {placement && inlineOpen ? (

@@ -326,13 +326,8 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     presentation: ThreadPanelPresentation,
     open: boolean,
-    defaultInlineOpen?: boolean,
   ) => void;
-  toggleThreadPanel: (
-    ref: ScopedThreadRef,
-    presentation: ThreadPanelPresentation,
-    defaultInlineOpen?: boolean,
-  ) => void;
+  toggleThreadPanel: (ref: ScopedThreadRef, presentation: ThreadPanelPresentation) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
 
@@ -344,11 +339,6 @@ const EMPTY_THREAD_STATE: ThreadRightPanelState = {
 
 const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
   inlineOpen: true,
-  popoverOpen: false,
-};
-
-const DEFAULT_CLOSED_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
-  inlineOpen: false,
   popoverOpen: false,
 };
 
@@ -528,14 +518,10 @@ const updateThreadPanelVisibilityMap = (
   byThreadKey: Record<string, ThreadPanelVisibility>,
   threadKey: string,
   updater: (current: ThreadPanelVisibility) => ThreadPanelVisibility,
-  defaultInlineOpen = true,
 ): Record<string, ThreadPanelVisibility> => {
-  const fallback = defaultInlineOpen
-    ? DEFAULT_THREAD_PANEL_VISIBILITY
-    : DEFAULT_CLOSED_THREAD_PANEL_VISIBILITY;
-  const current = byThreadKey[threadKey] ?? fallback;
+  const current = byThreadKey[threadKey] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
   const next = updater(current);
-  if (next.inlineOpen === defaultInlineOpen && !next.popoverOpen) {
+  if (next.inlineOpen && !next.popoverOpen) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
     return rest;
@@ -1499,7 +1485,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
-      setThreadPanelOpen: (ref, presentation, open, defaultInlineOpen = true) =>
+      setThreadPanelOpen: (ref, presentation, open) =>
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
@@ -1508,10 +1494,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               const key = presentation === "inline" ? "inlineOpen" : "popoverOpen";
               return visibility[key] === open ? visibility : { ...visibility, [key]: open };
             },
-            defaultInlineOpen,
           ),
         })),
-      toggleThreadPanel: (ref, presentation, defaultInlineOpen = true) =>
+      toggleThreadPanel: (ref, presentation) =>
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
             state.threadPanelVisibilityByThreadKey,
@@ -1520,7 +1505,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               presentation === "inline"
                 ? { ...visibility, inlineOpen: !visibility.inlineOpen }
                 : { ...visibility, popoverOpen: !visibility.popoverOpen },
-            defaultInlineOpen,
           ),
         })),
       removeThread: (ref) =>
@@ -1649,22 +1633,17 @@ export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
 export function selectThreadPanelVisibility(
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,
-  defaultInlineOpen = true,
 ): ThreadPanelVisibility {
-  const fallback = defaultInlineOpen
-    ? DEFAULT_THREAD_PANEL_VISIBILITY
-    : DEFAULT_CLOSED_THREAD_PANEL_VISIBILITY;
-  if (!ref) return fallback;
-  return byThreadKey[scopedThreadKey(ref)] ?? fallback;
+  if (!ref) return DEFAULT_THREAD_PANEL_VISIBILITY;
+  return byThreadKey[scopedThreadKey(ref)] ?? DEFAULT_THREAD_PANEL_VISIBILITY;
 }
 
 export function selectThreadPanelOpen(
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,
   presentation: ThreadPanelPresentation,
-  defaultInlineOpen = true,
 ): boolean {
-  const visibility = selectThreadPanelVisibility(byThreadKey, ref, defaultInlineOpen);
+  const visibility = selectThreadPanelVisibility(byThreadKey, ref);
   return presentation === "inline" ? visibility.inlineOpen : visibility.popoverOpen;
 }
 

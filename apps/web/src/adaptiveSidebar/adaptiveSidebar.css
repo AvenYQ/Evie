@@ -190,7 +190,12 @@
   --sidebar-switch-ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-[data-panel-animations="true"][data-sidebar-switching] {
+[data-panel-animations="true"][data-sidebar-switching="expanding"] {
+  --sidebar-switch-duration: calc(var(--panel-animation-duration) + 40ms);
+}
+
+[data-panel-animations="true"][data-sidebar-switching="collapsing"],
+[data-panel-animations="true"][data-sidebar-switching=""] {
   --sidebar-switch-duration: var(--panel-animation-duration);
 }
 

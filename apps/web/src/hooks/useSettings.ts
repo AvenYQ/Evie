@@ -67,6 +67,7 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
+const EVIE_PANEL_ANIMATION_MIGRATION_KEY = "evie:panel-animations-default-v1";
 
 type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
@@ -155,7 +156,30 @@ async function hydrateClientSettings(): Promise<void> {
         return;
       }
       if (persistedSettings) {
-        replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+        let merged: ClientSettings = { ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings };
+        let upgradedLegacyPanelAnimations = false;
+        if (typeof window !== "undefined") {
+          try {
+            if (window.localStorage.getItem(EVIE_PANEL_ANIMATION_MIGRATION_KEY) !== "1") {
+              window.localStorage.setItem(EVIE_PANEL_ANIMATION_MIGRATION_KEY, "1");
+              if (merged.panelAnimationDurationMs === 0) {
+                merged = {
+                  ...merged,
+                  panelAnimationDurationMs: DEFAULT_CLIENT_SETTINGS.panelAnimationDurationMs,
+                };
+                upgradedLegacyPanelAnimations = true;
+              }
+            }
+          } catch {
+            // Storage access may be blocked in restricted contexts; keep hydrated snapshot.
+          }
+        }
+        replaceClientSettingsSnapshot(merged);
+        if (upgradedLegacyPanelAnimations) {
+          void enqueueClientSettingsPersistence(() =>
+            defaultClientSettingsPersistence(merged),
+          ).catch(() => undefined);
+        }
       }
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
