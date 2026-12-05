@@ -56,12 +56,12 @@ let colorProbeCtx: CanvasRenderingContext2D | null | undefined;
 let themeTokenEpoch = 0;
 const resolvedRgbCache = new Map<string, Rgb | null>();
 
-export function invalidateWeftThemeTokenCache(): void {
+function invalidateWeftThemeTokenCache(): void {
   themeTokenEpoch += 1;
   resolvedRgbCache.clear();
 }
 
-export function rgbToHex(rgb: Rgb): string {
+function rgbToHex(rgb: Rgb): string {
   const clamp = (channel: number) =>
     Math.max(0, Math.min(255, Math.round(channel)))
       .toString(16)
@@ -76,7 +76,7 @@ export function hexToRgbChannels(hex: string): string {
   return `${r}, ${g}, ${b}`;
 }
 
-export function parseCssColorToRgb(raw: string): Rgb | null {
+function parseCssColorToRgb(raw: string): Rgb | null {
   const text = raw.trim();
   if (!text || text.includes("var(")) return null;
 
