@@ -110,6 +110,8 @@ export function BotAvatar({
   const config = resolveBotAvatarConfig(botId, appearance);
   const reducedMotion = prefersReducedMotion();
   const shouldAnimate = !reducedMotion && (live || hovered || state !== "idle");
+  // Static mode repaints directly per state; animated engines mount once and blend state updates in place.
+  const mountState: BotAvatarState = shouldAnimate ? "idle" : state;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative WebGL2/SVG avatar engines into the host DOM element and cleans up on unmount or appearance change
   useEffect(() => {
@@ -121,7 +123,7 @@ export function BotAvatar({
 
     if (config.engine === "grok") {
       const shape = grokShapeFor(config.icon);
-      const grokState = grokStateForState(state);
+      const grokState = grokStateForState(mountState);
       const pinnedHex = grok.pinnedColor(shape);
       const color = (pinnedHex ? grok.colorValue(pinnedHex) : null) ?? config.color;
       if (!shouldAnimate) {
@@ -177,7 +179,7 @@ export function BotAvatar({
     }
 
     const def = openBotDefFor(config.icon);
-    const obState = openBotStateForState(state);
+    const obState = openBotStateForState(mountState);
     const material = openBotMaterialFor(config.engine);
 
     if (!shouldAnimate) {
@@ -224,7 +226,34 @@ export function BotAvatar({
     } catch {
       return;
     }
-  }, [config.engine, config.icon, config.color, size, shouldAnimate, interactive, state, safeId]);
+  }, [
+    config.engine,
+    config.icon,
+    config.color,
+    size,
+    shouldAnimate,
+    interactive,
+    mountState,
+    safeId,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blends live engine pose transitions smoothly in place without recreating WebGL2/SVG canvases
+  useEffect(() => {
+    if (!shouldAnimate) return;
+    if (config.engine === "grok") {
+      try {
+        grokControllerRef.current?.setState(grokStateForState(state));
+      } catch {
+        // Ignore state sync errors during controller teardown.
+      }
+      return;
+    }
+    try {
+      openBotMountedRef.current?.update({ state: openBotStateForState(state) });
+    } catch {
+      // Ignore state sync errors during canvas teardown.
+    }
+  }, [config.engine, shouldAnimate, state]);
 
   const handleInteractiveClick = () => {
     if (!interactive) return;

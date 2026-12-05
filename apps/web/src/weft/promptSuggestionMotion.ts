@@ -23,8 +23,8 @@ const EDITOR_SELECTOR =
 const SUGGESTION_ROOT_SELECTOR = '[data-weft-prompt-suggestion="true"]';
 const SUGGESTION_TEXT_SELECTOR = '[data-weft-suggestion-text="true"]';
 
-const CANVAS_PAD_X = 14;
-const CANVAS_PAD_Y = 22;
+const CANVAS_PAD_X = 0;
+const CANVAS_PAD_Y = 0;
 
 export const PROMPT_SUGGESTION_GLIDE_MS = 820;
 const RIM_TAIL_RATIO = 0.62;
@@ -437,7 +437,6 @@ class PromptSuggestionSurfaceController {
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly rimGlow: HTMLDivElement;
   private readonly outerBloom: HTMLDivElement;
-  private readonly bloomHost: HTMLElement;
   private readonly mutationObserver: MutationObserver | null;
 
   private rafId: number | null = null;
@@ -477,17 +476,9 @@ class PromptSuggestionSurfaceController {
     this.outerBloom.className = "weft-suggestion-bloom";
     this.outerBloom.setAttribute("aria-hidden", "true");
 
+    this.surface.insertBefore(this.outerBloom, this.surface.firstChild);
     this.surface.appendChild(this.canvas);
     this.surface.appendChild(this.rimGlow);
-
-    const composerHost = this.surface.closest<HTMLElement>('[data-slot="composer-host"]');
-    this.bloomHost = composerHost ?? this.surface;
-    if (composerHost) {
-      composerHost.insertBefore(this.outerBloom, composerHost.firstChild);
-    } else {
-      this.outerBloom.style.zIndex = "-1";
-      this.surface.insertBefore(this.outerBloom, this.surface.firstChild);
-    }
 
     this.surface.addEventListener("pointerenter", this.onPointerEnter, { passive: true });
     this.surface.addEventListener("pointermove", this.onPointerMove, { passive: true });
@@ -1986,9 +1977,9 @@ class PromptSuggestionSurfaceController {
         this.rimGlow.style.setProperty("--weft-rim-ry", `${rimRy.toFixed(1)}px`);
         this.rimGlow.style.opacity = rimAlpha.toFixed(3);
 
-        this.outerBloom.style.setProperty("--weft-rim-x", `${(rimX + 14).toFixed(1)}px`);
-        this.outerBloom.style.setProperty("--weft-bloom-rx", `${(rimRx + 36).toFixed(1)}px`);
-        this.outerBloom.style.setProperty("--weft-bloom-ry", `${(rimRy + 16).toFixed(1)}px`);
+        this.outerBloom.style.setProperty("--weft-rim-x", `${rimX.toFixed(1)}px`);
+        this.outerBloom.style.setProperty("--weft-bloom-rx", `${(rimRx + 24).toFixed(1)}px`);
+        this.outerBloom.style.setProperty("--weft-bloom-ry", `${(rimRy + 12).toFixed(1)}px`);
         this.outerBloom.style.opacity = bloomAlpha.toFixed(3);
       }
     }

@@ -20,17 +20,23 @@
   [data-app-sidebar]
   [data-sidebar="sidebar"]
   .drag-region
+  > :not(.sidebar-stage-backdrop),
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  :has(> [data-slot="scroll-area"])
+  > :first-child:not([data-slot="scroll-area"]):not(:has(> [data-sidebar="group"]))
   > :not(.sidebar-stage-backdrop) {
   opacity: 0;
   pointer-events: none;
 }
 
-/* Hide upstream's full-width search input wrapper above the scroll viewport; CompactBotsRail renders its own centered search icon. */
+/* Hide upstream's fixedHeader search+new-thread bar above the scroll viewport; CompactBotsRail renders its own single centered search icon. */
 [data-sidebar-compact="true"]
   [data-app-sidebar]
   [data-sidebar="sidebar"]
   :has(> [data-slot="scroll-area"])
-  > :first-child:not([data-slot="scroll-area"]) {
+  > div:has(> [data-sidebar="group"]) {
   display: none;
 }
 
@@ -76,7 +82,18 @@
 [data-sidebar-compact="true"]
   [data-app-sidebar]
   [data-sidebar="footer"]
-  [data-sidebar="menu-button"] {
+  [data-sidebar="menu-item"] {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 100%;
+  margin-inline: 0;
+}
+
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  [data-sidebar="footer"]
+  :is([data-sidebar="menu-button"], [data-sidebar="menu-item"] > button) {
   justify-content: center;
   width: 2.5rem;
   height: 2.5rem;

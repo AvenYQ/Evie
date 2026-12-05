@@ -24,13 +24,53 @@ export interface OpenBotCanvasSurface {
   readonly wrap: HTMLDivElement;
 }
 
+export interface OpenBotPoseResult {
+  readonly yaw?: number;
+  readonly pitch?: number;
+  readonly roll?: number;
+  readonly lift?: number;
+  readonly sx?: number;
+  readonly sy?: number;
+  readonly gazeX?: number;
+  readonly gazeY?: number;
+  readonly blink?: number;
+  readonly squintL?: number;
+  readonly squintR?: number;
+  readonly eyes?: { readonly arc?: number; readonly slit?: number };
+  readonly ribbons?: number;
+  readonly cage?: number;
+  readonly sweep?: number;
+  readonly marks?: ReadonlyArray<unknown>;
+}
+
+export interface OpenBotPoseContext {
+  readonly seed: number;
+  readonly time: number;
+  readonly t: number;
+  readonly stateAge: number;
+  readonly mood: string;
+  readonly reducedMotion: boolean;
+  readonly live: number;
+  readonly sway: number;
+  wave(period: number, phase?: number): number;
+  readonly base: Required<OpenBotPoseResult>;
+  rest(speedFactor?: number): OpenBotPoseResult;
+}
+
+export interface OpenBotCustomState {
+  readonly id: string;
+  pose(ctx: OpenBotPoseContext): OpenBotPoseResult;
+}
+
+export type OpenBotStateInput = string | OpenBotCustomState;
+
 export interface OpenBotMountOptions {
   readonly definition: OpenBotAvatarDef;
   readonly color?: string;
   readonly eyeColor?: string;
   readonly material?: OpenBotMaterial;
   readonly depth?: number;
-  readonly state?: string;
+  readonly state?: OpenBotStateInput;
   readonly mood?: string;
   readonly followPointer?: boolean;
   readonly reducedMotion?: boolean | "system";
@@ -71,7 +111,7 @@ export function liveFrame(
   definition: OpenBotAvatarDef,
   options?: {
     readonly color?: string;
-    readonly state?: string;
+    readonly state?: OpenBotStateInput;
     readonly mood?: string;
     readonly size?: number;
     readonly reducedMotion?: boolean;

@@ -672,6 +672,13 @@ export function TasksView(props: TasksViewProps) {
     readyGroups,
   );
   const triggerTags = useMemo(() => agentTriggerTags(props.agents), [props.agents]);
+  const botTagLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const agent of props.agents) {
+      map.set(`bot:${agent.id}`, agent.name);
+    }
+    return map;
+  }, [props.agents]);
   const tagOptions = useMemo(
     () =>
       [
@@ -1221,7 +1228,7 @@ export function TasksView(props: TasksViewProps) {
           </td>
         ) : null}
         <td className="max-w-56 px-4 py-4 align-middle">
-          <TaskTagChips tags={task.tags} triggerTags={triggerTags} />
+          <TaskTagChips tags={task.tags} triggerTags={triggerTags} tagLabels={botTagLabels} />
         </td>
         <td className="py-4 pl-4 text-right align-middle whitespace-nowrap">
           <TableRunCounts

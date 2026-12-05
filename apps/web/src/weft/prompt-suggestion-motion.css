@@ -39,9 +39,11 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
 /* Canvas layer inside [data-chat-composer-main-surface="true"] for themed aura, gliding caret & trailing motes */
 .weft-suggestion-canvas {
   position: absolute;
-  inset: -22px -14px;
-  width: calc(100% + 28px);
-  height: calc(100% + 44px);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
   pointer-events: none;
   z-index: 4;
 }
@@ -56,7 +58,7 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
     )
   );
   position: absolute;
-  inset: -1px;
+  inset: 0;
   border-radius: inherit;
   padding: 1.25px;
   pointer-events: none;
@@ -84,7 +86,7 @@ html[data-theme-id="evie-craft"] .weft-suggestion-rim {
   padding: 1px;
 }
 
-/* Soft outer bloom gliding behind the composer card */
+/* Soft inner bloom strictly clipped to the composer card's rounded border */
 .weft-suggestion-bloom {
   --_weft-bloom-hue: var(
     --weft-suggestion-bloom-color,
@@ -94,18 +96,19 @@ html[data-theme-id="evie-craft"] .weft-suggestion-rim {
     )
   );
   position: absolute;
-  inset: -14px;
-  border-radius: calc(var(--weft-composer-radius, 1rem) + 12px);
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
   pointer-events: none;
-  z-index: 0;
+  z-index: 2;
   opacity: 0;
   background: radial-gradient(
-    var(--weft-bloom-rx, 196px) var(--weft-bloom-ry, 102px) at var(--weft-rim-x, 50%) 34%,
-    color-mix(in srgb, var(--_weft-bloom-hue) 42%, transparent) 0%,
-    color-mix(in srgb, var(--_weft-bloom-hue) 16%, transparent) 48%,
-    transparent 76%
+    var(--weft-bloom-rx, 180px) var(--weft-bloom-ry, 88px) at var(--weft-rim-x, 50%) 34%,
+    color-mix(in srgb, var(--_weft-bloom-hue) 28%, transparent) 0%,
+    color-mix(in srgb, var(--_weft-bloom-hue) 12%, transparent) 46%,
+    color-mix(in srgb, var(--_weft-bloom-hue) 4%, transparent) 72%,
+    transparent 100%
   );
-  filter: blur(12px);
   will-change: opacity, background;
 }
 

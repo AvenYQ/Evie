@@ -138,6 +138,7 @@ import {
 } from "./botData.tsx";
 
 export {
+  BotAvatar,
   BOTS_ORDER_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
   botOrderKey,
@@ -997,7 +998,7 @@ function CompactBotsRail(props: {
   return (
     <div
       data-testid="sidebar-bots-compact-rail"
-      className="flex flex-col items-center gap-2 px-1 py-1"
+      className="flex flex-col items-center gap-1.5 px-1 py-1"
     >
       <Tooltip>
         <TooltipTrigger
@@ -1123,7 +1124,7 @@ function CompactBotRailItem(props: {
       onClick={props.onOpen}
       className={cn(
         "relative inline-flex cursor-pointer items-center justify-center outline-none transition-all duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
-        props.pinned ? "size-14 rounded-2xl" : "size-11 rounded-xl",
+        props.pinned ? "size-12 rounded-2xl" : "size-10 rounded-xl",
         props.active
           ? "bg-sidebar-row-active shadow-xs ring-1 ring-inset ring-sidebar-border/80"
           : "hover:scale-[1.06] hover:bg-sidebar-row-hover/85",
@@ -1132,7 +1133,7 @@ function CompactBotRailItem(props: {
       <BotAvatar
         botId={props.bot.agent.id}
         appearance={props.bot.appearance}
-        size={props.pinned ? 46 : 34}
+        size={props.pinned ? 38 : 32}
         state={avatarState}
         live={props.pinned || props.active}
       />
