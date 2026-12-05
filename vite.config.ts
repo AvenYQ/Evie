@@ -716,6 +716,7 @@ export default defineConfig({
           "apps/mobile/src/features/development/**",
           "packages/client-runtime/src/rpc/**",
           "packages/tasks-web/src/bots/avatar/avatarCatalog.ts",
+          "packages/tasks-web/src/bots/avatar/evieOriginalShapes.ts",
           "packages/tasks-web/src/bots/botBlueprints.ts",
         ],
         rules: { "t3code/no-untranslated-copy": "error" },
@@ -846,7 +847,10 @@ export default defineConfig({
         },
       },
       {
-        files: ["apps/web/src/weft/**/*.evie.browser.test.{ts,tsx}"],
+        files: [
+          "apps/web/src/weft/**/*.evie.browser.test.{ts,tsx}",
+          "apps/web/src/adaptiveSidebar/**/*.evie.browser.test.{ts,tsx}",
+        ],
         rules: {
           "t3code/no-browser-test-top-level-side-effects": [
             "error",

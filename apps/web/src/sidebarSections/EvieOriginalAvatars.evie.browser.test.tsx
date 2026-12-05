@@ -1,6 +1,3 @@
-import "../index.css";
-import "../weft/weft.css";
-
 import { BotAvatar } from "@t3tools/tasks-web/bots";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

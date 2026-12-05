@@ -5,6 +5,8 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { sameTaskStatus, type Bot, type TaskAgentRun } from "@t3tools/tasks-contracts/v1";
+import { msg, useMessages } from "gt-react";
+import { m, type MessageResolver } from "../../../../apps/web/src/i18n/messages.ts";
 import { useQuietThreadProjection } from "../../../../apps/web/src/state/entities.ts";
 import { readTasksWebAccess, readTasksWebClient } from "../environmentApi.ts";
 import { useBots } from "./botData.tsx";
@@ -124,13 +126,16 @@ interface MutableEntry {
  * delegated Bot task runs, direct `t3_thread_send`/`t3_thread_read`, `@Bot` mentions,
  * incoming messages from peer Bots, and app-owned subagents.
  */
-export function buildBotCollaborations(input: {
-  readonly currentBot: Bot;
-  readonly bots: ReadonlyArray<Bot>;
-  readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
-  readonly runs: ReadonlyArray<TaskAgentRun>;
-  readonly projection: Pick<ThreadStructure, "turnItems" | "subagents"> | null;
-}): ReadonlyArray<BotCollaborationItem> {
+export function buildBotCollaborations(
+  input: {
+    readonly currentBot: Bot;
+    readonly bots: ReadonlyArray<Bot>;
+    readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
+    readonly runs: ReadonlyArray<TaskAgentRun>;
+    readonly projection: Pick<ThreadStructure, "turnItems" | "subagents"> | null;
+  },
+  resolve: MessageResolver = m,
+): ReadonlyArray<BotCollaborationItem> {
   const botsByAgentId = new Map<string, Bot>();
   const botsByThreadId = new Map<string, Bot>();
   for (const entry of input.bots) {
@@ -370,14 +375,15 @@ export function buildBotCollaborations(input: {
     for (const subagent of input.projection.subagents) {
       if (subagent.childThreadId === null) continue;
       const peerBot = botsByThreadId.get(subagent.childThreadId) ?? null;
+      const fallbackSubagentTitle = subagent.title?.trim() || resolve(msg("Subagent"));
       upsert({
         key: `thread:${subagent.childThreadId}`,
         kind: "subagent",
         direction: "outgoing",
         status: subagentStatusToCollaborationStatus(subagent.status),
         peerBot,
-        peerName: peerBot?.agent.name ?? (subagent.title?.trim() || "Subagent"),
-        title: subagent.title?.trim() || "Subagent",
+        peerName: peerBot?.agent.name ?? fallbackSubagentTitle,
+        title: fallbackSubagentTitle,
         sentPreview: trimSnippet(subagent.prompt),
         replyPreview: trimSnippet(subagent.result ?? subagent.progress),
         targetThreadId: subagent.childThreadId,
@@ -550,6 +556,7 @@ export function useBotCollaborations(
   readonly isEmptyMainChat: boolean;
 } {
   const enabled = provided?.enabled ?? true;
+  const resolve = useMessages();
   const { bots: liveBots } = useBots(environmentId);
   const needsTasks = enabled && (provided?.tasks === undefined || provided?.runs === undefined);
   const fallbackSnapshot = useBotTasksSnapshot(environmentId, bot, { enabled: needsTasks });
@@ -566,15 +573,18 @@ export function useBotCollaborations(
   const items = useMemo(
     () =>
       enabled
-        ? buildBotCollaborations({
-            currentBot: bot,
-            bots,
-            tasks,
-            runs,
-            projection: thread?.projection ?? null,
-          })
+        ? buildBotCollaborations(
+            {
+              currentBot: bot,
+              bots,
+              tasks,
+              runs,
+              projection: thread?.projection ?? null,
+            },
+            resolve,
+          )
         : [],
-    [bot, bots, enabled, tasks, runs, thread],
+    [bot, bots, enabled, tasks, runs, thread, resolve],
   );
   const activeCount = useMemo(
     () => items.filter((item) => item.status === "live" || item.status === "waiting").length,

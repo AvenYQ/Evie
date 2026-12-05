@@ -17,7 +17,7 @@ echo "==> 2/8 Evie 主题、多语言词库与代码静态门禁 (build-themes +
 node "$REPO/weft/build-themes.mjs" --check
 node scripts/i18n-check.ts
 node "$REPO/weft/check-evie-zh.mjs"
-vp lint weft scripts/check-evie-identity.ts scripts/check-evie-governance.ts scripts/i18n-check.ts scripts/lib/evie-branding.ts scripts/lib/evie-governance.ts scripts/lib/evie-zh.ts scripts/lib/i18n-catalog-order.ts oxlint-plugin-t3code apps/desktop/src/weft apps/web/src/weft apps/web/src/product apps/web/src/sidebarSections apps/server/src/product packages/tasks-contracts packages/tasks-server packages/tasks-web
+vp lint weft scripts/check-evie-identity.ts scripts/check-evie-governance.ts scripts/i18n-check.ts scripts/lib/evie-branding.ts scripts/lib/evie-governance.ts scripts/lib/evie-zh.ts scripts/lib/i18n-catalog-order.ts oxlint-plugin-t3code apps/desktop/src/weft apps/web/src/weft apps/web/src/product apps/web/src/sidebarSections apps/web/src/adaptiveSidebar apps/server/src/product packages/tasks-contracts packages/tasks-server packages/tasks-web
 
 echo "==> 3/8 Evie 回归用例 (.evie.test)"
 vp test run .evie.test
@@ -28,8 +28,8 @@ vp run --filter @t3tools/tasks-server test
 vp run --filter @t3tools/tasks-web test
 vp run --filter @t3tools/tasks-contracts --filter @t3tools/tasks-server --filter @t3tools/tasks-web typecheck
 
-echo "==> 5/8 Web 浏览器回归测试（src/weft + src/sidebarSections）与 Typecheck"
-(cd apps/web && vp test run src/weft src/sidebarSections --retry 2 && vp run typecheck)
+echo "==> 5/8 Web 浏览器回归测试（src/weft + src/sidebarSections + src/adaptiveSidebar）与 Typecheck"
+(cd apps/web && vp test run src/weft src/sidebarSections src/adaptiveSidebar --retry 2 && vp run typecheck)
 
 echo "==> 6/8 Desktop 测试（src/weft + src/updates）与 Typecheck"
 (cd apps/desktop && vp test run src/weft src/updates && vp run typecheck)

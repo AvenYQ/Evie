@@ -1,6 +1,3 @@
-import "../index.css";
-import "../weft/weft.css";
-
 import {
   EnvironmentId,
   IsoDateTime,
@@ -29,9 +26,6 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../components/WorkspaceBreadcrumb";
-import { initializeI18n } from "../i18n/initializeI18n";
-
-initializeI18n();
 
 function makeBot(
   id: string,

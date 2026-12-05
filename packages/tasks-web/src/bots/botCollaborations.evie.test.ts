@@ -174,4 +174,48 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
     expect(incomingItems[0]?.targetThreadId).toBe(runThreadId);
     expect(incomingItems[0]?.peerChatThreadId).toBe(lead.threadId);
   });
+
+  it("localizes untitled subagent fallback through MessageResolver while defaulting to English", () => {
+    const lead = makeBot("bot:lead", "吏部尚书·蹇义", "thread-lead", "统筹协调");
+    const subagentProjection = {
+      turnItems: [],
+      subagents: [
+        {
+          childThreadId: ThreadId.make("thread-sub-1"),
+          title: "   ",
+          status: "running",
+          prompt: "检查边界情况",
+          result: null,
+          progress: null,
+          startedAt: "2026-12-05T11:00:00.000Z",
+          updatedAt: "2026-12-05T11:00:00.000Z",
+          completedAt: null,
+        },
+      ],
+    } as unknown as Parameters<typeof buildBotCollaborations>[0]["projection"];
+
+    const defaultItems = buildBotCollaborations({
+      currentBot: lead,
+      bots: [lead],
+      tasks: [],
+      runs: [],
+      projection: subagentProjection,
+    });
+    expect(defaultItems).toHaveLength(1);
+    expect(defaultItems[0]?.peerName).toBe("Subagent");
+    expect(defaultItems[0]?.title).toBe("Subagent");
+
+    const zhItems = buildBotCollaborations(
+      {
+        currentBot: lead,
+        bots: [lead],
+        tasks: [],
+        runs: [],
+        projection: subagentProjection,
+      },
+      ((message: unknown) => (message === "Subagent" ? "子智能体" : String(message))) as never,
+    );
+    expect(zhItems[0]?.peerName).toBe("子智能体");
+    expect(zhItems[0]?.title).toBe("子智能体");
+  });
 });

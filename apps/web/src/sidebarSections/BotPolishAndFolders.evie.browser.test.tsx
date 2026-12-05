@@ -1,6 +1,3 @@
-import "../index.css";
-import "../weft/weft.css";
-
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { BotAvatar } from "@t3tools/tasks-web/bots";
@@ -11,9 +8,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { initializeI18n } from "../i18n/initializeI18n";
-
-initializeI18n();
 
 const AVATAR_STATES = ["idle", "thinking", "working", "waiting", "done", "blocked"] as const;
 

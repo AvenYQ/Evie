@@ -8,13 +8,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import "./weft.css";
 
-import { initializeI18n } from "../i18n/initializeI18n";
 import type { PendingApproval } from "../session-logic";
 import { render } from "../../test/render";
 import { ComposerApprovalCard } from "./ComposerApprovalCard";
 import { ComposerChildApprovalCard } from "./ComposerChildApprovalCard";
-
-initializeI18n();
 
 const parentApproval: PendingApproval = {
   requestId: RuntimeRequestId.make("req-parent"),
