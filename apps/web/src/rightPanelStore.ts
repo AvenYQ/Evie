@@ -142,7 +142,19 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
+const BOT_INSPECTOR_SURFACE_ID = "feature:bot.inspector";
+
+function isBotInspectorOnlyPanel(state: {
+  readonly activeSurfaceId: string | null;
+  readonly surfaces: ReadonlyArray<RightPanelSurface>;
+}): boolean {
+  return (
+    state.activeSurfaceId === BOT_INSPECTOR_SURFACE_ID &&
+    state.surfaces.length > 0 &&
+    state.surfaces.every((surface) => surface.id === BOT_INSPECTOR_SURFACE_ID)
+  );
+}
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -643,7 +655,10 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
-export function migratePersistedRightPanelState(persistedState: unknown): {
+export function migratePersistedRightPanelState(
+  persistedState: unknown,
+  persistedVersion?: number,
+): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
 } {
@@ -791,14 +806,22 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                 : rawActiveSurfaceId === "pull-request"
                   ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
                   : null;
-              const isOpen =
+              const rawIsOpen =
                 surfaces.length > 0 &&
                 (typeof validThreadState?.isOpen === "boolean"
                   ? validThreadState.isOpen
                   : persistedActiveSurfaceId !== null);
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
-                (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+                (rawIsOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+              // Close legacy auto-opened Bot Cockpit panels from pre-v18 builds so every Bot chat
+              // opens consistently serene until the user clicks the top Bot avatar pill.
+              const isOpen =
+                rawIsOpen &&
+                !(
+                  (persistedVersion === undefined || persistedVersion < 18) &&
+                  isBotInspectorOnlyPanel({ activeSurfaceId, surfaces })
+                );
               return [
                 threadKey,
                 {
@@ -1524,7 +1547,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               : [
                   [
                     threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
+                    {
+                      ...threadState,
+                      // Keep Bot Cockpit serene across reloads: don't reopen Bot settings automatically
+                      // when returning to a Bot chat after restart.
+                      isOpen: isBotInspectorOnlyPanel(threadState) ? false : threadState.isOpen,
+                      surfaces: threadState.surfaces.map(withoutReveal),
+                    },
                   ],
                 ],
           ),

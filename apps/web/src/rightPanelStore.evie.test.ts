@@ -107,4 +107,27 @@ describe("rightPanelStore feature surfaces & v16->v17 migration", () => {
       surfaces: [{ id: "feature:tasks", kind: "feature", featureSurfaceId: "tasks" }],
     });
   });
+
+  it("closes legacy auto-opened bot.inspector right panels on v17->v18 migration", () => {
+    const persisted = {
+      byThreadKey: {
+        [keyA]: {
+          isOpen: true,
+          activeSurfaceId: "feature:bot.inspector",
+          surfaces: [
+            { id: "feature:bot.inspector", kind: "feature", featureSurfaceId: "bot.inspector" },
+          ],
+        },
+      },
+    };
+
+    const migrated = migratePersistedRightPanelState(persisted, 17);
+    expect(migrated.byThreadKey[keyA]).toEqual({
+      isOpen: false,
+      activeSurfaceId: "feature:bot.inspector",
+      surfaces: [
+        { id: "feature:bot.inspector", kind: "feature", featureSurfaceId: "bot.inspector" },
+      ],
+    });
+  });
 });
