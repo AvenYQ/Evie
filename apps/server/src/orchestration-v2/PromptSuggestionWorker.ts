@@ -8,12 +8,15 @@ import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
+  textGeneratorForSelection,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type ProjectId,
   type ProviderDriverKind,
+  type ProviderInstanceId,
   type RunId,
+  type ServerProvider,
   type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -204,6 +207,108 @@ export function formatPromptSuggestionContext(input: {
   };
 }
 
+/**
+ * Ordered, deduplicated text-generation candidates for prompt suggestions.
+ * Skips primaries `TextGeneration` would silently reroute so a failing fallback is not retried twice.
+ */
+export function resolvePromptSuggestionCandidates(input: {
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId;
+  readonly snapshots: ReadonlyArray<ServerProvider>;
+  readonly now: number;
+}): ReadonlyArray<ModelSelection> {
+  const { settings, projectId, snapshots, now } = input;
+  const primary = settings.textGenerationModelSelection;
+  const candidates: Array<ModelSelection> = [];
+  const excludedInstanceIds = new Set<ProviderInstanceId>();
+
+  const configuredGenerator = textGeneratorForSelection(settings, primary.instanceId);
+  if (configuredGenerator !== undefined) {
+    if (configuredGenerator.enabled) {
+      candidates.push(primary);
+    }
+    excludedInstanceIds.add(primary.instanceId);
+  } else {
+    const selected = snapshots.find((provider) => provider.instanceId === primary.instanceId);
+    const primaryInstanceUnavailable =
+      selected !== undefined &&
+      (selected.enabled === false ||
+        !resolveProjectProviderInstanceEnabled(settings, projectId, primary.instanceId) ||
+        !isProviderAvailable(selected) ||
+        !isProviderTextGenerationCapable(selected) ||
+        (selected.status === "error" &&
+          (!selected.installed || selected.auth.status === "unauthenticated")));
+    const primaryModelUnavailable =
+      selected !== undefined &&
+      (selected.models.find((model) => model.slug === primary.model)?.supportsTextGeneration ===
+        false ||
+        exhaustedUsageWindow(selected, now, primary.model));
+
+    if (!primaryInstanceUnavailable && !primaryModelUnavailable) {
+      candidates.push(primary);
+      excludedInstanceIds.add(primary.instanceId);
+    } else if (primaryInstanceUnavailable) {
+      excludedInstanceIds.add(primary.instanceId);
+    }
+  }
+
+  const isEligibleFallback = (
+    instanceId: ProviderInstanceId,
+    _driver: ProviderDriverKind,
+    model: string,
+    allowSameAsPrimary: boolean,
+  ): boolean => {
+    if (excludedInstanceIds.has(instanceId)) {
+      return false;
+    }
+    if (!allowSameAsPrimary && instanceId === primary.instanceId) {
+      return false;
+    }
+    if (allowSameAsPrimary && instanceId === primary.instanceId && model === primary.model) {
+      return false;
+    }
+    const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
+    return (
+      provider?.enabled === true &&
+      resolveProjectProviderInstanceEnabled(settings, projectId, instanceId) &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.status !== "error" &&
+      isProviderAvailable(provider) &&
+      isProviderTextGenerationCapable(provider) &&
+      provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
+        false &&
+      !exhaustedUsageWindow(provider, now, model)
+    );
+  };
+
+  while (true) {
+    const next = fallbackTextGenerationModelSelection(
+      settings.providerInstances,
+      (instanceId, driver, model) => isEligibleFallback(instanceId, driver, model, false),
+      { defaultModelSelection: settings.defaultModelSelection },
+    );
+    if (next === null) {
+      break;
+    }
+    excludedInstanceIds.add(next.instanceId);
+    candidates.push(next);
+  }
+
+  if (!excludedInstanceIds.has(primary.instanceId)) {
+    const sameInstanceFallback = fallbackTextGenerationModelSelection(
+      settings.providerInstances,
+      (instanceId, driver, model) => isEligibleFallback(instanceId, driver, model, true),
+      { defaultModelSelection: settings.defaultModelSelection },
+    );
+    if (sameInstanceFallback !== null) {
+      candidates.push(sameInstanceFallback);
+    }
+  }
+
+  return candidates;
+}
+
 export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -254,41 +359,21 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
         return instance?.driverKind;
       });
 
-      const resolveFallbackModelSelection = Effect.fn(
-        "PromptSuggestionWorker.resolveFallbackModelSelection",
-      )(function* (
-        settings: ServerSettings,
-        projectId: ProjectId,
-        failedSelection: ModelSelection,
-      ) {
+      const resolveCandidateModelSelections = Effect.fn(
+        "PromptSuggestionWorker.resolveCandidateModelSelections",
+      )(function* (settings: ServerSettings, projectId: ProjectId) {
         const instances = yield* providerInstances.listInstances;
         const snapshots = yield* Effect.forEach(
           instances,
           (instance) => instance.snapshot.getSnapshot,
         );
         const now = DateTime.toEpochMillis(yield* DateTime.now);
-        return fallbackTextGenerationModelSelection(
-          settings.providerInstances,
-          (instanceId, _driver, model) => {
-            if (instanceId === failedSelection.instanceId) {
-              return false;
-            }
-            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
-            return (
-              provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(settings, projectId, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
-              !exhaustedUsageWindow(provider, now, model)
-            );
-          },
-          { defaultModelSelection: settings.defaultModelSelection },
-        );
+        return resolvePromptSuggestionCandidates({
+          settings,
+          projectId,
+          snapshots,
+          now,
+        });
       });
 
       const runSuggestionGeneration = Effect.fn("PromptSuggestionWorker.runSuggestionGeneration")(
@@ -298,7 +383,13 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
           readonly projectId: ProjectId;
           readonly settings: ServerSettings;
         }) {
-          const primarySelection = input.settings.textGenerationModelSelection;
+          const candidates = yield* resolveCandidateModelSelections(
+            input.settings,
+            input.projectId,
+          );
+          if (candidates.length === 0) {
+            return null;
+          }
           const attempt = (modelSelection: ModelSelection) =>
             textGeneration
               .generatePromptSuggestion({
@@ -317,43 +408,32 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
                 ),
               );
 
-          return yield* attempt(primarySelection).pipe(
-            Effect.catchCauseIf(
-              (primaryCause) => !Cause.hasInterruptsOnly(primaryCause),
-              (primaryCause) =>
-                Effect.logDebug("orchestration-v2.prompt-suggestion-primary-failed", {
-                  instanceId: primarySelection.instanceId,
-                  model: primarySelection.model,
-                  cause: primaryCause,
-                }).pipe(
-                  Effect.andThen(
-                    resolveFallbackModelSelection(
-                      input.settings,
-                      input.projectId,
-                      primarySelection,
-                    ),
-                  ),
-                  Effect.flatMap((fallbackSelection) =>
-                    fallbackSelection === null
-                      ? Effect.succeed(null)
-                      : attempt(fallbackSelection).pipe(
-                          Effect.catchCauseIf(
-                            (fallbackCause) => !Cause.hasInterruptsOnly(fallbackCause),
-                            (fallbackCause) =>
-                              Effect.logDebug(
-                                "orchestration-v2.prompt-suggestion-fallback-provider-failed",
-                                {
-                                  instanceId: fallbackSelection.instanceId,
-                                  model: fallbackSelection.model,
-                                  cause: fallbackCause,
-                                },
-                              ).pipe(Effect.as(null)),
-                          ),
-                        ),
-                  ),
-                ),
-            ),
-          );
+          for (let index = 0; index < candidates.length; index += 1) {
+            const candidate = candidates[index];
+            if (candidate === undefined) continue;
+            const outcome = yield* attempt(candidate).pipe(
+              Effect.map((suggestion) => ({ ok: true as const, suggestion })),
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logDebug(
+                    index === 0
+                      ? "orchestration-v2.prompt-suggestion-primary-failed"
+                      : "orchestration-v2.prompt-suggestion-fallback-provider-failed",
+                    {
+                      instanceId: candidate.instanceId,
+                      model: candidate.model,
+                      attemptIndex: index,
+                      cause,
+                    },
+                  ).pipe(Effect.as({ ok: false as const })),
+              ),
+            );
+            if (outcome.ok) {
+              return outcome.suggestion;
+            }
+          }
+          return null;
         },
       );
 
