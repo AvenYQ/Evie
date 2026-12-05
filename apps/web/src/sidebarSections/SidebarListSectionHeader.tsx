@@ -27,6 +27,7 @@ export function SidebarListSectionHeader({
   testId,
   toggleTestId,
 }: SidebarListSectionHeaderProps) {
+  const isChatsSection = testId === "sidebar-chats-header";
   return (
     <li
       data-thread-selection-safe=""
@@ -34,6 +35,8 @@ export function SidebarListSectionHeader({
       data-weft-section={testId ?? label}
       className={cn(
         "group/sidebar-section relative mx-0.5 flex h-7 list-none items-center gap-1",
+        isChatsSection &&
+          "not-first:mt-2.5 not-first:h-auto not-first:border-t not-first:border-sidebar-border/45 not-first:pt-2",
         className,
       )}
     >

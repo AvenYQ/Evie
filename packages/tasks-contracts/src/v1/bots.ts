@@ -72,11 +72,26 @@ export const defaultBotPortrait = (id: string): BotPortraitId => {
 
 export const BotAppearanceStyle = Schema.Literals(["portrait", "character"]);
 
+export const botAvatarEngineIds = [
+  "openbot-fluffy",
+  "openbot-glass",
+  "openbot-flat",
+  "grok",
+] as const;
+export const BotAvatarEngineId = Schema.Literals(botAvatarEngineIds);
+export type BotAvatarEngineId = typeof BotAvatarEngineId.Type;
+
 export const BotAppearance = Schema.Struct({
   /** Which face the UI draws. Missing draws the portrait; both configs stay either way. */
   style: Schema.optional(BotAppearanceStyle),
   /** The picked portrait. Missing draws `defaultBotPortrait`. */
   portrait: Schema.optional(BotPortraitId),
+  /** Dual-engine animated avatar renderer (Evie). Missing derives a deterministic default from id. */
+  avatarEngine: Schema.optional(BotAvatarEngineId),
+  /** Engine-specific shape/icon id (e.g. "cat", "bunny", "cloud", "teardrop"). */
+  avatarIcon: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  /** Custom hex color (e.g. "#D97757") for animated avatar engines. */
+  avatarColor: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/))),
   // The shape character, drawn when `style` is "character"; older clients always draw it.
   shape: Schema.Literals([
     "drop",

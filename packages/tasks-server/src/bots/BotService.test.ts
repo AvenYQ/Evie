@@ -1136,6 +1136,48 @@ it.effect("a remember message is the user's entry and shows in the chat", () =>
   }),
 );
 
+it.effect(
+  "a Chinese 记住： message saves as a user-locked memory and dual-engine appearance round-trips",
+  () =>
+    Effect.gen(function* () {
+      const { gate, services } = yield* harness;
+      yield* Deferred.succeed(gate, undefined);
+      yield* Effect.gen(function* () {
+        const bots = yield* BotService;
+        const saved = yield* bots.save({
+          id: botId,
+          projectId: project,
+          allowedProjectIds: [project],
+          name: "VAVE 降本专家",
+          appearance: {
+            shape: "capsule",
+            color: "coral",
+            accessory: "none",
+            avatarEngine: "openbot-fluffy",
+            avatarIcon: "shield",
+            avatarColor: "#D97757",
+          },
+          config: {
+            role: "VAVE specialist",
+            instructions: "Track BOM cost savings.",
+            modelSelection,
+          },
+        });
+        assert.equal(saved.appearance?.avatarEngine, "openbot-fluffy");
+        assert.equal(saved.appearance?.avatarIcon, "shield");
+        assert.equal(saved.appearance?.avatarColor, "#D97757");
+
+        const { text } = yield* bots.context(
+          turn(saved.threadId, "记住：今年 VAVE 降本目标为 12%"),
+        );
+        assert.include(text, "is already saved as memory");
+        const [entry] = yield* bots.memory(botId);
+        assert.equal(entry?.owner, "user");
+        assert.equal(entry?.text, "今年 VAVE 降本目标为 12%");
+      }).pipe(Effect.provide(services));
+    }),
+);
+
 /** A metadata event as the orchestrator records a chat's rename, or with `generating` its automatic title. */
 const titled = (threadId: ThreadId, title: string, generating = false) =>
   ({

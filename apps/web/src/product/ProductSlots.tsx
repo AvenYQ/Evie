@@ -187,7 +187,13 @@ export function ProductChatHeaderAccessory(props: ExperimentalWebThreadAccessory
   return chatHeaderAccessoryElements(WEB_PRODUCT, props);
 }
 
-export function ProductSidebarSections(props?: { readonly featureId?: string }) {
+export function ProductSidebarSections(props?: {
+  readonly featureId?: string;
+  readonly placement?: "top" | "inline";
+}) {
+  // Evie renders feature sidebar sections (Bots) in the top SidebarFixedSections slot so
+  // upstream Sidebar.tsx's inline call needs no edits and never renders duplicates.
+  if (props?.placement !== "top") return null;
   return WEB_PRODUCT.features.flatMap((feature) =>
     feature.sidebarSection && (props?.featureId === undefined || feature.id === props.featureId)
       ? [createElement(feature.sidebarSection, { key: feature.id })]

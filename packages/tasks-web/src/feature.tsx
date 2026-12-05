@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { BotIcon, ListTodoIcon, UserIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import { msg } from "gt-react";
 
 // The pure host module, not the web extension API: the product entry imports
@@ -11,14 +11,8 @@ import {
   type ExperimentalWebThreadAccessoryProps,
 } from "../../../apps/web/src/product/WebFeature.ts";
 import { RememberedBotChatsHold } from "./bots/rememberedBotChats.ts";
-import { useShowSidebarBots } from "../../../apps/web/src/product/sidebarBotsVisibility.ts";
 import { TasksWebRpcGroup } from "./rpc/tasksRpcGroup.ts";
 
-const LazyNavigationRunCounts = lazy(() =>
-  import("./ui/TaskNavigationRunCounts.tsx").then((module) => ({
-    default: module.TaskNavigationRunCounts,
-  })),
-);
 const LazyThreadRunCounts = lazy(() =>
   import("./ui/TaskThreadRunCounts.tsx").then((module) => ({
     default: module.TaskThreadRunCounts,
@@ -82,8 +76,6 @@ function BotMentionNotificationCardSlot(props: ExperimentalWebNotificationCardPr
 }
 
 function SidebarBots() {
-  const [shown] = useShowSidebarBots();
-  if (!shown) return null;
   return (
     <Suspense fallback={<RememberedBotChatsHold />}>
       <LazySidebarBots />
@@ -91,17 +83,8 @@ function SidebarBots() {
   );
 }
 
-function NavigationRunCounts() {
-  return (
-    <Suspense fallback={null}>
-      <LazyNavigationRunCounts />
-    </Suspense>
-  );
-}
-
 /**
- * The open chat's run counts after its title; nothing while it has none. Being mounted only
- * for the open chat, it also marks the chat's finished runs seen when the person leaves.
+ * The open chat's run counts after its title and the bot identity pill on bot chats.
  */
 function ChatHeaderRunCounts(props: ExperimentalWebThreadAccessoryProps) {
   return (
@@ -114,8 +97,8 @@ function ChatHeaderRunCounts(props: ExperimentalWebThreadAccessoryProps) {
 }
 
 /**
- * Trusted build-time registration for the bundled first-party Tasks & Bots UI.
- * Automations, schedule reminders, and instruction updates stay unregistered until Batch 4.
+ * Trusted build-time registration for Evie's first-party Bots UI.
+ * Tasks & Workers navigation and right-panel tabs stay hidden in UI while keeping backend routes intact.
  */
 export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   id: "evie.tasks.web",
@@ -132,31 +115,12 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   sidebarSection: SidebarBots,
   rightPanelSurfaces: [
     {
-      id: "tasks",
-      label: msg("Tasks"),
-      description: msg("Every view in one tab, with its switches on top."),
-      shortcut: "K",
-      icon: ListTodoIcon,
-      load: () => import("./ui/TasksPanel.tsx"),
-    },
-    // One entry per Tasks view, each without the switches' header. Letters free of core's.
-    {
-      id: "tasks.mine",
-      label: msg("My tasks"),
-      description: msg("Your own tasks, with the week on top."),
-      shortcut: "Y",
-      icon: UserIcon,
-      load: () =>
-        import("./ui/TasksPanel.tsx").then((module) => ({ default: module.MyTasksPanel })),
-    },
-    {
-      id: "tasks.workers",
-      label: msg("Worker tasks"),
-      description: msg("The tasks your workers do."),
-      shortcut: "W",
+      id: "bot.inspector",
+      label: msg("Bot"),
+      description: msg("Overview, tasks, routines, memory, files, and SOUL.md for this bot."),
+      shortcut: "O",
       icon: BotIcon,
-      load: () =>
-        import("./ui/TasksPanel.tsx").then((module) => ({ default: module.WorkerTasksPanel })),
+      load: () => import("./bots/BotInspectorPanel.tsx"),
     },
   ],
   routes: [
@@ -165,22 +129,5 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
     { id: "agents", path: "/agents", load: () => import("./ui/AgentsRedirectRoute.tsx") },
     { id: "bots", path: "/bots", load: () => import("./bots/BotPage.tsx") },
   ],
-  navigation: [
-    {
-      id: "tasks",
-      label: msg("Tasks"),
-      path: "/tasks",
-      order: 20,
-      icon: ListTodoIcon,
-      accessory: NavigationRunCounts,
-    },
-    {
-      id: "agents",
-      label: msg("Workers"),
-      path: "/workers",
-      order: 30,
-      icon: BotIcon,
-      placement: "footer",
-    },
-  ],
+  navigation: [],
 });

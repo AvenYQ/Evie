@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon } from "lucide-react";
+import { PanelLeftCloseIcon, PanelLeftIcon, SearchIcon, SquarePenIcon } from "lucide-react";
 import {
+  useEffect,
   useState,
   useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
@@ -14,6 +15,8 @@ import {
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
   resolveThreadSidebarMaximumWidth,
 } from "../components/threadSidebarWidth";
+import { Button } from "../components/ui/button";
+import { useSidebar } from "../components/ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import {
   getLocalStorageItem,
@@ -109,6 +112,16 @@ const compactStore = (() => {
 export function useSidebarCompact(): boolean {
   const compact = useSyncExternalStore(compactStore.subscribe, compactStore.get, () => false);
   return compact && isAdaptive();
+}
+
+/** Toggles between expanded sidebar and the slim Bot icon rail with the switch transition. */
+export function toggleSidebarCompact() {
+  if (!isAdaptive()) return;
+  const wrapper = document.querySelector<HTMLElement>(
+    "[data-slot='sidebar-wrapper'][data-sidebar-compact]",
+  );
+  if (wrapper) markSidebarSwitching(wrapper);
+  compactStore.toggle();
 }
 
 function writeFullSidebarWidth(width: number) {
@@ -249,6 +262,44 @@ export function useSidebarToggle(toggleSidebar: () => void): () => void {
 /** Whether the layout shows upstream's sidebar toggle: always on phones, never on desktop here. */
 export function sidebarTriggerShown(isMobile: boolean): boolean {
   return isMobile || !isAdaptive();
+}
+
+/**
+ * Ensures desktop users upgrading from offcanvas collapse land in the slim icon rail
+ * rather than an unreachable hidden sidebar.
+ */
+export function useSyncAdaptiveDesktopSidebarOpen() {
+  const { isMobile, open, setOpen } = useSidebar();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- migrates persisted offcanvas-hidden desktop sidebar into the visible compact icon rail
+  useEffect(() => {
+    if (!isAdaptive() || isMobile || open) return;
+    compactStore.set(true);
+    setOpen(true);
+  }, [isMobile, open, setOpen]);
+}
+
+/** Desktop toggle button that switches between full sidebar and the slim Bot icon rail. */
+export function AdaptiveSidebarToggleButton(props: {
+  readonly variant: "ghost" | "media-navigation";
+  readonly className?: string;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  const compact = useSidebarCompact();
+  return (
+    <Button
+      size="icon"
+      variant={props.variant}
+      aria-label={gt`Toggle main sidebar`}
+      aria-pressed={!compact}
+      data-sidebar="trigger"
+      data-slot="sidebar-trigger"
+      onClick={props.onToggle}
+      className={props.className}
+    >
+      {compact ? <PanelLeftIcon className="size-4" /> : <PanelLeftCloseIcon className="size-4" />}
+    </Button>
+  );
 }
 
 /**

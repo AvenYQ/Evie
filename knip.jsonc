@@ -203,10 +203,13 @@
     },
     "packages/tasks-web": {
       "includeEntryExports": true,
-      // Batch 4 entries stay ignored until automations and reminders are wired in `feature.tsx`.
+      // Batch 4 and temporarily hidden Tasks/Workers surfaces stay ignored so knip stays clean.
       "ignore": [
+        "vendor/**",
         "src/planner/reminders/TaskReminderNotifications.tsx",
         "src/ui/AutomationsRoute.tsx",
+        "src/ui/TaskNavigationRunCounts.tsx",
+        "src/ui/TasksPanel.tsx",
       ],
     },
     "packages/effect-acp": {

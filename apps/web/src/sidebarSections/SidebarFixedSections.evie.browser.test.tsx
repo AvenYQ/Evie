@@ -102,19 +102,12 @@ describe("Evie sidebar sections", () => {
       { router: "/tasks" },
     );
 
-    // Top fixed section contains navigation only (no duplicate Projects filter list).
+    // Top fixed section hosts the Bots slot while Tasks & Workers navigation stays hidden.
     const fixed = screen.getByTestId("sidebar-fixed-sections");
     await expect.element(fixed).toBeInTheDocument();
     expect(screen.container.querySelector('[data-testid="sidebar-projects-section"]')).toBeNull();
-
-    const nav = screen.getByTestId("sidebar-nav-section");
-    const tasksButton = nav.getByRole("button", { name: "Tasks" });
-    await expect.element(tasksButton).toHaveAttribute("data-active", "true");
-    // Neutral active styling: no text-primary on active nav icon.
-    expect(tasksButton.element().querySelector(".text-primary")).toBeNull();
-    await expect
-      .element(nav.getByRole("button", { name: "Workers" }))
-      .toHaveAttribute("data-active", "false");
+    expect(screen.container.querySelector('[data-testid="sidebar-nav-section"]')).toBeNull();
+    await expect.element(screen.getByTestId("sidebar-bots-slot")).toBeInTheDocument();
 
     // In-list Projects and Chats headers live inside the same thread `<ul>` without folder parent attributes.
     const projectsHeader = screen.getByTestId("sidebar-projects-group-header");

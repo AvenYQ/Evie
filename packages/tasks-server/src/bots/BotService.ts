@@ -10,6 +10,7 @@ import {
   BOT_MEMORY_CONTEXT_BUDGET,
   BotAppearance,
   BotAppearanceStyle,
+  BotAvatarEngineId,
   BotPortraitId,
   type BotMemoryMode,
   BotWriteInput,
@@ -64,6 +65,9 @@ const decodeAppearance = Schema.decodeUnknownEffect(
         accessory: Schema.String,
         portrait: Schema.optional(Schema.String),
         style: Schema.optional(Schema.String),
+        avatarEngine: Schema.optional(Schema.String),
+        avatarIcon: Schema.optional(Schema.String),
+        avatarColor: Schema.optional(Schema.String),
       }),
     ),
   ),
@@ -71,6 +75,14 @@ const decodeAppearance = Schema.decodeUnknownEffect(
 const isAccessory = Schema.is(BotAppearance.fields.accessory);
 const isPortrait = Schema.is(BotPortraitId);
 const isStyle = Schema.is(BotAppearanceStyle);
+const isAvatarEngine = Schema.is(BotAvatarEngineId);
+const isAvatarColor = (value: unknown): value is string =>
+  typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
+const normalizedAvatarIcon = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 64 ? trimmed : undefined;
+};
 const decodeBotWrite = Schema.decodeUnknownEffect(BotWriteInput);
 const decodeMemoryWrite = Schema.decodeUnknownEffect(BotMemoryWriteInput);
 const fail = (message: string, code?: string) =>
@@ -292,6 +304,13 @@ const make = Effect.gen(function* () {
         color: appearance.color,
         accessory: isAccessory(appearance.accessory) ? appearance.accessory : "none",
         ...(isPortrait(appearance.portrait) ? { portrait: appearance.portrait } : {}),
+        ...(isAvatarEngine(appearance.avatarEngine)
+          ? { avatarEngine: appearance.avatarEngine }
+          : {}),
+        ...(normalizedAvatarIcon(appearance.avatarIcon) !== undefined
+          ? { avatarIcon: normalizedAvatarIcon(appearance.avatarIcon) }
+          : {}),
+        ...(isAvatarColor(appearance.avatarColor) ? { avatarColor: appearance.avatarColor } : {}),
       },
       memoryMode: memoryModeOf(row),
       threadId: ThreadId.make(row.threadId),
@@ -719,6 +738,15 @@ const make = Effect.gen(function* () {
             // Older clients send only the shape character; keep the choices they cannot see.
             ...(previous?.appearance?.style ? { style: previous.appearance.style } : {}),
             ...(previous?.appearance?.portrait ? { portrait: previous.appearance.portrait } : {}),
+            ...(previous?.appearance?.avatarEngine
+              ? { avatarEngine: previous.appearance.avatarEngine }
+              : {}),
+            ...(previous?.appearance?.avatarIcon
+              ? { avatarIcon: previous.appearance.avatarIcon }
+              : {}),
+            ...(previous?.appearance?.avatarColor
+              ? { avatarColor: previous.appearance.avatarColor }
+              : {}),
             ...input.appearance,
           };
     // Older clients may still send more projects; a bot works only in its own.
@@ -857,7 +885,7 @@ const make = Effect.gen(function* () {
     // Explicit requests are saved without a second model call. A stable message id
     // also stops a retried start from resurrecting a deleted or edited memory. Only the
     // person's own message counts: an agent posting into the chat must go through the model.
-    const explicit = /^(?:запомни|remember)\s*:\s*([\s\S]+)/iu.exec(input.text.trim());
+    const explicit = /^(?:запомни|remember|记住)\s*[:：]\s*([\s\S]+)/iu.exec(input.text.trim());
     // Without it the model, told to save what it is asked to remember, saves a duplicate.
     let savedNote = "";
     if (

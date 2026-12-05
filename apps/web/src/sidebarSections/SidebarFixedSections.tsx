@@ -8,7 +8,7 @@ import { useLocation } from "@tanstack/react-router";
 
 import { SidebarGroup, useSidebar } from "../components/ui/sidebar";
 import { WEB_PRODUCT } from "../product/productEntry";
-import { ProductSidebarNavigation } from "../product/ProductSlots";
+import { ProductSidebarNavigation, ProductSidebarSections } from "../product/ProductSlots";
 import { planSidebarSections, type SidebarSectionPlan, type SidebarThreadRow } from "./plan";
 
 const EMPTY_THREAD_LISTS = {
@@ -27,6 +27,10 @@ const REGISTERED_NAVIGATION = WEB_PRODUCT.navigation.map((item) => ({
 }));
 
 const NEVER_SCRATCH = () => false;
+
+const HAS_SIDEBAR_SECTIONS = WEB_PRODUCT.features.some(
+  (feature) => feature.sidebarSection !== undefined,
+);
 
 export interface SidebarFixedSectionsProps {
   readonly hidden?: boolean;
@@ -50,7 +54,7 @@ export function SidebarFixedSections({ hidden = false }: SidebarFixedSectionsPro
     (section): section is Extract<SidebarSectionPlan, { kind: "nav" }> => section.kind === "nav",
   );
 
-  if (navSection === undefined) return null;
+  if (navSection === undefined && !HAS_SIDEBAR_SECTIONS) return null;
 
   const closeMobileSidebar = () => {
     if (isMobile) setOpenMobile(false);
@@ -58,9 +62,19 @@ export function SidebarFixedSections({ hidden = false }: SidebarFixedSectionsPro
 
   return (
     <SidebarGroup data-testid="sidebar-fixed-sections" role="presentation">
-      <div data-testid="sidebar-nav-section">
-        <ProductSidebarNavigation rows={navSection.rows} onNavigate={closeMobileSidebar} />
-      </div>
+      {navSection !== undefined ? (
+        <div data-testid="sidebar-nav-section">
+          <ProductSidebarNavigation rows={navSection.rows} onNavigate={closeMobileSidebar} />
+        </div>
+      ) : null}
+      {HAS_SIDEBAR_SECTIONS ? (
+        <div
+          data-testid="sidebar-bots-slot"
+          className="[[data-sidebar-compact=false]_&]:border-b [[data-sidebar-compact=false]_&]:border-sidebar-border/45 [[data-sidebar-compact=false]_&]:pb-2"
+        >
+          <ProductSidebarSections placement="top" />
+        </div>
+      ) : null}
     </SidebarGroup>
   );
 }

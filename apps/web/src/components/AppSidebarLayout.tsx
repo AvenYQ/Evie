@@ -39,6 +39,13 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
+import {
+  AdaptiveSidebarToggleButton,
+  sidebarTriggerShown,
+  useAdaptiveSidebar,
+  useSidebarToggle,
+  useSyncAdaptiveDesktopSidebarOpen,
+} from "../adaptiveSidebar/adaptiveSidebar";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
@@ -321,7 +328,9 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const { isMobile, toggleSidebar: rawToggleSidebar } = useSidebar();
+  const toggleSidebar = useSidebarToggle(rawToggleSidebar);
+  useSyncAdaptiveDesktopSidebarOpen();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -397,14 +406,22 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       {showSidebar ? (
         <SharedTooltipTrigger
           render={
-            <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-              className={cn(
-                "pointer-events-auto",
-                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-              )}
-              aria-label={gt`Toggle main sidebar`}
-            />
+            sidebarTriggerShown(isMobile) ? (
+              <SidebarTrigger
+                variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+                className={cn(
+                  "pointer-events-auto",
+                  isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+                )}
+                aria-label={gt`Toggle main sidebar`}
+              />
+            ) : (
+              <AdaptiveSidebarToggleButton
+                variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+                className="pointer-events-auto"
+                onToggle={toggleSidebar}
+              />
+            )
           }
           label={
             shortcutLabel
@@ -441,9 +458,14 @@ export function AppSidebarLayout({
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
+  const adaptive = useAdaptiveSidebar(viewportWidth);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
+    if (adaptive) {
+      adaptive.reset();
+      return;
+    }
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
     } catch (error) {
@@ -461,7 +483,9 @@ export function AppSidebarLayout({
       : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
-    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
+    "--sidebar-width":
+      adaptive?.cssWidth ??
+      `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
@@ -471,6 +495,7 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        data-sidebar-compact={adaptive ? String(adaptive.compact) : undefined}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
@@ -484,16 +509,29 @@ export function AppSidebarLayout({
               {...sidebarArea}
               role="navigation"
               aria-label={gt`Threads`}
-              resizable={{
-                collapseOnResize: true,
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
+              resizable={
+                adaptive
+                  ? {
+                      collapseOnResize: false,
+                      maxWidth: adaptive.resizable.maxWidth,
+                      minWidth: adaptive.resizable.minWidth,
+                      shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                        nextWidth <= currentWidth ||
+                        wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                      storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                      onResize: adaptive.resizable.onResize,
+                    }
+                  : {
+                      collapseOnResize: true,
+                      maxWidth: sidebarMaximumWidth,
+                      minWidth: sidebarMinimumWidth,
+                      shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                        nextWidth <= currentWidth ||
+                        wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                      storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                      onResize: setSidebarWidth,
+                    }
+              }
               style={windowControlsInsetStyle}
             >
               <ThreadSidebar routeReveal={sidebarRouteReveal} />

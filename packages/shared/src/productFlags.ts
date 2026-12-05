@@ -140,6 +140,7 @@ export const UPSTREAM_PRODUCT_SURFACES: ProductSurfaces = Object.freeze({
 
 export const EVIE_PRODUCT_SURFACES: ProductSurfaces = Object.freeze({
   ...UPSTREAM_PRODUCT_SURFACES,
+  sidebarLayout: "evie",
 });
 
 type CapabilityKey = {

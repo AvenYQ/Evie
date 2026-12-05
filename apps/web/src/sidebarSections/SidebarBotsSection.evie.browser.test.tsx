@@ -1,8 +1,7 @@
 /**
- * Evie B5: verifies the Bots sidebar section matches Projects and Chats inside the single thread
- * `<ul>` — hover-only chevron persisted under `sectionOpenStore` (`feature:bots`), trailing `+`
- * create action, `data-sidebar-parent="folder:bots"` rows for weft capsules, no leading avatar or
- * icon, trailing status indicator, and settings navigation.
+ * Evie Bots sidebar browser contract: verifies Grok-Bot-style Bots section with dual-engine
+ * avatars, centered prominent Pinned Bots stage, custom collapsible groups, sectionOpenStore
+ * persistence, and slim icon-rail compact visibility.
  */
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
@@ -13,13 +12,18 @@ import { render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { BotsSection } from "@t3tools/tasks-web/bots";
-import { createWeftSidebarIndicators } from "../weft/sidebarIndicators";
+import {
+  BOTS_ORGANIZATION_STORAGE_KEY,
+  resetBotOrganizationCacheForTests,
+} from "../../../../packages/tasks-web/src/bots/botOrganization.ts";
 
 function makeBot(input: {
   readonly id: string;
   readonly name: string;
   readonly threadId: string;
   readonly projectId: string;
+  readonly engine?: "openbot-fluffy" | "openbot-glass" | "openbot-flat" | "grok";
+  readonly icon?: string;
   readonly latestTaskRunStatus?: "running" | "failed" | "blocked";
 }): Bot {
   const agentId = TaskAgentId.make(input.id);
@@ -34,7 +38,7 @@ function makeBot(input: {
       startTags: [`bot:${agentId}`],
       startRunStatuses: [],
       config: {
-        role: "Personal assistant",
+        role: "VAVE specialist",
         instructions: "Help the user.",
         modelSelection: {
           instanceId: ProviderInstanceId.make("codex"),
@@ -49,7 +53,14 @@ function makeBot(input: {
     threadId: ThreadId.make(input.threadId),
     projectId,
     allowedProjectIds: [projectId],
-    appearance: { shape: "circle", color: "coral", accessory: "headphones" },
+    appearance: {
+      shape: "circle",
+      color: "coral",
+      accessory: "none",
+      avatarEngine: input.engine ?? "grok",
+      avatarIcon: input.icon ?? "cloud",
+      avatarColor: "#D97757",
+    },
     memoryMode: "evie",
     ...(input.latestTaskRunStatus
       ? {
@@ -65,19 +76,24 @@ function makeBot(input: {
   };
 }
 
-describe("Evie Bots sidebar section", () => {
-  it("renders in-list Bots header, folder:bots rows without leading avatars, weft capsule, status, and sectionOpenStore persistence", async () => {
+describe("Evie Grok-Bot sidebar section", () => {
+  it("renders centered Pinned Bots stage, collapsible groups, dual-engine avatars, and sectionOpenStore persistence", async () => {
     using stack = new DisposableStack();
     stack.defer(() => {
       window.localStorage.removeItem("evie:sidebar:sections-open");
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      resetBotOrganizationCacheForTests();
     });
 
     const envId = EnvironmentId.make("local");
-    const nova = makeBot({
-      id: "bot:nova",
-      name: "Nova",
-      threadId: "thread-bot-nova",
+    const vave = makeBot({
+      id: "bot:vave",
+      name: "VAVE 降本专家",
+      threadId: "thread-bot-vave",
       projectId: "proj-alpha",
+      engine: "openbot-fluffy",
+      icon: "shield",
       latestTaskRunStatus: "running",
     });
     const atlas = makeBot({
@@ -85,67 +101,118 @@ describe("Evie Bots sidebar section", () => {
       name: "Atlas",
       threadId: "thread-bot-atlas",
       projectId: "proj-alpha",
+      engine: "grok",
+      icon: "cloud",
     });
+
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({
+        pinnedKeys: [`${envId}:${vave.agent.id}`],
+        groups: [
+          {
+            id: "grp-work",
+            name: "核心工作",
+            collapsed: false,
+            botKeys: [`${envId}:${atlas.agent.id}`],
+          },
+        ],
+      }),
+    );
+    resetBotOrganizationCacheForTests();
 
     await using screen = await render(
       <SidebarProvider>
         <TooltipProvider>
-          <ul data-testid="bots-host-list" className="relative flex flex-col gap-px">
-            <BotsSection lists={[{ environmentId: envId, bots: [nova, atlas], loaded: true }]} />
-          </ul>
+          <BotsSection lists={[{ environmentId: envId, bots: [vave, atlas], loaded: true }]} />
         </TooltipProvider>
       </SidebarProvider>,
-      { router: `/bots?environment=${envId}&bot=${encodeURIComponent(nova.agent.id)}` },
+      { router: `/bots?environment=${envId}&bot=${encodeURIComponent(vave.agent.id)}` },
     );
-
-    const list = screen.getByTestId("bots-host-list").element() as HTMLUListElement;
-    const indicators = createWeftSidebarIndicators(list);
-    stack.defer(() => indicators.dispose());
 
     const header = screen.getByTestId("sidebar-bots-header");
     await expect.element(header).toBeVisible();
-    expect(header.element().tagName).toBe("LI");
-    expect(header.element().parentElement).toBe(list);
-
-    // Hover-only chevron matches Projects and Chats headers.
-    const chevronClass =
-      header.element().querySelector("svg.lucide-chevron-down")?.getAttribute("class") ?? "";
-    expect(chevronClass).toContain("opacity-0");
-
-    // Trailing create button lives inside the Bots header.
     await expect.element(screen.getByTestId("sidebar-bots-new-button")).toBeVisible();
 
-    // Each bot renders a direct <li> with folder:bots parent contract and no leading avatar.
-    const rows = Array.from(
-      list.querySelectorAll<HTMLElement>('[data-sidebar-parent="folder:bots"]'),
-    );
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.dataset.testid).toBe("sidebar-row-folder");
-    expect(rows[0]?.getAttribute("aria-current")).toBe("page");
-    expect(rows[1]?.getAttribute("aria-current")).toBeNull();
-    // No configurable bot character avatar in sidebar rows.
-    expect(list.querySelectorAll("[data-bot-character]")).toHaveLength(0);
-    // First child inside row content div is the bot name span, not an avatar or icon.
-    const firstRowContent = rows[0]?.firstElementChild;
-    expect(firstRowContent?.firstElementChild?.tagName).toBe("SPAN");
-    expect(firstRowContent?.firstElementChild?.textContent).toBe("Nova");
+    // Pinned bot renders prominently in the centered stage with a larger live dual-engine avatar.
+    const pinnedStage = screen.getByTestId("sidebar-bots-pinned-stage");
+    await expect.element(pinnedStage).toBeVisible();
+    expect(pinnedStage.element().getAttribute("data-pinned-count")).toBe("1");
 
-    // Trailing status indicator reuses existing thread status labels.
-    const status = rows[0]?.querySelector<HTMLElement>('[data-testid="sidebar-row-status"]');
-    expect(status?.dataset.status).toBe("waiting");
-    expect(status?.textContent).toContain("Waiting");
+    const pinnedTile = screen.getByTestId("sidebar-bot-pinned-tile");
+    await expect.element(pinnedTile).toBeVisible();
+    expect(pinnedTile.element().getAttribute("aria-current")).toBe("page");
+    const heroAvatar = pinnedTile.element().querySelector<HTMLElement>("[data-evie-bot-avatar]");
+    expect(heroAvatar).not.toBeNull();
+    expect(heroAvatar?.dataset.avatarEngine).toBe("openbot-fluffy");
+    expect(Number.parseInt(heroAvatar?.style.width ?? "0", 10)).toBeGreaterThanOrEqual(70);
 
-    // Weft indicators attach selection capsule and tick for the active folder:bots row.
-    expect(list.querySelector('[data-weft-indicator="selected-capsule"]')).not.toBeNull();
-    expect(list.querySelector('[data-weft-indicator="selected-tick"]')).not.toBeNull();
+    // Grouped bot renders inside its custom collapsible group with a smaller row avatar.
+    const groupBlock = screen.getByTestId("sidebar-bot-group");
+    await expect.element(groupBlock).toBeVisible();
+    const row = screen.getByTestId("sidebar-bot-row");
+    await expect.element(row).toBeVisible();
+    const rowAvatar = row.element().querySelector<HTMLElement>("[data-evie-bot-avatar]");
+    expect(rowAvatar?.dataset.avatarEngine).toBe("grok");
+    expect(Number.parseInt(rowAvatar?.style.width ?? "0", 10)).toBeLessThan(40);
 
-    // Collapsing Bots hides rows and persists under `feature:bots` in sectionOpenStore.
+    // Collapsing Bots section hides body and persists under `feature:bots` in sectionOpenStore.
     const toggle = screen.getByTestId("sidebar-bots-toggle");
     await userEvent.click(toggle);
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(list.querySelectorAll('[data-sidebar-parent="folder:bots"]')).toHaveLength(0);
+    expect(screen.container.querySelector('[data-testid="sidebar-bots-pinned-stage"]')).toBeNull();
     expect(JSON.parse(window.localStorage.getItem("evie:sidebar:sections-open") ?? "{}")).toEqual({
       "feature:bots": false,
     });
+  });
+
+  it("keeps pinned and regular bots visible in the slim compact icon rail", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      resetBotOrganizationCacheForTests();
+    });
+
+    const envId = EnvironmentId.make("local");
+    const vave = makeBot({
+      id: "bot:vave",
+      name: "VAVE",
+      threadId: "thread-bot-vave",
+      projectId: "proj-alpha",
+      engine: "openbot-fluffy",
+      icon: "shield",
+    });
+    const atlas = makeBot({
+      id: "bot:atlas",
+      name: "Atlas",
+      threadId: "thread-bot-atlas",
+      projectId: "proj-alpha",
+      engine: "grok",
+      icon: "cloud",
+    });
+
+    window.localStorage.setItem("evie:sidebar-compact", "true");
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({
+        pinnedKeys: [`${envId}:${vave.agent.id}`],
+        groups: [],
+      }),
+    );
+    resetBotOrganizationCacheForTests();
+
+    await using screen = await render(
+      <SidebarProvider>
+        <TooltipProvider>
+          <BotsSection lists={[{ environmentId: envId, bots: [vave, atlas], loaded: true }]} />
+        </TooltipProvider>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByTestId("sidebar-bots-compact-rail")).toBeVisible();
+    await expect.element(screen.getByTestId("compact-rail-expand")).toBeVisible();
+    await expect.element(screen.getByTestId("compact-bot-pinned-item")).toBeVisible();
+    await expect.element(screen.getByTestId("compact-bot-item")).toBeVisible();
   });
 });

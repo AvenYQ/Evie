@@ -1,0 +1,279 @@
+import { useSyncExternalStore } from "react";
+import * as Schema from "effect/Schema";
+import {
+  getLocalStorageItem,
+  setLocalStorageItem,
+} from "../../../../apps/web/src/hooks/useLocalStorage.ts";
+
+export const BOTS_ORGANIZATION_STORAGE_KEY = "evie:bots-organization:v1";
+
+export interface BotGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly collapsed: boolean;
+  readonly botKeys: ReadonlyArray<string>;
+}
+
+export interface BotOrganizationState {
+  readonly pinnedKeys: ReadonlyArray<string>;
+  readonly groups: ReadonlyArray<BotGroup>;
+}
+
+const BotGroupSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  collapsed: Schema.Boolean,
+  botKeys: Schema.Array(Schema.String),
+});
+
+const BotOrganizationSchema = Schema.Struct({
+  pinnedKeys: Schema.Array(Schema.String),
+  groups: Schema.Array(BotGroupSchema),
+});
+
+export const EMPTY_BOT_ORGANIZATION: BotOrganizationState = {
+  pinnedKeys: [],
+  groups: [],
+};
+
+function readStoredOrganization(): BotOrganizationState {
+  if (typeof window === "undefined") return EMPTY_BOT_ORGANIZATION;
+  try {
+    return (
+      getLocalStorageItem(BOTS_ORGANIZATION_STORAGE_KEY, BotOrganizationSchema) ??
+      EMPTY_BOT_ORGANIZATION
+    );
+  } catch {
+    return EMPTY_BOT_ORGANIZATION;
+  }
+}
+
+function writeStoredOrganization(state: BotOrganizationState): void {
+  if (typeof window === "undefined") return;
+  try {
+    setLocalStorageItem(BOTS_ORGANIZATION_STORAGE_KEY, state, BotOrganizationSchema);
+  } catch {
+    // Storage quota or private browsing errors should never break sidebar interaction.
+  }
+}
+
+const organizationStore = (() => {
+  const listeners = new Set<() => void>();
+  let snapshot: BotOrganizationState | null = null;
+  let detach: (() => void) | null = null;
+
+  const notify = () => {
+    snapshot = null;
+    for (const listener of listeners) listener();
+  };
+
+  const attach = () => {
+    if (typeof window === "undefined") return () => {};
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === BOTS_ORGANIZATION_STORAGE_KEY) notify();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  };
+
+  const get = (): BotOrganizationState => {
+    snapshot ??= readStoredOrganization();
+    return snapshot;
+  };
+
+  const update = (updater: (current: BotOrganizationState) => BotOrganizationState) => {
+    const current = get();
+    const next = updater(current);
+    if (next === current) return;
+    writeStoredOrganization(next);
+    snapshot = next;
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      detach ??= attach();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          detach?.();
+          detach = null;
+        }
+      };
+    },
+    get,
+    update,
+    resetForTests: () => {
+      snapshot = null;
+      for (const listener of listeners) listener();
+    },
+  };
+})();
+
+export function useBotOrganization(): BotOrganizationState {
+  return useSyncExternalStore(
+    organizationStore.subscribe,
+    organizationStore.get,
+    () => EMPTY_BOT_ORGANIZATION,
+  );
+}
+
+export function updateBotOrganization(
+  updater: (current: BotOrganizationState) => BotOrganizationState,
+): void {
+  organizationStore.update(updater);
+}
+
+export function resetBotOrganizationCacheForTests(): void {
+  organizationStore.resetForTests();
+}
+
+export function togglePinBot(state: BotOrganizationState, botKey: string): BotOrganizationState {
+  const isPinned = state.pinnedKeys.includes(botKey);
+  return {
+    ...state,
+    pinnedKeys: isPinned
+      ? state.pinnedKeys.filter((key) => key !== botKey)
+      : [...state.pinnedKeys, botKey],
+  };
+}
+
+export function createBotGroup(
+  state: BotOrganizationState,
+  name: string,
+  options?: { readonly id?: string; readonly initialBotKey?: string },
+): BotOrganizationState {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return state;
+  const id =
+    options?.id ?? `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const initialBotKey = options?.initialBotKey;
+  const groups = state.groups.map((group) =>
+    initialBotKey && group.botKeys.includes(initialBotKey)
+      ? { ...group, botKeys: group.botKeys.filter((key) => key !== initialBotKey) }
+      : group,
+  );
+  return {
+    ...state,
+    groups: [
+      ...groups,
+      {
+        id,
+        name: trimmed,
+        collapsed: false,
+        botKeys: initialBotKey ? [initialBotKey] : [],
+      },
+    ],
+  };
+}
+
+export function renameBotGroup(
+  state: BotOrganizationState,
+  groupId: string,
+  name: string,
+): BotOrganizationState {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return state;
+  return {
+    ...state,
+    groups: state.groups.map((group) =>
+      group.id === groupId ? { ...group, name: trimmed } : group,
+    ),
+  };
+}
+
+export function deleteBotGroup(state: BotOrganizationState, groupId: string): BotOrganizationState {
+  return {
+    ...state,
+    groups: state.groups.filter((group) => group.id !== groupId),
+  };
+}
+
+export function toggleBotGroupCollapsed(
+  state: BotOrganizationState,
+  groupId: string,
+): BotOrganizationState {
+  return {
+    ...state,
+    groups: state.groups.map((group) =>
+      group.id === groupId ? { ...group, collapsed: !group.collapsed } : group,
+    ),
+  };
+}
+
+export function assignBotToGroup(
+  state: BotOrganizationState,
+  botKey: string,
+  groupId: string | null,
+): BotOrganizationState {
+  return {
+    ...state,
+    groups: state.groups.map((group) => {
+      const filtered = group.botKeys.filter((key) => key !== botKey);
+      if (groupId !== null && group.id === groupId) {
+        return { ...group, collapsed: false, botKeys: [...filtered, botKey] };
+      }
+      return filtered.length === group.botKeys.length ? group : { ...group, botKeys: filtered };
+    }),
+  };
+}
+
+export function botGroupIdOf(state: BotOrganizationState, botKey: string): string | null {
+  return state.groups.find((group) => group.botKeys.includes(botKey))?.id ?? null;
+}
+
+export function botGroupNameOf(state: BotOrganizationState, botKey: string): string | null {
+  return state.groups.find((group) => group.botKeys.includes(botKey))?.name ?? null;
+}
+
+export interface PartitionedBots<T> {
+  readonly pinned: ReadonlyArray<T>;
+  readonly groups: ReadonlyArray<{
+    readonly group: BotGroup;
+    readonly items: ReadonlyArray<T>;
+  }>;
+  readonly ungrouped: ReadonlyArray<T>;
+}
+
+/**
+ * Partitions bots into the centered Pinned stage, custom collapsible groups, and ungrouped rows.
+ * Pinned bots appear exclusively in the Pinned stage while preserving their group membership if unpinned later.
+ */
+export function partitionBots<T>(
+  items: ReadonlyArray<T>,
+  keyOf: (item: T) => string,
+  state: BotOrganizationState,
+): PartitionedBots<T> {
+  const byKey = new Map(items.map((item) => [keyOf(item), item]));
+  const pinnedSet = new Set<string>();
+  const pinned: Array<T> = [];
+  for (const key of state.pinnedKeys) {
+    const item = byKey.get(key);
+    if (item && !pinnedSet.has(key)) {
+      pinnedSet.add(key);
+      pinned.push(item);
+    }
+  }
+
+  const assignedSet = new Set<string>();
+  const groups = state.groups.map((group) => {
+    const groupItems: Array<T> = [];
+    for (const key of group.botKeys) {
+      if (pinnedSet.has(key) || assignedSet.has(key)) continue;
+      const item = byKey.get(key);
+      if (item) {
+        assignedSet.add(key);
+        groupItems.push(item);
+      }
+    }
+    return { group, items: groupItems };
+  });
+
+  const ungrouped = items.filter((item) => {
+    const key = keyOf(item);
+    return !pinnedSet.has(key) && !assignedSet.has(key);
+  });
+
+  return { pinned, groups, ungrouped };
+}

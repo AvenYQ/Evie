@@ -1,0 +1,359 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { BotAppearance, BotAvatarEngineId } from "@t3tools/tasks-contracts/v1";
+import {
+  fluffy,
+  glass,
+  grok,
+  liveFrame,
+  mountAvatar,
+  mountCanvas,
+  paintCanvas,
+  trackPointer,
+  type GrokAvatarController,
+  type OpenBotMaterial,
+  type OpenBotMountedAvatar,
+} from "../../../vendor/avatarEngines.mjs";
+import { cn } from "../../../../../apps/web/src/lib/utils.ts";
+import {
+  grokShapeFor,
+  grokStateForState,
+  openBotDefFor,
+  openBotStateForState,
+  resolveBotAvatarConfig,
+  type BotAvatarState,
+} from "./avatarCatalog.ts";
+
+let cachedWebGl2Support: boolean | null = null;
+let pointerTrackerStarted = false;
+
+function ensurePointerTracker() {
+  if (pointerTrackerStarted || typeof window === "undefined") return;
+  pointerTrackerStarted = true;
+  try {
+    trackPointer();
+  } catch {
+    // Headless or restricted DOM environments may not support global pointer listeners.
+  }
+}
+
+function hasWebGl2(): boolean {
+  if (cachedWebGl2Support !== null) return cachedWebGl2Support;
+  if (typeof document === "undefined") {
+    cachedWebGl2Support = false;
+    return false;
+  }
+  try {
+    const probe = document.createElement("canvas");
+    cachedWebGl2Support = probe.getContext("webgl2") !== null;
+  } catch {
+    cachedWebGl2Support = false;
+  }
+  return cachedWebGl2Support;
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function openBotMaterialFor(
+  engine: "openbot-fluffy" | "openbot-glass" | "openbot-flat",
+): OpenBotMaterial {
+  if (engine === "openbot-flat" || !hasWebGl2()) return "flat";
+  return engine === "openbot-fluffy" ? fluffy : glass;
+}
+
+export interface BotAvatarProps {
+  readonly botId: string;
+  readonly appearance: BotAppearance | null | undefined;
+  readonly size?: number;
+  readonly state?: BotAvatarState;
+  /** Live 60fps animation. When false, renders a lightweight still frame and wakes on hover or non-idle state. */
+  readonly live?: boolean;
+  /** Enables pointer gaze tracking and playful click reaction on interactive stages. */
+  readonly interactive?: boolean;
+  readonly className?: string;
+}
+
+/**
+ * Dual-engine animated Bot avatar backed by MIT `open-bot-avatar` (WebGL2 fluffy/glass/flat)
+ * and `grok-bot-avatar-engine` (3D-projected SVG bodies + cut-out eyes).
+ */
+export function BotAvatar({
+  botId,
+  appearance,
+  size = 32,
+  state = "idle",
+  live = false,
+  interactive = false,
+  className,
+}: BotAvatarProps) {
+  const reactId = useId();
+  const safeId = reactId.replaceAll(/[^a-zA-Z0-9_-]/g, "");
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const grokControllerRef = useRef<GrokAvatarController | null>(null);
+  const openBotMountedRef = useRef<OpenBotMountedAvatar | null>(null);
+  const [hovered, setHovered] = useState(false);
+
+  const config = resolveBotAvatarConfig(botId, appearance);
+  const reducedMotion = prefersReducedMotion();
+  const shouldAnimate = !reducedMotion && (live || hovered || state !== "idle");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative WebGL2/SVG avatar engines into the host DOM element and cleans up on unmount or appearance change
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    host.replaceChildren();
+    grokControllerRef.current = null;
+    openBotMountedRef.current = null;
+
+    if (config.engine === "grok") {
+      const shape = grokShapeFor(config.icon);
+      const grokState = grokStateForState(state);
+      const pinnedHex = grok.pinnedColor(shape);
+      const color = (pinnedHex ? grok.colorValue(pinnedHex) : null) ?? config.color;
+      if (!shouldAnimate) {
+        try {
+          const svg = grok.renderAvatarSvg({
+            id: `evie-gk-${safeId}`,
+            shape,
+            color,
+            state: grokState,
+            size,
+            fill: 0.76,
+            isStatic: true,
+          });
+          host.innerHTML = svg;
+          const svgEl = host.firstElementChild;
+          if (svgEl instanceof SVGElement) {
+            svgEl.style.width = "100%";
+            svgEl.style.height = "100%";
+            svgEl.style.display = "block";
+          }
+          return () => {
+            host.replaceChildren();
+          };
+        } catch {
+          // Fall through to live controller below if static SVG fails.
+        }
+      }
+      try {
+        // Omit `isEmphasized`: upstream grok-bot-avatar-engine's extracted setEmphasis path references an unextracted `po` symbol.
+        const controller = grok.createAvatar(host, {
+          id: `evie-gk-${safeId}`,
+          shape,
+          color,
+          state: grokState,
+          size,
+          fill: 0.76,
+          isPlaying: shouldAnimate,
+          isFollowingPointer: interactive,
+        });
+        grokControllerRef.current = controller;
+        return () => {
+          grokControllerRef.current = null;
+          try {
+            controller.destroy();
+          } catch {
+            // Ignore cleanup errors on detached nodes.
+          }
+          host.replaceChildren();
+        };
+      } catch {
+        return;
+      }
+    }
+
+    const def = openBotDefFor(config.icon);
+    const obState = openBotStateForState(state);
+    const material = openBotMaterialFor(config.engine);
+
+    if (!shouldAnimate) {
+      try {
+        const frame = liveFrame(def, {
+          color: config.color,
+          state: obState,
+          mood: "neutral",
+          size,
+          reducedMotion: true,
+        });
+        const surface = mountCanvas(host, `${def.id}|6`, def, 6);
+        paintCanvas(surface, frame, size, frame.color, frame.ink, material);
+        return () => {
+          host.replaceChildren();
+        };
+      } catch {
+        // Fall through to mountAvatar if instant canvas paint is unavailable.
+      }
+    }
+
+    try {
+      if (interactive) ensurePointerTracker();
+      const mounted = mountAvatar(host, {
+        definition: def,
+        color: config.color,
+        material,
+        state: obState,
+        mood: "neutral",
+        followPointer: interactive,
+        still: !shouldAnimate,
+        label: "",
+      });
+      openBotMountedRef.current = mounted;
+      return () => {
+        openBotMountedRef.current = null;
+        try {
+          mounted.destroy();
+        } catch {
+          // Ignore cleanup errors on detached nodes.
+        }
+        host.replaceChildren();
+      };
+    } catch {
+      return;
+    }
+  }, [config.engine, config.icon, config.color, size, shouldAnimate, interactive, state, safeId]);
+
+  const handleInteractiveClick = () => {
+    if (!interactive) return;
+    if (grokControllerRef.current) {
+      try {
+        grokControllerRef.current.setExpression("happy", 1.1);
+      } catch {
+        // Ignore expression errors if controller is mid-teardown.
+      }
+    }
+  };
+
+  return (
+    <span
+      data-evie-bot-avatar=""
+      data-avatar-engine={config.engine}
+      data-avatar-icon={config.icon}
+      data-avatar-state={state}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onClick={interactive ? handleInteractiveClick : undefined}
+      style={{ width: size, height: size }}
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center select-none",
+        interactive && "cursor-pointer",
+        className,
+      )}
+    >
+      <div
+        ref={hostRef}
+        aria-hidden="true"
+        className="relative size-full overflow-visible [&>canvas]:block [&>canvas]:size-full [&>svg]:block [&>svg]:size-full"
+      />
+    </span>
+  );
+}
+
+/**
+ * Lightweight pure-SVG shape thumbnail used in the Bot Studio visual shape picker.
+ * Renders real silhouettes with eyes instantly without allocating WebGL2 canvases.
+ */
+export function BotShapePreview({
+  engine,
+  icon,
+  color,
+  size = 34,
+}: {
+  readonly engine: BotAvatarEngineId;
+  readonly icon: string;
+  readonly color: string;
+  readonly size?: number;
+}) {
+  const reactId = useId();
+  const safeId = reactId.replaceAll(/[^a-zA-Z0-9_-]/g, "");
+
+  const grokMarkup = useMemo(() => {
+    if (engine !== "grok") return null;
+    try {
+      const shape = grokShapeFor(icon);
+      const pinnedHex = grok.pinnedColor(shape);
+      const resolvedColor = (pinnedHex ? grok.colorValue(pinnedHex) : null) ?? color;
+      return grok.renderAvatarSvg({
+        id: `evie-shape-${safeId}`,
+        shape,
+        color: resolvedColor,
+        state: "idle",
+        size,
+        fill: 0.78,
+        isStatic: true,
+      });
+    } catch {
+      return null;
+    }
+  }, [engine, icon, color, size, safeId]);
+
+  if (engine === "grok" && grokMarkup !== null) {
+    return (
+      <span
+        aria-hidden="true"
+        style={{ width: size, height: size }}
+        className="inline-flex shrink-0 items-center justify-center [&>svg]:block [&>svg]:size-full"
+        dangerouslySetInnerHTML={{ __html: grokMarkup }}
+      />
+    );
+  }
+
+  const def = openBotDefFor(icon);
+  const eyeScale = def.eyes.scale ?? 1;
+  const eyeRx = 3.1 * eyeScale;
+  const eyeRy = 4.6 * eyeScale;
+  const halfGap = def.eyes.spacing / 2;
+
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 100 100"
+      className="shrink-0 overflow-visible"
+    >
+      <defs>
+        <linearGradient id={`evie-ob-grad-${safeId}`} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop
+            offset="0%"
+            stopColor="#ffffff"
+            stopOpacity={engine === "openbot-glass" ? 0.42 : 0.22}
+          />
+          <stop
+            offset="100%"
+            stopColor="#000000"
+            stopOpacity={engine === "openbot-fluffy" ? 0.14 : 0.08}
+          />
+        </linearGradient>
+      </defs>
+      <path d={def.body.path} fill={color} fillRule="nonzero" />
+      <path d={def.body.path} fill={`url(#evie-ob-grad-${safeId})`} fillRule="nonzero" />
+      {engine === "openbot-glass" ? (
+        <path
+          d={def.body.path}
+          fill="none"
+          stroke="#ffffff"
+          strokeOpacity="0.45"
+          strokeWidth="2.2"
+        />
+      ) : null}
+      <ellipse cx={def.eyes.x - halfGap} cy={def.eyes.y} rx={eyeRx} ry={eyeRy} fill="#151518" />
+      <ellipse cx={def.eyes.x + halfGap} cy={def.eyes.y} rx={eyeRx} ry={eyeRy} fill="#151518" />
+      <circle
+        cx={def.eyes.x - halfGap - eyeRx * 0.28}
+        cy={def.eyes.y - eyeRy * 0.34}
+        r={eyeRx * 0.32}
+        fill="#ffffff"
+        fillOpacity="0.85"
+      />
+      <circle
+        cx={def.eyes.x + halfGap - eyeRx * 0.28}
+        cy={def.eyes.y - eyeRy * 0.34}
+        r={eyeRx * 0.32}
+        fill="#ffffff"
+        fillOpacity="0.85"
+      />
+    </svg>
+  );
+}

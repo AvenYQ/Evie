@@ -96,9 +96,12 @@ describe("evieEnv", () => {
 });
 
 describe("productFlags", () => {
-  it("defaults Evie product flags and surfaces to upstream values in Batch 1", () => {
+  it("keeps Evie product flags aligned with upstream while enabling Evie adaptive sidebarLayout", () => {
     assert.deepStrictEqual(EVIE_PRODUCT_FLAGS, UPSTREAM_PRODUCT_FLAGS);
-    assert.deepStrictEqual(EVIE_PRODUCT_SURFACES, UPSTREAM_PRODUCT_SURFACES);
+    assert.deepStrictEqual(EVIE_PRODUCT_SURFACES, {
+      ...UPSTREAM_PRODUCT_SURFACES,
+      sidebarLayout: "evie",
+    });
     assert.deepStrictEqual(hiddenProductCapabilities(EVIE_PRODUCT_FLAGS), {});
     assert.isTrue(isProductKeybindingCommandShown(EVIE_PRODUCT_FLAGS, "pullRequest.open"));
     assert.isTrue(isProductSettingsSearchItemShown(EVIE_PRODUCT_FLAGS, "mobile-app"));

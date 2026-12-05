@@ -8,14 +8,27 @@ import {
 } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
+  FolderIcon,
+  FolderPlusIcon,
   MessageCircleQuestionIcon,
+  MoreHorizontalIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
+  SearchIcon,
   SettingsIcon,
   ShieldQuestionIcon,
+  Trash2Icon,
   UserRoundIcon,
 } from "lucide-react";
 import { useGT, useMessages } from "gt-react";
@@ -37,7 +50,16 @@ import {
   usePrimaryEnvironmentId,
 } from "../../../../apps/web/src/state/environments.ts";
 import { useLocalStorage } from "../../../../apps/web/src/hooks/useLocalStorage.ts";
-import { MenuItem, MenuPopup } from "../../../../apps/web/src/components/ui/menu.tsx";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../../../../apps/web/src/components/ui/menu.tsx";
 import {
   SidebarRowContextMenu,
   SidebarRowContextMenuTrigger,
@@ -49,7 +71,6 @@ import {
   TooltipTrigger,
 } from "../../../../apps/web/src/components/ui/tooltip.tsx";
 import { SidebarHeaderIconButton } from "../../../../apps/web/src/components/sidebar/SidebarThreadHeader.tsx";
-import { SidebarListSectionHeader } from "../../../../apps/web/src/sidebarSections/SidebarListSectionHeader.tsx";
 import {
   readSidebarSectionsOpen,
   setSidebarSectionOpen,
@@ -71,22 +92,35 @@ import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/ex
 import { claimSidebarThreads } from "../../../../apps/web/src/product/sidebarThreadClaims.ts";
 import { useTimelineMinimapByDay } from "../../../../apps/web/src/timelineMinimapDays/timelineMinimapDays.ts";
 import { useCompactComposerChat } from "../../../../apps/web/src/composerFooter/compactComposer.ts";
-import { useSidebarCompact } from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
 import {
-  readTasksWebAccess,
-  useTasksWebAccess,
-  useTasksWebAccessRevision,
-} from "../environmentApi.ts";
+  toggleSidebarCompact,
+  useSidebarCompact,
+} from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
+import { openCommandPalette } from "../../../../apps/web/src/commandPaletteBus.ts";
+import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
+import { useTasksWebAccess, useTasksWebAccessRevision } from "../environmentApi.ts";
 import { useSidebarComputerScope } from "../../../../apps/web/src/sidebarComputers/sidebarComputerSelection.ts";
 import { filterIdsToComputerScope } from "../../../../apps/web/src/sidebarComputers/sidebarComputers.logic.ts";
 import { useComputerName } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
-import {
-  TaskThreadRunCounts,
-  TaskThreadTasksButton,
-  TaskThreadTasksSubmenu,
-} from "../ui/TaskThreadRunCounts.tsx";
-import { botRowMenuEntries } from "./botMenu.ts";
+import { BotAvatar } from "./avatar/BotAvatar.tsx";
+import { botStatusToAvatarState, resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
 import { BOTS_ORDER_STORAGE_KEY, botOrderKey, orderBots } from "./botOrder.ts";
+import {
+  assignBotToGroup,
+  botGroupIdOf,
+  botGroupNameOf,
+  createBotGroup,
+  deleteBotGroup,
+  partitionBots,
+  renameBotGroup,
+  toggleBotGroupCollapsed,
+  togglePinBot,
+  updateBotOrganization,
+  useBotOrganization,
+  type BotGroup,
+  type BotOrganizationState,
+} from "./botOrganization.ts";
+import { setBotWorkbenchDismissed, shouldAutoOpenBotWorkbench } from "./botWorkbenchPref.ts";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
   botPage,
@@ -103,8 +137,9 @@ import {
 
 export { BOTS_ORDER_STORAGE_KEY, botOrderKey };
 
+export const BOT_INSPECTOR_SURFACE_ID = "bot.inspector";
+
 const BOTS_SECTION_ID = "feature:bots" as const;
-const BOTS_FOLDER_ROW_ID = "folder:bots";
 
 const BOT_STATUS_ICONS: Record<ThreadStatusLabelKind, typeof CircleDashedIcon> = {
   preparing: CircleDashedIcon,
@@ -123,10 +158,26 @@ function BotStatusIcon(props: { readonly kind: ThreadStatusLabelKind }) {
   return <Icon aria-hidden className="size-3 shrink-0" />;
 }
 
-/**
- * The bot lists the one Bots section merges: this computer first, then each connected one, as
- * far as the sidebar's Computers section shows them.
- */
+function statusDotClassName(kind: string | null | undefined): string | null {
+  switch (kind) {
+    case "preparing":
+    case "working":
+      return "bg-sky-500 animate-pulse";
+    case "waiting":
+    case "approval":
+    case "input":
+    case "request":
+      return "bg-amber-500";
+    case "done":
+      return "bg-emerald-500";
+    case "failed":
+    case "limited":
+      return "bg-rose-500";
+    default:
+      return null;
+  }
+}
+
 function useBotLists() {
   const connected = useConnectedEnvironmentIds();
   const primary = usePrimaryEnvironmentId();
@@ -136,7 +187,6 @@ function useBotLists() {
     computerScope,
   );
   const lists = useBotSectionLists(environmentIds);
-  // A loaded computer's chats are the Bots section's own claim; these cover the rest.
   const remembered = useRememberedBotChatKeys(environmentIds);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the claims registry entry while mounted
   useEffect(
@@ -146,7 +196,6 @@ function useBotLists() {
   return { lists, rememberedCount: useRememberedBotCount(environmentIds) };
 }
 
-/** Each computer's bots the sidebar's Projects filter leaves, merged in the lists' order. */
 function useShownBots(lists: ReadonlyArray<BotSectionList>) {
   const scope = useSidebarProjectScope();
   return lists.flatMap(({ environmentId, bots }) =>
@@ -154,16 +203,12 @@ function useShownBots(lists: ReadonlyArray<BotSectionList>) {
   );
 }
 
-/**
- * The Bots section's order, preserved across reloads.
- */
 function useBotOrder() {
   return useLocalStorage(BOTS_ORDER_STORAGE_KEY, NO_ORDER, botOrderSchema);
 }
 const NO_ORDER: ReadonlyArray<string> = [];
 const botOrderSchema = Schema.Array(Schema.String);
 
-/** Whether a bot is the one on screen: its page or its chat. */
 function useIsBotActive() {
   const params = useParams({ strict: false });
   const pageBot = useLocation({
@@ -214,23 +259,34 @@ export function SidebarBots() {
   return rememberedCount === null ? null : <LoadingBotsSection rows={rememberedCount} />;
 }
 
-/**
- * The Bots section's header while its lists load, keeping section position stable inside the
- * thread `<ul>` without rendering placeholder avatars.
- */
 function LoadingBotsSection({ rows }: { readonly rows: number }) {
   const gt = useGT();
+  const compact = useSidebarCompact();
   const [open] = useState<boolean>(() => readSidebarSectionsOpen()[BOTS_SECTION_ID] ?? true);
+  if (compact) {
+    return (
+      <div
+        data-testid="sidebar-bots-compact-rail"
+        className="flex flex-col items-center gap-2 py-1"
+      >
+        {Array.from({ length: Math.min(rows, 4) }, (_, index) => (
+          <div
+            key={`compact-bot-loading-${String(index)}`}
+            aria-hidden
+            className="size-10 animate-pulse rounded-2xl bg-sidebar-row-hover/60"
+          />
+        ))}
+      </div>
+    );
+  }
   return (
-    <>
-      <SidebarListSectionHeader
-        testId="sidebar-bots-header"
-        toggleTestId="sidebar-bots-toggle"
-        className="mt-2"
-        label={gt`Bots`}
-        expanded={open}
-        onToggle={() => {}}
-        actions={
+    <div data-testid="sidebar-bots-container" className="flex flex-col gap-0.5">
+      <div
+        data-testid="sidebar-bots-header"
+        className="mx-0.5 flex h-7 items-center justify-between gap-1"
+      >
+        <span className="px-2 text-xs font-medium text-sidebar-muted-foreground">{gt`Bots`}</span>
+        <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
           <SidebarHeaderIconButton
             data-testid="sidebar-bots-new-button"
             data-track="bots.create"
@@ -241,29 +297,25 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
           >
             <PlusIcon aria-hidden className="size-3.5" />
           </SidebarHeaderIconButton>
-        }
-      />
+        </div>
+      </div>
       {open && rows > 0
-        ? Array.from({ length: rows }, (_, index) => (
-            <li
-              key={`bot-loading-${index}`}
+        ? Array.from({ length: Math.min(rows, 5) }, (_, index) => (
+            <div
+              key={`bot-loading-${String(index)}`}
               aria-hidden
               data-bots-loading=""
-              data-thread-selection-safe=""
-              className="list-none"
+              className="mx-1.5 flex h-9 items-center gap-2.5 rounded-lg px-2"
             >
-              <div className="flex h-9 items-center px-2.5 ps-9" />
-            </li>
+              <div className="size-6 animate-pulse rounded-full bg-sidebar-row-hover/70" />
+              <div className="h-3 w-24 animate-pulse rounded bg-sidebar-row-hover/70" />
+            </div>
           ))
         : null}
-    </>
+    </div>
   );
 }
 
-/**
- * The Bots section of a picked computer that shows none: offline, its last known bots dimmed;
- * connected but too old for bots, a note saying so.
- */
 function UnavailableComputerBots({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const connected = useConnectedEnvironmentIds().includes(environmentId);
@@ -282,61 +334,64 @@ function UnavailableComputerBots({ environmentId }: { readonly environmentId: En
       ).map(({ bot }) => bot);
   if (!connected && lastBots.length === 0) return null;
   return (
-    <>
-      <SidebarListSectionHeader
-        testId="sidebar-bots-header"
-        toggleTestId="sidebar-bots-toggle"
-        className="mt-2"
-        label={gt`Bots`}
-        expanded
-        onToggle={() => {}}
-      />
+    <div data-testid="sidebar-bots-container" className="flex flex-col gap-0.5">
+      <div data-testid="sidebar-bots-header" className="mx-0.5 flex h-7 items-center gap-1">
+        <span className="px-2 text-xs font-medium text-sidebar-muted-foreground">{gt`Bots`}</span>
+      </div>
       {connected ? (
-        <li
+        <div
           data-computer-bots="unsupported"
-          data-thread-selection-safe=""
-          className="list-none px-3 py-1 text-xs text-sidebar-muted-foreground"
+          className="px-3 py-1 text-xs text-sidebar-muted-foreground"
         >
           {name
             ? gt`Bots need a newer Evie on ${{ name }}.`
             : gt`Bots need a newer Evie on this computer.`}
-        </li>
+        </div>
       ) : (
         lastBots.map((bot) => (
-          <li
+          <div
             key={bot.agent.id}
             data-computer-bots="offline"
-            data-thread-selection-safe=""
             aria-disabled
-            className="list-none opacity-55"
+            className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm text-sidebar-foreground opacity-55"
           >
-            <div className="flex h-9 items-center gap-2.5 px-2.5 ps-9 text-sm text-sidebar-foreground">
-              <span className="min-w-0 flex-1 truncate">{bot.agent.name}</span>
-            </div>
-          </li>
+            <BotAvatar botId={bot.agent.id} appearance={bot.appearance} size={24} />
+            <span className="min-w-0 flex-1 truncate">{bot.agent.name}</span>
+          </div>
         ))
       )}
-    </>
+    </div>
   );
 }
 
+interface PlacedBotEntry {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+}
+
 /**
- * Evie's in-list Bots section: renders `<SidebarListSectionHeader>` and each bot `<li>` directly
- * into the sidebar's single `<ul>` with `data-sidebar-parent="folder:bots"` so weft selection and
- * hover capsules work identically to Projects and Chats rows.
+ * Grok-Bot-inspired Evie Bots sidebar section:
+ * - Centered, prominent Pinned Bots showcase stage (single centered hero or spread symmetrical grid)
+ * - Collapsible custom Bot groups with smooth CSS grid-row transitions
+ * - Dual-engine animated `<BotAvatar>` in both expanded sidebar and collapsed icon-rail strip
  */
 export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectionList> }) {
   const gt = useGT();
   const [order] = useBotOrder();
+  const organization = useBotOrganization();
+  const compact = useSidebarCompact();
   const shown = orderBots(useShownBots(lists), order);
-  // New bots go to the first computer shown: this one in All computers.
   const createOn = lists[0]!.environmentId;
   const canWrite = useExperimentalFeatureRpcPermission(createOn, BOTS_RPC_METHODS.save);
   const navigate = useNavigate();
   const isActive = useIsBotActive();
   const { open, toggle } = useBotsSectionOpen();
-  // Each bot's chat belongs here, so Threads leaves it out, even while the
-  // Projects filter hides its bot; a removed bot's chat returns there with the next list.
+
+  const [creatingGroup, setCreatingGroup] = useState<{
+    readonly pendingBotKey: string | null;
+  } | null>(null);
+  const [newGroupName, setNewGroupName] = useState("");
+
   const chatKeys = lists
     .flatMap(({ environmentId, bots }) =>
       bots.map((bot) => scopedThreadKey(scopeThreadRef(environmentId, bot.threadId))),
@@ -344,19 +399,96 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     .join("\n");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the claims registry entry while mounted
   useEffect(() => claimSidebarThreads("bots", chatKeys ? chatKeys.split("\n") : []), [chatKeys]);
+
+  const partitioned = useMemo(
+    () =>
+      partitionBots(shown, (entry) => botOrderKey(entry.environmentId, entry.bot), organization),
+    [shown, organization],
+  );
+
   const create = () => {
     if (canWrite) void navigate(botPage(createOn));
   };
+
+  const commitNewGroup = () => {
+    const trimmed = newGroupName.trim();
+    if (trimmed.length > 0) {
+      updateBotOrganization((current) =>
+        createBotGroup(
+          current,
+          trimmed,
+          creatingGroup?.pendingBotKey ? { initialBotKey: creatingGroup.pendingBotKey } : undefined,
+        ),
+      );
+    }
+    setCreatingGroup(null);
+    setNewGroupName("");
+  };
+
+  const startCreateGroup = (pendingBotKey: string | null = null) => {
+    setNewGroupName("");
+    setCreatingGroup({ pendingBotKey });
+  };
+
+  if (compact) {
+    return (
+      <CompactBotsRail
+        pinned={partitioned.pinned}
+        others={[...partitioned.groups.flatMap((entry) => entry.items), ...partitioned.ungrouped]}
+        organization={organization}
+        isActive={isActive}
+        canWrite={canWrite}
+        onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+        onSettings={(environmentId, bot) => {
+          void navigate(botPage(environmentId, { bot: bot.agent.id }));
+        }}
+        onCreate={create}
+        onStartCreateGroup={startCreateGroup}
+      />
+    );
+  }
+
+  const hasAnyBots = shown.length > 0;
+  const hasSecondaryList =
+    partitioned.groups.length > 0 || partitioned.ungrouped.length > 0 || creatingGroup !== null;
+
   return (
-    <>
-      <SidebarListSectionHeader
-        testId="sidebar-bots-header"
-        toggleTestId="sidebar-bots-toggle"
-        className="mt-2"
-        label={gt`Bots`}
-        expanded={open}
-        onToggle={toggle}
-        actions={
+    <div
+      data-testid="sidebar-bots-container"
+      data-evie-bots-section=""
+      className="flex flex-col gap-1"
+    >
+      <div
+        data-testid="sidebar-bots-header"
+        className="group/sidebar-section relative mx-0.5 flex h-7 items-center gap-1"
+      >
+        <button
+          type="button"
+          data-testid="sidebar-bots-toggle"
+          aria-expanded={open}
+          onClick={toggle}
+          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        >
+          <span className="min-w-0 truncate">{gt`Bots`}</span>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 opacity-0 transition-[transform,opacity] group-hover/sidebar-section:opacity-75 group-focus-visible/sidebar-section-toggle:opacity-75 pointer-coarse:opacity-75",
+              !open && "-rotate-90",
+            )}
+          />
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
+          {hasAnyBots ? (
+            <SidebarHeaderIconButton
+              data-testid="sidebar-bots-new-group-button"
+              label={gt`New group`}
+              className="size-6 opacity-0 transition-opacity group-hover/sidebar-section:opacity-100 group-focus-within/sidebar-section:opacity-100"
+              onClick={() => startCreateGroup(null)}
+            >
+              <FolderPlusIcon aria-hidden className="size-3.5" />
+            </SidebarHeaderIconButton>
+          ) : null}
           <SidebarHeaderIconButton
             data-testid="sidebar-bots-new-button"
             data-track="bots.create"
@@ -367,33 +499,724 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           >
             <PlusIcon aria-hidden className="size-3.5" />
           </SidebarHeaderIconButton>
-        }
-      />
+        </div>
+      </div>
+
       {open ? (
-        <>
-          {shown.map(({ environmentId, bot }) => (
-            <BotRow
-              key={botOrderKey(environmentId, bot)}
-              environmentId={environmentId}
-              bot={bot}
-              active={isActive(environmentId, bot)}
-              onOpen={() => openBotChat(navigate, environmentId, bot)}
-              onSettings={() => {
+        <div className="flex flex-col gap-1.5">
+          {partitioned.pinned.length > 0 ? (
+            <PinnedBotsStage
+              entries={partitioned.pinned}
+              organization={organization}
+              isActive={isActive}
+              onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+              onSettings={(environmentId, bot) => {
                 void navigate(botPage(environmentId, { bot: bot.agent.id }));
               }}
+              onStartCreateGroup={startCreateGroup}
+            />
+          ) : null}
+
+          {partitioned.pinned.length > 0 && hasSecondaryList ? (
+            <div aria-hidden className="mx-3 h-px bg-sidebar-border/50" />
+          ) : null}
+
+          {creatingGroup !== null ? (
+            <div
+              data-testid="sidebar-bots-create-group-row"
+              className="mx-1.5 flex items-center gap-1.5 rounded-lg bg-sidebar-row-hover/60 px-2 py-1.5 ring-1 ring-inset ring-sidebar-border/70"
+            >
+              <FolderIcon aria-hidden className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
+              <input
+                autoFocus
+                value={newGroupName}
+                placeholder={gt`Group name...`}
+                aria-label={gt`Group name`}
+                onChange={(event) => setNewGroupName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    commitNewGroup();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    setCreatingGroup(null);
+                    setNewGroupName("");
+                  }
+                }}
+                onBlur={commitNewGroup}
+                className="min-w-0 flex-1 bg-transparent text-xs text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground/70"
+              />
+            </div>
+          ) : null}
+
+          {partitioned.groups.map(({ group, items }) => (
+            <BotGroupBlock
+              key={group.id}
+              group={group}
+              entries={items}
+              organization={organization}
+              isActive={isActive}
+              onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+              onSettings={(environmentId, bot) => {
+                void navigate(botPage(environmentId, { bot: bot.agent.id }));
+              }}
+              onStartCreateGroup={startCreateGroup}
             />
           ))}
-          {shown.length === 0 && lists.some((list) => list.bots.length > 0) ? (
-            <li
-              data-thread-selection-safe=""
-              className="list-none px-9 py-1.5 text-xs text-sidebar-muted-foreground"
-            >
-              {gt`No bots in this project`}
-            </li>
+
+          {partitioned.ungrouped.length > 0 ? (
+            <ul className="flex flex-col gap-0.5">
+              {partitioned.ungrouped.map(({ environmentId, bot }) => (
+                <BotRow
+                  key={botOrderKey(environmentId, bot)}
+                  environmentId={environmentId}
+                  bot={bot}
+                  active={isActive(environmentId, bot)}
+                  organization={organization}
+                  onOpen={() => openBotChat(navigate, environmentId, bot)}
+                  onSettings={() => {
+                    void navigate(botPage(environmentId, { bot: bot.agent.id }));
+                  }}
+                  onStartCreateGroup={startCreateGroup}
+                />
+              ))}
+            </ul>
           ) : null}
-        </>
+
+          {shown.length === 0 && lists.some((list) => list.bots.length > 0) ? (
+            <div className="px-3 py-1.5 text-xs text-sidebar-muted-foreground">
+              {gt`No bots in this project`}
+            </div>
+          ) : null}
+
+          {!hasAnyBots && !lists.some((list) => list.bots.length > 0) && canWrite ? (
+            <button
+              type="button"
+              data-testid="sidebar-bots-empty-cta"
+              onClick={create}
+              className="mx-1.5 flex cursor-pointer items-center gap-2.5 rounded-xl border border-dashed border-sidebar-border/80 bg-sidebar-row-hover/30 px-3 py-2.5 text-left transition-all duration-200 hover:border-sidebar-border hover:bg-sidebar-row-hover/70"
+            >
+              <BotAvatar
+                botId="evie-starter-bot"
+                appearance={{
+                  shape: "capsule",
+                  color: "coral",
+                  accessory: "none",
+                  avatarEngine: "openbot-fluffy",
+                  avatarIcon: "cat",
+                  avatarColor: "#D97757",
+                }}
+                size={30}
+                live
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-medium text-sidebar-foreground">
+                  {gt`Create your first bot`}
+                </div>
+                <div className="truncate text-[11px] text-sidebar-muted-foreground">
+                  {gt`Custom avatar, soul & routines`}
+                </div>
+              </div>
+            </button>
+          ) : null}
+        </div>
       ) : null}
-    </>
+    </div>
+  );
+}
+
+/**
+ * Grok-Bot-style centered Pinned Bots stage:
+ * - 1 pinned bot: large hero centered in the middle of the sidebar (76px live avatar)
+ * - 2 pinned bots: balanced centered pair (60px live avatars)
+ * - 3+ pinned bots: balanced centered horizontal layout (50px live avatars)
+ */
+function PinnedBotsStage(props: {
+  readonly entries: ReadonlyArray<PlacedBotEntry>;
+  readonly organization: BotOrganizationState;
+  readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
+  readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onStartCreateGroup: (botKey: string) => void;
+}) {
+  const count = props.entries.length;
+  const avatarSize = count === 1 ? 74 : count === 2 ? 58 : 48;
+  const tileWidthClass =
+    count === 1
+      ? "w-[152px] px-3 py-2.5"
+      : count === 2
+        ? "w-[104px] px-2 py-2"
+        : "w-[74px] px-1.5 py-2";
+
+  return (
+    <div
+      data-testid="sidebar-bots-pinned-stage"
+      data-pinned-count={count}
+      className={cn(
+        "flex flex-wrap items-start justify-center px-1.5 py-1.5",
+        count === 1 ? "gap-0" : count === 2 ? "gap-2" : "gap-1.5",
+      )}
+    >
+      {props.entries.map(({ environmentId, bot }) => (
+        <PinnedBotTile
+          key={botOrderKey(environmentId, bot)}
+          environmentId={environmentId}
+          bot={bot}
+          active={props.isActive(environmentId, bot)}
+          avatarSize={avatarSize}
+          tileWidthClass={tileWidthClass}
+          isHero={count === 1}
+          organization={props.organization}
+          onOpen={() => props.onOpen(environmentId, bot)}
+          onSettings={() => props.onSettings(environmentId, bot)}
+          onStartCreateGroup={props.onStartCreateGroup}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PinnedBotTile(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly active: boolean;
+  readonly avatarSize: number;
+  readonly tileWidthClass: string;
+  readonly isHero: boolean;
+  readonly organization: BotOrganizationState;
+  readonly onOpen: () => void;
+  readonly onSettings: () => void;
+  readonly onStartCreateGroup: (botKey: string) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const status = useBotStatus(props.environmentId, props.bot);
+  const avatarState = botStatusToAvatarState(status.label?.kind);
+  const dotClass = statusDotClassName(status.label?.kind);
+  const resolved = resolveBotAvatarConfig(props.bot.agent.id, props.bot.appearance);
+  const key = botOrderKey(props.environmentId, props.bot);
+
+  const surface = (
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid="sidebar-bot-pinned-tile"
+      data-bot-id={props.bot.agent.id}
+      data-bot-pinned="true"
+      aria-current={props.active ? "page" : undefined}
+      aria-label={
+        status.label !== null
+          ? `${props.bot.agent.name}, ${m(status.label.label)}`
+          : props.bot.agent.name
+      }
+      onClick={props.onOpen}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        props.onOpen();
+      }}
+      className={cn(
+        "group/pinned-bot relative flex cursor-pointer flex-col items-center rounded-2xl text-center outline-none select-none transition-all duration-200 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        props.tileWidthClass,
+        props.active
+          ? "bg-sidebar-row-active/90 text-sidebar-foreground shadow-xs ring-1 ring-inset ring-sidebar-border/80"
+          : "bg-transparent text-sidebar-foreground hover:-translate-y-0.5 hover:bg-sidebar-row-hover/75",
+      )}
+    >
+      <div className="relative flex items-center justify-center">
+        <div
+          aria-hidden
+          style={{
+            background: `radial-gradient(circle, ${resolved.color}28 0%, transparent 72%)`,
+          }}
+          className={cn(
+            "pointer-events-none absolute -inset-2 rounded-full opacity-55 transition-opacity duration-300 group-hover/pinned-bot:opacity-95",
+            props.active && "opacity-95",
+          )}
+        />
+        <div className="relative transition-transform duration-200 ease-out group-hover/pinned-bot:scale-[1.05]">
+          <BotAvatar
+            botId={props.bot.agent.id}
+            appearance={props.bot.appearance}
+            size={props.avatarSize}
+            state={avatarState}
+            live
+            interactive
+          />
+          {dotClass ? (
+            <span
+              aria-hidden
+              className={cn(
+                "absolute right-0.5 bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar",
+                dotClass,
+              )}
+            />
+          ) : null}
+        </div>
+      </div>
+
+      <span
+        dir={textDirection(props.bot.agent.name)}
+        className={cn(
+          "mt-1.5 max-w-full truncate leading-tight transition-colors",
+          props.isHero ? "text-sm font-medium" : "text-xs font-medium",
+          props.active
+            ? "text-foreground"
+            : "text-foreground/85 group-hover/pinned-bot:text-foreground",
+        )}
+      >
+        {props.bot.agent.name}
+      </span>
+
+      {props.isHero && status.label !== null && status.label.kind !== "draft" ? (
+        <span
+          role="status"
+          data-testid="sidebar-row-status"
+          data-status={status.label.kind}
+          className={cn(
+            "mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-medium",
+            status.label.className,
+          )}
+        >
+          <BotStatusIcon kind={status.label.kind} />
+          {m(status.label.label)}
+        </span>
+      ) : null}
+
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Settings for ${{ name: props.bot.agent.name }}`}
+              data-testid={`sidebar-bot-settings-${props.bot.agent.id}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onSettings();
+              }}
+              className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground opacity-0 outline-none transition-all hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/pinned-bot:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+        >
+          <SettingsIcon aria-hidden className="size-3" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">{gt`Settings for ${{ name: props.bot.agent.name }}`}</TooltipPopup>
+      </Tooltip>
+    </div>
+  );
+
+  return (
+    <SidebarRowContextMenu>
+      <SidebarRowContextMenuTrigger render={surface} />
+      <BotContextMenuPopup
+        botKey={key}
+        isPinned
+        organization={props.organization}
+        onSettings={props.onSettings}
+        onStartCreateGroup={props.onStartCreateGroup}
+      />
+    </SidebarRowContextMenu>
+  );
+}
+
+function BotGroupBlock(props: {
+  readonly group: BotGroup;
+  readonly entries: ReadonlyArray<PlacedBotEntry>;
+  readonly organization: BotOrganizationState;
+  readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
+  readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onStartCreateGroup: (botKey: string) => void;
+}) {
+  const gt = useGT();
+  const [renaming, setRenaming] = useState<string | null>(null);
+
+  const commitRename = () => {
+    if (renaming !== null) {
+      const trimmed = renaming.trim();
+      if (trimmed.length > 0 && trimmed !== props.group.name) {
+        updateBotOrganization((current) => renameBotGroup(current, props.group.id, trimmed));
+      }
+      setRenaming(null);
+    }
+  };
+
+  return (
+    <div data-testid="sidebar-bot-group" data-group-id={props.group.id} className="flex flex-col">
+      <div className="group/bot-group flex h-6.5 items-center justify-between gap-1 rounded-md px-2">
+        {renaming !== null ? (
+          <input
+            autoFocus
+            value={renaming}
+            aria-label={gt`Group name`}
+            onChange={(event) => setRenaming(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitRename();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setRenaming(null);
+              }
+            }}
+            onBlur={commitRename}
+            className="min-w-0 flex-1 rounded bg-card px-1.5 py-0.5 text-[11px] font-medium text-card-foreground outline-none ring-1 ring-inset ring-input"
+          />
+        ) : (
+          <button
+            type="button"
+            data-testid={`sidebar-bot-group-toggle-${props.group.id}`}
+            aria-expanded={!props.group.collapsed}
+            onClick={() =>
+              updateBotOrganization((current) => toggleBotGroupCollapsed(current, props.group.id))
+            }
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left text-[11px] font-medium text-sidebar-muted-foreground outline-none transition-colors hover:text-sidebar-foreground"
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3 shrink-0 transition-transform duration-200 ease-out",
+                !props.group.collapsed && "rotate-90",
+              )}
+            />
+            <span className="truncate">{props.group.name}</span>
+            <span className="text-[10px] tabular-nums text-sidebar-muted-foreground/65">
+              {props.entries.length}
+            </span>
+          </button>
+        )}
+
+        <Menu>
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`Group options`}
+                className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-sidebar-muted-foreground opacity-0 outline-none transition-opacity hover:text-sidebar-foreground group-hover/bot-group:opacity-100 focus-visible:opacity-100"
+              />
+            }
+          >
+            <MoreHorizontalIcon aria-hidden className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup align="end" sideOffset={2}>
+            <MenuItem onClick={() => setRenaming(props.group.name)}>
+              <PencilIcon />
+              {gt`Rename group`}
+            </MenuItem>
+            <MenuItem
+              variant="destructive"
+              onClick={() =>
+                updateBotOrganization((current) => deleteBotGroup(current, props.group.id))
+              }
+            >
+              <Trash2Icon />
+              {gt`Delete group`}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </div>
+
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
+          props.group.collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100",
+        )}
+      >
+        <div className="overflow-hidden">
+          {props.entries.length > 0 ? (
+            <ul className="flex flex-col gap-0.5 pt-0.5">
+              {props.entries.map(({ environmentId, bot }) => (
+                <BotRow
+                  key={botOrderKey(environmentId, bot)}
+                  environmentId={environmentId}
+                  bot={bot}
+                  active={props.isActive(environmentId, bot)}
+                  organization={props.organization}
+                  onOpen={() => props.onOpen(environmentId, bot)}
+                  onSettings={() => props.onSettings(environmentId, bot)}
+                  onStartCreateGroup={props.onStartCreateGroup}
+                />
+              ))}
+            </ul>
+          ) : (
+            <div className="px-6 py-1 text-[11px] text-sidebar-muted-foreground/65">
+              {gt`Right-click a bot to move here`}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Slim vertical icon-rail Bots view when the sidebar collapses to a narrow strip.
+ * Keeps Pinned Bots larger and prominent at the top, followed by regular bots and a quick `+` button.
+ */
+function CompactBotsRail(props: {
+  readonly pinned: ReadonlyArray<PlacedBotEntry>;
+  readonly others: ReadonlyArray<PlacedBotEntry>;
+  readonly organization: BotOrganizationState;
+  readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
+  readonly canWrite: boolean;
+  readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onCreate: () => void;
+  readonly onStartCreateGroup: (botKey: string) => void;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      data-testid="sidebar-bots-compact-rail"
+      className="flex flex-col items-center gap-2 px-1 py-1"
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Expand sidebar`}
+              data-testid="compact-rail-expand"
+              onClick={toggleSidebarCompact}
+              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+        >
+          <PanelLeftIcon aria-hidden className="size-4" />
+        </TooltipTrigger>
+        <TooltipPopup side="right">{gt`Expand sidebar`}</TooltipPopup>
+      </Tooltip>
+
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Search`}
+              data-testid="compact-rail-search"
+              onClick={() => openCommandPalette()}
+              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+        >
+          <SearchIcon aria-hidden className="size-4" />
+        </TooltipTrigger>
+        <TooltipPopup side="right">{gt`Search`}</TooltipPopup>
+      </Tooltip>
+
+      {props.pinned.length > 0 || props.others.length > 0 ? (
+        <div aria-hidden className="h-px w-6 bg-sidebar-border/60" />
+      ) : null}
+
+      {props.pinned.map(({ environmentId, bot }) => (
+        <CompactBotRailItem
+          key={botOrderKey(environmentId, bot)}
+          environmentId={environmentId}
+          bot={bot}
+          pinned
+          active={props.isActive(environmentId, bot)}
+          organization={props.organization}
+          onOpen={() => props.onOpen(environmentId, bot)}
+          onSettings={() => props.onSettings(environmentId, bot)}
+          onStartCreateGroup={props.onStartCreateGroup}
+        />
+      ))}
+
+      {props.pinned.length > 0 && props.others.length > 0 ? (
+        <div aria-hidden className="h-px w-5 bg-sidebar-border/55" />
+      ) : null}
+
+      {props.others.map(({ environmentId, bot }) => (
+        <CompactBotRailItem
+          key={botOrderKey(environmentId, bot)}
+          environmentId={environmentId}
+          bot={bot}
+          pinned={false}
+          active={props.isActive(environmentId, bot)}
+          organization={props.organization}
+          onOpen={() => props.onOpen(environmentId, bot)}
+          onSettings={() => props.onSettings(environmentId, bot)}
+          onStartCreateGroup={props.onStartCreateGroup}
+        />
+      ))}
+
+      {props.canWrite ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`New bot`}
+                data-testid="sidebar-bots-new-button"
+                onClick={props.onCreate}
+                className="mt-0.5 inline-flex size-10 cursor-pointer items-center justify-center rounded-xl border border-dashed border-sidebar-border/75 text-sidebar-muted-foreground outline-none transition-all hover:border-sidebar-border hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            }
+          >
+            <PlusIcon aria-hidden className="size-4" />
+          </TooltipTrigger>
+          <TooltipPopup side="right">{gt`New bot`}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
+
+function CompactBotRailItem(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly pinned: boolean;
+  readonly active: boolean;
+  readonly organization: BotOrganizationState;
+  readonly onOpen: () => void;
+  readonly onSettings: () => void;
+  readonly onStartCreateGroup: (botKey: string) => void;
+}) {
+  const m = useMessages();
+  const status = useBotStatus(props.environmentId, props.bot);
+  const avatarState = botStatusToAvatarState(status.label?.kind);
+  const dotClass = statusDotClassName(status.label?.kind);
+  const key = botOrderKey(props.environmentId, props.bot);
+  const groupName = botGroupNameOf(props.organization, key);
+
+  const button = (
+    <button
+      type="button"
+      data-testid={props.pinned ? "compact-bot-pinned-item" : "compact-bot-item"}
+      data-bot-id={props.bot.agent.id}
+      data-bot-pinned={props.pinned ? "true" : "false"}
+      aria-current={props.active ? "page" : undefined}
+      aria-label={
+        status.label !== null
+          ? `${props.bot.agent.name}, ${m(status.label.label)}`
+          : props.bot.agent.name
+      }
+      onClick={props.onOpen}
+      className={cn(
+        "relative inline-flex cursor-pointer items-center justify-center outline-none transition-all duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
+        props.pinned ? "size-14 rounded-2xl" : "size-11 rounded-xl",
+        props.active
+          ? "bg-sidebar-row-active shadow-xs ring-1 ring-inset ring-sidebar-border/80"
+          : "hover:scale-[1.06] hover:bg-sidebar-row-hover/85",
+      )}
+    >
+      <BotAvatar
+        botId={props.bot.agent.id}
+        appearance={props.bot.appearance}
+        size={props.pinned ? 46 : 34}
+        state={avatarState}
+        live={props.pinned || props.active}
+      />
+      {dotClass ? (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute right-1 bottom-1 size-2.5 rounded-full ring-2 ring-sidebar",
+            dotClass,
+          )}
+        />
+      ) : null}
+    </button>
+  );
+
+  return (
+    <SidebarRowContextMenu>
+      <Tooltip>
+        <TooltipTrigger render={<SidebarRowContextMenuTrigger render={button} />} />
+        <TooltipPopup side="right" className="flex flex-col gap-0.5">
+          <span className="font-medium">{props.bot.agent.name}</span>
+          {groupName || (status.label !== null && status.label.kind !== "draft") ? (
+            <span className="text-[11px] opacity-75">
+              {[
+                groupName,
+                status.label !== null && status.label.kind !== "draft"
+                  ? m(status.label.label)
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          ) : null}
+        </TooltipPopup>
+      </Tooltip>
+      <BotContextMenuPopup
+        botKey={key}
+        isPinned={props.pinned}
+        organization={props.organization}
+        onSettings={props.onSettings}
+        onStartCreateGroup={props.onStartCreateGroup}
+      />
+    </SidebarRowContextMenu>
+  );
+}
+
+function BotContextMenuPopup(props: {
+  readonly botKey: string;
+  readonly isPinned: boolean;
+  readonly organization: BotOrganizationState;
+  readonly onSettings: () => void;
+  readonly onStartCreateGroup: (botKey: string) => void;
+}) {
+  const gt = useGT();
+  const currentGroupId = botGroupIdOf(props.organization, props.botKey);
+  return (
+    <MenuPopup align="start" sideOffset={2}>
+      <MenuItem
+        onClick={() => updateBotOrganization((current) => togglePinBot(current, props.botKey))}
+      >
+        {props.isPinned ? <PinOffIcon /> : <PinIcon />}
+        {props.isPinned ? gt`Unpin bot` : gt`Pin to top`}
+      </MenuItem>
+      <MenuSub>
+        <MenuSubTrigger>
+          <FolderIcon />
+          {gt`Move to group`}
+        </MenuSubTrigger>
+        <MenuSubPopup>
+          {props.organization.groups.map((group) => (
+            <MenuItem
+              key={group.id}
+              onClick={() =>
+                updateBotOrganization((current) =>
+                  assignBotToGroup(current, props.botKey, group.id),
+                )
+              }
+            >
+              {currentGroupId === group.id ? (
+                <CheckIcon />
+              ) : (
+                <span aria-hidden className="inline-block size-4" />
+              )}
+              {group.name}
+            </MenuItem>
+          ))}
+          {currentGroupId !== null ? (
+            <MenuItem
+              onClick={() =>
+                updateBotOrganization((current) => assignBotToGroup(current, props.botKey, null))
+              }
+            >
+              <span aria-hidden className="inline-block size-4" />
+              {gt`Ungrouped`}
+            </MenuItem>
+          ) : null}
+          {props.organization.groups.length > 0 ? <MenuSeparator /> : null}
+          <MenuItem onClick={() => props.onStartCreateGroup(props.botKey)}>
+            <FolderPlusIcon />
+            {gt`New group...`}
+          </MenuItem>
+        </MenuSubPopup>
+      </MenuSub>
+      <MenuSeparator />
+      <MenuItem onClick={props.onSettings}>
+        <SettingsIcon />
+        {gt`Bot Studio`}
+      </MenuItem>
+    </MenuPopup>
   );
 }
 
@@ -424,34 +1247,35 @@ function BotProviderIcon(props: { readonly environmentId: EnvironmentId; readonl
         acpRegistryIconUrl={entry.current.acpRegistryIconUrl}
         showBadge={entry.showBadge}
         size="compact"
-        iconClassName="size-3 opacity-60"
+        iconClassName="size-3 opacity-55"
       />
     </span>
   );
 }
 
-/**
- * A bot's sidebar row matching Evie's folder-style thread row (`data-sidebar-parent="folder:bots"`):
- * no leading avatar or colored icon; trailing slot shows existing status indicators or model icon,
- * and reveals the settings button on hover/focus. Double-click renames; right-click opens Settings
- * and Tasks.
- */
 export function BotRow({
   environmentId,
   bot,
   active,
+  organization,
   onOpen,
   onSettings,
+  onStartCreateGroup,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly active: boolean;
+  readonly organization?: BotOrganizationState;
   readonly onOpen: () => void;
   readonly onSettings: () => void;
+  readonly onStartCreateGroup?: (botKey: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const fallbackOrganization = useBotOrganization();
+  const activeOrganization = organization ?? fallbackOrganization;
   const status = useBotStatus(environmentId, bot);
+  const avatarState = botStatusToAvatarState(status.label?.kind);
   const detail = status.detail ? m(status.detail) : null;
   const compact = useSidebarCompact();
   const canRename = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && !compact;
@@ -459,11 +1283,10 @@ export function BotRow({
     reportFailure: false,
   });
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [tasksMenuOpen, setTasksMenuOpen] = useState(false);
-  useTasksWebAccessRevision();
-  const menuEntries = botRowMenuEntries(readTasksWebAccess(environmentId).canReadTasks);
   const renameDone = useRef(false);
   const threadKey = scopedThreadKey(scopeThreadRef(environmentId, bot.threadId));
+  const key = botOrderKey(environmentId, bot);
+  const isPinned = activeOrganization.pinnedKeys.includes(key);
 
   const commitRename = (title: string) => {
     renameDone.current = true;
@@ -504,7 +1327,7 @@ export function BotRow({
         data-testid="sidebar-row-status"
         data-status={status.label.kind}
         className={cn(
-          "inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap",
+          "inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap",
           status.label.className,
         )}
       >
@@ -512,27 +1335,21 @@ export function BotRow({
         {m(status.label.label)}
       </span>
     ) : (
-      <TaskThreadRunCounts
-        environmentId={environmentId}
-        threadId={bot.threadId}
-        fallback={<BotProviderIcon environmentId={environmentId} bot={bot} />}
-      />
+      <BotProviderIcon environmentId={environmentId} bot={bot} />
     );
 
   const rowSurface = (
     <div
       role="button"
       tabIndex={0}
-      data-sidebar-row={threadKey}
-      data-sidebar-parent={BOTS_FOLDER_ROW_ID}
-      data-testid="sidebar-row-folder"
+      data-testid="sidebar-bot-row"
       data-bot-id={bot.agent.id}
       aria-label={
         status.label !== null ? `${bot.agent.name}, ${m(status.label.label)}` : bot.agent.name
       }
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group/sidebar-row relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-md px-2.5 ps-9 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/sidebar-row relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none select-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         active
           ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
           : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
@@ -554,8 +1371,14 @@ export function BotRow({
         onOpen();
       }}
     >
-      {/* First child div enables weft.css hover nudge identically to folder thread rows. */}
-      <div className="flex h-6 min-w-0 flex-1 items-center gap-2.5">
+      <BotAvatar
+        botId={bot.agent.id}
+        appearance={bot.appearance}
+        size={26}
+        state={avatarState}
+        live={active}
+      />
+      <div className="flex h-6 min-w-0 flex-1 items-center gap-2">
         {renaming !== null ? (
           <input
             autoFocus
@@ -589,10 +1412,10 @@ export function BotRow({
               render={
                 <span
                   className={cn(
-                    "min-w-0 flex-1 truncate text-start text-sm transition-opacity motion-reduce:transition-none",
+                    "min-w-0 flex-1 truncate text-start text-sm transition-colors",
                     active
                       ? "font-medium text-foreground"
-                      : "font-normal text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground",
+                      : "font-normal text-foreground/80 group-hover/sidebar-row:text-foreground",
                   )}
                   dir={textDirection(bot.agent.name)}
                 />
@@ -605,44 +1428,46 @@ export function BotRow({
         ) : (
           <span
             className={cn(
-              "min-w-0 flex-1 truncate text-start text-sm transition-opacity motion-reduce:transition-none",
+              "min-w-0 flex-1 truncate text-start text-sm transition-colors",
               active
                 ? "font-medium text-foreground"
-                : "font-normal text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground",
+                : "font-normal text-foreground/80 group-hover/sidebar-row:text-foreground",
             )}
             dir={textDirection(bot.agent.name)}
           >
             {bot.agent.name}
           </span>
         )}
+
         <span className="relative ml-auto flex h-6 min-w-6 shrink-0 items-center justify-end">
-          <span
-            className={cn(
-              "inline-flex items-center justify-end gap-1 tabular-nums text-secondary-label transition-opacity",
-              tasksMenuOpen
-                ? "opacity-0"
-                : "group-any-hover/sidebar-row:opacity-0 group-focus-visible/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-row:opacity-0",
-            )}
-          >
+          <span className="inline-flex items-center justify-end gap-1 tabular-nums text-secondary-label transition-opacity group-any-hover/sidebar-row:opacity-0 group-focus-visible/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-row:opacity-0">
             {trailingStatus}
           </span>
-          <span
-            className={cn(
-              "absolute inset-y-0 right-0 flex items-center gap-0.5 transition-opacity",
-              tasksMenuOpen
-                ? "pointer-events-auto opacity-100"
-                : "pointer-events-none opacity-0 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:opacity-100 group-has-[:focus-visible]/sidebar-row:pointer-events-auto group-has-[:focus-visible]/sidebar-row:opacity-100",
-            )}
-          >
-            {bot.chatHasTasks ? (
-              <TaskThreadTasksButton
-                environmentId={environmentId}
-                threadId={bot.threadId}
-                label={gt`Tasks for ${{ name: bot.agent.name }}`}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
-                onOpenChange={setTasksMenuOpen}
-              />
-            ) : null}
+          <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:opacity-100 group-has-[:focus-visible]/sidebar-row:pointer-events-auto group-has-[:focus-visible]/sidebar-row:opacity-100">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={isPinned ? gt`Unpin bot` : gt`Pin to top`}
+                    data-testid={`sidebar-bot-pin-${bot.agent.id}`}
+                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      updateBotOrganization((current) => togglePinBot(current, key));
+                    }}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                  />
+                }
+              >
+                {isPinned ? (
+                  <PinOffIcon aria-hidden className="size-3.5" />
+                ) : (
+                  <PinIcon aria-hidden className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipPopup side="top">{isPinned ? gt`Unpin bot` : gt`Pin to top`}</TooltipPopup>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -670,37 +1495,24 @@ export function BotRow({
   );
 
   return (
-    <li
-      data-thread-item={threadKey}
-      className="list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]"
-    >
+    <li data-thread-item={threadKey} className="list-none">
       <SidebarRowContextMenu disabled={renaming !== null}>
         <SidebarRowContextMenuTrigger render={rowSurface} />
-        {/* A sibling of the row: clicks in the portaled menu do not bubble to the row. */}
-        <MenuPopup align="start" sideOffset={2}>
-          {menuEntries.map((entry) =>
-            entry === "settings" ? (
-              <MenuItem key={entry} onClick={onSettings}>
-                <SettingsIcon />
-                {gt`Settings`}
-              </MenuItem>
-            ) : (
-              <TaskThreadTasksSubmenu
-                key={entry}
-                environmentId={environmentId}
-                threadId={bot.threadId}
-              />
-            ),
-          )}
-        </MenuPopup>
+        <BotContextMenuPopup
+          botKey={key}
+          isPinned={isPinned}
+          organization={activeOrganization}
+          onSettings={onSettings}
+          onStartCreateGroup={(botKey) => onStartCreateGroup?.(botKey)}
+        />
       </SidebarRowContextMenu>
     </li>
   );
 }
 
 /**
- * The chat header accessory for a bot's permanent chat. Keeps Evie's native chat header
- * while marking the chat for day-grouped minimap ticks and compact composer preferences.
+ * Chat header accessory for a bot's permanent thread:
+ * shows a live mini avatar, current status, and a 1-click toggle for the Bot right-sidebar workbench.
  */
 export function BotHeader({
   environmentId,
@@ -709,11 +1521,175 @@ export function BotHeader({
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
+  const gt = useGT();
+  const navigate = useNavigate();
   const { bots, loaded, enabled } = useBots(environmentId);
-  const isBotChat = enabled && loaded && bots.some((bot) => bot.threadId === threadId);
-  const chatKey = isBotChat ? scopedThreadKey(scopeThreadRef(environmentId, threadId)) : null;
-  // A bot chat runs for days: its minimap shows one tick per day.
+  const bot = useMemo(
+    () =>
+      enabled && loaded
+        ? (bots.find((candidate) => candidate.threadId === threadId) ?? null)
+        : null,
+    [bots, enabled, loaded, threadId],
+  );
+  const threadRef = useMemo(
+    () => scopeThreadRef(environmentId, threadId),
+    [environmentId, threadId],
+  );
+  const chatKey = bot !== null ? scopedThreadKey(threadRef) : null;
   useTimelineMinimapByDay(chatKey);
   useCompactComposerChat(chatKey);
-  return null;
+
+  const panelState = useRightPanelStore((state) =>
+    chatKey ? state.byThreadKey[chatKey] : undefined,
+  );
+  const closeRevision = useRightPanelStore((state) =>
+    chatKey ? (state.closeRevisionByThreadKey[chatKey] ?? 0) : 0,
+  );
+  const openFeature = useRightPanelStore((state) => state.openFeature);
+  const closePanel = useRightPanelStore((state) => state.close);
+
+  const autoOpenedForKeyRef = useRef<string | null>(null);
+  const prevCloseRevisionRef = useRef<{ key: string; rev: number } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-opens the Bot Cockpit on wide screens for first-visit bot chats and remembers explicit user dismissal
+  useEffect(() => {
+    if (chatKey === null || bot === null) return;
+
+    if (
+      prevCloseRevisionRef.current !== null &&
+      prevCloseRevisionRef.current.key === chatKey &&
+      closeRevision > prevCloseRevisionRef.current.rev
+    ) {
+      setBotWorkbenchDismissed(chatKey, true);
+      prevCloseRevisionRef.current = { key: chatKey, rev: closeRevision };
+      return;
+    }
+    prevCloseRevisionRef.current = { key: chatKey, rev: closeRevision };
+
+    // If user clicked T3's native right-panel button on an empty Bot chat panel, populate Bot Cockpit.
+    if (panelState?.isOpen === true && panelState.surfaces.length === 0) {
+      setBotWorkbenchDismissed(chatKey, false);
+      openFeature(threadRef, BOT_INSPECTOR_SURFACE_ID);
+      return;
+    }
+
+    if (autoOpenedForKeyRef.current === chatKey) return;
+    autoOpenedForKeyRef.current = chatKey;
+
+    if (
+      shouldAutoOpenBotWorkbench({
+        threadKey: chatKey,
+        viewportWidth: typeof window === "undefined" ? 0 : window.innerWidth,
+        isPanelOpen: panelState?.isOpen === true,
+        surfaceCount: panelState?.surfaces.length ?? 0,
+        closeRevision,
+      })
+    ) {
+      openFeature(threadRef, BOT_INSPECTOR_SURFACE_ID);
+    }
+  }, [bot, chatKey, closeRevision, openFeature, panelState, threadRef]);
+
+  if (bot === null) return null;
+
+  const inspectorSurfaceId = `feature:${BOT_INSPECTOR_SURFACE_ID}`;
+  const inspectorOpen =
+    panelState?.isOpen === true && panelState.activeSurfaceId === inspectorSurfaceId;
+
+  const toggleInspector = () => {
+    if (inspectorOpen) {
+      if (chatKey) setBotWorkbenchDismissed(chatKey, true);
+      closePanel(threadRef);
+      return;
+    }
+    if (chatKey) setBotWorkbenchDismissed(chatKey, false);
+    openFeature(threadRef, BOT_INSPECTOR_SURFACE_ID);
+  };
+
+  return (
+    <BotHeaderBadge
+      environmentId={environmentId}
+      bot={bot}
+      inspectorOpen={inspectorOpen}
+      onToggleInspector={toggleInspector}
+      onOpenStudio={() => {
+        void navigate(botPage(environmentId, { bot: bot.agent.id }));
+      }}
+      workbenchLabel={gt`Bot cockpit`}
+      workbenchShortLabel={gt`Cockpit`}
+      studioLabel={gt`Bot Studio`}
+    />
+  );
+}
+
+function BotHeaderBadge(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly inspectorOpen: boolean;
+  readonly onToggleInspector: () => void;
+  readonly onOpenStudio: () => void;
+  readonly workbenchLabel: string;
+  readonly workbenchShortLabel: string;
+  readonly studioLabel: string;
+}) {
+  const m = useMessages();
+  const status = useBotStatus(props.environmentId, props.bot);
+  const avatarState = botStatusToAvatarState(status.label?.kind);
+  return (
+    <div
+      data-testid="bot-chat-header-badge"
+      className="ml-1 inline-flex shrink-0 items-center gap-1"
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              data-testid="bot-chat-header-workbench-toggle"
+              aria-pressed={props.inspectorOpen}
+              onClick={props.onToggleInspector}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                props.inspectorOpen
+                  ? "border-border bg-accent text-accent-foreground"
+                  : "border-border/70 bg-background/70 text-foreground/85 hover:border-border hover:bg-accent/50 hover:text-foreground",
+              )}
+            />
+          }
+        >
+          <BotAvatar
+            botId={props.bot.agent.id}
+            appearance={props.bot.appearance}
+            size={18}
+            state={avatarState}
+            live
+          />
+          {status.label !== null && status.label.kind !== "draft" ? (
+            <span className={cn("text-[11px]", status.label.className)}>
+              {m(status.label.label)}
+            </span>
+          ) : (
+            <span className="hidden text-[11px] sm:inline">{props.workbenchShortLabel}</span>
+          )}
+          <PanelRightIcon aria-hidden className="size-3.5 opacity-75" />
+        </TooltipTrigger>
+        <TooltipPopup side="bottom">{props.workbenchLabel}</TooltipPopup>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              data-testid="bot-chat-header-studio-button"
+              aria-label={props.studioLabel}
+              onClick={props.onOpenStudio}
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+        >
+          <SettingsIcon aria-hidden className="size-3.5" />
+        </TooltipTrigger>
+        <TooltipPopup side="bottom">{props.studioLabel}</TooltipPopup>
+      </Tooltip>
+    </div>
+  );
 }

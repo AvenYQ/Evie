@@ -6,9 +6,21 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
-import { ArrowLeftIcon, InfoIcon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  DicesIcon,
+  LockIcon,
+  MessageSquareIcon,
+  PinIcon,
+  PinOffIcon,
+  PlayIcon,
+  PlusIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { n, part, plural, useGT, useMessages } from "gt-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
 import {
   DEFAULT_RUNTIME_MODE,
@@ -20,12 +32,17 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import {
+  BOT_MEMORY_CONTEXT_BUDGET,
   BOTS_RPC_METHODS,
   botMemoryContext,
+  defaultBotAppearance,
   TaskAgentId,
   type Bot,
+  type BotAppearance,
+  type BotAvatarEngineId,
   type BotMemory,
   type BotMemoryMode,
+  type BotMemoryProposal,
   type BotWriteInput,
 } from "@t3tools/tasks-contracts/v1";
 import {
@@ -51,11 +68,6 @@ import {
   runtimeModeOptions,
 } from "../../../../apps/web/src/components/chat/runtimeModeConfig.ts";
 import { ProjectFavicon } from "../../../../apps/web/src/components/ProjectFavicon.tsx";
-import { WorkspacePageContainer } from "../../../../apps/web/src/components/WorkspacePageContainer.tsx";
-import {
-  SettingsRow,
-  SettingsSection,
-} from "../../../../apps/web/src/components/settings/settingsLayout.tsx";
 import {
   ErrorDetails,
   errorToastDescription,
@@ -86,6 +98,7 @@ import {
 } from "../../../../apps/web/src/components/ui/tooltip.tsx";
 import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
+import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
 import { formatRelativeTimeLabel } from "../../../../apps/web/src/timestampFormat.ts";
 import { ensureLocalApi } from "../../../../apps/web/src/localApi.ts";
 import { cn, randomUUID } from "../../../../apps/web/src/lib/utils.ts";
@@ -94,10 +107,39 @@ import type { TasksWebProject } from "../ui/shared.ts";
 import { pickerProjectFor, pickerProjects, taskProjectsOf } from "../ui/taskProjects.ts";
 import { useSidebarProjectSnapshots } from "../ui/useWorkspaceData.ts";
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
+import { BotAvatar, BotShapePreview } from "./avatar/BotAvatar.tsx";
+import {
+  BOT_AVATAR_ENGINES,
+  BOT_AVATAR_SWATCHES,
+  hexToLegacyColor,
+  resolveBotAvatarConfig,
+  shapesForEngine,
+  type BotAvatarState,
+} from "./avatar/avatarCatalog.ts";
 import { useAutosave } from "./botAutosave.ts";
+import { BOT_BLUEPRINTS, type BotBlueprint } from "./botBlueprints.ts";
 import { botsChanged, errorCode, errorReason, errorText, useBots } from "./botData.tsx";
+import { botOrderKey } from "./botOrder.ts";
+import {
+  assignBotToGroup,
+  botGroupIdOf,
+  togglePinBot,
+  updateBotOrganization,
+  useBotOrganization,
+} from "./botOrganization.ts";
+import { BOT_WORKBENCH_AUTO_OPEN_MIN_WIDTH, setBotWorkbenchDismissed } from "./botWorkbenchPref.ts";
 
 const NO_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+
+const AUDITION_STATES: ReadonlyArray<{ readonly id: BotAvatarState; readonly label: string }> = [
+  { id: "idle", label: "待机" },
+  { id: "thinking", label: "思考" },
+  { id: "working", label: "执行" },
+  { id: "done", label: "开心" },
+  { id: "waiting", label: "待确认" },
+];
+
+type StudioTab = "profile" | "memory";
 
 const readSearchString = (search: Record<string, unknown>, key: string) => {
   const value = search[key];
@@ -105,8 +147,8 @@ const readSearchString = (search: Record<string, unknown>, key: string) => {
 };
 
 /**
- * `/bots`: one bot's page. `bot` opens a saved bot, `thread` turns that chat
- * into a bot (or opens its bot), and neither creates a new one.
+ * `/bots`: Evie Bot Studio. `bot` edits a saved bot, `thread` adopts an existing chat
+ * into a bot, and neither opens the creation studio.
  */
 export default function BotRoute() {
   const search = useLocation({ select: (location) => location.search as Record<string, unknown> });
@@ -144,21 +186,22 @@ function BotRouteContent({
     else void navigate({ to: "/" });
   };
   if (bot) {
-    return <BotForm key={bot.agent.id} environmentId={environmentId} bot={bot} onBack={back} />;
+    return (
+      <BotStudioForm key={bot.agent.id} environmentId={environmentId} bot={bot} onBack={back} />
+    );
   }
   if (botId) {
     return (
-      <WorkspaceViewLayout title={gt`Bot`} onNavigateBack={back} navigateOnEscape={false}>
-        <p className="py-6 text-sm text-muted-foreground">
+      <WorkspaceViewLayout title={gt`Bot Studio`} onNavigateBack={back} navigateOnEscape={false}>
+        <p className="py-12 text-center text-sm text-muted-foreground">
           {failed ? gt`Couldn't load bots.` : loaded ? gt`This bot no longer exists.` : ""}
         </p>
       </WorkspaceViewLayout>
     );
   }
-  // A chat may already be a bot; wait for the list before offering to convert it.
   if (threadId && !loaded) return null;
   return (
-    <BotForm
+    <BotStudioForm
       key={threadId ?? "new"}
       environmentId={environmentId}
       {...(threadId ? { threadId: ThreadId.make(threadId) } : {})}
@@ -167,7 +210,7 @@ function BotRouteContent({
   );
 }
 
-function BotForm({
+function BotStudioForm({
   environmentId,
   bot,
   threadId,
@@ -180,7 +223,6 @@ function BotForm({
 }) {
   const gt = useGT();
   const m = useMessages();
-  // The bot's own computer, even when the sidebar shows another one.
   const snapshots = useSidebarProjectSnapshots(false);
   const projects = useMemo(
     () => taskProjectsOf(snapshots).filter((project) => project.environmentId === environmentId),
@@ -190,19 +232,36 @@ function BotForm({
   const source = useThreadShell(threadId ? scopeThreadRef(environmentId, threadId) : null);
   const navigate = useNavigate();
   const client = readTasksWebClient(environmentId).bots;
+  const organization = useBotOrganization();
+
   const [id] = useState(
     () => bot?.agent.id ?? TaskAgentId.make(threadId ? `bot:${threadId}` : `bot:${randomUUID()}`),
   );
-  const [name, setName] = useState(bot?.agent.name ?? source?.title ?? gt`New bot`);
-  // A rename made elsewhere, such as in the chat or by an agent, shows here unless the field
-  // holds typing not saved yet. Left stale, the next save of another field would undo it.
+  const botKey = botOrderKey(environmentId, { agent: { id } });
+
+  const initialResolvedAvatar = useMemo(
+    () => resolveBotAvatarConfig(id, bot?.appearance),
+    [id, bot?.appearance],
+  );
+  const [avatarEngine, setAvatarEngine] = useState<BotAvatarEngineId>(initialResolvedAvatar.engine);
+  const [avatarIcon, setAvatarIcon] = useState<string>(initialResolvedAvatar.icon);
+  const [avatarColor, setAvatarColor] = useState<string>(initialResolvedAvatar.color);
+  const [previewStateIndex, setPreviewStateIndex] = useState(0);
+  const [activeBlueprintId, setActiveBlueprintId] = useState<string | null>(null);
+  const [studioTab, setStudioTab] = useState<StudioTab>("profile");
+  const [pinOnCreate, setPinOnCreate] = useState<boolean>(false);
+  const [groupOnCreate, setGroupOnCreate] = useState<string | null>(null);
+
+  const [name, setName] = useState(bot?.agent.name ?? source?.title ?? "");
   const [savedName, setSavedName] = useState(bot?.agent.name);
   if (bot && bot.agent.name !== savedName) {
     setSavedName(bot.agent.name);
     if (name === savedName) setName(bot.agent.name);
   }
+  const [role, setRole] = useState(bot?.agent.config.role ?? "");
   const [instructions, setInstructions] = useState(
-    bot?.agent.config.instructions ?? "帮助用户完成工作，记住长期有用的信息，并及时告诉用户进展。",
+    bot?.agent.config.instructions ??
+      "帮助我推进日常核心工作，主动沉淀关键规则与背景信息，汇报先给结论再列细节与待确认项。",
   );
   const initialProject = bot?.projectId ?? source?.projectId ?? projectOptions[0]?.id ?? null;
   const [projectId, setProjectId] = useState<ProjectId | null>(initialProject);
@@ -217,19 +276,16 @@ function BotForm({
       undefined,
   );
   const [memoryMode, setMemoryMode] = useState<BotMemoryMode>(bot?.memoryMode ?? "evie");
-  // A switch made elsewhere, such as by an agent, shows here; left stale, the next save undoes it.
   const [savedMemoryMode, setSavedMemoryMode] = useState(bot?.memoryMode);
   if (bot && bot.memoryMode !== savedMemoryMode) {
     setSavedMemoryMode(bot.memoryMode);
     if (bot.memoryMode !== undefined) setMemoryMode(bot.memoryMode);
   }
-  // A chat turned into a bot keeps its permissions; a new bot gets a new thread's.
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(
     bot?.agent.config.runtimeMode ?? source?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  // Why the chat could not become a bot, shown in a dialog.
   const [adoptRefusal, setAdoptRefusal] = useState<string | null>(null);
   const [removal, setRemoval] = useState<number | null>(null);
   const canWrite = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.save);
@@ -266,8 +322,22 @@ function BotForm({
   );
   const editable = canWrite && !busy;
   const PermissionIcon = runtimeModeConfig[runtimeMode].icon;
+  const effectiveName = name.trim();
+  const previewState = AUDITION_STATES[previewStateIndex % AUDITION_STATES.length]!;
+
+  const appearance: BotAppearance = useMemo(() => {
+    const base = bot?.appearance ?? defaultBotAppearance(id);
+    return {
+      ...base,
+      color: hexToLegacyColor(avatarColor),
+      avatarEngine,
+      avatarIcon,
+      avatarColor,
+    };
+  }, [bot?.appearance, id, avatarColor, avatarEngine, avatarIcon]);
+
   const draft: BotWriteInput | null =
-    name.trim() !== "" &&
+    effectiveName !== "" &&
     instructions.trim() !== "" &&
     selection !== undefined &&
     projectId !== null
@@ -275,23 +345,21 @@ function BotForm({
           id,
           ...(threadId ? { threadId } : {}),
           projectId,
-          // The bot lives in one project; its memory is global or that project's.
           allowedProjectIds: [projectId],
-          name,
+          name: effectiveName,
           memoryMode,
+          appearance,
           config: {
             ...bot?.agent.config,
-            // Task agents require a role; bots describe themselves through instructions.
-            role: bot?.agent.config.role ?? "Personal assistant",
+            role: role.trim() || "Personal assistant",
             instructions,
             modelSelection: selection,
             runtimeMode,
           },
         }
       : null;
-  // The failure toast's Retry runs after render, once `autosave` exists.
+
   const retrySave = useRef(() => {});
-  // An existing bot saves as it changes; a new one waits for Create.
   const autosave = useAutosave(bot ? draft : null, async (input) => {
     try {
       await client.save(input);
@@ -312,22 +380,30 @@ function BotForm({
       throw cause;
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the retry handler's ref in step with the autosave the button calls.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the retry handler ref aligned with the current autosave instance.
   useEffect(() => {
     retrySave.current = () => autosave.schedule(0);
   }, [autosave]);
-  const textKey = JSON.stringify([name, instructions]);
-  const choiceKey = JSON.stringify([selection, runtimeMode, projectId, memoryMode]);
-  // Text saves after a pause in typing or when the field loses focus; a pick saves at once.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the autosave timer in step with a pause in typing.
+
+  const textKey = JSON.stringify([name, role, instructions]);
+  const choiceKey = JSON.stringify([
+    selection,
+    runtimeMode,
+    projectId,
+    memoryMode,
+    avatarEngine,
+    avatarIcon,
+    avatarColor,
+  ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces autosave while typing text fields.
   useEffect(() => {
     autosave.schedule(800);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key is the change that schedules a save.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- textKey summarizes the text edits that schedule a save.
   }, [autosave, textKey]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Saves a pick at once, outside React's render.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Saves discrete picker and avatar changes immediately.
   useEffect(() => {
     autosave.schedule(0);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key is the change that schedules a save.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- choiceKey summarizes discrete picks that trigger immediate save.
   }, [autosave, choiceKey]);
   const saveNow = () => autosave.schedule(0);
 
@@ -344,15 +420,34 @@ function BotForm({
       setBusy(false);
     }
   };
+
   const create = () => {
     if (!draft) return;
     void act(async () => {
       const saved = await client.save(draft);
-      const ready = await waitForThreadShell(scopeThreadRef(environmentId, saved.threadId));
+      const savedKey = botOrderKey(environmentId, saved);
+      if (pinOnCreate || groupOnCreate) {
+        updateBotOrganization((current) => {
+          let next = current;
+          if (pinOnCreate && !next.pinnedKeys.includes(savedKey)) {
+            next = togglePinBot(next, savedKey);
+          }
+          if (groupOnCreate) {
+            next = assignBotToGroup(next, savedKey, groupOnCreate);
+          }
+          return next;
+        });
+      }
+      const threadRef = scopeThreadRef(environmentId, saved.threadId);
+      const ready = await waitForThreadShell(threadRef);
       if (!ready) {
         throw new Error(
           gt`The bot was saved, but its chat has not reached this client. Reconnect and open it from Bots.`,
         );
+      }
+      setBotWorkbenchDismissed(scopedThreadKey(threadRef), false);
+      if (typeof window !== "undefined" && window.innerWidth >= BOT_WORKBENCH_AUTO_OPEN_MIN_WIDTH) {
+        useRightPanelStore.getState().openFeature(threadRef, "bot.inspector");
       }
       await navigate({
         to: "/$environmentId/$threadId",
@@ -360,6 +455,37 @@ function BotForm({
       });
     });
   };
+
+  const applyBlueprint = (blueprint: BotBlueprint) => {
+    setActiveBlueprintId(blueprint.id);
+    setName(blueprint.name);
+    setRole(blueprint.role);
+    setInstructions(blueprint.instructions);
+    setAvatarEngine(blueprint.engine);
+    setAvatarIcon(blueprint.icon);
+    setAvatarColor(blueprint.color);
+  };
+
+  const handleEngineChange = (nextEngine: BotAvatarEngineId) => {
+    setAvatarEngine(nextEngine);
+    const available = shapesForEngine(nextEngine);
+    if (!available.some((shape) => shape.id === avatarIcon)) {
+      setAvatarIcon(available[0]?.id ?? "cloud");
+    }
+  };
+
+  const randomizeAvatar = () => {
+    const engines = BOT_AVATAR_ENGINES;
+    const nextEngine = engines[Math.floor(Math.random() * engines.length)]!.id;
+    const shapes = shapesForEngine(nextEngine);
+    const nextShape = shapes[Math.floor(Math.random() * shapes.length)]!.id;
+    const nextSwatch =
+      BOT_AVATAR_SWATCHES[Math.floor(Math.random() * BOT_AVATAR_SWATCHES.length)]!.hex;
+    setAvatarEngine(nextEngine);
+    setAvatarIcon(nextShape);
+    setAvatarColor(nextSwatch);
+  };
+
   const backgroundNotices = (
     configs.get(environmentId) as
       | {
@@ -375,9 +501,9 @@ function BotForm({
   const restoreNotices = (backgroundNotices ?? []).filter(
     (notice) => notice.id === `bots:restore:${id}` || notice.id === `bots:name:${id}`,
   );
+
   const remove = () => {
     if (!bot) return;
-    // A save that lands after removal would recreate the bot.
     const saving = autosave.stop();
     void act(async () => {
       await saving;
@@ -391,6 +517,10 @@ function BotForm({
       });
     });
   };
+
+  const isPinned = bot ? organization.pinnedKeys.includes(botKey) : pinOnCreate;
+  const assignedGroupId = bot ? botGroupIdOf(organization, botKey) : groupOnCreate;
+  const shapes = shapesForEngine(avatarEngine);
 
   return (
     <WorkspaceViewLayout
@@ -406,7 +536,18 @@ function BotForm({
       }}
       action={
         bot
-          ? undefined
+          ? {
+              ariaLabel: gt`Open chat`,
+              track: "bots.open_chat",
+              label: gt`Open chat`,
+              icon: <MessageSquareIcon className="size-3.5" />,
+              onClick: () => {
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: { environmentId, threadId: bot.threadId },
+                });
+              },
+            }
           : {
               ariaLabel: gt`Create bot`,
               track: "bots.create_save",
@@ -417,203 +558,529 @@ function BotForm({
             }
       }
     >
-      <WorkspacePageContainer>
-        <BotError error={error} className="px-3 sm:px-4" />
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-5 pt-4 pb-16 sm:px-8">
+        <BotError error={error} />
+
         {bot && restoreNotices.length > 0 ? (
-          <SettingsSection title={gt`Problems`} hideTitle>
+          <div className="flex flex-col gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
             {restoreNotices.map((notice) => (
-              <SettingsRow
-                key={notice.id}
-                title={notice.title}
-                description={notice.message}
-                control={
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!editable || draft === null}
-                    onClick={() => {
-                      if (draft) void act(() => client.save(draft));
-                    }}
-                  >
-                    {gt`Save again`}
-                  </Button>
-                }
-              >
-                <div className="pb-2">
+              <div key={notice.id} className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-sm font-medium text-foreground">{notice.title}</div>
+                  <p className="text-xs text-muted-foreground">{notice.message}</p>
                   <ErrorDetails detail={notice.detail} />
                 </div>
-              </SettingsRow>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!editable || draft === null}
+                  onClick={() => {
+                    if (draft) void act(() => client.save(draft));
+                  }}
+                >
+                  {gt`Save again`}
+                </Button>
+              </div>
             ))}
-          </SettingsSection>
+          </div>
         ) : null}
-        <SettingsSection title={gt`Name`} hideTitle>
-          <SettingsRow title={gt`Name`}>
-            <div className="pt-1.5 pb-2">
-              <Input
-                aria-label={gt`Name`}
-                placeholder={gt`Name`}
-                value={name}
-                disabled={!editable}
-                aria-invalid={name.trim() === ""}
-                onChange={(event) => setName(event.target.value)}
-                onBlur={saveNow}
-              />
-            </div>
-          </SettingsRow>
-        </SettingsSection>
 
-        <SettingsSection title={gt`Instructions`} hideTitle>
-          <SettingsRow title={gt`Instructions`}>
-            <div className="pt-1 pb-2 text-sm text-foreground [&_textarea]:resize-none [&_textarea]:px-0">
-              <Textarea
-                unstyled
-                aria-label={gt`Instructions`}
-                placeholder={gt`What the bot does and how`}
-                value={instructions}
-                disabled={!editable}
-                aria-invalid={instructions.trim() === ""}
-                onChange={(event) => setInstructions(event.target.value)}
-                onBlur={saveNow}
-              />
+        {/* Existing Bot Mode Switcher: Profile vs Memory */}
+        {bot ? (
+          <div className="flex justify-center">
+            <div
+              role="tablist"
+              aria-label={gt`Bot studio sections`}
+              className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/45 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioTab === "profile"}
+                onClick={() => setStudioTab("profile")}
+                className={cn(
+                  "cursor-pointer rounded-full px-4 py-1 text-xs font-medium transition-all",
+                  studioTab === "profile"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {gt`Persona & Look`}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioTab === "memory"}
+                onClick={() => setStudioTab("memory")}
+                className={cn(
+                  "cursor-pointer rounded-full px-4 py-1 text-xs font-medium transition-all",
+                  studioTab === "memory"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {gt`Memory`}
+              </button>
             </div>
-          </SettingsRow>
-        </SettingsSection>
+          </div>
+        ) : null}
 
-        <SettingsSection title={gt`Model`} hideTitle>
-          <SettingsRow
-            title={gt`Model`}
-            control={
-              selection ? (
-                <div className="flex items-center gap-1">
-                  <ProviderModelPicker
-                    environmentId={environmentId}
-                    activeInstanceId={selection.instanceId}
-                    model={selection.model}
-                    lockedProvider={null}
-                    instanceEntries={providers}
-                    modelOptionsByInstance={models}
-                    disabled={!editable}
-                    onInstanceModelChange={(instanceId, model) =>
-                      setSelection({ instanceId, model })
+        {studioTab === "profile" ? (
+          <>
+            {/* Quiet Starter Blueprint Pills (Creation Mode Only) */}
+            {!bot && !threadId ? (
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {BOT_BLUEPRINTS.map((blueprint) => {
+                  const selected = activeBlueprintId === blueprint.id;
+                  return (
+                    <button
+                      key={blueprint.id}
+                      type="button"
+                      disabled={!editable}
+                      data-testid={`studio-blueprint-${blueprint.id}`}
+                      onClick={() => applyBlueprint(blueprint)}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all duration-150",
+                        selected
+                          ? "border-foreground/25 bg-accent text-foreground shadow-2xs"
+                          : "border-border/60 bg-card/45 text-muted-foreground hover:border-border hover:bg-accent/40 hover:text-foreground",
+                      )}
+                    >
+                      <span
+                        aria-hidden
+                        style={{ backgroundColor: blueprint.color }}
+                        className="size-2 rounded-full"
+                      />
+                      <span>{blueprint.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {/* Open Centered Hero Stage: Live Interactive Avatar + Inline Editable Title */}
+            <section className="relative flex flex-col items-center pt-2 pb-1 text-center">
+              <div
+                aria-hidden
+                style={{
+                  background: `radial-gradient(circle, ${avatarColor}28 0%, ${avatarColor}0a 42%, transparent 72%)`,
+                }}
+                className="pointer-events-none absolute top-0 left-1/2 h-56 w-72 -translate-x-1/2 rounded-full blur-xl transition-all duration-500"
+              />
+
+              {/* Subtle Floating Controls (Top-Right of Stage) */}
+              <div className="absolute top-0 right-0 flex items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Preview state: ${{ state: previewState.label }}`}
+                        onClick={() =>
+                          setPreviewStateIndex((prev) => (prev + 1) % AUDITION_STATES.length)
+                        }
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 text-[11px] font-medium text-muted-foreground backdrop-blur-xs transition-colors hover:border-border hover:text-foreground"
+                      />
+                    }
+                  >
+                    <PlayIcon aria-hidden className="size-2.5" />
+                    <span>{previewState.label}</span>
+                  </TooltipTrigger>
+                  <TooltipPopup side="bottom">{gt`Click to audition expressions`}</TooltipPopup>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        disabled={!editable}
+                        aria-label={gt`Randomize avatar`}
+                        onClick={randomizeAvatar}
+                      >
+                        <DicesIcon className="size-3.5 text-muted-foreground" />
+                      </Button>
                     }
                   />
-                  {selectedProvider ? (
-                    <TraitsPicker
-                      provider={selectedProvider.driverKind}
-                      instanceId={selection.instanceId}
-                      models={selectedProvider.models}
-                      model={selection.model}
-                      modelOptions={selection.options}
-                      onPromptEdit={setInstructions}
-                      onModelOptionsChange={(options) =>
-                        setSelection({
-                          instanceId: selection.instanceId,
-                          model: selection.model,
-                          ...(options ? { options } : {}),
-                        })
-                      }
-                      allowPromptInjectedEffort={false}
-                    />
-                  ) : null}
-                </div>
-              ) : (
-                <span className="text-sm text-muted-foreground">
-                  {gt`Configure a provider first`}
-                </span>
-              )
-            }
-          />
-          <SettingsRow
-            title={gt`Permissions`}
-            description={gt`For the bot's chat and its background tasks.`}
-            control={
-              <Select
-                value={runtimeMode}
+                  <TooltipPopup side="bottom">{gt`Randomize look`}</TooltipPopup>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={isPinned ? gt`Unpin bot` : gt`Pin to top`}
+                        onClick={() => {
+                          if (bot) {
+                            updateBotOrganization((current) => togglePinBot(current, botKey));
+                          } else {
+                            setPinOnCreate((prev) => !prev);
+                          }
+                        }}
+                      >
+                        {isPinned ? (
+                          <PinOffIcon className="size-3.5 text-foreground" />
+                        ) : (
+                          <PinIcon className="size-3.5 text-muted-foreground" />
+                        )}
+                      </Button>
+                    }
+                  />
+                  <TooltipPopup side="bottom">
+                    {isPinned ? gt`Unpin from top` : gt`Pin centered at top of sidebar`}
+                  </TooltipPopup>
+                </Tooltip>
+              </div>
+
+              <div className="relative my-1 flex h-[154px] w-[154px] items-center justify-center">
+                <BotAvatar
+                  botId={id}
+                  appearance={appearance}
+                  size={144}
+                  state={previewState.id}
+                  live
+                  interactive
+                />
+              </div>
+
+              {/* Direct Inline Editable Hero Name & Role */}
+              <input
+                value={name}
                 disabled={!editable}
-                onValueChange={(value) => {
-                  if (value) setRuntimeMode(value);
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={gt`Permissions`}>
-                  <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {runtimeModeOptions.map((mode) => {
-                    const option = runtimeModeConfig[mode];
-                    const Icon = option.icon;
+                aria-label={gt`Name`}
+                placeholder={gt`Give your bot a name...`}
+                onChange={(event) => setName(event.target.value)}
+                onBlur={saveNow}
+                className="mt-2 w-full max-w-md rounded-xl bg-transparent px-3 py-1 text-center text-2xl font-semibold tracking-tight text-foreground outline-none transition-colors placeholder:text-muted-foreground/45 hover:bg-muted/35 focus:bg-muted/45"
+              />
+              <input
+                value={role}
+                disabled={!editable}
+                aria-label={gt`Role`}
+                placeholder={gt`Add a short role or specialty (optional)`}
+                onChange={(event) => setRole(event.target.value)}
+                onBlur={saveNow}
+                className="mt-0.5 w-full max-w-md rounded-lg bg-transparent px-3 py-0.5 text-center text-sm text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/40 hover:bg-muted/30 focus:bg-muted/40 focus:text-foreground"
+              />
+            </section>
+
+            {/* Visual Avatar Customizer: Segmented Style Bar + Color Orbs + Real SVG Shape Gallery */}
+            <section className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-card/45 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div
+                  role="radiogroup"
+                  aria-label={gt`Avatar style`}
+                  className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-0.5"
+                >
+                  {BOT_AVATAR_ENGINES.map((engine) => {
+                    const selected = avatarEngine === engine.id;
                     return (
-                      <SelectItem key={mode} value={mode} className="min-w-64">
-                        <div className="grid gap-0.5">
-                          <span className="inline-flex items-center gap-1.5 font-medium">
-                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                            {m(option.label)}
-                          </span>
-                          <span className="text-xs leading-4 text-muted-foreground">
-                            {m(option.description)}
-                          </span>
-                        </div>
-                      </SelectItem>
+                      <button
+                        key={engine.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={!editable}
+                        data-testid={`studio-engine-${engine.id}`}
+                        onClick={() => handleEngineChange(engine.id)}
+                        className={cn(
+                          "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
+                          selected
+                            ? "bg-background text-foreground shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {engine.label}
+                      </button>
                     );
                   })}
-                </SelectPopup>
-              </Select>
-            }
-          />
-        </SettingsSection>
+                </div>
 
-        <SettingsSection id={PROJECTS_SECTION_ID} title={gt`Project`} hideTitle>
-          <SettingsRow
-            title={gt`Project`}
-            description={gt`Where the bot works. Its chat moves with it, and its memory stays the same.`}
-            control={
-              <Select
-                value={selectedProjectOption?.id ?? projectId ?? ""}
-                disabled={!editable || projects.length === 0}
-                onValueChange={(value) => {
-                  const next = projectOptions.find((project) => project.id === value);
-                  if (next && next !== selectedProjectOption) setProjectId(next.id);
-                }}
+                <div
+                  role="radiogroup"
+                  aria-label={gt`Color`}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {BOT_AVATAR_SWATCHES.map((swatch) => {
+                    const selected = avatarColor.toLowerCase() === swatch.hex.toLowerCase();
+                    return (
+                      <Tooltip key={swatch.id}>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              aria-label={swatch.label}
+                              disabled={!editable}
+                              onClick={() => setAvatarColor(swatch.hex)}
+                              style={{ backgroundColor: swatch.hex }}
+                              className={cn(
+                                "relative inline-flex size-5.5 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-115 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                                selected &&
+                                  "scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-card",
+                              )}
+                            />
+                          }
+                        >
+                          {selected ? (
+                            <CheckIcon aria-hidden className="size-3 text-white drop-shadow-xs" />
+                          ) : null}
+                        </TooltipTrigger>
+                        <TooltipPopup side="top">{swatch.label}</TooltipPopup>
+                      </Tooltip>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Real Visual Silhouette Shape Gallery */}
+              <div
+                role="radiogroup"
+                aria-label={gt`Shape`}
+                className={cn(
+                  "grid grid-cols-6 gap-1.5",
+                  shapes.length === 16 ? "sm:grid-cols-8" : "sm:grid-cols-9",
+                )}
               >
-                <SelectTrigger aria-label={gt`Project`} className="min-w-48">
-                  <SelectValue>
-                    {selectedProject ? (
-                      <ProjectLabel project={selectedProject} />
-                    ) : (
-                      gt`Choose a project`
-                    )}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {projectOptions.map((project) => (
-                    <SelectItem key={project.id} value={project.id}>
-                      <ProjectLabel project={project} />
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-        </SettingsSection>
+                {shapes.map((shape) => {
+                  const selected = avatarIcon === shape.id;
+                  return (
+                    <Tooltip key={shape.id}>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            aria-label={shape.label}
+                            disabled={!editable}
+                            data-testid={`studio-shape-${shape.id}`}
+                            onClick={() => setAvatarIcon(shape.id)}
+                            className={cn(
+                              "flex h-12 w-full cursor-pointer items-center justify-center rounded-xl transition-all duration-150",
+                              selected
+                                ? "bg-accent shadow-2xs ring-1 ring-inset ring-foreground/25"
+                                : "bg-background/50 opacity-85 hover:scale-105 hover:bg-accent/55 hover:opacity-100",
+                            )}
+                          />
+                        }
+                      >
+                        <BotShapePreview
+                          engine={avatarEngine}
+                          icon={shape.id}
+                          color={avatarColor}
+                          size={32}
+                        />
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom">{shape.label}</TooltipPopup>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            </section>
 
-        {bot ? (
-          <>
-            <MemorySections
-              bot={bot}
-              environmentId={environmentId}
-              memoryMode={memoryMode}
-              editable={editable}
-              onMemoryModeChange={setMemoryMode}
-            />
-            <SettingsSection title={gt({ context: "settings section that removes a bot" })`Remove`}>
-              <SettingsRow
-                title={gt`Remove bot`}
-                description={gt`Deletes its memory. Its chat returns to Threads.`}
-                control={
+            {/* Editorial SOUL Writing Surface */}
+            <section className="flex flex-col rounded-2xl border border-border/60 bg-card/45 transition-colors focus-within:border-foreground/25 focus-within:bg-card/75">
+              <div className="flex items-center justify-between px-4 pt-3.5 pb-1.5">
+                <label
+                  htmlFor="bot-studio-soul-input"
+                  className="text-xs font-medium text-foreground/85"
+                >
+                  {gt`Soul instructions`}
+                </label>
+                <span className="text-[11px] text-muted-foreground">
+                  {gt`Responsibilities, tone & standing rules`}
+                </span>
+              </div>
+              <div className="px-4 pb-3.5 text-sm text-foreground [&_textarea]:max-h-96 [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:leading-relaxed">
+                <Textarea
+                  id="bot-studio-soul-input"
+                  unstyled
+                  className="block w-full"
+                  aria-label={gt`Instructions`}
+                  placeholder={gt`Tell this bot what it owns, how it thinks, and how to report back...`}
+                  value={instructions}
+                  disabled={!editable}
+                  aria-invalid={instructions.trim() === ""}
+                  onChange={(event) => setInstructions(event.target.value)}
+                  onBlur={saveNow}
+                />
+              </div>
+            </section>
+
+            {/* Unified Horizontal Capability & Workspace Bar */}
+            <section className="grid divide-y divide-border/50 rounded-2xl border border-border/60 bg-card/45 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              <div className="flex flex-col gap-1.5 p-3.5">
+                <span className="text-[11px] font-medium text-muted-foreground">{gt`Model`}</span>
+                {selection ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <ProviderModelPicker
+                      environmentId={environmentId}
+                      activeInstanceId={selection.instanceId}
+                      model={selection.model}
+                      lockedProvider={null}
+                      instanceEntries={providers}
+                      modelOptionsByInstance={models}
+                      disabled={!editable}
+                      onInstanceModelChange={(instanceId, model) =>
+                        setSelection({ instanceId, model })
+                      }
+                    />
+                    {selectedProvider ? (
+                      <TraitsPicker
+                        provider={selectedProvider.driverKind}
+                        instanceId={selection.instanceId}
+                        models={selectedProvider.models}
+                        model={selection.model}
+                        modelOptions={selection.options}
+                        onPromptEdit={setInstructions}
+                        onModelOptionsChange={(options) =>
+                          setSelection({
+                            instanceId: selection.instanceId,
+                            model: selection.model,
+                            ...(options ? { options } : {}),
+                          })
+                        }
+                        allowPromptInjectedEffort={false}
+                      />
+                    ) : null}
+                  </div>
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    {gt`Configure a provider first`}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1.5 p-3.5">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  {gt`Permissions`}
+                </span>
+                <Select
+                  value={runtimeMode}
+                  disabled={!editable}
+                  onValueChange={(value) => {
+                    if (value) setRuntimeMode(value);
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Permissions`} className="w-full">
+                    <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="start" alignItemWithTrigger={false}>
+                    {runtimeModeOptions.map((mode) => {
+                      const option = runtimeModeConfig[mode];
+                      const Icon = option.icon;
+                      return (
+                        <SelectItem key={mode} value={mode} className="min-w-60">
+                          <div className="grid gap-0.5">
+                            <span className="inline-flex items-center gap-1.5 font-medium">
+                              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                              {m(option.label)}
+                            </span>
+                            <span className="text-xs leading-4 text-muted-foreground">
+                              {m(option.description)}
+                            </span>
+                          </div>
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectPopup>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-1.5 p-3.5">
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  {gt`Workspace`}
+                </span>
+                <Select
+                  value={selectedProjectOption?.id ?? projectId ?? ""}
+                  disabled={!editable || projects.length === 0}
+                  onValueChange={(value) => {
+                    const next = projectOptions.find((project) => project.id === value);
+                    if (next && next !== selectedProjectOption) setProjectId(next.id);
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Project`} className="w-full">
+                    <SelectValue>
+                      {selectedProject ? (
+                        <ProjectLabel project={selectedProject} />
+                      ) : (
+                        gt`Choose a project`
+                      )}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {projectOptions.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        <ProjectLabel project={project} />
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            </section>
+
+            {/* Optional Sidebar Group Selector + Quiet Footer Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {organization.groups.length > 0 ? (
+                  <Select
+                    value={assignedGroupId ?? "__none__"}
+                    onValueChange={(value) => {
+                      const nextGroup = value === "__none__" ? null : (value ?? null);
+                      if (bot) {
+                        updateBotOrganization((current) =>
+                          assignBotToGroup(current, botKey, nextGroup),
+                        );
+                      } else {
+                        setGroupOnCreate(nextGroup);
+                      }
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={gt`Sidebar group`} className="min-w-36">
+                      <SelectValue>
+                        {assignedGroupId
+                          ? (organization.groups.find((g) => g.id === assignedGroupId)?.name ??
+                            gt`Ungrouped`)
+                          : gt`Ungrouped`}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="__none__">{gt`Ungrouped`}</SelectItem>
+                      {organization.groups.map((group) => (
+                        <SelectItem key={group.id} value={group.id}>
+                          {group.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                ) : null}
+
+                {!bot ? (
+                  <button
+                    type="button"
+                    onClick={() => setPinOnCreate((prev) => !prev)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                      pinOnCreate
+                        ? "border-foreground/25 bg-accent text-foreground"
+                        : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <PinIcon aria-hidden className="size-3" />
+                    <span>{pinOnCreate ? gt`Pinned to top` : gt`Pin to sidebar top`}</span>
+                  </button>
+                ) : (
                   <Button
-                    variant="destructive-outline"
+                    variant="ghost"
                     size="sm"
                     disabled={!editable}
+                    className="text-muted-foreground hover:text-destructive"
                     onClick={() => {
                       void client.memory({ agentId: id }).then(
                         (entries) => setRemoval(entries.length),
@@ -621,14 +1088,39 @@ function BotForm({
                       );
                     }}
                   >
-                    {gt({ context: "button that removes a bot" })`Remove`}
+                    <Trash2Icon className="size-3.5" />
+                    {gt`Remove bot`}
                   </Button>
-                }
-              />
-            </SettingsSection>
+                )}
+              </div>
+
+              {!bot ? (
+                <Button
+                  size="default"
+                  disabled={!editable || draft === null}
+                  onClick={create}
+                  className="rounded-full px-6"
+                >
+                  {busy ? gt`Creating…` : gt`Create & start chatting`}
+                </Button>
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  {gt`Changes save automatically`}
+                </span>
+              )}
+            </div>
           </>
+        ) : bot ? (
+          <MemoryStudioTab
+            bot={bot}
+            environmentId={environmentId}
+            memoryMode={memoryMode}
+            editable={editable}
+            onMemoryModeChange={setMemoryMode}
+          />
         ) : null}
-      </WorkspacePageContainer>
+      </div>
+
       <AlertDialog
         open={removal !== null}
         onOpenChange={(open) => {
@@ -639,10 +1131,7 @@ function BotForm({
           <AlertDialogHeader>
             <AlertDialogTitle>{gt`Delete bot and its memory?`}</AlertDialogTitle>
             <AlertDialogDescription>
-              {gt`${{ name: bot?.agent.name ?? "" }} is a bot. Deleting it also deletes its ${plural(
-                { count: removal ?? 0 },
-                { one: part`${n} memory`, other: part`${n} memories` },
-              )}, and its chat becomes a normal chat.`}
+              {gt`${{ name: bot?.agent.name ?? "" }} is a bot. Deleting it also deletes its ${plural({ count: removal ?? 0 }, { one: part`${n} memory`, other: part`${n} memories` })}, and its chat becomes a normal chat.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -659,6 +1148,7 @@ function BotForm({
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
+
       <AlertDialog
         open={adoptRefusal !== null}
         onOpenChange={(open) => {
@@ -679,33 +1169,17 @@ function BotForm({
   );
 }
 
-const PROJECTS_SECTION_ID = "bot-projects";
-
-/** A failed bot action: plain words, with the raw error behind Details. */
-function BotError({ error, className }: { readonly error: unknown; readonly className: string }) {
+function BotError({ error }: { readonly error: unknown }) {
   const gt = useGT();
   if (error === null) return null;
   return (
-    <div role="alert" className={cn("grid gap-1", className)}>
+    <div
+      role="alert"
+      className="grid gap-1 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3"
+    >
       <p className="text-sm text-destructive">{errorText(error, gt)}</p>
       <ErrorDetails detail={describeError(error).detail} />
     </div>
-  );
-}
-
-function InfoTip({ label, children }: { readonly label: string; readonly children: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={200}
-        render={
-          <Button size="icon-micro" variant="ghost-muted" aria-label={label}>
-            <InfoIcon className="size-3.5" />
-          </Button>
-        }
-      />
-      <TooltipPopup side="top">{children}</TooltipPopup>
-    </Tooltip>
   );
 }
 
@@ -718,7 +1192,7 @@ function ProjectLabel({ project }: { readonly project: TasksWebProject }) {
   );
 }
 
-function MemorySections({
+function MemoryStudioTab({
   bot,
   environmentId,
   memoryMode,
@@ -732,29 +1206,29 @@ function MemorySections({
   readonly onMemoryModeChange: (mode: BotMemoryMode) => void;
 }) {
   const gt = useGT();
-  const modes: Record<BotMemoryMode, { label: string; description: string }> = {
-    evie: {
-      label: gt`Evie memory`,
-      description: gt`Evie saves facts and gives them to the bot in every chat.`,
-    },
-    agent: {
-      label: gt`Managed by the agent`,
-      description: gt`For agents with a memory of their own. Evie doesn't save or send facts.`,
-    },
-  };
   const managed = memoryMode === "agent";
   const client = readTasksWebClient(environmentId).bots;
   const canWrite = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.remember);
   const thread = useThreadShell(scopeThreadRef(environmentId, bot.threadId));
-  // Null until the first read returns, so the empty line does not flash before it.
   const [entries, setEntries] = useState<ReadonlyArray<BotMemory> | null>(null);
+  const [proposals, setProposals] = useState<ReadonlyArray<BotMemoryProposal>>([]);
+  const [newMemoryText, setNewMemoryText] = useState("");
   const [error, setError] = useState<unknown>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads the bot's saved memories once on mount; they have no atom yet.
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads the bot's memories and pending proposals on mount and after runs finish.
   useEffect(() => {
     let disposed = false;
-    client.memory({ agentId: bot.agent.id }).then(
-      (memory) => {
-        if (!disposed) setEntries(memory);
+    void Promise.all([
+      client.memory({ agentId: bot.agent.id }),
+      client
+        .proposals({ agentId: bot.agent.id })
+        .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
+    ]).then(
+      ([memory, nextProposals]) => {
+        if (!disposed) {
+          setEntries(memory);
+          setProposals(nextProposals);
+        }
       },
       (cause: unknown) => {
         if (!disposed) setError(cause);
@@ -770,109 +1244,200 @@ function MemorySections({
     thread?.latestRun?.runId,
     thread?.latestRun?.status,
   ]);
+
   const mutate = async (run: () => Promise<unknown>) => {
     setError(null);
     try {
       await run();
-      setEntries(await client.memory({ agentId: bot.agent.id }));
+      const [memory, nextProposals] = await Promise.all([
+        client.memory({ agentId: bot.agent.id }),
+        client
+          .proposals({ agentId: bot.agent.id })
+          .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
+      ]);
+      setEntries(memory);
+      setProposals(nextProposals);
     } catch (cause) {
       setError(cause);
     }
   };
-  // The same selection the server makes for the bot's chat, so the marks match its context.
+
+  const addMemory = () => {
+    const trimmed = newMemoryText.trim();
+    if (trimmed.length === 0 || !canWrite) return;
+    setNewMemoryText("");
+    void mutate(() =>
+      client.remember({
+        agentId: bot.agent.id,
+        id: `user:${randomUUID()}`,
+        projectId: null,
+        text: trimmed.slice(0, 2000),
+        source: "studio:manual",
+      }),
+    );
+  };
+
   const context = botMemoryContext(entries ?? []);
   const inContext = new Set(context.selected.map((entry) => entry.id));
+  const budgetPct = Math.min(100, Math.round((context.used / BOT_MEMORY_CONTEXT_BUDGET) * 100));
+
   return (
-    <SettingsSection
-      title={gt({ context: "bot memory section heading" })`Memory`}
-      titleAction={
-        <InfoTip label={gt`About memory`}>
-          {gt`Up to 200 facts the bot saves in its chat. The chat's context holds what fits the budget, your facts first, and the bot reads the rest when needed. The bot cannot change or forget facts you edited.`}
-        </InfoTip>
-      }
-    >
-      <SettingsRow
-        title={gt`Who keeps memory`}
-        description={modes[memoryMode].description}
-        control={
-          <Select
-            value={memoryMode}
-            disabled={!editable}
-            onValueChange={(value) => {
-              if (value) onMemoryModeChange(value);
-            }}
-          >
-            <SelectTrigger size="sm" aria-label={gt`Who keeps memory`}>
-              <SelectValue>{modes[memoryMode].label}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(["evie", "agent"] as const).map((mode) => (
-                <SelectItem key={mode} value={mode} className="min-w-64">
-                  <div className="grid gap-0.5">
-                    <span className="font-medium">{modes[mode].label}</span>
-                    <span className="text-xs leading-4 text-muted-foreground">
-                      {modes[mode].description}
-                    </span>
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
-      {managed ? (
-        context.entries.length > 0 ? (
-          <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground sm:px-4">
-            {gt`The agent manages its own memory. Facts saved before stay here, and the bot gets them again if you switch back to Evie memory.`}
+    <div className="flex flex-col gap-4">
+      <BotError error={error} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/60 bg-card/45 p-4">
+        <div className="space-y-0.5">
+          <div className="text-sm font-medium text-foreground">{gt`Memory storage`}</div>
+          <p className="text-xs text-muted-foreground">
+            {managed
+              ? gt`The agent manages its own memory.`
+              : gt`Evie injects locked & learned facts on every turn. Type “记住：…” in chat to save instantly.`}
           </p>
-        ) : null
-      ) : context.selected.length < context.entries.length ? (
-        <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground sm:px-4">
-          {gt`${{ outside: context.entries.length - context.selected.length }} of ${plural(
-            { count: context.entries.length },
-            { one: part`${n} fact`, other: part`${n} facts` },
-          )} ${plural(
-            { outside: context.entries.length - context.selected.length },
-            {
-              one: "doesn't fit the chat's context. The bot can still look it up.",
-              other: "don't fit the chat's context. The bot can still look them up.",
-            },
-          )}`}
-        </p>
+        </div>
+        <div className="inline-flex rounded-full bg-muted/70 p-0.5">
+          {(["evie", "agent"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              disabled={!editable}
+              onClick={() => onMemoryModeChange(mode)}
+              className={cn(
+                "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all",
+                memoryMode === mode
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {mode === "evie" ? gt`Evie memory` : gt`Agent managed`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!managed ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-border/60 bg-card/45 p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>{gt`Context injection budget`}</span>
+            <span className="tabular-nums">
+              {context.used.toLocaleString()} / {BOT_MEMORY_CONTEXT_BUDGET.toLocaleString()}
+            </span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              style={{ width: `${budgetPct}%` }}
+              className="h-full rounded-full bg-foreground/75 transition-[width] duration-300"
+            />
+          </div>
+          {canWrite ? (
+            <div className="flex items-center gap-2 pt-1">
+              <Input
+                value={newMemoryText}
+                placeholder={gt`Add a locked rule or fact...`}
+                aria-label={gt`Add memory`}
+                onChange={(event) => setNewMemoryText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    addMemory();
+                  }
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={newMemoryText.trim().length === 0}
+                onClick={addMemory}
+              >
+                <PlusIcon className="size-3.5" />
+                {gt`Add`}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
-      {context.entries.map((entry) => (
-        <MemoryEntry
-          key={`${entry.id}:${entry.updatedAt}`}
-          entry={entry}
-          inContext={!managed && inContext.has(entry.id)}
-          disabled={!canWrite}
-          onSave={(value) => {
-            void mutate(() => client.remember({ ...entry, text: value }));
-          }}
-          onDelete={() => {
-            const text = entry.text.length > 200 ? `${entry.text.slice(0, 199)}…` : entry.text;
-            void ensureLocalApi()
-              .dialogs.confirm(gt`Delete this memory?\n${{ text }}`, {
-                variant: "destructive",
-              })
-              .then((confirmed) => {
-                if (confirmed)
-                  void mutate(() => client.forget({ agentId: bot.agent.id, id: entry.id }));
-              });
-          }}
-        />
-      ))}
-      {entries?.length === 0 && !managed ? (
-        <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
-          {gt`No memories yet. Say “Remember: …” in the chat.`}
-        </p>
+
+      {!managed && proposals.length > 0 ? (
+        <div className="flex flex-col gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <div className="text-xs font-medium text-foreground">
+            {gt`Pending memory suggestions (${{ count: proposals.length }})`}
+          </div>
+          {proposals.map((proposal) => (
+            <div
+              key={proposal.id}
+              className="flex items-start justify-between gap-3 rounded-xl border border-border/70 bg-background p-3"
+            >
+              <p className="min-w-0 flex-1 whitespace-pre-wrap text-xs text-foreground">
+                {proposal.text}
+              </p>
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canWrite}
+                  onClick={() =>
+                    void mutate(() =>
+                      client.acceptProposal({ agentId: bot.agent.id, id: proposal.id }),
+                    )
+                  }
+                >
+                  <CheckIcon className="size-3" />
+                  {gt`Accept`}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={!canWrite}
+                  onClick={() =>
+                    void mutate(() =>
+                      client.rejectProposal({ agentId: bot.agent.id, id: proposal.id }),
+                    )
+                  }
+                >
+                  <XIcon className="size-3" />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : null}
-      <BotError error={error} className="px-3 py-3 sm:px-4" />
-    </SettingsSection>
+
+      <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/60 bg-card/45">
+        {context.entries.map((entry) => (
+          <MemoryEntry
+            key={`${entry.id}:${entry.updatedAt}`}
+            entry={entry}
+            inContext={!managed && inContext.has(entry.id)}
+            disabled={!canWrite}
+            onSave={(value) => {
+              void mutate(() => client.remember({ ...entry, text: value }));
+            }}
+            onDelete={() => {
+              const text = entry.text.length > 200 ? `${entry.text.slice(0, 199)}…` : entry.text;
+              void ensureLocalApi()
+                .dialogs.confirm(
+                  gt`Delete this memory?
+${{ text }}`,
+                  {
+                    variant: "destructive",
+                  },
+                )
+                .then((confirmed) => {
+                  if (confirmed)
+                    void mutate(() => client.forget({ agentId: bot.agent.id, id: entry.id }));
+                });
+            }}
+          />
+        ))}
+        {entries?.length === 0 && !managed ? (
+          <p className="px-4 py-8 text-center text-xs text-muted-foreground">
+            {gt`No memories yet. Add a locked rule above or type “记住：…” in chat.`}
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
-/** Enter or leaving the field saves; Shift+Enter starts a new line; Escape cancels. */
 function handleMemoryKey(
   event: ReactKeyboardEvent<HTMLTextAreaElement>,
   onSave: () => void,
@@ -888,7 +1453,6 @@ function handleMemoryKey(
   }
 }
 
-/** One fact: click the text to edit it in place; delete shows on hover. */
 function MemoryEntry({
   entry,
   inContext,
@@ -897,7 +1461,6 @@ function MemoryEntry({
   onDelete,
 }: {
   readonly entry: BotMemory;
-  /** Facts past the context budget reach the bot only when it looks them up. */
   readonly inContext: boolean;
   readonly disabled: boolean;
   readonly onSave: (text: string) => void;
@@ -905,7 +1468,6 @@ function MemoryEntry({
 }) {
   const gt = useGT();
   const [text, setText] = useState<string | null>(null);
-  // Saving or cancelling removes the field, which can blur it once more.
   const open = useRef(false);
   const editing = text !== null;
   const edit = () => {
@@ -922,15 +1484,16 @@ function MemoryEntry({
   return (
     <div
       className={cn(
-        "group/memory flex items-start gap-3 px-3 py-2.5 sm:px-4",
+        "group/memory flex items-start gap-3 px-4 py-3 transition-colors",
         editing && "bg-muted/40",
       )}
     >
-      <div className="grid min-w-0 flex-1 gap-0.5">
+      <div className="grid min-w-0 flex-1 gap-1">
         {editing ? (
           <div className="text-sm text-foreground [&_textarea]:min-h-0 [&_textarea]:resize-none [&_textarea]:p-0">
             <Textarea
               unstyled
+              className="block w-full"
               aria-label={gt`Memory text`}
               autoFocus
               maxLength={2000}
@@ -951,7 +1514,7 @@ function MemoryEntry({
             type="button"
             disabled={disabled}
             className={cn(
-              "cursor-text whitespace-pre-wrap break-words text-left text-sm outline-none",
+              "cursor-text whitespace-pre-wrap break-words text-left text-sm leading-relaxed outline-none",
               !inContext && "text-muted-foreground",
             )}
             onClick={edit}
@@ -959,9 +1522,17 @@ function MemoryEntry({
             {entry.text}
           </button>
         )}
-        <p className="truncate text-xs text-muted-foreground">
-          {editing ? gt`Enter to save · Esc to cancel` : formatRelativeTimeLabel(entry.updatedAt)}
-        </p>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          {entry.owner === "user" ? (
+            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-foreground/75">
+              <LockIcon aria-hidden className="size-2.5" />
+              {gt`Locked`}
+            </span>
+          ) : null}
+          <span className="truncate">
+            {editing ? gt`Enter to save · Esc to cancel` : formatRelativeTimeLabel(entry.updatedAt)}
+          </span>
+        </div>
       </div>
       {editing ? null : (
         <Tooltip>

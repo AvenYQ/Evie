@@ -28,10 +28,13 @@ const HIDDEN_SAMPLE_FLAGS: ProductFlags = {
 };
 
 describe("product flags", () => {
-  it("hides nothing with upstream's flags and keeps Evie batch-1 defaults aligned", () => {
+  it("hides nothing with upstream's flags and enables Evie adaptive sidebarLayout", () => {
     expect(hiddenProductCapabilities(UPSTREAM_PRODUCT_FLAGS)).toEqual({});
     expect(EVIE_PRODUCT_FLAGS.mcpOAuth).toBe(true);
-    expect(EVIE_PRODUCT_SURFACES).toEqual(UPSTREAM_PRODUCT_SURFACES);
+    expect(EVIE_PRODUCT_SURFACES).toEqual({
+      ...UPSTREAM_PRODUCT_SURFACES,
+      sidebarLayout: "evie",
+    });
     for (const command of ["terminal.toggle", "script.dev.run", "pullRequest.copyNumber"]) {
       expect(isProductKeybindingCommandShown(UPSTREAM_PRODUCT_FLAGS, command)).toBe(true);
     }
