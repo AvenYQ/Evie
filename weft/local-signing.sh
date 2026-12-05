@@ -382,7 +382,7 @@ EOF
     return 0
   fi
 
-  /usr/bin/xattr -dr com.apple.quarantine "$app_path" 2>/dev/null || true
+  /usr/bin/xattr -cr "$app_path" 2>/dev/null || /usr/bin/xattr -dr com.apple.quarantine "$app_path" 2>/dev/null || true
   if [[ -n "$kc" ]]; then
     /usr/bin/codesign --force --deep --sign "$hash" --keychain "$kc" "$app_path"
   else

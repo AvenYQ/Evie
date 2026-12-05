@@ -96,7 +96,7 @@ while kill -0 ${pid} 2>/dev/null; do
   if [ "$i" -gt 3000 ]; then echo "$(date) swap: the app did not quit, nothing changed"; exit 0; fi
   sleep 0.2
 done
-/usr/bin/xattr -dr com.apple.quarantine ${quote(from)} 2>/dev/null
+/usr/bin/xattr -cr ${quote(from)} 2>/dev/null || /usr/bin/xattr -dr com.apple.quarantine ${quote(from)} 2>/dev/null
 sign_dir=${signingDirExpr}
 sign_kc="$sign_dir/${EVIE_LOCAL_SIGNING_KEYCHAIN}"
 sign_pass="$sign_dir/${EVIE_LOCAL_SIGNING_PASS_FILE}"
