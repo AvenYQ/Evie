@@ -61,6 +61,20 @@ const LazyBotHeader = lazy(() =>
   import("./bots/Bots.tsx").then((module) => ({ default: module.BotHeader })),
 );
 
+const LazyBotCollaborationStrip = lazy(() =>
+  import("./bots/BotCollaborationStrip.tsx").then((module) => ({
+    default: module.BotCollaborationStrip,
+  })),
+);
+
+function BotCollaborationStripSlot(props: ExperimentalWebThreadAccessoryProps) {
+  return (
+    <Suspense fallback={null}>
+      <LazyBotCollaborationStrip {...props} />
+    </Suspense>
+  );
+}
+
 const LazyBotMentionNotificationCard = lazy(() =>
   import("./bots/BotMentionNotificationCard.tsx").then((module) => ({
     default: module.BotMentionNotificationCard,
@@ -105,11 +119,12 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   version: 1,
   rpcGroups: [TasksWebRpcGroup],
   chatHeaderAccessory: ChatHeaderRunCounts,
+  chatSubheader: BotCollaborationStripSlot,
   threadActions: (thread) => botMenu?.botThreadActions(thread) ?? [],
   composerRecipients: (context) => botRecipients?.botComposerRecipients(context) ?? [],
   subscribeComposerRecipients: subscribeBotRecipients,
   notificationCard: {
-    kinds: ["bot_mention"],
+    kinds: ["bot_mention", "task_agent_run"],
     component: BotMentionNotificationCardSlot,
   },
   sidebarSection: SidebarBots,

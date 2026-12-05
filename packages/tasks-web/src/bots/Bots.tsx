@@ -136,9 +136,16 @@ import {
   useRememberedBotCount,
   type BotSectionList,
 } from "./botData.tsx";
+import {
+  BotCollaborationsHeader,
+  BotCollaborationsHeaderPill,
+} from "./BotCollaborationsHeader.tsx";
+import { BotCollaborationStripView } from "./BotCollaborationStrip.tsx";
 
 export {
   BotAvatar,
+  BotCollaborationsHeaderPill,
+  BotCollaborationStripView,
   BOTS_ORDER_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
   botOrderKey,
@@ -1665,6 +1672,7 @@ function BotHeaderBadge(props: {
       data-testid="bot-chat-header-badge"
       className="ml-1 inline-flex shrink-0 items-center gap-1"
     >
+      <BotCollaborationsHeader environmentId={props.environmentId} bot={props.bot} />
       <Tooltip>
         <TooltipTrigger
           render={

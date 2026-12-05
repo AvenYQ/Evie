@@ -190,6 +190,8 @@ export interface ExperimentalWebFeatureContribution {
   readonly threadRowAccessory?: ComponentType<ExperimentalWebThreadRowAccessoryProps>;
   /** Follows the open thread's title in the chat header. */
   readonly chatHeaderAccessory?: ComponentType<ExperimentalWebThreadAccessoryProps>;
+  /** Compact strip rendered between the chat header and message timeline (e.g. Bot-to-Bot collaborations). */
+  readonly chatSubheader?: ComponentType<ExperimentalWebThreadAccessoryProps>;
   /**
    * Entries for a thread's action menu, asked each time it opens. The menu shows at once, so
    * answer from state the feature already holds. Like the menu's other thread changes they

@@ -1,3 +1,4 @@
+import type { ThreadId } from "@t3tools/contracts";
 import {
   sameTaskStatus,
   type Bot,
@@ -16,6 +17,7 @@ export interface WorkbenchTaskItem {
   readonly status: string;
   readonly tags: ReadonlyArray<string>;
   readonly audience: Task["audience"];
+  readonly sourceThreadId?: ThreadId | null | undefined;
   readonly updatedAt: string;
   readonly latestRun?: TaskAgentRun | undefined;
 }
@@ -39,6 +41,7 @@ export function mergeBotWorkbenchTasks(input: {
     readonly status: string;
     readonly tags: ReadonlyArray<string>;
     readonly audience: Task["audience"];
+    readonly sourceThreadId?: ThreadId | null | undefined;
     readonly updatedAt: string;
   }>;
   readonly taggedTasks: ReadonlyArray<Task>;
@@ -62,6 +65,7 @@ export function mergeBotWorkbenchTasks(input: {
       status: task.status,
       tags: task.tags,
       audience: task.audience,
+      sourceThreadId: task.sourceThreadId,
       updatedAt: task.updatedAt,
       latestRun: latestRunByTaskId.get(task.id),
     });
@@ -76,6 +80,7 @@ export function mergeBotWorkbenchTasks(input: {
       status: task.status,
       tags: task.tags,
       audience: task.audience,
+      sourceThreadId: task.sourceThreadId ?? prev?.sourceThreadId ?? null,
       updatedAt: task.updatedAt,
       latestRun: latestRunByTaskId.get(task.id),
     });
