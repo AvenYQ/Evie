@@ -361,7 +361,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
 
   const guides = new Map<
     string,
-    { element: HTMLElement; animation: Animation | null; height: number }
+    { element: HTMLElement; animation: Animation | null; left: number; top: number; height: number }
   >();
 
   // Read resting geometry in `list`'s layout coordinate space so WAAPI/CSS transforms on `<li>`
@@ -442,15 +442,20 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       group.items.push(child);
     }
 
-    for (const [folderKey, entry] of guides) {
-      if (!groups.has(folderKey)) {
-        entry.animation?.cancel();
-        entry.element.remove();
-        guides.delete(folderKey);
-      }
-    }
-
-    const listBox = list.getBoundingClientRect();
+    // Phase 1 (READ ONLY): measure all guide boxes before writing styles to avoid N× forced reflows.
+    let cachedListBox: DOMRect | null = null;
+    const readListBox = () => {
+      if (cachedListBox === null) cachedListBox = list.getBoundingClientRect();
+      return cachedListBox;
+    };
+    const plans: Array<{
+      readonly folderKey: string;
+      readonly firstLi: HTMLElement;
+      readonly lastLi: HTMLElement;
+      readonly top: number;
+      readonly height: number;
+      readonly left: number;
+    }> = [];
     for (const [folderKey, { items, firstRow }] of groups) {
       const firstLi = items[0]!;
       // The "show N more" row carries its own chevron in the guide column; stop at the last thread.
@@ -460,27 +465,53 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       const useOffsets = firstLi.offsetParent === list && lastLi.offsetParent === list;
       const top = useOffsets
         ? firstLi.offsetTop
-        : firstLi.getBoundingClientRect().top - listBox.top;
+        : firstLi.getBoundingClientRect().top - readListBox().top;
       const bottom = useOffsets
         ? lastLi.offsetTop + lastLi.offsetHeight
-        : lastLi.getBoundingClientRect().bottom - listBox.top;
+        : lastLi.getBoundingClientRect().bottom - readListBox().top;
       const height = Math.max(0, bottom - top);
       const left = resolveGuideX(firstRow);
+      plans.push({ folderKey, firstLi, lastLi, top, height, left });
+    }
 
+    // Phase 2 (WRITE ONLY): mutate guide DOM & styles only when geometry actually changed.
+    for (const [folderKey, entry] of guides) {
+      if (!groups.has(folderKey)) {
+        entry.animation?.cancel();
+        entry.element.remove();
+        guides.delete(folderKey);
+      }
+    }
+
+    for (const { folderKey, firstLi, lastLi, top, height, left } of plans) {
       let entry = guides.get(folderKey);
       const isNew = entry === undefined;
       if (entry === undefined) {
         const element = doc.createElement("div");
         element.dataset.weftGuide = folderKey;
         layer.append(element);
-        entry = { element, animation: null, height: 0 };
+        entry = {
+          element,
+          animation: null,
+          left: Number.NaN,
+          top: Number.NaN,
+          height: Number.NaN,
+        };
         guides.set(folderKey, entry);
       }
-      entry.element.style.left = `${left}px`;
-      entry.element.style.top = `${top}px`;
-      entry.element.style.height = `${height}px`;
-      const previousHeight = entry.height;
-      entry.height = height;
+      if (entry.left !== left) {
+        entry.element.style.left = `${left}px`;
+        entry.left = left;
+      }
+      if (entry.top !== top) {
+        entry.element.style.top = `${top}px`;
+        entry.top = top;
+      }
+      const previousHeight = Number.isFinite(entry.height) ? entry.height : 0;
+      if (entry.height !== height) {
+        entry.element.style.height = `${height}px`;
+        entry.height = height;
+      }
 
       if (reducedMotion?.matches || height <= 0) continue;
 
@@ -704,6 +735,10 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     enters?: ReadonlyMap<HTMLElement, RowEnterMotion>,
   ) => {
     if (!layer.isConnected) list.append(layer);
+    if (mutationFrame) {
+      window.cancelAnimationFrame(mutationFrame);
+      mutationFrame = 0;
+    }
     syncGuides(shifts, enters);
     clearTimeout(settleTimer);
     const selectedRow = resolveSelectedRow();
@@ -761,6 +796,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
 
   // Rows move with the native list motion for a moment after a change; follow them once it settles.
   let settleTimer = 0;
+  let mutationFrame = 0;
   const syncSoon = () => {
     if (followingSelected && resolveSelectedRow() === lastSelectedRow) return;
     sync();
@@ -791,22 +827,19 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     if (row === hovered) return;
     hovered = row;
     followingHover = null;
-    if (followingSelected && resolveSelectedRow() === lastSelectedRow) {
-      moveHover(lastSelectedRow);
-      return;
-    }
-    sync();
+    if (!layer.isConnected) list.append(layer);
+    const selectedRow =
+      followingSelected && resolveSelectedRow() === lastSelectedRow
+        ? lastSelectedRow
+        : resolveSelectedRow();
+    moveHover(selectedRow);
   };
   const onPointerLeave = () => {
     hovered = null;
     followingHover = null;
     lastPointer = null;
-    if (followingSelected && resolveSelectedRow() === lastSelectedRow) {
-      hoverCapsule.moveTo(null);
-      hoverTick.moveTo(null);
-      return;
-    }
-    sync();
+    hoverCapsule.moveTo(null);
+    hoverTick.moveTo(null);
   };
   const onClick = (event: MouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
@@ -839,11 +872,12 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       if (row === hovered || (row !== null && !list.contains(row))) return;
       hovered = row;
       followingHover = null;
-      if (followingSelected && resolveSelectedRow() === lastSelectedRow) {
-        moveHover(lastSelectedRow);
-        return;
-      }
-      sync();
+      if (!layer.isConnected) list.append(layer);
+      const selectedRow =
+        followingSelected && resolveSelectedRow() === lastSelectedRow
+          ? lastSelectedRow
+          : resolveSelectedRow();
+      moveHover(selectedRow);
     });
   };
   scroller?.addEventListener("scroll", onScroll, { passive: true });
@@ -857,12 +891,34 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     (node instanceof Element && node.closest("[data-weft-layer], [data-weft-curtain]") !== null);
 
   const mutations = new MutationObserver((records) => {
-    if (records.every((record) => isWeftInternal(record.target))) return;
+    let hasRelevant = false;
+    let hasCurrentChange = false;
+    for (const record of records) {
+      if (isWeftInternal(record.target)) continue;
+      hasRelevant = true;
+      if (record.type === "attributes" && record.attributeName === "aria-current") {
+        hasCurrentChange = true;
+      }
+    }
+    if (!hasRelevant) return;
     if (hovered !== null && !hovered.isConnected) {
       hovered = null;
       followingHover = null;
     }
-    syncSoon();
+    if (hasCurrentChange) {
+      if (mutationFrame) {
+        window.cancelAnimationFrame(mutationFrame);
+        mutationFrame = 0;
+      }
+      syncSoon();
+      return;
+    }
+    if (!mutationFrame) {
+      mutationFrame = window.requestAnimationFrame(() => {
+        mutationFrame = 0;
+        syncSoon();
+      });
+    }
   });
   mutations.observe(list, {
     childList: true,
@@ -882,6 +938,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       clearTimeout(pendingTimer);
       clearTimeout(followingHoverTimer);
       window.cancelAnimationFrame(scrollFrame);
+      window.cancelAnimationFrame(mutationFrame);
       scroller?.removeEventListener("scroll", onScroll);
       list.removeEventListener("click", onClick);
       mutations.disconnect();

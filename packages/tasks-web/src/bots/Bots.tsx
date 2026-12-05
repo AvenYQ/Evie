@@ -1481,6 +1481,14 @@ export function BotRow({
   );
 }
 
+let botInspectorPreloadPromise: Promise<unknown> | null = null;
+function preloadBotInspectorChunk() {
+  if (botInspectorPreloadPromise !== null) return;
+  botInspectorPreloadPromise = import("./BotInspectorPanel.tsx").catch(() => {
+    botInspectorPreloadPromise = null;
+  });
+}
+
 /**
  * Chat header accessory for a bot's permanent thread:
  * shows a live mini avatar, current status, and a 1-click toggle for the Bot right-sidebar workbench.
@@ -1543,6 +1551,21 @@ export function BotHeader({
       openFeature(threadRef, BOT_INSPECTOR_SURFACE_ID);
     }
   }, [bot, chatKey, closeRevision, openFeature, panelState, threadRef]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warms the lazy BotInspectorPanel chunk during idle time on bot chats so clicking the top pill opens immediately without a blank Suspense frame
+  useEffect(() => {
+    if (bot === null) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(() => preloadBotInspectorChunk(), { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => preloadBotInspectorChunk(), 300);
+    return () => window.clearTimeout(timer);
+  }, [bot]);
 
   if (!enabled || (loaded && bot === null)) return fallback;
   if (bot === null) return null;
@@ -1646,6 +1669,8 @@ function BotHeaderPill({
               data-testid="bot-chat-header-workbench-toggle"
               aria-label={workbenchLabel}
               aria-pressed={inspectorOpen}
+              onPointerEnter={preloadBotInspectorChunk}
+              onFocus={preloadBotInspectorChunk}
               onClick={onToggleInspector}
               className={cn(
                 "inline-flex h-8 max-w-64 cursor-pointer items-center gap-2 rounded-full border px-3 text-xs font-medium text-foreground outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",

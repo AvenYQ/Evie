@@ -27,6 +27,7 @@ import {
   TaskTag,
   type Bot,
   type Task,
+  type TaskAgent,
 } from "@t3tools/tasks-contracts/v1";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -287,8 +288,16 @@ const make = Effect.gen(function* () {
    * `lenient` reads damaged settings as defaults, so the bot still lists and its settings can
    * be saved again, which rewrites them. Turns and startup read them strictly and report it.
    */
-  const decode = Effect.fn("BotService.decode")(function* (row: BotRow, lenient = false) {
-    const agent = yield* repository.getAgentById({ id: TaskAgentId.make(row.agentId) });
+  const decode = Effect.fn("BotService.decode")(function* (
+    row: BotRow,
+    lenient = false,
+    agentById?: ReadonlyMap<TaskAgentId, TaskAgent>,
+  ) {
+    const agentId = TaskAgentId.make(row.agentId);
+    const agent =
+      agentById !== undefined
+        ? Option.fromNullishOr(agentById.get(agentId))
+        : yield* repository.getAgentById({ id: agentId });
     if (Option.isNone(agent)) return yield* fail("Bot agent was deleted.");
     const appearance =
       row.appearance === null
@@ -958,35 +967,82 @@ const make = Effect.gen(function* () {
     list: rows.pipe(
       Effect.flatMap((items) =>
         Effect.gen(function* () {
-          const privateRows = yield* sql<{
-            readonly projectId: string;
-          }>`SELECT project_id AS "projectId" FROM bot_private_workspaces`;
+          if (items.length === 0) return [];
+          const agentIdsJson = JSON.stringify(items.map((row) => row.agentId));
+          const threadIdsJson = JSON.stringify(items.map((row) => row.threadId));
+
+          // Constant O(1) batched SQL queries regardless of bot count (replaces 4N+2 N+1 queries).
+          const [privateRows, allAgents, latestRunRows, activeRunRows, chatHasTasksRows] =
+            yield* Effect.all([
+              sql<{ readonly projectId: string }>`
+                SELECT project_id AS "projectId" FROM bot_private_workspaces`,
+              repository.listAllAgents(),
+              sql<{
+                readonly agentId: string;
+                readonly threadId: string;
+                readonly status: string;
+                readonly completedAt: string | null;
+              }>`
+                SELECT
+                  r.agent_id AS "agentId",
+                  r.thread_id AS "threadId",
+                  r.status,
+                  r.completed_at AS "completedAt"
+                FROM json_each(${agentIdsJson}) a
+                JOIN task_agent_runs r ON r.id = (
+                  SELECT r2.id
+                  FROM task_agent_runs r2
+                  WHERE r2.agent_id = a.value
+                  ORDER BY r2.started_at DESC, r2.id ASC
+                  LIMIT 1
+                )`,
+              sql<{ readonly rootThreadId: string; readonly threadId: string }>`
+                SELECT t.root_thread_id AS "rootThreadId", r.thread_id AS "threadId"
+                FROM task_agent_runs r
+                JOIN tasks t ON t.id = r.task_id
+                WHERE r.completed_at IS NULL
+                  AND t.root_thread_id IN (SELECT value FROM json_each(${threadIdsJson}))
+                ORDER BY r.started_at DESC, r.id ASC`,
+              sql<{ readonly rootThreadId: string }>`
+                SELECT t.value AS "rootThreadId"
+                FROM json_each(${threadIdsJson}) t
+                WHERE EXISTS (
+                  SELECT 1 FROM tasks
+                  WHERE root_thread_id = t.value AND archived_at IS NULL
+                )`,
+            ]);
+
           const privateIds = new Set(privateRows.map((row) => row.projectId));
+          const agentById = new Map<TaskAgentId, TaskAgent>(
+            allAgents.map((agent) => [agent.id, agent]),
+          );
+          const latestRunByAgent = new Map(latestRunRows.map((row) => [row.agentId, row]));
+          const activeByRootThread = new Map<string, Array<ThreadId>>();
+          for (const row of activeRunRows) {
+            const list = activeByRootThread.get(row.rootThreadId);
+            if (list === undefined) {
+              activeByRootThread.set(row.rootThreadId, [ThreadId.make(row.threadId)]);
+            } else if (list.length < ACTIVE_RUNS_SHOWN) {
+              list.push(ThreadId.make(row.threadId));
+            }
+          }
+          const threadsWithTasks = new Set(chatHasTasksRows.map((row) => row.rootThreadId));
+
           return yield* Effect.forEach(items, (row) =>
             Effect.gen(function* () {
-              const bot = yield* decode(row, true);
-              const [run] = yield* repository.searchAgentRuns({ agentId: bot.agent.id, limit: 1 });
-              const active = yield* sql<{
-                readonly threadId: string;
-              }>`SELECT r.thread_id AS "threadId"
-            FROM task_agent_runs r JOIN tasks t ON t.id = r.task_id
-            WHERE r.completed_at IS NULL AND t.root_thread_id = ${bot.threadId}
-            ORDER BY r.started_at DESC, r.id ASC LIMIT ${ACTIVE_RUNS_SHOWN}`;
-              // The set `threadTasks` lists; a task created, archived or deleted there changes
-              // the chat's runs, which every client's bot list refetches on.
-              const [tasks] = yield* sql<{ readonly found: number }>`SELECT EXISTS (
-              SELECT 1 FROM tasks WHERE root_thread_id = ${bot.threadId} AND archived_at IS NULL
-            ) AS found`;
+              const bot = yield* decode(row, true, agentById);
+              const run = latestRunByAgent.get(bot.agent.id);
+              const activeTaskRunThreadIds = activeByRootThread.get(bot.threadId) ?? [];
               return {
                 ...bot,
-                activeTaskRunThreadIds: active.map((item) => ThreadId.make(item.threadId)),
-                chatHasTasks: tasks?.found === 1,
+                activeTaskRunThreadIds,
+                chatHasTasks: threadsWithTasks.has(bot.threadId),
                 ...(privateIds.has(bot.projectId) ? { privateWorkspace: true } : {}),
                 ...(run === undefined
                   ? {}
                   : {
                       latestTaskRun: {
-                        threadId: run.threadId,
+                        threadId: ThreadId.make(run.threadId),
                         status: run.status,
                         completedAt: run.completedAt,
                       },

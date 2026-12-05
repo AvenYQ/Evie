@@ -588,28 +588,43 @@ const makeTaskRepository = Effect.gen(function* () {
         : sql`(SELECT r.status FROM task_agent_runs r WHERE r.task_id = tasks.id
             ORDER BY r.started_at DESC, r.id ASC LIMIT 1) = ${lastRun}`;
 
-  /** A list's filters as a WHERE condition on `tasks`, shared by its pages and its counts. */
-  const listCondition = (filter: typeof ListConditionFields.Encoded) => sql`
-    (${filter.projectId} IS NULL OR project_id = ${filter.projectId})
-    AND (${filter.status} IS NULL OR status = ${filter.status} COLLATE NOCASE)
-    AND ${archiveCondition(filter.archive)}
-    AND ${membershipCondition(filter.audience, filter.kind)}
-    AND (${filter.excludeStatusesJson} IS NULL
-      OR status COLLATE NOCASE NOT IN (SELECT value FROM json_each(${filter.excludeStatusesJson})))
-    AND (${filter.createdBy} IS NULL OR created_by = ${filter.createdBy})
-    AND (${filter.excludeAutomationTasks} = 0
-      OR created_by NOT GLOB ${`${AUTOMATION_TASK_CREATOR_PREFIX}*`})
-    AND (
-      ${filter.tagCount} = 0
-      OR id IN (
-        SELECT task_id
-        FROM task_tags
-        WHERE tag IN (SELECT value FROM json_each(${filter.tagsJson}))
-        GROUP BY task_id
-        HAVING COUNT(DISTINCT tag) = ${filter.tagCount}
-      )
-    )
-    AND ${lastRunCondition(filter.lastRun)}`;
+  /** A list's filters as sargable WHERE conditions on `tasks` so SQLite can choose covering indexes. */
+  const listCondition = (filter: typeof ListConditionFields.Encoded) => {
+    const projectCond =
+      filter.projectId === null ? sql.literal("1 = 1") : sql`project_id = ${filter.projectId}`;
+    const statusCond =
+      filter.status === null ? sql.literal("1 = 1") : sql`status = ${filter.status} COLLATE NOCASE`;
+    const excludeStatusesCond =
+      filter.excludeStatusesJson === null
+        ? sql.literal("1 = 1")
+        : sql`status COLLATE NOCASE NOT IN (SELECT value FROM json_each(${filter.excludeStatusesJson}))`;
+    const createdByCond =
+      filter.createdBy === null ? sql.literal("1 = 1") : sql`created_by = ${filter.createdBy}`;
+    const excludeAutomationCond =
+      filter.excludeAutomationTasks === 0
+        ? sql.literal("1 = 1")
+        : sql`created_by NOT GLOB ${`${AUTOMATION_TASK_CREATOR_PREFIX}*`}`;
+    const tagsCond =
+      filter.tagCount === 0
+        ? sql.literal("1 = 1")
+        : sql`id IN (
+            SELECT task_id
+            FROM task_tags
+            WHERE tag IN (SELECT value FROM json_each(${filter.tagsJson}))
+            GROUP BY task_id
+            HAVING COUNT(DISTINCT tag) = ${filter.tagCount}
+          )`;
+    return sql`
+      ${projectCond}
+      AND ${statusCond}
+      AND ${archiveCondition(filter.archive)}
+      AND ${membershipCondition(filter.audience, filter.kind)}
+      AND ${excludeStatusesCond}
+      AND ${createdByCond}
+      AND ${excludeAutomationCond}
+      AND ${tagsCond}
+      AND ${lastRunCondition(filter.lastRun)}`;
+  };
 
   /**
    * History events the server records itself. A caller-supplied id makes the
@@ -1053,6 +1068,18 @@ const makeTaskRepository = Effect.gen(function* () {
       sql`
         SELECT task_id AS "taskId", tag
         FROM task_tags
+        ORDER BY task_id ASC, tag ASC
+      `,
+  });
+
+  const listTaskTagsForIds = SqlSchema.findAll({
+    Request: Schema.Struct({ idsJson: Schema.String }),
+    Result: TaskTagDbRow,
+    execute: ({ idsJson }) =>
+      sql`
+        SELECT task_id AS "taskId", tag
+        FROM task_tags
+        WHERE task_id IN (SELECT value FROM json_each(${idsJson}))
         ORDER BY task_id ASC, tag ASC
       `,
   });
@@ -1516,8 +1543,18 @@ const makeTaskRepository = Effect.gen(function* () {
       limit: Schema.Number,
     }),
     Result: TaskAgentRunDbRow,
-    execute: ({ taskId, agentId, status, activeOnly, afterStartedAt, afterId, limit }) =>
-      sql`
+    execute: ({ taskId, agentId, status, activeOnly, afterStartedAt, afterId, limit }) => {
+      // Emit sargable WHERE predicates (never `(? IS NULL OR col = ?)`) so SQLite chooses
+      // the matching composite/partial index on task_agent_runs without temp B-tree sorting.
+      const taskCond = taskId === null ? sql.literal("1 = 1") : sql`task_id = ${taskId}`;
+      const agentCond = agentId === null ? sql.literal("1 = 1") : sql`agent_id = ${agentId}`;
+      const statusCond = status === null ? sql.literal("1 = 1") : sql`status = ${status}`;
+      const activeCond = activeOnly ? sql.literal("completed_at IS NULL") : sql.literal("1 = 1");
+      const cursorCond =
+        afterStartedAt === null
+          ? sql.literal("1 = 1")
+          : sql`(started_at < ${afterStartedAt} OR (started_at = ${afterStartedAt} AND id > ${afterId}))`;
+      return sql`
         SELECT
           id,
           task_id AS "taskId",
@@ -1530,15 +1567,15 @@ const makeTaskRepository = Effect.gen(function* () {
           trigger_run_id AS "triggerRunId",
           continues_run_id AS "continuesRunId"
         FROM task_agent_runs
-        WHERE (${taskId} IS NULL OR task_id = ${taskId})
-          AND (${agentId} IS NULL OR agent_id = ${agentId})
-          AND (${status} IS NULL OR status = ${status})
-          AND (${activeOnly ? 1 : 0} = 0 OR completed_at IS NULL)
-          AND (${afterStartedAt} IS NULL OR started_at < ${afterStartedAt}
-            OR (started_at = ${afterStartedAt} AND id > ${afterId}))
+        WHERE ${taskCond}
+          AND ${agentCond}
+          AND ${statusCond}
+          AND ${activeCond}
+          AND ${cursorCond}
         ORDER BY started_at DESC, id ASC
         LIMIT ${limit}
-      `,
+      `;
+    },
   });
 
   const runStatusTriggerRows = SqlSchema.findAll({
@@ -2117,27 +2154,31 @@ const makeTaskRepository = Effect.gen(function* () {
   const search: TaskRepositoryShape["search"] = (input: TaskSearchInput) => {
     const limit = Math.min(input.limit ?? 200, 500);
     const tags = Array.from(new Set(input.tags ?? []));
-    return Effect.all([
-      searchTaskRows({
-        projectId: input.projectId ?? null,
-        status: input.status ?? null,
-        tagsJson: JSON.stringify(tags),
-        tagCount: tags.length,
-        archive: input.archive ?? "active",
-        ...listFilters(input),
-        lastRun: null,
-        afterRank: null,
-        afterId: null,
-        fromBottom: input.from === "bottom",
-        limit,
+    return searchTaskRows({
+      projectId: input.projectId ?? null,
+      status: input.status ?? null,
+      tagsJson: JSON.stringify(tags),
+      tagCount: tags.length,
+      archive: input.archive ?? "active",
+      ...listFilters(input),
+      lastRun: null,
+      afterRank: null,
+      afterId: null,
+      fromBottom: input.from === "bottom",
+      limit,
+    }).pipe(
+      Effect.flatMap((taskRows) => {
+        if (taskRows.length === 0) return Effect.succeed([]);
+        return listTaskTagsForIds({
+          idsJson: JSON.stringify(taskRows.map((row) => row.id)),
+        }).pipe(
+          Effect.map((tagRows) =>
+            filterTasksByTags(attachTags(taskRows, tagRows), tags).slice(0, limit),
+          ),
+        );
       }),
-      listTaskTags(),
-    ]).pipe(
       Effect.mapError(
         toSqlOrDecodeError("TaskRepository.search:query", "TaskRepository.search:decodeRows"),
-      ),
-      Effect.map(([taskRows, tagRows]) =>
-        filterTasksByTags(attachTags(taskRows, tagRows), tags).slice(0, limit),
       ),
     );
   };

@@ -58,8 +58,8 @@ import {
 import type { ExperimentalWebRightPanelSurfaceProps } from "../../../../apps/web/src/product/WebFeature.ts";
 import {
   useProjects,
+  useQuietThreadShell,
   useServerConfigs,
-  useThreadShell,
 } from "../../../../apps/web/src/state/entities.ts";
 import {
   isPrivateBotWorkspaceProject,
@@ -171,12 +171,38 @@ export default function BotInspectorPanel({
   );
 }
 
+interface CachedBotMemory {
+  readonly entries: ReadonlyArray<BotMemory>;
+  readonly proposals: ReadonlyArray<BotMemoryProposal>;
+}
+
+const botMemoryCache = new Map<string, CachedBotMemory>();
+const MAX_BOT_MEMORY_CACHE = 48;
+
+function writeBotMemoryCache(key: string, value: CachedBotMemory) {
+  if (botMemoryCache.size >= MAX_BOT_MEMORY_CACHE && !botMemoryCache.has(key)) {
+    const oldest = botMemoryCache.keys().next().value;
+    if (oldest !== undefined) botMemoryCache.delete(oldest);
+  }
+  botMemoryCache.set(key, value);
+}
+
 function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
   const client = readTasksWebClient(environmentId).bots;
-  const thread = useThreadShell(scopeThreadRef(environmentId, bot.threadId));
-  const [entries, setEntries] = useState<ReadonlyArray<BotMemory>>([]);
-  const [proposals, setProposals] = useState<ReadonlyArray<BotMemoryProposal>>([]);
-  const [loading, setLoading] = useState(true);
+  const thread = useQuietThreadShell(scopeThreadRef(environmentId, bot.threadId));
+  const cacheKey = `${environmentId}:${bot.agent.id}`;
+  const cached = botMemoryCache.get(cacheKey);
+  const [memoryState, setMemoryState] = useState<{
+    readonly key: string;
+    readonly entries: ReadonlyArray<BotMemory>;
+    readonly proposals: ReadonlyArray<BotMemoryProposal>;
+    readonly loaded: boolean;
+  }>(() => ({
+    key: cacheKey,
+    entries: cached?.entries ?? [],
+    proposals: cached?.proposals ?? [],
+    loaded: cached !== undefined,
+  }));
 
   const reload = useCallback(async () => {
     const [nextEntries, nextProposals] = await Promise.all([
@@ -185,10 +211,14 @@ function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
         .proposals({ agentId: bot.agent.id })
         .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
     ]);
-    setEntries(nextEntries);
-    setProposals(nextProposals);
-    setLoading(false);
-  }, [client, bot.agent.id]);
+    writeBotMemoryCache(cacheKey, { entries: nextEntries, proposals: nextProposals });
+    setMemoryState({
+      key: cacheKey,
+      entries: nextEntries,
+      proposals: nextProposals,
+      loaded: true,
+    });
+  }, [cacheKey, client, bot.agent.id]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes memories and proposals when bot mounts or turns finish
   useEffect(() => {
@@ -200,14 +230,19 @@ function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
         .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
     ]).then(([nextEntries, nextProposals]) => {
       if (!active) return;
-      setEntries(nextEntries);
-      setProposals(nextProposals);
-      setLoading(false);
+      writeBotMemoryCache(cacheKey, { entries: nextEntries, proposals: nextProposals });
+      setMemoryState({
+        key: cacheKey,
+        entries: nextEntries,
+        proposals: nextProposals,
+        loaded: true,
+      });
     });
     return () => {
       active = false;
     };
   }, [
+    cacheKey,
     client,
     bot.agent.id,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- refresh after turns finish
@@ -215,7 +250,12 @@ function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
     thread?.latestRun?.status,
   ]);
 
-  return { entries, proposals, loading, reload };
+  const entries = memoryState.key === cacheKey ? memoryState.entries : (cached?.entries ?? []);
+  const proposals =
+    memoryState.key === cacheKey ? memoryState.proposals : (cached?.proposals ?? []);
+  const loaded = memoryState.key === cacheKey ? memoryState.loaded : cached !== undefined;
+
+  return { entries, proposals, loading: !loaded, reload };
 }
 
 export function BotCockpitContent({
@@ -294,10 +334,17 @@ export function BotCockpitContent({
   );
   const scheduleTimeZone = scheduledQuery.data?.timeZone;
 
+  const [filesReady, setFilesReady] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers workspace path search until after initial cockpit paint so opening the panel stays instant
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setFilesReady(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
   const recentFilesSearch = useProjectPathSearch(
     {
       environmentId,
-      cwd: project?.workspaceRoot ?? null,
+      cwd: filesReady ? (project?.workspaceRoot ?? null) : null,
       query: "",
       kind: "file",
     },

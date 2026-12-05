@@ -114,7 +114,8 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
-  const card = (
+  const shouldBuildCard = (placement !== null && inlineOpen) || (mode === "popover" && popoverOpen);
+  const card = shouldBuildCard ? (
     <div
       className={cn(
         "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
@@ -129,7 +130,7 @@ export function ThreadDetailsCard({
         <div ref={setContentElement}>{children(density)}</div>
       </ScrollArea>
     </div>
-  );
+  ) : null;
   return (
     <Popover
       handle={handle}

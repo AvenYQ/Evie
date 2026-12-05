@@ -445,6 +445,11 @@ class PromptSuggestionSurfaceController {
   private windowHidden = false;
   private inertHidden = false;
   private appliedStyle: PromptSuggestionStyle | null = null;
+  private cachedTheme: ResolvedSuggestionTheme | null = null;
+  private cachedSurfaceRect: DOMRect | null = null;
+  private cachedSurfaceRectAt = 0;
+  private lastWaitingDrawAt = 0;
+  private lastBreathValue = "";
 
   private pointerInCard = false;
   private pointerX = 0;
@@ -507,9 +512,18 @@ class PromptSuggestionSurfaceController {
     this.checkWorkAndWake();
   }
 
+  private getTheme(): ResolvedSuggestionTheme {
+    if (this.cachedTheme === null) {
+      this.cachedTheme = resolveSuggestionTheme();
+    }
+    return this.cachedTheme;
+  }
+
   handleThemeChange(): void {
     if (this.disposed) return;
-    this.syncStyleAttribute(resolvePromptSuggestionStyle());
+    this.cachedTheme = null;
+    this.lastWaitingDrawAt = 0;
+    this.syncStyleAttribute(this.getTheme().style);
     this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   }
@@ -783,6 +797,8 @@ class PromptSuggestionSurfaceController {
 
   private readonly onPointerEnter = (event: PointerEvent): void => {
     const rect = this.surface.getBoundingClientRect();
+    this.cachedSurfaceRect = rect;
+    this.cachedSurfaceRectAt = performance.now();
     this.pointerX = event.clientX - rect.left;
     this.pointerY = event.clientY - rect.top;
     if (!this.pointerInCard) {
@@ -790,12 +806,19 @@ class PromptSuggestionSurfaceController {
       this.pointerSmoothY = this.pointerY;
     }
     this.pointerInCard = true;
+    this.lastWaitingDrawAt = 0;
     this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    const rect = this.surface.getBoundingClientRect();
+    const now = performance.now();
+    let rect = this.cachedSurfaceRect;
+    if (rect === null || now - this.cachedSurfaceRectAt > 200) {
+      rect = this.surface.getBoundingClientRect();
+      this.cachedSurfaceRect = rect;
+      this.cachedSurfaceRectAt = now;
+    }
     this.pointerX = event.clientX - rect.left;
     this.pointerY = event.clientY - rect.top;
     this.pointerInCard = true;
@@ -852,8 +875,7 @@ class PromptSuggestionSurfaceController {
     }
   };
 
-  private resizeCanvas(): { readonly width: number; readonly height: number } {
-    const rect = this.canvas.getBoundingClientRect();
+  private resizeCanvas(rect: DOMRect): { readonly width: number; readonly height: number } {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, Math.round(rect.width * dpr));
     const h = Math.max(1, Math.round(rect.height * dpr));
@@ -1773,12 +1795,30 @@ class PromptSuggestionSurfaceController {
     const ctx = this.ctx;
     if (!ctx) return;
 
-    const { width, height } = this.resizeCanvas();
+    const isHighRateMotion =
+      this.acceptGlide !== null || this.rimWave !== null || this.trailMotes.length > 0;
+    // Throttle stationary idle breathing aura to ~30fps while keeping hover/glide/rim full-rate.
+    if (
+      !isHighRateMotion &&
+      !this.pointerInCard &&
+      this.hoverMix <= 0.02 &&
+      this.lastWaitingDrawAt > 0 &&
+      now - this.lastWaitingDrawAt < 33
+    ) {
+      if (this.hasActiveWork()) {
+        this.rafId = raf(this.onFrame);
+      }
+      return;
+    }
+
+    const surfaceRect = this.surface.getBoundingClientRect();
+    this.cachedSurfaceRect = surfaceRect;
+    this.cachedSurfaceRectAt = now;
+    const { width, height } = this.resizeCanvas(surfaceRect);
     ctx.clearRect(0, 0, width, height);
 
-    const theme = resolveSuggestionTheme();
+    const theme = this.getTheme();
     this.syncStyleAttribute(theme.style);
-    const surfaceRect = this.surface.getBoundingClientRect();
 
     const breathWave = readWeftCoBreathWave(now);
     const typingHold =
@@ -1798,27 +1838,32 @@ class PromptSuggestionSurfaceController {
       this.pointerSmoothY += (this.pointerY - this.pointerSmoothY) * 0.18;
     }
 
-    // 1) Waiting suggestion: crisp pale co-breathing text + themed aura + caret/mouse co-breath
+    // 1) Waiting suggestion: batch layout reads BEFORE style write to avoid Read->Write->Read reflow.
     const suggestionTextEl = this.acceptGlide === null ? this.findSuggestionText() : null;
     const suggestionContent = suggestionTextEl?.textContent ?? "";
     if (suggestionTextEl && suggestionContent.length > 0) {
       if (suggestionContent !== this.lastSuggestionText) {
         this.lastSuggestionText = suggestionContent;
         this.suggestionRevealAt = now;
+        this.lastBreathValue = "";
       }
+      const lineRects = measureElementLineRects(suggestionTextEl, surfaceRect);
+      const caretPt =
+        isFocused && editor ? measureFocusedCaretInSurface(this.surface, editor) : null;
+
       const rev =
         1 - Math.pow(1 - Math.min(1, Math.max(0, (now - this.suggestionRevealAt) / 420)), 3);
       const textBreath =
         (activeCoBreath ? 0.6 : 0.68) +
         (activeCoBreath ? 0.4 : 0.28) * coBreath +
         this.hoverMix * 0.06;
-      suggestionTextEl.style.setProperty(
-        "--weft-suggestion-breath",
-        Math.min(1, textBreath).toFixed(3),
-      );
+      const nextBreath = Math.min(1, textBreath).toFixed(3);
+      if (nextBreath !== this.lastBreathValue) {
+        this.lastBreathValue = nextBreath;
+        suggestionTextEl.style.setProperty("--weft-suggestion-breath", nextBreath);
+      }
 
       const auraBreath = 0.58 + 0.42 * coBreath + this.hoverMix * 0.14;
-      const lineRects = measureElementLineRects(suggestionTextEl, surfaceRect);
       for (const rect of lineRects) {
         this.drawStyledAura(
           ctx,
@@ -1833,21 +1878,18 @@ class PromptSuggestionSurfaceController {
         );
       }
 
-      if (isFocused && editor) {
-        const caretPt = measureFocusedCaretInSurface(this.surface, editor);
-        if (caretPt) {
-          this.drawStyledAura(
-            ctx,
-            caretPt.x + 8,
-            caretPt.y,
-            44,
-            24,
-            rev * (0.38 + 0.62 * coBreath) * 0.72,
-            now,
-            coBreath,
-            theme,
-          );
-        }
+      if (caretPt) {
+        this.drawStyledAura(
+          ctx,
+          caretPt.x + 8,
+          caretPt.y,
+          44,
+          24,
+          rev * (0.38 + 0.62 * coBreath) * 0.72,
+          now,
+          coBreath,
+          theme,
+        );
       }
 
       if (this.hoverMix > 0.02) {
@@ -1863,8 +1905,11 @@ class PromptSuggestionSurfaceController {
           theme,
         );
       }
+      this.lastWaitingDrawAt = now;
     } else if (this.acceptGlide === null) {
       this.lastSuggestionText = null;
+      this.lastWaitingDrawAt = 0;
+      this.lastBreathValue = "";
     }
 
     // 2) Active 820ms Tab accept glide: curved caret + moving aura + synced text reveal + trailing motes
@@ -1998,11 +2043,29 @@ class PromptSuggestionSurfaceController {
   };
 }
 
+function nodeMayContainSurface(node: Node): boolean {
+  if (!(node instanceof HTMLElement)) return false;
+  if (
+    node.classList.contains("dsr_tk") ||
+    node.classList.contains("weft-suggestion-materialize") ||
+    node.classList.contains("weft-suggestion-vapor") ||
+    node.classList.contains("weft-suggestion-canvas") ||
+    node.classList.contains("weft-suggestion-rim") ||
+    node.classList.contains("weft-suggestion-bloom")
+  ) {
+    return false;
+  }
+  if (node.matches(SURFACE_SELECTOR)) return true;
+  if (node.childElementCount === 0) return false;
+  return node.querySelector(SURFACE_SELECTOR) !== null;
+}
+
 class PromptSuggestionMotionManager {
   private readonly controllers = new Map<HTMLElement, PromptSuggestionSurfaceController>();
   private readonly domObserver: MutationObserver | null;
   private readonly unwatchTheme: () => void;
   private readonly unwatchReduced: () => void;
+  private scanRaf: number | null = null;
   private reducedMotion = false;
   private disposed = false;
 
@@ -2017,16 +2080,33 @@ class PromptSuggestionMotionManager {
     if (typeof MutationObserver === "function" && document.body) {
       this.domObserver = new MutationObserver((records) => {
         if (this.disposed) return;
-        let hasChildList = false;
+        let needsScan = false;
         let hasInertChange = false;
-        for (const record of records) {
-          if (record.type === "childList") hasChildList = true;
-          else if (record.type === "attributes" && record.attributeName === "inert") {
-            hasInertChange = true;
+
+        for (const surface of this.controllers.keys()) {
+          if (!surface.isConnected) {
+            needsScan = true;
+            break;
           }
         }
-        if (hasChildList) this.scan();
-        if (hasChildList || hasInertChange) {
+
+        for (const record of records) {
+          if (record.type === "attributes" && record.attributeName === "inert") {
+            hasInertChange = true;
+            continue;
+          }
+          if (record.type === "childList" && !needsScan) {
+            for (const node of record.addedNodes) {
+              if (nodeMayContainSurface(node)) {
+                needsScan = true;
+                break;
+              }
+            }
+          }
+        }
+
+        if (needsScan) this.scheduleScan();
+        if (hasInertChange) {
           for (const ctrl of this.controllers.values()) ctrl.syncInertState();
         }
       });
@@ -2051,6 +2131,16 @@ class PromptSuggestionMotionManager {
     this.scan();
   }
 
+  private scheduleScan(): void {
+    if (this.disposed || this.scanRaf !== null) return;
+    this.scanRaf = raf(() => {
+      this.scanRaf = null;
+      if (this.disposed) return;
+      this.scan();
+      for (const ctrl of this.controllers.values()) ctrl.syncInertState();
+    });
+  }
+
   private readonly onVisibilityChange = (): void => {
     const hidden = document.visibilityState === "hidden";
     for (const ctrl of this.controllers.values()) {
@@ -2059,6 +2149,10 @@ class PromptSuggestionMotionManager {
   };
 
   scan(): void {
+    if (this.scanRaf !== null) {
+      caf(this.scanRaf);
+      this.scanRaf = null;
+    }
     const live = new Set(document.querySelectorAll<HTMLElement>(SURFACE_SELECTOR));
     for (const [surface, ctrl] of this.controllers) {
       if (!live.has(surface)) {
@@ -2096,6 +2190,10 @@ class PromptSuggestionMotionManager {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.scanRaf !== null) {
+      caf(this.scanRaf);
+      this.scanRaf = null;
+    }
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     this.unwatchReduced();
     this.unwatchTheme();

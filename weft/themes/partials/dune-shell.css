@@ -56,14 +56,9 @@
 }
 
 [data-user-message-bubble] {
-  background: color-mix(
-    in srgb,
-    var(--message-surface, var(--muted)) var(--glass-opacity, 70%),
-    transparent
-  ) !important;
+  background: color-mix(in srgb, var(--message-surface, var(--muted)) 86%, transparent) !important;
   color: var(--foreground) !important;
   border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent);
-  backdrop-filter: blur(calc(var(--glass-blur, 15px) * 0.9)) saturate(1.2);
 }
 
 .chat-markdown a {

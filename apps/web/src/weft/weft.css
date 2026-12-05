@@ -1063,7 +1063,9 @@ html
 }
 /* Hide top-right engineering layout controls (Terminal / Details / Right Panel) on Bot chats
    when the right panel is closed — the centered Bot pill owns opening the Bot panel. */
-:has(> [data-chat-column] [data-bot-chat-header="true"]):not(:has([data-right-panel-tabbar]))
+[data-chat-workspace-layout]:has(> [data-chat-column] [data-bot-chat-header="true"]):not(
+    :has([data-right-panel-tabbar])
+  )
   > [data-workspace-titlebar-controls] {
   display: none;
 }

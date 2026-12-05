@@ -122,4 +122,7 @@ export function applyThemeCss(css: string | undefined): void {
     throw error;
   }
   appliedCss = next;
+  // Adopted CSSStyleSheet mutations do not trigger DOM MutationObservers; notify Weft observers
+  // so cached theme tokens (caret, prompt suggestion motion) invalidate immediately without polling.
+  document.dispatchEvent(new Event("weft:theme-css-changed"));
 }

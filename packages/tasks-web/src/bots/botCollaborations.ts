@@ -395,19 +395,61 @@ export function buildBotCollaborations(input: {
   });
 }
 
-/** Shared live snapshot of a Bot's tasks + all related runs (including delegated peer Bot runs). */
-export function useBotTasksSnapshot(environmentId: EnvironmentId, bot: Bot) {
-  const canReadTasks = readTasksWebAccess(environmentId).canReadTasks;
+const EMPTY_TASKS: ReadonlyArray<WorkbenchTaskItem> = [];
+const EMPTY_RUNS: ReadonlyArray<TaskAgentRun> = [];
+
+interface CachedBotTasksSnapshot {
+  readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
+  readonly runs: ReadonlyArray<TaskAgentRun>;
+}
+
+const botTasksSnapshotCache = new Map<string, CachedBotTasksSnapshot>();
+const MAX_BOT_TASKS_SNAPSHOT_CACHE = 48;
+
+function writeBotTasksSnapshotCache(key: string, value: CachedBotTasksSnapshot) {
+  if (
+    botTasksSnapshotCache.size >= MAX_BOT_TASKS_SNAPSHOT_CACHE &&
+    !botTasksSnapshotCache.has(key)
+  ) {
+    const oldest = botTasksSnapshotCache.keys().next().value;
+    if (oldest !== undefined) botTasksSnapshotCache.delete(oldest);
+  }
+  botTasksSnapshotCache.set(key, value);
+}
+
+/** Loads tasks & related agent runs for a Bot and stays in sync with live task events. */
+export function useBotTasksSnapshot(
+  environmentId: EnvironmentId,
+  bot: Bot,
+  options?: { readonly enabled?: boolean },
+): {
+  readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
+  readonly runs: ReadonlyArray<TaskAgentRun>;
+  readonly loading: boolean;
+  readonly reload: () => Promise<void>;
+} {
+  const enabled = options?.enabled ?? true;
+  const canReadTasks = enabled && readTasksWebAccess(environmentId).canReadTasks;
   const client = readTasksWebClient(environmentId);
-  const [tasks, setTasks] = useState<ReadonlyArray<WorkbenchTaskItem>>([]);
-  const [runs, setRuns] = useState<ReadonlyArray<TaskAgentRun>>([]);
-  const [loading, setLoading] = useState(canReadTasks);
+  const cacheKey = `${environmentId}:${bot.agent.id}:${bot.threadId}`;
+  const cached = enabled ? botTasksSnapshotCache.get(cacheKey) : undefined;
+  const [snapshotState, setSnapshotState] = useState<{
+    readonly key: string;
+    readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
+    readonly runs: ReadonlyArray<TaskAgentRun>;
+    readonly loaded: boolean;
+  }>(() => ({
+    key: cacheKey,
+    tasks: cached?.tasks ?? EMPTY_TASKS,
+    runs: cached?.runs ?? EMPTY_RUNS,
+    loaded: cached !== undefined,
+  }));
 
   const fetchSnapshot = useCallback(async () => {
     if (!canReadTasks)
       return {
-        runs: [] as ReadonlyArray<TaskAgentRun>,
-        tasks: [] as ReadonlyArray<WorkbenchTaskItem>,
+        runs: EMPTY_RUNS,
+        tasks: EMPTY_TASKS,
       };
     const [threadRes, taggedRes, ownRunsRes, recentRunsRes] = await Promise.all([
       client.tasks.threadTasks({ threadId: bot.threadId, limit: 50 }).catch(() => ({ tasks: [] })),
@@ -433,7 +475,7 @@ export function useBotTasksSnapshot(environmentId: EnvironmentId, bot: Bot) {
     const relatedRuns = [...mergedRunsById.values()].sort((a, b) =>
       b.startedAt.localeCompare(a.startedAt),
     );
-    return {
+    const snapshot: CachedBotTasksSnapshot = {
       runs: relatedRuns,
       tasks: mergeBotWorkbenchTasks({
         threadTasks: threadRes.tasks,
@@ -441,41 +483,55 @@ export function useBotTasksSnapshot(environmentId: EnvironmentId, bot: Bot) {
         runs: relatedRuns,
       }),
     };
-  }, [canReadTasks, client, bot.agent.id, bot.threadId]);
+    writeBotTasksSnapshotCache(cacheKey, snapshot);
+    return snapshot;
+  }, [cacheKey, canReadTasks, client, bot.agent.id, bot.threadId]);
 
   const reload = useCallback(async () => {
     const next = await fetchSnapshot();
-    setRuns(next.runs);
-    setTasks(next.tasks);
-    setLoading(false);
-  }, [fetchSnapshot]);
+    setSnapshotState({ key: cacheKey, tasks: next.tasks, runs: next.runs, loaded: true });
+  }, [cacheKey, fetchSnapshot]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads tasks/runs and subscribes to live task changes for this bot
   useEffect(() => {
     if (!canReadTasks) return;
     let active = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const sync = () => {
       void fetchSnapshot().then((next) => {
         if (!active) return;
-        setRuns(next.runs);
-        setTasks(next.tasks);
-        setLoading(false);
+        setSnapshotState({ key: cacheKey, tasks: next.tasks, runs: next.runs, loaded: true });
       });
     };
     sync();
     const unsubscribe = client.tasks.subscribe((event) => {
       if (!active) return;
-      if (event.kind === "changed" && (event.listChanged || event.runsChanged)) {
-        sync();
+      // Ignore read-receipt-only `markThreadsSeen` events (taskIds=[], listChanged=false).
+      if (
+        event.kind === "changed" &&
+        (event.listChanged || (event.runsChanged && event.taskIds.length > 0))
+      ) {
+        if (debounceTimer !== null) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          debounceTimer = null;
+          if (active) sync();
+        }, 250);
       }
     });
     return () => {
       active = false;
+      if (debounceTimer !== null) clearTimeout(debounceTimer);
       unsubscribe();
     };
-  }, [canReadTasks, client, fetchSnapshot]);
+  }, [cacheKey, canReadTasks, client, fetchSnapshot]);
 
-  return { tasks, runs, loading: canReadTasks && loading, reload };
+  const activeTasks =
+    snapshotState.key === cacheKey ? snapshotState.tasks : (cached?.tasks ?? EMPTY_TASKS);
+  const activeRuns =
+    snapshotState.key === cacheKey ? snapshotState.runs : (cached?.runs ?? EMPTY_RUNS);
+  const loaded = snapshotState.key === cacheKey ? snapshotState.loaded : cached !== undefined;
+
+  return { tasks: activeTasks, runs: activeRuns, loading: canReadTasks && !loaded, reload };
 }
 
 /** Reactive inter-bot collaboration list for a Bot's chat header or cockpit. */
@@ -486,15 +542,17 @@ export function useBotCollaborations(
     readonly bots?: ReadonlyArray<Bot>;
     readonly tasks?: ReadonlyArray<WorkbenchTaskItem>;
     readonly runs?: ReadonlyArray<TaskAgentRun>;
+    readonly enabled?: boolean;
   },
 ): {
   readonly items: ReadonlyArray<BotCollaborationItem>;
   readonly activeCount: number;
   readonly isEmptyMainChat: boolean;
 } {
+  const enabled = provided?.enabled ?? true;
   const { bots: liveBots } = useBots(environmentId);
-  const needsTasks = provided?.tasks === undefined || provided?.runs === undefined;
-  const fallbackSnapshot = useBotTasksSnapshot(environmentId, bot);
+  const needsTasks = enabled && (provided?.tasks === undefined || provided?.runs === undefined);
+  const fallbackSnapshot = useBotTasksSnapshot(environmentId, bot, { enabled: needsTasks });
   const threadRef = useMemo(
     () => scopeThreadRef(environmentId, bot.threadId),
     [environmentId, bot.threadId],
@@ -502,19 +560,21 @@ export function useBotCollaborations(
   const thread = useQuietThreadProjection(threadRef);
 
   const bots = provided?.bots ?? liveBots;
-  const tasks = needsTasks ? fallbackSnapshot.tasks : provided.tasks!;
-  const runs = needsTasks ? fallbackSnapshot.runs : provided.runs!;
+  const tasks = needsTasks ? fallbackSnapshot.tasks : (provided?.tasks ?? EMPTY_TASKS);
+  const runs = needsTasks ? fallbackSnapshot.runs : (provided?.runs ?? EMPTY_RUNS);
 
   const items = useMemo(
     () =>
-      buildBotCollaborations({
-        currentBot: bot,
-        bots,
-        tasks,
-        runs,
-        projection: thread?.projection ?? null,
-      }),
-    [bot, bots, tasks, runs, thread],
+      enabled
+        ? buildBotCollaborations({
+            currentBot: bot,
+            bots,
+            tasks,
+            runs,
+            projection: thread?.projection ?? null,
+          })
+        : [],
+    [bot, bots, enabled, tasks, runs, thread],
   );
   const activeCount = useMemo(
     () => items.filter((item) => item.status === "live" || item.status === "waiting").length,

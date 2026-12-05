@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import type { BotAppearance, BotAvatarEngineId } from "@t3tools/tasks-contracts/v1";
 import {
   fluffy,
@@ -25,6 +25,40 @@ import {
 
 let cachedWebGl2Support: boolean | null = null;
 let pointerTrackerStarted = false;
+const GROK_STATIC_SVG_PLACEHOLDER_ID = "__EVIE_GK_PREVIEW__";
+const GROK_STATIC_SVG_CACHE = new Map<string, string>();
+const MAX_GROK_STATIC_SVG_CACHE = 160;
+
+function renderCachedGrokPreviewSvg(
+  shape: string,
+  color: string,
+  size: number,
+  targetId: string,
+): string | null {
+  const key = `${shape}|${color}|${size}`;
+  let template = GROK_STATIC_SVG_CACHE.get(key);
+  if (template === undefined) {
+    try {
+      template = grok.renderAvatarSvg({
+        id: GROK_STATIC_SVG_PLACEHOLDER_ID,
+        shape,
+        color,
+        state: "idle",
+        size,
+        fill: 0.78,
+        isStatic: true,
+      });
+      if (GROK_STATIC_SVG_CACHE.size >= MAX_GROK_STATIC_SVG_CACHE) {
+        const oldest = GROK_STATIC_SVG_CACHE.keys().next().value;
+        if (oldest !== undefined) GROK_STATIC_SVG_CACHE.delete(oldest);
+      }
+      GROK_STATIC_SVG_CACHE.set(key, template);
+    } catch {
+      return null;
+    }
+  }
+  return template.replaceAll(GROK_STATIC_SVG_PLACEHOLDER_ID, targetId);
+}
 
 function ensurePointerTracker() {
   if (pointerTrackerStarted || typeof window === "undefined") return;
@@ -105,21 +139,32 @@ export function BotAvatar({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const grokControllerRef = useRef<GrokAvatarController | null>(null);
   const openBotMountedRef = useRef<OpenBotMountedAvatar | null>(null);
-  const [hovered, setHovered] = useState(false);
 
   const config = resolveBotAvatarConfig(botId, appearance);
   const reducedMotion = prefersReducedMotion();
-  const shouldAnimate = !reducedMotion && (live || hovered || state !== "idle");
-  // Static mode repaints directly per state; animated engines mount once and blend state updates in place.
-  const mountState: BotAvatarState = shouldAnimate ? "idle" : state;
+  const shouldAnimate = !reducedMotion && (live || state !== "idle");
+  // Static small avatars (sidebar rows, task pills, mention cards, peer badges) render as pure
+  // lightweight SVG instead of synchronously allocating 2D canvases and baking 3D WebGL2 meshes.
+  const useLightweightStatic = !shouldAnimate && size <= 28;
+  // Static mode repaints directly per state; animated engines mount into the latest state ref
+  // and blend subsequent state updates in place without tearing down WebGL2/SVG canvases.
+  const latestStateRef = useRef(state);
+  const staticStateKey: BotAvatarState | "live" = shouldAnimate ? "live" : state;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative WebGL2/SVG avatar engines into the host DOM element and cleans up on unmount or appearance change
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    if (useLightweightStatic) {
+      host.replaceChildren();
+      grokControllerRef.current = null;
+      openBotMountedRef.current = null;
+      return;
+    }
     host.replaceChildren();
     grokControllerRef.current = null;
     openBotMountedRef.current = null;
+    const mountState = staticStateKey === "live" ? latestStateRef.current : staticStateKey;
 
     if (config.engine === "grok") {
       const shape = grokShapeFor(config.icon);
@@ -160,6 +205,7 @@ export function BotAvatar({
           state: grokState,
           size,
           fill: 0.76,
+          maxFrameRate: 30,
           isPlaying: shouldAnimate,
           isFollowingPointer: interactive,
         });
@@ -232,14 +278,16 @@ export function BotAvatar({
     config.color,
     size,
     shouldAnimate,
+    useLightweightStatic,
     interactive,
-    mountState,
+    staticStateKey,
     safeId,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blends live engine pose transitions smoothly in place without recreating WebGL2/SVG canvases
   useEffect(() => {
-    if (!shouldAnimate) return;
+    latestStateRef.current = state;
+    if (!shouldAnimate || useLightweightStatic) return;
     if (config.engine === "grok") {
       try {
         grokControllerRef.current?.setState(grokStateForState(state));
@@ -253,7 +301,7 @@ export function BotAvatar({
     } catch {
       // Ignore state sync errors during canvas teardown.
     }
-  }, [config.engine, shouldAnimate, state]);
+  }, [config.engine, shouldAnimate, useLightweightStatic, state]);
 
   const handleInteractiveClick = () => {
     if (!interactive) return;
@@ -272,8 +320,6 @@ export function BotAvatar({
       data-avatar-engine={config.engine}
       data-avatar-icon={config.icon}
       data-avatar-state={state}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       onClick={interactive ? handleInteractiveClick : undefined}
       style={{ width: size, height: size }}
       className={cn(
@@ -282,11 +328,20 @@ export function BotAvatar({
         className,
       )}
     >
-      <div
-        ref={hostRef}
-        aria-hidden="true"
-        className="relative size-full overflow-visible [&>canvas]:block [&>canvas]:size-full [&>svg]:block [&>svg]:size-full"
-      />
+      {useLightweightStatic ? (
+        <BotShapePreview
+          engine={config.engine}
+          icon={config.icon}
+          color={config.color}
+          size={size}
+        />
+      ) : (
+        <div
+          ref={hostRef}
+          aria-hidden="true"
+          className="relative size-full overflow-visible [&>canvas]:block [&>canvas]:size-full [&>svg]:block [&>svg]:size-full"
+        />
+      )}
     </span>
   );
 }
@@ -311,22 +366,10 @@ export function BotShapePreview({
 
   const grokMarkup = useMemo(() => {
     if (engine !== "grok") return null;
-    try {
-      const shape = grokShapeFor(icon);
-      const pinnedHex = grok.pinnedColor(shape);
-      const resolvedColor = (pinnedHex ? grok.colorValue(pinnedHex) : null) ?? color;
-      return grok.renderAvatarSvg({
-        id: `evie-shape-${safeId}`,
-        shape,
-        color: resolvedColor,
-        state: "idle",
-        size,
-        fill: 0.78,
-        isStatic: true,
-      });
-    } catch {
-      return null;
-    }
+    const shape = grokShapeFor(icon);
+    const pinnedHex = grok.pinnedColor(shape);
+    const resolvedColor = (pinnedHex ? grok.colorValue(pinnedHex) : null) ?? color;
+    return renderCachedGrokPreviewSvg(shape, resolvedColor, size, `evie-shape-${safeId}`);
   }, [engine, icon, color, size, safeId]);
 
   if (engine === "grok" && grokMarkup !== null) {

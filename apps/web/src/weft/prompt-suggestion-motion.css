@@ -79,7 +79,7 @@ html[data-weft] [data-weft-prompt-suggestion="true"] [data-weft-suggestion-text=
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   mask-composite: exclude;
-  will-change: opacity, background;
+  will-change: opacity;
 }
 
 html[data-theme-id="evie-craft"] .weft-suggestion-rim {
@@ -109,7 +109,7 @@ html[data-theme-id="evie-craft"] .weft-suggestion-rim {
     color-mix(in srgb, var(--_weft-bloom-hue) 4%, transparent) 72%,
     transparent 100%
   );
-  will-change: opacity, background;
+  will-change: opacity;
 }
 
 /* Caret-synchronized materialize overlay aligned pixel-for-pixel in the editor grid cell */

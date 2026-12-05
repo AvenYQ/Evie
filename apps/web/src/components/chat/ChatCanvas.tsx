@@ -12,10 +12,12 @@ import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
 function panelWidthTransitions(element: HTMLElement) {
-  const panels = element
-    .closest("[data-panel-animations]")
-    ?.querySelectorAll('[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]');
-  return Array.from(panels ?? []).flatMap((panel) =>
+  const animatedRoot = element.closest('[data-panel-animations="true"]');
+  if (animatedRoot === null) return [];
+  const panels = animatedRoot.querySelectorAll(
+    '[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]',
+  );
+  return Array.from(panels).flatMap((panel) =>
     panel
       .getAnimations()
       .filter(

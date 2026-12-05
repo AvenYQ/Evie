@@ -9,8 +9,11 @@ const PanelAnimationSuppressionContext = createContext(false);
 export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
 
 export function usePanelNavigationSuppression(navigationKey: string): boolean {
+  const durationMs = useClientSettings((settings) => settings.panelAnimationDurationMs);
   const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);
-  const suppressed = paintedNavigationKey !== navigationKey;
+  // When panel animations are disabled (the default 0ms), skipping navigation suppression avoids
+  // a guaranteed 2-frame post-switch context flip that re-renders ChatView, ChatComposer & layout.
+  const suppressed = durationMs > 0 && paintedNavigationKey !== navigationKey;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
   useEffect(() => {
@@ -49,12 +52,14 @@ export function usePanelPresence<T>(
   const [retained, setRetained] = useState<{ scopeKey: string | null; value: T | null } | null>(
     open ? { scopeKey, value } : null,
   );
-  if (open && (retained?.scopeKey !== scopeKey || retained.value !== value)) {
-    setRetained({ scopeKey, value });
+  // Only synchronize retained exit-transition state when animations are actually enabled;
+  // at 0ms (default), returning directly avoids a discarded synchronous double-render of ChatView.
+  if (animated) {
+    if (open && (retained?.scopeKey !== scopeKey || retained.value !== value)) {
+      setRetained({ scopeKey, value });
+    }
+    if (open && !present) setPresent(true);
   }
-
-  if (open && !present) setPresent(true);
-  if (!open && !animated && present) setPresent(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the closing panel mounted for its CSS exit transition, then unmount it; the timer is cleared on reopen or unmount.
   useEffect(() => {
@@ -63,7 +68,10 @@ export function usePanelPresence<T>(
     return () => window.clearTimeout(timeout);
   }, [animated, durationMs, open]);
 
+  if (!animated) {
+    return { present: open, value: open ? value : null };
+  }
   const retainedValue = retained?.scopeKey === scopeKey ? retained.value : null;
-  const visible = open || (animated && present && retained?.scopeKey === scopeKey);
+  const visible = open || (present && retained?.scopeKey === scopeKey);
   return { present: visible, value: open ? value : visible ? retainedValue : null };
 }

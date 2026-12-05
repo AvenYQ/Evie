@@ -261,13 +261,28 @@ class CursorEngine {
   private disposed = false;
   private idleTimer = 0;
   private watchTimer = 0;
+  private caretDirty = true;
+  private lastMeasureAt = 0;
+  private lastMeasuredComposer: HTMLElement | null = null;
+  private hasPromptSuggestion = false;
+  private lastSelCollapsed = false;
+  private lastSelAnchorNode: Node | null = null;
+  private lastSelAnchorOffset = -1;
+  private lastSelFocusNode: Node | null = null;
+  private lastSelFocusOffset = -1;
+
+  private readonly onCaretActivity = () => {
+    this.caretDirty = true;
+  };
 
   private readonly onFocusIn = () => {
     this.windowBlurred = false;
+    this.caretDirty = true;
     this.resume();
   };
 
   private readonly onSelectionChange = () => {
+    this.caretDirty = true;
     if (!this.running && this.active && !this.windowBlurred && this.focusedComposer() !== null) {
       this.resume();
     }
@@ -275,10 +290,12 @@ class CursorEngine {
 
   private readonly onResize = () => {
     this.needsResize = true;
+    this.caretDirty = true;
   };
 
   private readonly onWindowBlur = () => {
     this.windowBlurred = true;
+    this.caretDirty = true;
     this.clear();
     this.trailPts = [];
     this.initialized = false;
@@ -287,12 +304,16 @@ class CursorEngine {
 
   private readonly onWindowFocus = () => {
     this.windowBlurred = false;
+    this.caretDirty = true;
     if (this.focusedComposer() !== null) this.resume();
   };
 
   private readonly onVisibility = () => {
     if (document.visibilityState === "hidden") this.pause();
-    else if (this.focusedComposer() !== null) this.resume();
+    else if (this.focusedComposer() !== null) {
+      this.caretDirty = true;
+      this.resume();
+    }
   };
 
   private readonly onPointerDown = (event: PointerEvent) => {
@@ -301,6 +322,7 @@ class CursorEngine {
     const host = target.closest(COMPOSER_SELECTOR);
     if (host === null) return;
     this.windowBlurred = false;
+    this.caretDirty = true;
     this.lastPointer = { x: event.clientX, y: event.clientY, at: performance.now() };
     this.resume();
   };
@@ -321,6 +343,9 @@ class CursorEngine {
     document.addEventListener("pointerdown", this.onPointerDown, { capture: true });
     document.addEventListener("focusin", this.onFocusIn, true);
     document.addEventListener("selectionchange", this.onSelectionChange);
+    document.addEventListener("input", this.onCaretActivity, true);
+    document.addEventListener("keydown", this.onCaretActivity, true);
+    document.addEventListener("scroll", this.onCaretActivity, { capture: true, passive: true });
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener("blur", this.onWindowBlur);
     window.addEventListener("focus", this.onWindowFocus);
@@ -376,6 +401,8 @@ class CursorEngine {
     }
     this.overlay.dataset.active = "true";
     this.needsResize = true;
+    this.caretDirty = true;
+    this.syncThemeColor();
     if (this.focusedComposer() !== null) this.resume();
   }
 
@@ -390,6 +417,7 @@ class CursorEngine {
     this.trailPts = [];
     this.initialized = false;
     this.lastDrawn = null;
+    this.caretDirty = true;
     if (suppressed) {
       this.clearDirty();
       return;
@@ -410,6 +438,8 @@ class CursorEngine {
     this.initialized = false;
     this.lastDrawn = null;
     this.needsResize = true;
+    this.caretDirty = true;
+    this.syncThemeColor();
     this.raf = cursorRaf(this.loop);
   }
 
@@ -472,6 +502,9 @@ class CursorEngine {
       document.removeEventListener("pointerdown", this.onPointerDown, { capture: true });
       document.removeEventListener("focusin", this.onFocusIn, true);
       document.removeEventListener("selectionchange", this.onSelectionChange);
+      document.removeEventListener("input", this.onCaretActivity, true);
+      document.removeEventListener("keydown", this.onCaretActivity, true);
+      document.removeEventListener("scroll", this.onCaretActivity, { capture: true });
       document.removeEventListener("visibilitychange", this.onVisibility);
       window.removeEventListener("blur", this.onWindowBlur);
       window.removeEventListener("focus", this.onWindowFocus);
@@ -513,7 +546,6 @@ class CursorEngine {
       return;
     }
 
-    this.syncThemeColor();
     this.resize();
 
     const composer = this.focusedComposer();
@@ -521,14 +553,46 @@ class CursorEngine {
       this.clearDirty();
       this.trailPts = [];
       this.initialized = false;
+      this.lastMeasuredComposer = null;
+      this.caretDirty = true;
       this.scheduleIdlePause();
       return;
     }
 
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const pointer =
-      this.lastPointer !== null && now - this.lastPointer.at < 2000 ? this.lastPointer : null;
-    this.caret = measureRichCaret(composer, pointer);
+    const sel = window.getSelection();
+    const selCollapsed = sel?.isCollapsed ?? false;
+    const selAnchorNode = sel?.anchorNode ?? null;
+    const selAnchorOffset = sel?.anchorOffset ?? -1;
+    const selFocusNode = sel?.focusNode ?? null;
+    const selFocusOffset = sel?.focusOffset ?? -1;
+    const selChanged =
+      selCollapsed !== this.lastSelCollapsed ||
+      selAnchorNode !== this.lastSelAnchorNode ||
+      selAnchorOffset !== this.lastSelAnchorOffset ||
+      selFocusNode !== this.lastSelFocusNode ||
+      selFocusOffset !== this.lastSelFocusOffset;
+
+    if (
+      this.caretDirty ||
+      composer !== this.lastMeasuredComposer ||
+      selChanged ||
+      this.caret === null ||
+      now - this.lastMeasureAt >= 250
+    ) {
+      this.caretDirty = false;
+      this.lastMeasuredComposer = composer;
+      this.lastMeasureAt = now;
+      this.lastSelCollapsed = selCollapsed;
+      this.lastSelAnchorNode = selAnchorNode;
+      this.lastSelAnchorOffset = selAnchorOffset;
+      this.lastSelFocusNode = selFocusNode;
+      this.lastSelFocusOffset = selFocusOffset;
+      const pointer =
+        this.lastPointer !== null && now - this.lastPointer.at < 2000 ? this.lastPointer : null;
+      this.caret = measureRichCaret(composer, pointer);
+      this.hasPromptSuggestion = composerHasPromptSuggestion(composer);
+    }
 
     if (this.caret === null) {
       this.clearDirty();
@@ -546,7 +610,7 @@ class CursorEngine {
       this.initialized = true;
     }
 
-    this.renderComet(ctx, now, composerHasPromptSuggestion(composer));
+    this.renderComet(ctx, now, this.hasPromptSuggestion);
   }
 
   resize(): void {
@@ -618,6 +682,10 @@ class CursorEngine {
       const phase = ((idle - BREATH_DELAY_MS) / BREATH_PERIOD_MS) % 1;
       const wave = 0.5 - 0.5 * Math.cos(Math.PI * 2 * phase);
       alpha = BREATH_MIN_ALPHA + (BREATH_MAX_ALPHA - BREATH_MIN_ALPHA) * wave;
+    }
+    if (!moving && (coBreatheWithSuggestion || idle >= BREATH_DELAY_MS)) {
+      // Quantize idle breathing to 2.5% steps so stationary frames skip redundant shadowBlur uploads.
+      alpha = Math.round(alpha * 40) / 40;
     }
 
     const caretHeight = Math.max(8, this.currentHeight || 24);

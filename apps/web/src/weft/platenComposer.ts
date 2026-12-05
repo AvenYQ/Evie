@@ -670,17 +670,29 @@ class PlatenComposerInstance {
   }
 }
 
-function hasElementMutation(
+function nodeMayContainComposer(node: Node): boolean {
+  if (!(node instanceof HTMLElement)) return false;
+  if (node.classList.contains("dsr_tk")) return false;
+  if (node.matches(SURFACE_SELECTOR) || node.matches(EDITOR_SELECTOR)) return true;
+  if (node.childElementCount === 0) return false;
+  return node.querySelector(`${SURFACE_SELECTOR}, ${EDITOR_SELECTOR}`) !== null;
+}
+
+function hasRelevantComposerMutation(
   records: readonly MutationRecord[],
+  instances: ReadonlyMap<HTMLElement, PlatenComposerInstance>,
   owned: (node: Node) => boolean,
 ): boolean {
+  for (const surface of instances.keys()) {
+    if (!surface.isConnected) return true;
+  }
   for (const record of records) {
     if (owned(record.target)) continue;
-    for (const node of record.addedNodes) {
-      if (node.nodeType === Node.ELEMENT_NODE) return true;
+    for (const surface of instances.keys()) {
+      if (surface.contains(record.target)) return true;
     }
-    for (const node of record.removedNodes) {
-      if (node.nodeType === Node.ELEMENT_NODE) return true;
+    for (const node of record.addedNodes) {
+      if (nodeMayContainComposer(node)) return true;
     }
   }
   return false;
@@ -721,7 +733,7 @@ export function startPlatenComposer(
     typeof MutationObserver === "function" && observerTarget
       ? new MutationObserver((records) => {
           if (disposed || reconcileRaf !== null) return;
-          if (!hasElementMutation(records, isOwnedByAnyInstance)) return;
+          if (!hasRelevantComposerMutation(records, instances, isOwnedByAnyInstance)) return;
           reconcileRaf = window.requestAnimationFrame(() => {
             reconcileRaf = null;
             if (!disposed) reconcile();

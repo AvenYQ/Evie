@@ -5,7 +5,7 @@ import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { msg, type useGT } from "gt-react";
 import { gtFallback } from "../i18n/gtFallback.ts";
 import { type Bot, type TaskAgent, type TaskAgentId } from "@t3tools/tasks-contracts/v1";
-import { useThreadShell } from "../../../../apps/web/src/state/entities.ts";
+import { useQuietThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { environmentThreadShells } from "../../../../apps/web/src/state/threads.ts";
 import { appAtomRegistry } from "../../../../apps/web/src/rpc/atomRegistry.ts";
 import { resolveThreadLastVisitedAt } from "../../../../apps/web/src/components/Sidebar.logic.ts";
@@ -257,21 +257,41 @@ export function subscribeBots(environmentId: EnvironmentId, listener: () => void
   store.listeners.add(listener);
   if (store.listeners.size === 1) {
     // Bots change through this client's writes, which refresh on their own, or through agent and
-    // run changes; task edits never do. A dropped stream keeps the last list without an error:
-    // its reconnect resyncs, which also asks a server without bots again (it may have updated).
-    // A stream that never connected still asks for the list, which loads or says it couldn't.
-    store.stopChanges = readTasksWebClient(environmentId).tasks.subscribe(
+    // run changes; task edits never do. Debounce rapid run/agent bursts so bursts coalesce into 1
+    // refresh instead of firing repeated full bot list scans.
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        if (store.listeners.size > 0) void refresh(environmentId, store);
+      }, 150);
+    };
+    const unsubscribe = readTasksWebClient(environmentId).tasks.subscribe(
       (change) => {
-        if (
-          change.kind === "sync" ||
-          (!store.list.unsupported && (change.runsChanged || change.agentsChanged))
-        )
+        if (change.kind === "sync") {
           void refresh(environmentId, store);
+        } else if (
+          !store.list.unsupported &&
+          (change.agentsChanged ||
+            (change.runsChanged && (change.taskIds.length > 0 || change.listChanged)))
+        ) {
+          // Skip read-receipt-only `markThreadsSeen` events (runsChanged=true, taskIds=[], listChanged=false)
+          // which only update unread badges and never alter bot list state.
+          scheduleRefresh();
+        }
       },
       () => {
         if (!store.list.loaded) void refresh(environmentId, store);
       },
     );
+    store.stopChanges = () => {
+      if (refreshTimer !== null) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      unsubscribe();
+    };
   }
   return () => {
     store.listeners.delete(listener);
@@ -439,7 +459,7 @@ function useBotTaskRunRequest(environmentId: EnvironmentId, bot: Bot | undefined
 
 export function useBotStatus(environmentId: EnvironmentId, bot: Bot | undefined) {
   const chatRef = bot ? scopeThreadRef(environmentId, bot.threadId) : null;
-  const thread = useThreadShell(chatRef);
+  const thread = useQuietThreadShell(chatRef);
   const localLastVisitedAt = useUiStateStore((state) =>
     chatRef ? state.threadLastVisitedAtById[scopedThreadKey(chatRef)] : undefined,
   );

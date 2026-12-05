@@ -1,9 +1,11 @@
 import { useMemo } from "react";
 import { BotIcon } from "lucide-react";
 import { useGT } from "gt-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { Bot } from "@t3tools/tasks-contracts/v1";
 import type { ExperimentalWebThreadAccessoryProps } from "../../../../apps/web/src/product/WebFeature.ts";
+import { useQuietThreadProjection } from "../../../../apps/web/src/state/entities.ts";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import { useBotCollaborations, type BotCollaborationItem } from "./botCollaborations.ts";
@@ -110,7 +112,18 @@ function BotCollaborationStripConnected({
   readonly bots: ReadonlyArray<Bot>;
 }) {
   const activeConversation = useActiveBotConversation(environmentId, bot.threadId);
-  const { items, isEmptyMainChat } = useBotCollaborations(environmentId, bot, { bots });
+  const threadRef = useMemo(
+    () => scopeThreadRef(environmentId, bot.threadId),
+    [environmentId, bot.threadId],
+  );
+  const thread = useQuietThreadProjection(threadRef);
+  const isEmptyChat = (thread?.projection.turnItems.length ?? 0) === 0;
+  // Non-empty chats never render the incoming whisper banner, so skip the 4-RPC snapshot and live
+  // subscription completely unless this receiver chat is actually empty.
+  const { items, isEmptyMainChat } = useBotCollaborations(environmentId, bot, {
+    bots,
+    enabled: activeConversation === null && isEmptyChat,
+  });
 
   if (activeConversation !== null) {
     return (

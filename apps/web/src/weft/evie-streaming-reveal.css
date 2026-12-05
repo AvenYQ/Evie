@@ -2,7 +2,7 @@
   --dsr-dur-reveal: 680ms;
   --dsr-dur-reveal-blur: 860ms;
   --dsr-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --dsr-blur: 10px;
+  --dsr-blur: 4px;
   --dsr-from: color-mix(in srgb, var(--muted-foreground, #71717a) 45%, var(--background, #ffffff));
 }
 
@@ -18,16 +18,16 @@
     dsrBlur var(--dsr-dur-reveal-blur) var(--dsr-ease-out) both;
 }
 
+/* Compositor-only opacity reveal: animating `color` forced main-thread repaint on every streaming span. */
 @keyframes dsrFade {
   from {
     opacity: 0;
-    color: var(--dsr-from, #c3c8d2);
   }
 }
 
 @keyframes dsrBlur {
   from {
-    filter: blur(var(--dsr-blur, 10px));
+    filter: blur(var(--dsr-blur, 4px));
   }
 }
 

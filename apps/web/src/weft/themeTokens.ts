@@ -169,21 +169,19 @@ export function resolveOptionalThemeColorRgb(
     const rootStyle = window.getComputedStyle(root);
     const raws: string[] = [];
     let hasAnyValue = false;
-    let hasUnresolvedVar = false;
 
     for (let i = 0; i < properties.length; i += 1) {
       const value = rootStyle.getPropertyValue(properties[i]!).trim();
       raws.push(value);
       if (value !== "") {
         hasAnyValue = true;
-        if (value.includes("var(")) hasUnresolvedVar = true;
       }
     }
 
     if (!hasAnyValue) return null;
 
     const cacheKey = `${themeTokenEpoch}|${isDark ? "d" : "l"}|${themeId}|${chainId}|${raws.join("|")}`;
-    if (!hasUnresolvedVar && resolvedRgbCache.has(cacheKey)) {
+    if (resolvedRgbCache.has(cacheKey)) {
       return resolvedRgbCache.get(cacheKey) ?? null;
     }
 
@@ -203,10 +201,8 @@ export function resolveOptionalThemeColorRgb(
       }
     }
 
-    if (!hasUnresolvedVar) {
-      if (resolvedRgbCache.size > 64) resolvedRgbCache.clear();
-      resolvedRgbCache.set(cacheKey, resolved);
-    }
+    if (resolvedRgbCache.size > 64) resolvedRgbCache.clear();
+    resolvedRgbCache.set(cacheKey, resolved);
     return resolved;
   } catch {
     return null;
@@ -346,8 +342,11 @@ export function observeWeftThemeChanges(onChange: () => void): () => void {
     });
   }
 
+  document.addEventListener("weft:theme-css-changed", notify);
+
   return () => {
     rootObserver.disconnect();
     headObserver?.disconnect();
+    document.removeEventListener("weft:theme-css-changed", notify);
   };
 }
