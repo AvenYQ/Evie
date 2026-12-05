@@ -6,7 +6,7 @@
  */
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import Sidebar from "../components/Sidebar";
@@ -157,13 +157,13 @@ describe("Evie sidebar sections", () => {
 
     // Filter icon on Projects header opens the project scope Combobox and filters threads.
     await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
-    await userEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    await userEvent.click(page.getByRole("option", { name: "Alpha" }));
     await expect.element(screen.getByText("Alpha thread").first()).toBeVisible();
     await expect.element(screen.getByText("Beta thread")).not.toBeInTheDocument();
 
     // Reset filter to All projects.
     await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
-    await userEvent.click(screen.getByRole("option", { name: "All projects" }));
+    await userEvent.click(page.getByRole("option", { name: "All projects" }));
     await expect.element(screen.getByText("Beta thread").first()).toBeVisible();
     await expect.element(screen.getByText("Scratch chat").first()).toBeVisible();
 
@@ -269,7 +269,7 @@ describe("Evie sidebar sections", () => {
 
     // Filtering works in flat mode via the same project scope Combobox.
     await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
-    await userEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    await userEvent.click(page.getByRole("option", { name: "Alpha" }));
     await expect.element(screen.getByText("Alpha flat thread").first()).toBeVisible();
     await expect.element(screen.getByText("Beta flat thread")).not.toBeInTheDocument();
   });
