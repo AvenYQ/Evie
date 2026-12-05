@@ -9,21 +9,24 @@ export PATH="$REPO/node_modules/.bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/loc
 # Shells started from inside Evie inherit this; it turns the Electron/Vite tools into plain Node.
 unset ELECTRON_RUN_AS_NODE
 
-echo "==> 1/8 身份守卫 (check-evie-identity)"
+echo "==> 1/8 身份与结构治理守卫 (check-evie-identity + check-evie-governance)"
 node scripts/check-evie-identity.ts
+node scripts/check-evie-governance.ts
 
-echo "==> 2/8 Evie 主题与多语言词库校验 (build-themes + i18n-check + check-evie-zh)"
+echo "==> 2/8 Evie 主题、多语言词库与代码静态门禁 (build-themes + i18n-check + check-evie-zh + vp lint)"
 node "$REPO/weft/build-themes.mjs" --check
 node scripts/i18n-check.ts
 node "$REPO/weft/check-evie-zh.mjs"
+vp lint weft scripts/check-evie-identity.ts scripts/check-evie-governance.ts scripts/lib/evie-branding.ts scripts/lib/evie-governance.ts scripts/lib/evie-zh.ts oxlint-plugin-t3code apps/desktop/src/weft apps/web/src/weft apps/web/src/product apps/server/src/product packages/tasks-contracts packages/tasks-server packages/tasks-web
 
 echo "==> 3/8 Evie 回归用例 (.evie.test)"
 vp test run .evie.test
 
-echo "==> 4/8 Tasks / Bots 包测试"
+echo "==> 4/8 Tasks / Bots 包测试与 Typecheck"
 vp run --filter @t3tools/tasks-contracts test
 vp run --filter @t3tools/tasks-server test
 vp run --filter @t3tools/tasks-web test
+vp run --filter @t3tools/tasks-contracts --filter @t3tools/tasks-server --filter @t3tools/tasks-web typecheck
 
 echo "==> 5/8 Web 浏览器回归测试（src/weft + src/sidebarSections）与 Typecheck"
 (cd apps/web && vp test run src/weft src/sidebarSections --retry 2 && vp run typecheck)

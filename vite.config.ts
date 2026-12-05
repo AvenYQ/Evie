@@ -398,7 +398,9 @@ export default defineConfig({
         "error",
         { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
       ],
+      "t3code/no-cause-in-tagged-error-message": "error",
       "t3code/no-global-process-runtime": "error",
+      "t3code/no-gt-reexport": "error",
       "t3code/no-inline-schema-compile": "error",
       "t3code/no-low-value-comments": "error",
       "t3code/no-manual-effect-runtime-in-tests": "error",
@@ -699,7 +701,13 @@ export default defineConfig({
       // Registered always so a disable comment for intentional English counts as used.
       // `vp run i18n:untranslated` counts what it flags.
       {
-        files: ["apps/web/src/**", "apps/mobile/src/**", "packages/client-runtime/src/**"],
+        files: [
+          "apps/web/src/**",
+          "apps/mobile/src/**",
+          "packages/client-runtime/src/**",
+          "packages/tasks-web/src/bots/**",
+          "packages/tasks-web/src/feature.tsx",
+        ],
         excludeFiles: [
           "**/*.{test,spec,bench}.{ts,tsx}",
           "**/{test,testkit,testing,fixtures}/**",
@@ -707,6 +715,8 @@ export default defineConfig({
           "**/{test-fixtures,*TestFixtures}.ts",
           "apps/mobile/src/features/development/**",
           "packages/client-runtime/src/rpc/**",
+          "packages/tasks-web/src/bots/avatar/avatarCatalog.ts",
+          "packages/tasks-web/src/bots/botBlueprints.ts",
         ],
         rules: { "t3code/no-untranslated-copy": "error" },
       },
@@ -788,6 +798,38 @@ export default defineConfig({
         ],
         rules: {
           "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
+        },
+      },
+      {
+        // Legacy upstream TaggedError classes that predate no-cause-in-tagged-error-message.
+        files: [
+          "apps/desktop/src/snapShot/DesktopSnapShot.ts",
+          "apps/server/src/cli/thread.ts",
+          "apps/server/src/orchestration-v2/ThreadManagementService.ts",
+          "apps/server/src/project/ManagedProjectFolders.ts",
+          "apps/web/src/browser/browserRecording.ts",
+          "packages/source-control-github/src/server/githubStackActions.ts",
+        ],
+        rules: {
+          "t3code/no-cause-in-tagged-error-message": "off",
+        },
+      },
+      {
+        // Enforce subpath Effect namespace imports across server, desktop, infra, providers, and Evie modules.
+        files: [
+          "apps/server/src/**",
+          "apps/desktop/src/**",
+          "infra/*/src/**",
+          "packages/provider-*/src/**",
+          "packages/source-control-*/src/**",
+          "packages/tasks-contracts/src/**",
+          "packages/tasks-server/src/**",
+          "packages/tasks-web/src/bots/**",
+          "apps/web/src/weft/**",
+          "apps/web/src/product/**",
+        ],
+        rules: {
+          "t3code/no-bare-effect-import": "error",
         },
       },
       {

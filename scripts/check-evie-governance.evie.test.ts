@@ -1,0 +1,100 @@
+// @effect-diagnostics nodeBuiltinImport:off - Fixture tests for Evie structural governance checks.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import { assert, describe, it } from "@effect/vitest";
+
+import {
+  findEvieGovernanceProblems,
+  formatEvieGovernanceProblem,
+  UPSTREAM_IDENTITY_TEST_FILES,
+} from "./lib/evie-governance.ts";
+
+const repoRoot = NodePath.dirname(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
+
+const withFixture = (files: Readonly<Record<string, string>>) => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "evie-governance-"));
+  try {
+    for (const [rel, content] of Object.entries(files)) {
+      const abs = NodePath.join(root, rel);
+      NodeFS.mkdirSync(NodePath.dirname(abs), { recursive: true });
+      NodeFS.writeFileSync(abs, content);
+    }
+    return findEvieGovernanceProblems(root);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+};
+
+describe("check-evie-governance", () => {
+  it("当前仓库全绿：全部 5 类 Evie 结构治理门禁通过", () => {
+    const problems = findEvieGovernanceProblems(repoRoot);
+    assert.deepStrictEqual(problems.map(formatEvieGovernanceProblem), []);
+    assert.strictEqual(UPSTREAM_IDENTITY_TEST_FILES.length, 25);
+  });
+
+  it("负例｜拦截向 EVIE_TASKS_SOURCE_BURN_DOWN 新增豁免文件", () => {
+    const problems = withFixture({
+      "vite.config.ts": `
+        const EVIE_TASKS_SOURCE_BURN_DOWN: Array<string> = [
+          "packages/tasks-web/src/bots/NewLeakyComponent.tsx",
+        ];
+      `,
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      ["burn-down-addition"],
+    );
+    assert.include(formatEvieGovernanceProblem(problems[0]!), "NewLeakyComponent.tsx");
+  });
+
+  it("负例｜拦截 Evie 生产代码直接操作官方 effect_sql_migrations 表", () => {
+    const problems = withFixture({
+      "packages/tasks-server/src/persistence/BadMigration.ts": `
+        export const sqlText = "INSERT INTO effect_sql_migrations VALUES (999)";
+      `,
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      ["feature-migration-isolation"],
+    );
+  });
+
+  it("负例｜拦截冻结上游目录 apps/mobile 或官方 workflow 混入 Evie 私有引用", () => {
+    const problems = withFixture({
+      "apps/mobile/src/BadHook.ts": `import { EVIE_APP_ID } from "@t3tools/shared/evieIdentity";\nexport const x = EVIE_APP_ID;`,
+      ".github/workflows/release.yml": "name: Release\nenv:\n  REPO: AvenYQ/Evie\n",
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      ["frozen-upstream-surface", "frozen-upstream-surface", "frozen-upstream-surface"],
+    );
+  });
+
+  it("负例｜拦截合并上游时把身份测试断言覆盖回官方 T3 Code", () => {
+    const problems = withFixture({
+      "packages/shared/src/devHome.test.ts": `
+        import { describe, it, expect } from "vitest";
+        describe("devHome", () => {
+          it("uses .t3", () => expect(".t3").toBe(".t3"));
+        });
+      `,
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      ["upstream-identity-test"],
+    );
+  });
+
+  it("负例｜拦截在脚本或 package.json 中写死 VITE_HTTP_URL / VITE_WS_URL", () => {
+    const problems = withFixture({
+      "weft/dev-bad.sh": "#!/usr/bin/env bash\nexport VITE_WS_URL=ws://localhost:3773\n",
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      ["hardcoded-dev-origin"],
+    );
+  });
+});

@@ -14,6 +14,9 @@ import noManualMemo from "./rules/no-manual-memo.ts";
 import noManualEffectRuntimeInTests from "./rules/no-manual-effect-runtime-in-tests.ts";
 import noMobileUniwindThemeEscapeHatches from "./rules/no-mobile-uniwind-theme-escape-hatches.ts";
 import noAmbiguousDetailNavigation from "./rules/no-ambiguous-detail-navigation.ts";
+import noBareEffectImport from "./rules/no-bare-effect-import.ts";
+import noCauseInTaggedErrorMessage from "./rules/no-cause-in-tagged-error-message.ts";
+import noGtReexport from "./rules/no-gt-reexport.ts";
 import noMobilePullRequestGlyphLiterals from "./rules/no-mobile-pull-request-glyph-literals.ts";
 import noNativeTitleTooltip from "./rules/no-native-title-tooltip.ts";
 import noSparklesIcon from "./rules/no-sparkles-icon.ts";
@@ -56,6 +59,9 @@ export default definePlugin({
     "no-manual-memo": noManualMemo,
     "no-mobile-uniwind-theme-escape-hatches": noMobileUniwindThemeEscapeHatches,
     "no-ambiguous-detail-navigation": noAmbiguousDetailNavigation,
+    "no-bare-effect-import": noBareEffectImport,
+    "no-cause-in-tagged-error-message": noCauseInTaggedErrorMessage,
+    "no-gt-reexport": noGtReexport,
     "no-mobile-pull-request-glyph-literals": noMobilePullRequestGlyphLiterals,
     "no-native-title-tooltip": noNativeTitleTooltip,
     "no-sparkles-icon": noSparklesIcon,
