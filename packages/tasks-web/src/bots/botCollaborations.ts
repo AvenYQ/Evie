@@ -277,7 +277,7 @@ export function buildBotCollaborations(input: {
         if (source.botThreadId === input.currentBot.threadId) continue;
         const peerBot =
           botsByAgentId.get(source.agentId) ?? botsByThreadId.get(source.botThreadId) ?? null;
-        const updatedAt = isoOf(item.updatedAt ?? item.createdAt);
+        const updatedAt = isoOf(item.updatedAt ?? item.startedAt ?? item.completedAt);
         const status: BotCollaborationStatus =
           source.step === "request"
             ? "waiting"
@@ -328,7 +328,11 @@ export function buildBotCollaborations(input: {
               ? args.text
               : null;
         const status: BotCollaborationStatus =
-          item.status === "inProgress" ? "live" : item.status === "failed" ? "failed" : "done";
+          item.status === "running" || item.status === "pending" || item.status === "waiting"
+            ? "live"
+            : item.status === "failed"
+              ? "failed"
+              : "done";
         upsert({
           key: `thread:${targetThreadId}`,
           kind: "direct_message",
@@ -341,7 +345,7 @@ export function buildBotCollaborations(input: {
           replyPreview: null,
           targetThreadId,
           peerChatThreadId: peerBot.threadId,
-          updatedAt: isoOf(item.updatedAt ?? item.createdAt),
+          updatedAt: isoOf(item.updatedAt ?? item.startedAt ?? item.completedAt),
         });
         continue;
       }
@@ -364,7 +368,7 @@ export function buildBotCollaborations(input: {
           replyPreview: trimSnippet(item.text),
           targetThreadId: senderThreadId,
           peerChatThreadId: peerBot.threadId,
-          updatedAt: isoOf(item.updatedAt ?? item.createdAt),
+          updatedAt: isoOf(item.updatedAt ?? item.startedAt ?? item.completedAt),
         });
       }
     }
@@ -512,6 +516,7 @@ export function useBotCollaborations(
   readonly items: ReadonlyArray<BotCollaborationItem>;
   readonly peers: ReadonlyArray<BotCollaborationPeerSummary>;
   readonly activeCount: number;
+  readonly isEmptyMainChat: boolean;
 } {
   const { bots: liveBots } = useBots(environmentId);
   const needsTasks = provided?.tasks === undefined || provided?.runs === undefined;

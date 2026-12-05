@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
+import { IsoDateTime, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
   TaskAgentId,
   TaskAgentRunId,
@@ -22,7 +22,14 @@ function makeBot(id: string, name: string, threadId: string, role = ""): Bot {
       startStatuses: ["todo"],
       startTags: [`bot:${agentId}`],
       startRunStatuses: [],
-      config: { role, instructions: "Helpful" },
+      config: {
+        role,
+        instructions: "Helpful",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon",
+        },
+      },
       createdAt: "2026-12-05T00:00:00.000Z",
       updatedAt: "2026-12-05T00:00:00.000Z",
       archivedAt: null,
