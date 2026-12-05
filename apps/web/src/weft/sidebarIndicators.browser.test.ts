@@ -143,6 +143,69 @@ describe("createWeftSidebarIndicators", () => {
     });
   });
 
+  it("never freezes -10px above a newly inserted working thread with an infinite spinner", async () => {
+    using harness = mount(3);
+    const { list, rows, indicator, indicators } = harness;
+    const { createWeftSidebarListMotion } = await import("./sidebarListMotion");
+    const motion = createWeftSidebarListMotion(list, indicators);
+    try {
+      // Seed existing selection on row 0 inside an already-open folder.
+      const folder = document.createElement("li");
+      folder.dataset.testid = "sidebar-project-folder";
+      folder.style.height = "40px";
+      const folderBtn = document.createElement("button");
+      folderBtn.dataset.sidebarRow = "folder:p:/repo";
+      folderBtn.setAttribute("aria-expanded", "true");
+      folder.append(folderBtn);
+      list.prepend(folder);
+      rows[0]!.setAttribute("aria-current", "page");
+      motion.update(false);
+
+      const capsule = indicator("selected-capsule");
+      const tick = indicator("selected-tick");
+      await vi.waitFor(() => {
+        expect(tick.style.opacity).toBe("1");
+      });
+
+      // Insert a brand-new active working thread at the top of the open folder (matches creating
+      // a thread that immediately enters "working" with an infinite CSS spinner icon).
+      const freshLi = document.createElement("li");
+      const freshRow = threadRow(99);
+      freshRow.setAttribute("aria-current", "page");
+      const spinner = document.createElement("span");
+      spinner.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], {
+        duration: 1000,
+        iterations: Number.POSITIVE_INFINITY,
+      });
+      freshRow.append(spinner);
+      freshLi.append(freshRow);
+      rows[0]!.removeAttribute("aria-current");
+      folder.after(freshLi);
+
+      // Frame 1: new thread enters with translateY(-10px) scale(0.985) over 280ms.
+      motion.update(true);
+      // Frame 2 (4ms later, mid-entrance): a second React commit re-runs update(true) while
+      // `freshLi` is still visually near translateY(-10px) and has an infinite spinner inside.
+      freshRow.querySelector("[data-thread-title]")!.textContent = "Blender MCP 3D Avatar Rigging";
+      motion.update(true);
+
+      // Finish finite entrance animations (leaving the infinite spinner running, just like "工作中").
+      for (const anim of list.getAnimations({ subtree: true })) {
+        const activeDuration = anim.effect?.getComputedTiming().activeDuration;
+        if (typeof activeDuration === "number" && Number.isFinite(activeDuration)) anim.finish();
+      }
+
+      await vi.waitFor(() => {
+        expect(translateY(capsule)).toBeCloseTo(40 + 2, 0);
+        expect(translateY(tick)).toBeCloseTo(40 + (40 - 18) / 2, 0);
+      });
+      expect(shown(capsule).top).toBeCloseTo(40 + 2, 0);
+      expect(shown(tick).top).toBeCloseTo(40 + (40 - 18) / 2, 0);
+    } finally {
+      motion.dispose();
+    }
+  });
+
   it("stretches the hover tick while it travels, then settles at tick length", async () => {
     using harness = mount(6);
     const { rows, indicator } = harness;

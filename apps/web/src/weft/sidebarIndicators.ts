@@ -182,6 +182,9 @@ function createMover(element: HTMLElement, reducedMotion: MediaQueryList | undef
   };
 
   return {
+    isTargeting(next: Span) {
+      return visible && sameSpan(target, next);
+    },
     // `hidden` keeps tracking the row while transparent, so the piece slides out of a row
     // where it was hidden instead of popping up at the next one.
     moveTo(next: Span | null, hidden = false) {
@@ -361,11 +364,52 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     { element: HTMLElement; animation: Animation | null; height: number }
   >();
 
+  // Read resting geometry in `list`'s layout coordinate space so WAAPI/CSS transforms on `<li>`
+  // or `row` (such as the -10px new-thread entrance or scale) never poison indicator placement.
+  const layoutBoxInList = (row: HTMLElement) => {
+    let top = 0;
+    let left = 0;
+    let el: HTMLElement | null = row;
+    let reachedList = false;
+    while (el !== null) {
+      if (el === list) {
+        reachedList = true;
+        break;
+      }
+      top += el.offsetTop;
+      left += el.offsetLeft;
+      const parent = el.offsetParent;
+      if (!(parent instanceof HTMLElement)) break;
+      if (parent !== list) {
+        top += parent.clientTop;
+        left += parent.clientLeft;
+      }
+      el = parent;
+    }
+    if (reachedList) {
+      const width = row.offsetWidth;
+      const height = row.offsetHeight;
+      if (height === 0) return null;
+      return { top, left, width, height };
+    }
+    const box = row.getBoundingClientRect();
+    if (box.height === 0) return null;
+    const origin = list.getBoundingClientRect();
+    return {
+      top: box.top - origin.top,
+      left: box.left - origin.left,
+      width: box.width,
+      height: box.height,
+    };
+  };
+
   const resolveGuideX = (row: HTMLElement) => {
     const rowStyle = getComputedStyle(row);
     const guideToken = parseFloat(rowStyle.getPropertyValue("--weft-guide-x"));
-    const origin = list.getBoundingClientRect();
-    const rowLeft = row.getBoundingClientRect().left - origin.left;
+    const layout = layoutBoxInList(row);
+    const rowLeft = layout
+      ? layout.left
+      : row.getBoundingClientRect().left - list.getBoundingClientRect().left;
     if (Number.isFinite(guideToken)) return rowLeft + guideToken;
     const guide = getComputedStyle(row, "::before");
     if (guide.content !== "none" && guide.position === "absolute") {
@@ -525,11 +569,10 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
 
   const measure = (row: HTMLElement | null) => {
     if (row === null || !row.isConnected) return null;
-    const box = row.getBoundingClientRect();
-    if (box.height === 0) return null;
-    const origin = list.getBoundingClientRect();
-    const rowLeft = box.left - origin.left;
-    const top = box.top - origin.top;
+    const box = layoutBoxInList(row);
+    if (box === null) return null;
+    const rowLeft = box.left;
+    const top = box.top;
     const rowStyle = getComputedStyle(row);
     const guideToken = parseFloat(rowStyle.getPropertyValue("--weft-guide-x"));
     const guide = getComputedStyle(row, "::before");
@@ -573,14 +616,21 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     hoverTick.moveTo(hover?.thread ? hover.tick : null, hidden);
   };
 
-  // Measuring reads the on-screen box, transforms included, so a row still sliding in (a new
-  // thread) is measured short of its place. Measure it again once its own motion has finished.
+  // Re-sync once the row's own finite entrance/shift motion finishes. Never inspect `{ subtree: true }`
+  // or infinite animations: a working thread's spinning status icon (`animate-spin`) has infinite
+  // duration and would otherwise keep `Promise.allSettled(...finished)` pending forever.
   let awaitedRow: HTMLElement | null = null;
   const resyncAfterMotion = (row: HTMLElement | null) => {
     if (row === null || row === awaitedRow) return;
-    const motion = (row.closest("li") ?? row)
-      .getAnimations({ subtree: true })
-      .filter((animation) => animation.playState === "running");
+    const li = row.closest("li");
+    const targets = li !== null && li !== row ? [li, row] : [row];
+    const motion = targets
+      .flatMap((el) => el.getAnimations())
+      .filter((animation) => {
+        if (animation.playState !== "running") return false;
+        const activeDuration = animation.effect?.getComputedTiming().activeDuration;
+        return typeof activeDuration === "number" && Number.isFinite(activeDuration);
+      });
     if (motion.length === 0) return;
     awaitedRow = row;
     void Promise.allSettled(motion.map((animation) => animation.finished)).then(() => {
@@ -674,10 +724,16 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
     }
     const selectedEnter = selectedLi ? enters?.get(selectedLi) : undefined;
     // The row itself jumped without motion (e.g. the scroller clamped after a collapse at the
-    // bottom); its pieces land with it instead of springing after it.
+    // bottom); its pieces land with it instead of springing after it. If an active enter/shift
+    // follow animation is already targeting this exact resting span (e.g. a second React commit
+    // right after a new thread enters), let that smooth animation finish instead of cancelling it.
     if (selectedRow !== null && selectedRow === lastSelectedRow && selectedEnter === undefined) {
       const selected = measure(selectedRow);
       if (selected !== null) {
+        if (followingSelected && selectedCapsule.isTargeting(selected.capsule)) {
+          followHover(selectedRow, shifts);
+          return;
+        }
         const still = { deltaY: 0, duration: 0, easing: "linear" };
         selectedCapsule.follow(selected.capsule, still);
         if (selected.thread) selectedTick.follow(selected.tick, still);
