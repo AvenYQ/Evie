@@ -186,36 +186,19 @@ describe("Evie sidebar row unification", () => {
     expect(getComputedStyle(newThreadButton).borderRadius).toBe("8px");
     expect(Math.abs(relRight(newThreadBox.right) - 8)).toBeLessThanOrEqual(1);
 
-    // 2. Nav rows (Tasks, Workers): 40px pitch, 36px visible box, 0 gap between li items
-    const navSection = screen.getByTestId("sidebar-nav-section");
-    const tasksButton = navSection.getByRole("button", { name: "Tasks" }).element() as HTMLElement;
-    const workersButton = navSection
-      .getByRole("button", { name: "Workers" })
-      .element() as HTMLElement;
-    assertRowPitch(tasksButton.closest("li")!, "Tasks li");
-    assertRowPitch(workersButton.closest("li")!, "Workers li");
-    assertVisibleRowBox(tasksButton, "Tasks row");
-    assertVisibleRowBox(workersButton, "Workers row");
-    expect(getComputedStyle(tasksButton).fontWeight).toBe("400");
-    expect(
-      Math.abs(
-        workersButton.getBoundingClientRect().top - tasksButton.getBoundingClientRect().top - 40,
-      ),
-    ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(
-        workersButton.closest("li")!.getBoundingClientRect().top -
-          tasksButton.closest("li")!.getBoundingClientRect().bottom,
-      ),
-    ).toBeLessThanOrEqual(1);
+    // 2. Legacy Tasks/Workers sidebar nav rows stay hidden while Bots lives in the top rail.
+    expect(screen.container.querySelector('[data-testid="sidebar-nav-section"]')).toBeNull();
 
-    // 3. Section headers ("Projects", "Chats"): 40px row, 36px button, same typography as Tasks,
+    // 3. Section headers ("Projects", "Chats"): 40px row, 36px button, unified typography,
     //    left-aligned label (~x16) with trailing chevron, single 1px top divider
-    const tasksStyle = getComputedStyle(tasksButton);
     const projectsHeader = screen
       .getByTestId("sidebar-projects-group-header")
       .element() as HTMLElement;
     const chatsHeader = screen.getByTestId("sidebar-chats-header").element() as HTMLElement;
+    const projectsLabelStyle = getComputedStyle(
+      projectsHeader.querySelector<HTMLElement>("[data-sidebar-section-label]")!,
+    );
+    expect(projectsLabelStyle.fontWeight).toBe("400");
     for (const [header, name] of [
       [projectsHeader, "Projects"],
       [chatsHeader, "Chats"],
@@ -226,10 +209,10 @@ describe("Evie sidebar row unification", () => {
 
       const labelEl = header.querySelector<HTMLElement>("[data-sidebar-section-label]")!;
       const labelStyle = getComputedStyle(labelEl);
-      expect(labelStyle.fontSize, `${name} fontSize`).toBe(tasksStyle.fontSize);
-      expect(labelStyle.fontWeight, `${name} fontWeight`).toBe(tasksStyle.fontWeight);
+      expect(labelStyle.fontSize, `${name} fontSize`).toBe(projectsLabelStyle.fontSize);
+      expect(labelStyle.fontWeight, `${name} fontWeight`).toBe(projectsLabelStyle.fontWeight);
       expect(normalizeColor(labelStyle.color), `${name} color`).toBe(
-        normalizeColor(tasksStyle.color),
+        normalizeColor(projectsLabelStyle.color),
       );
       // Label stays left-aligned (~x16), chevron stays to the right of the label.
       expect(Math.abs(relX(labelEl.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(2);
@@ -364,16 +347,6 @@ describe("Evie sidebar row unification", () => {
     const textStarts: ReadonlyArray<readonly [string, number]> = [
       ["search input", relX(searchInput.getBoundingClientRect().left)],
       [
-        "Tasks",
-        relX(tasksButton.querySelector<HTMLElement>("span.truncate")!.getBoundingClientRect().left),
-      ],
-      [
-        "Workers",
-        relX(
-          workersButton.querySelector<HTMLElement>("span.truncate")!.getBoundingClientRect().left,
-        ),
-      ],
-      [
         "project name",
         relX(
           folderButton.querySelector<HTMLElement>("[data-project-name]")!.getBoundingClientRect()
@@ -413,8 +386,6 @@ describe("Evie sidebar row unification", () => {
     };
     const iconCenters: ReadonlyArray<readonly [string, number]> = [
       ["search icon", iconCenter(searchBox.querySelector("svg")!)],
-      ["Tasks icon", iconCenter(tasksButton.querySelector("svg")!)],
-      ["Workers icon", iconCenter(workersButton.querySelector("svg")!)],
       ["project chevron", iconCenter(folderButton.querySelector("svg")!)],
       ["show more chevron", iconCenter(showMoreButton.querySelector("svg")!)],
       ["settled chevron", iconCenter(settledButton.querySelector("svg")!)],
