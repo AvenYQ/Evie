@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Evie：在本机（Mac mini）合并官方、跑发版检查、打包，并发布到 AvenYQ/Evie 的 Releases。
 # 每台电脑（包括这台）都从 Releases 自动更新，所以这里只打包、不安装。
-# 用法：weft/publish.sh            有新提交才发布
-#       weft/publish.sh --force    没有新提交也重新发布
+# 用法：weft/publish.sh                     合并官方并发布（有新提交才发；存在未合入本地分支会拦住提醒）
+#       weft/publish.sh --no-sync           跳过合并官方，直接对当前 evie/main 跑全量门禁、打包并发布
+#       weft/publish.sh --force             没有新提交也重新发布
+#       weft/publish.sh --allow-unmerged    明确忽略未合入本地分支（每日定时同步用）
 # 每日定时任务见 weft/publish-daily.sh 与 weft/launchd/app.evie.publish.plist。
 set -euo pipefail
 
@@ -15,15 +17,40 @@ export PATH="$REPO/node_modules/.bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/loc
 unset ELECTRON_RUN_AS_NODE
 
 FORCE=0
+ALLOW_UNMERGED=0
+NO_SYNC=0
 for arg in "$@"; do
   case "$arg" in
     --force) FORCE=1 ;;
+    --allow-unmerged) ALLOW_UNMERGED=1 ;;
+    --no-sync) NO_SYNC=1 ;;
     *) echo "✗ 未知参数：$arg" >&2; exit 1 ;;
   esac
 done
 
-# 1. 合并官方最新 nightly，并跑身份守卫和 Evie 自己的用例（不打包）。
-"$REPO/weft/sync.sh" --no-build
+# 0. 发版前检查是否存在尚未合入 evie/main 的本地分支，避免遗漏已做完的修复。
+UNMERGED_BRANCHES="$(git branch --no-merged evie/main --format='%(refname:short) %(objectname:short) %(subject)' || true)"
+if [[ -n "$UNMERGED_BRANCHES" ]]; then
+  if [[ "$ALLOW_UNMERGED" -eq 0 ]]; then
+    echo "✗ 检测到尚未合入 evie/main 的本地分支（请先合入或清理过期分支，确认跳过请传 --allow-unmerged）：" >&2
+    printf '  - %s\n' "$UNMERGED_BRANCHES" >&2
+    exit 1
+  fi
+  echo "⚠ 存在未合入 evie/main 的本地分支（因 --allow-unmerged 继续）："
+  printf '  - %s\n' "$UNMERGED_BRANCHES"
+fi
+
+# 1. 默认先合并官方最新 nightly；--no-sync 时校验工作区干净且位于 evie/main。
+if [[ "$NO_SYNC" -eq 0 ]]; then
+  "$REPO/weft/sync.sh" --no-build
+else
+  if [[ -n "$(git status --porcelain)" ]]; then
+    echo "✗ 有未提交的改动，先提交或清理后再发布。" >&2
+    git status --short >&2
+    exit 1
+  fi
+  git switch -q evie/main
+fi
 
 # 2. 和上一次发布是同一个提交就不重复发。
 HEAD_SHA="$(git rev-parse HEAD)"
@@ -33,12 +60,8 @@ if [[ "$FORCE" -eq 0 && "$LATEST_TARGET" == "$HEAD_SHA" ]]; then
   exit 0
 fi
 
-# 3. 和原来 GitHub 发版任务相同的检查。
-vp run --filter @t3tools/tasks-contracts --filter @t3tools/tasks-server --filter @t3tools/tasks-web test
-(cd apps/web && vp test run src/weft --retry 2 && vp run typecheck)
-(cd apps/desktop && vp test run src/weft src/updates && vp run typecheck)
-(cd apps/server && vp run typecheck)
-(cd packages/shared && vp run typecheck)
+# 3. 统一发版门禁（禁止手工挑跑或跳过）。
+"$REPO/weft/verify.sh"
 
 # 4. 打包（不安装）。
 WEFT_SKIP_INSTALL=1 "$REPO/weft/build.sh"

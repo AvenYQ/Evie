@@ -10,7 +10,7 @@ mkdir -p "$LOG_DIR"
 {
   echo
   echo "===== $(date '+%Y-%m-%d %H:%M:%S') ====="
-  "$REPO/weft/publish.sh"
+  "$REPO/weft/publish.sh" --allow-unmerged
 } >>"$LOG" 2>&1
 status=$?
 

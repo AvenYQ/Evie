@@ -45,16 +45,14 @@ Mac mini 每天用 `weft/publish.sh` 把最新的官方 `v*-nightly.*` tag **`gi
 
 另外：改身份/路径时只改 `packages/shared/src/evieIdentity.ts` 的常量与引用，不要在业务代码里写字面量。
 
-## 5. 三道硬门禁
+## 5. 统一交付门禁与防返工硬纪律
 
-改完东西按顺序跑，任何一条红都别交付：
+改完东西必须走**唯一入口** `./weft/verify.sh`（覆盖身份守卫、主题校验、全量 `.evie.test`、`tasks-*` 包测试、`apps/web` 的 `src/weft` 与 `src/sidebarSections` 浏览器测试及 `typecheck`、`apps/desktop` 测试及 `typecheck`、`apps/server` 与 `packages/shared` `typecheck`），任何一条红都别交付：
 
-1. `node scripts/check-evie-identity.ts` —— 身份守卫（只读）。报了 `✗` 就说明有地方退回官方
-   `~/.t3` / `t3code://` / `com.t3tools.t3code`；故意保留的写进
-   `scripts/lib/evie-branding.ts` 的 `IDENTITY_EXEMPTIONS` 并写清理由。
-2. `vp test run .evie.test` —— Evie 自己的回归用例。
-3. 受影响包的 `pnpm run typecheck`；动到打包/身份时再跑 `./weft/build.sh`（它自带
-   `CFBundleIdentifier == app.evie.desktop`、`evie://`、`Assets.car`、Connect 配置检查）。
+1. **严禁跳检与绕过门禁**：交付或发版前必须完整跑通 `./weft/verify.sh` 以及受改动文件的 `vp fmt --check`、`vp lint`、`vp run knip:check`。严禁手工挑跑半套命令，严禁使用 `git commit --no-verify` 绕过 pre-commit 钩子。
+2. **唯一开发主仓原则**：禁止在 `~/.evie/.../brain/.../scratch/` 等临时目录另起独立 `git clone` 改代码；所有 Evie 开发必须在唯一主仓的 worktree 中进行，合入 `evie/main` 后及时清理已合并的旧分支与 worktree。手动发版时 `weft/publish.sh` 会扫描未合入本地分支并阻断，防止漏发已验证的修复。
+3. **可见 UI 改动必须真实渲染截图自检**：凡改动侧边栏、弹窗、主题、组件排版等可见 UI，除补齐浏览器回归断言（必须传入真实外层属性如 `data-sidebar-compact="false"`，并对重复边框、字号层级、间距偏差加反向断言）外，**必须截取真实渲染图目视确认后再宣称完成**；改组件样式前必须先检查 `apps/web/src/weft/sidebar-compact.css`、`weft.css` 等全局样式层，禁止叠出双线或层级失调。
+4. **严格区分「代码已提交」与「本机运行态已生效」**：涉及打包、自更新、代码签名、钥匙串/TCC 权限的改动，绝不允许在只提交到本地分支时说"已解决"；必须明确区分【分支已提交】【已发版上线】【本机 `/Applications/Evie.app` 实测校验通过】（如跑完 `./weft/local-signing.sh status` 确认 `TeamIdentifier` 与 `匹配结果：✓`）。动到打包/身份时再跑 `./weft/build.sh`（它自带 `CFBundleIdentifier == app.evie.desktop`、`evie://`、`Assets.car`、Connect 配置检查）。
 
 第 2 批搬入的 `packages/tasks-*` 里有一部分代码写在上游这些规则到位之前。根 `vite.config.ts` 的
 `EVIE_TASKS_SOURCE_BURN_DOWN` / `EVIE_TASKS_TEST_BURN_DOWN` / `EVIE_TASKS_DOM_TEST_ALLOWLIST`
