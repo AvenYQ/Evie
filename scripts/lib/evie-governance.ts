@@ -334,15 +334,22 @@ export const findEvieGovernanceProblems = (
           fix: "通过 BotWorkspaceService 执行工作区查询、显隐切换或回滚，工具层保持薄转发",
         });
       }
-      if (/\b(?:projects|projectStore)\.getShell\s*\(/.test(line)) {
-        getShellCalls += 1;
-        const maxAllowed = rel === "packages/tasks-server/src/tools/TaskToolService.ts" ? 1 : 0;
-        if (getShellCalls > maxAllowed) {
+      const storeMethodMatch =
+        /\b(?:projects|projectStore)\.(getShell|get|findActiveByWorkspaceRoot)\s*\(/.exec(line);
+      if (storeMethodMatch?.[1]) {
+        const method = storeMethodMatch[1];
+        if (method === "getShell") {
+          getShellCalls += 1;
+        }
+        const exceeded =
+          method !== "getShell" ||
+          getShellCalls > (rel === "packages/tasks-server/src/tools/TaskToolService.ts" ? 1 : 0);
+        if (exceeded) {
           problems.push({
             path: rel,
             line: index + 1,
             rule: "tool-layer-store-bypass",
-            why: "工具层新增了直接调用底层 ProjectStoreV2.getShell 的分支，绕过 BotWorkspaceService 或 TaskToolContextResolver",
+            why: `工具层直接调用了底层 ProjectStoreV2.${method}，绕过 BotWorkspaceService 或 TaskToolContextResolver`,
             fix: "改由 BotWorkspaceService.getWorkspace 或 TaskToolContextResolver 解析项目状态",
           });
         }

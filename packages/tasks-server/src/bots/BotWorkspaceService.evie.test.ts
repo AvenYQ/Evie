@@ -181,6 +181,7 @@ describe("RFP-03: composite bot tool writes leave zero dirty private workspaces 
           name: "bot_create",
           args: {
             name: "Blocked Mode Bot",
+            instructions: "Help.",
             createPrivateWorkspace: true,
             modelSelection: defaultModelSelection,
             runtimeMode: "full-access",
@@ -195,6 +196,7 @@ describe("RFP-03: composite bot tool writes leave zero dirty private workspaces 
           },
         });
         assert.strictEqual(refusedByMode.isError, true);
+        assert.include(refusedByMode.text, "Creating a bot");
         assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, []);
       }).pipe(Effect.provide(toolLayer));
     },
@@ -258,6 +260,7 @@ describe("RFP-03: composite bot tool writes leave zero dirty private workspaces 
           name: "bot_create",
           args: {
             name: "Rollback Create Bot",
+            instructions: "Help.",
             createPrivateWorkspace: true,
             modelSelection: defaultModelSelection,
             runtimeMode: "full-access",
@@ -265,6 +268,7 @@ describe("RFP-03: composite bot tool writes leave zero dirty private workspaces 
           context: liveFullAccessContext,
         });
         assert.strictEqual(failedCreate.isError, true);
+        assert.include(failedCreate.text, "Simulated bot persistence failure");
         assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, []);
 
         const failedUpdate = yield* tools.call({
@@ -277,6 +281,71 @@ describe("RFP-03: composite bot tool writes leave zero dirty private workspaces 
         });
         assert.strictEqual(failedUpdate.isError, true);
         assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, []);
+      }).pipe(Effect.provide(toolLayer));
+    },
+  );
+
+  it.effect(
+    "S-01: preserves private workspace registration when an existing or concurrent Bot already references the project",
+    () => {
+      const sharedCustomDir = createTempBotDir("evie-s01-shared-custom-");
+      const { toolLayer, defaultModelSelection } = makeBotWorkspaceHarness({
+        mode: "both",
+        failBotSave: (input) => input.name === "Concurrent Failing Bot B",
+      });
+
+      const liveFullAccessContext = {
+        source: "provider" as const,
+        mutationPolicy: "allow" as const,
+        live: true,
+        threadId: ThreadId.make("thread-orchestrator"),
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+      };
+
+      return Effect.gen(function* () {
+        const tools = yield* TaskToolService;
+        const workspaces = yield* BotWorkspaceService;
+
+        // Bot A binds a fresh custom directory and persists into `bots`.
+        const savedA = yield* tools.call({
+          name: "bot_create",
+          args: {
+            name: "Concurrent Saved Bot A",
+            instructions: "Help A.",
+            workspaceRoot: sharedCustomDir,
+            createPrivateWorkspace: true,
+            modelSelection: defaultModelSelection,
+            runtimeMode: "full-access",
+          },
+          context: liveFullAccessContext,
+        });
+        assert.strictEqual(savedA.isError, false, savedA.text);
+        const privateAfterA = yield* workspaces.listPrivateWorkspaceIds;
+        assert.strictEqual(privateAfterA.length, 1);
+        const sharedProjectId = privateAfterA[0]!;
+
+        // Bot B binds the same custom directory and fails at bots.save; lock-scoped newlyRecordedPrivate is false.
+        const failedB = yield* tools.call({
+          name: "bot_create",
+          args: {
+            name: "Concurrent Failing Bot B",
+            instructions: "Help B.",
+            workspaceRoot: sharedCustomDir,
+            createPrivateWorkspace: true,
+            modelSelection: defaultModelSelection,
+            runtimeMode: "full-access",
+          },
+          context: liveFullAccessContext,
+        });
+        assert.strictEqual(failedB.isError, true);
+        assert.include(failedB.text, "Simulated bot persistence failure");
+        assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, [sharedProjectId]);
+
+        // Even if an interleaved concurrent fiber directly calls rollbackPrivateWorkspace after Bot A committed,
+        // the SQL NOT EXISTS (SELECT 1 FROM bots WHERE project_id = ...) guard refuses to delete Bot A's row.
+        yield* workspaces.rollbackPrivateWorkspace(sharedProjectId);
+        assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, [sharedProjectId]);
       }).pipe(Effect.provide(toolLayer));
     },
   );

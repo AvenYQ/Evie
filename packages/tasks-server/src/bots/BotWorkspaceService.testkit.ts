@@ -15,6 +15,7 @@ import { TaskAgentId, TaskError, type Bot, type BotWriteInput } from "@t3tools/t
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import { afterEach } from "vite-plus/test";
 
 import { ServerConfig } from "../../../../apps/server/src/config.ts";
@@ -78,7 +79,7 @@ const toShell = (project: FakeBotProject): OrchestrationProjectShell =>
 export function makeBotWorkspaceHarness(options?: {
   readonly seedProjects?: ReadonlyArray<FakeBotProject>;
   readonly mode?: BotProjectWiringMode;
-  readonly failBotSave?: boolean;
+  readonly failBotSave?: boolean | ((input: BotWriteInput) => boolean);
   readonly seedBots?: ReadonlyArray<Bot>;
 }) {
   const home = createTempBotDir("evie-bot-workspaces-");
@@ -164,49 +165,94 @@ export function makeBotWorkspaceHarness(options?: {
           interactionMode: "default",
         }),
     } as never),
-    Layer.succeed(BotService, {
-      list: Effect.sync(() => savedBots),
-      removal: (id: TaskAgentId) =>
-        Effect.sync(() => {
-          const found = savedBots.find((entry) => entry.agent.id === id);
-          return found ? { name: found.agent.name, memories: 0 } : null;
-        }),
-      save: (input: BotWriteInput) =>
-        options?.failBotSave
-          ? Effect.fail(new TaskError({ message: "Simulated bot persistence failure." }))
-          : Effect.sync(() => {
-              const bot: Bot = {
-                agent: {
-                  id: input.id,
-                  projectId: input.projectId,
-                  name: input.name,
-                  enabled: true,
-                  startStatuses: ["To Do"],
-                  startTags: [`bot:${input.id}`],
-                  startRunStatuses: [],
-                  config: input.config,
-                  createdAt: "2026-12-05T00:00:00.000Z",
-                  updatedAt: "2026-12-05T00:00:00.000Z",
-                  archivedAt: null,
-                },
-                threadId: ThreadId.make(`bot-chat:${input.id}`),
-                projectId: input.projectId,
-                allowedProjectIds: input.allowedProjectIds ?? [input.projectId],
-                appearance: input.appearance ?? {
-                  shape: "circle",
-                  color: "coral",
-                  accessory: "none",
-                },
-                memoryMode: input.memoryMode ?? "evie",
-                chatHasTasks: false,
-                activeTaskRunThreadIds: [],
-              };
-              const idx = savedBots.findIndex((entry) => entry.agent.id === input.id);
-              if (idx >= 0) savedBots[idx] = bot;
-              else savedBots.push(bot);
-              return bot;
+    Layer.effect(
+      BotService,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const persistBotRow = Effect.fnUntraced(function* (bot: Bot) {
+          yield* sql`
+            INSERT OR REPLACE INTO task_agents (
+              id, project_id, name, enabled, start_statuses_json, start_tags_json, config_json, created_at, updated_at
+            ) VALUES (
+              ${bot.agent.id},
+              ${bot.projectId},
+              ${bot.agent.name},
+              1,
+              ${JSON.stringify(bot.agent.startStatuses)},
+              ${JSON.stringify(bot.agent.startTags)},
+              ${JSON.stringify(bot.agent.config)},
+              ${bot.agent.createdAt},
+              ${bot.agent.updatedAt}
+            )
+          `;
+          yield* sql`
+            INSERT OR REPLACE INTO bots (
+              agent_id, thread_id, project_id, allowed_projects_json, adopted
+            ) VALUES (
+              ${bot.agent.id},
+              ${bot.threadId},
+              ${bot.projectId},
+              ${JSON.stringify(bot.allowedProjectIds)},
+              0
+            )
+          `;
+        });
+
+        for (const seeded of savedBots) {
+          yield* persistBotRow(seeded);
+        }
+
+        const shouldFailSave = (input: BotWriteInput): boolean =>
+          typeof options?.failBotSave === "function"
+            ? options.failBotSave(input)
+            : options?.failBotSave === true;
+
+        return {
+          list: Effect.sync(() => savedBots),
+          removal: (id: TaskAgentId) =>
+            Effect.sync(() => {
+              const found = savedBots.find((entry) => entry.agent.id === id);
+              return found ? { name: found.agent.name, memories: 0 } : null;
             }),
-    } as never),
+          save: (input: BotWriteInput) =>
+            shouldFailSave(input)
+              ? Effect.fail(new TaskError({ message: "Simulated bot persistence failure." }))
+              : Effect.gen(function* () {
+                  const bot: Bot = {
+                    agent: {
+                      id: input.id,
+                      projectId: input.projectId,
+                      name: input.name,
+                      enabled: true,
+                      startStatuses: ["To Do"],
+                      startTags: [`bot:${input.id}`],
+                      startRunStatuses: [],
+                      config: input.config,
+                      createdAt: "2026-12-05T00:00:00.000Z",
+                      updatedAt: "2026-12-05T00:00:00.000Z",
+                      archivedAt: null,
+                    },
+                    threadId: ThreadId.make(`bot-chat:${input.id}`),
+                    projectId: input.projectId,
+                    allowedProjectIds: input.allowedProjectIds ?? [input.projectId],
+                    appearance: input.appearance ?? {
+                      shape: "circle",
+                      color: "coral",
+                      accessory: "none",
+                    },
+                    memoryMode: input.memoryMode ?? "evie",
+                    chatHasTasks: false,
+                    activeTaskRunThreadIds: [],
+                  };
+                  yield* persistBotRow(bot);
+                  const idx = savedBots.findIndex((entry) => entry.agent.id === input.id);
+                  if (idx >= 0) savedBots[idx] = bot;
+                  else savedBots.push(bot);
+                  return bot;
+                }),
+        } as never;
+      }),
+    ),
   ).pipe(Layer.provideMerge(baseEnv));
 
   const toolLayer = TaskToolServiceLive.pipe(Layer.provideMerge(toolSupport));

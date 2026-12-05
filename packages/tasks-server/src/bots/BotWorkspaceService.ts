@@ -50,6 +50,16 @@ export interface BotWorkspaceServiceShape {
     input: BotWorkspaceCreateInput,
   ) => Effect.Effect<BotWorkspaceResult, TaskError>;
   /**
+   * Atomically creates or binds the workspace under the service semaphore and reports whether
+   * `bot_private_workspaces` was newly inserted by this call, eliminating lock-external TOCTOU.
+   */
+  readonly provisionWorkspace: (
+    input: BotWorkspaceCreateInput,
+  ) => Effect.Effect<
+    { readonly workspace: BotWorkspaceResult; readonly newlyRecordedPrivate: boolean },
+    TaskError
+  >;
+  /**
    * Resolves a project's workspace metadata and current private-workspace visibility across either
    * `ProjectStoreV2` or `ProjectService` via `makeOptionalFeatureProjectReader`.
    */
@@ -128,8 +138,8 @@ const make = Effect.gen(function* () {
     `;
   });
 
-  const createWorkspace: BotWorkspaceServiceShape["createWorkspace"] = Effect.fn(
-    "BotWorkspaceService.createWorkspace",
+  const provisionWorkspace: BotWorkspaceServiceShape["provisionWorkspace"] = Effect.fn(
+    "BotWorkspaceService.provisionWorkspace",
   )(
     function* (raw) {
       if (Option.isNone(featureProjectsOpt)) {
@@ -151,19 +161,26 @@ const make = Effect.gen(function* () {
       const alreadyPrivate = yield* isRecordedPrivate(project.id);
       const shouldBePrivate =
         created || alreadyPrivate || isInsideRoot(workspacesRoot, project.workspaceRoot);
+      const newlyRecordedPrivate = !alreadyPrivate && shouldBePrivate;
       if (shouldBePrivate) {
         yield* recordPrivate(project.id, project.workspaceRoot);
       }
       return {
-        projectId: project.id,
-        title: project.title,
-        workspaceRoot: project.workspaceRoot,
-        privateWorkspace: shouldBePrivate,
-      } satisfies BotWorkspaceResult;
+        workspace: {
+          projectId: project.id,
+          title: project.title,
+          workspaceRoot: project.workspaceRoot,
+          privateWorkspace: shouldBePrivate,
+        } satisfies BotWorkspaceResult,
+        newlyRecordedPrivate,
+      };
     },
     lock.withPermits(1),
     Effect.mapError(asWorkspaceError),
   );
+
+  const createWorkspace: BotWorkspaceServiceShape["createWorkspace"] = (raw) =>
+    provisionWorkspace(raw).pipe(Effect.map((result) => result.workspace));
 
   const getWorkspace: BotWorkspaceServiceShape["getWorkspace"] = Effect.fn(
     "BotWorkspaceService.getWorkspace",
@@ -190,7 +207,11 @@ const make = Effect.gen(function* () {
     "BotWorkspaceService.rollbackPrivateWorkspace",
   )(
     function* (projectId) {
-      yield* sql`DELETE FROM bot_private_workspaces WHERE project_id = ${projectId}`;
+      yield* sql`
+        DELETE FROM bot_private_workspaces
+        WHERE project_id = ${projectId}
+          AND NOT EXISTS (SELECT 1 FROM bots WHERE project_id = ${projectId})
+      `;
     },
     lock.withPermits(1),
     Effect.mapError(asWorkspaceError),
@@ -205,6 +226,7 @@ const make = Effect.gen(function* () {
 
   return {
     createWorkspace,
+    provisionWorkspace,
     getWorkspace,
     rollbackPrivateWorkspace,
     listPrivateWorkspaceIds,

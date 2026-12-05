@@ -98,16 +98,24 @@ describe("check-evie-governance", () => {
     );
   });
 
-  it("负例｜RFP-03 拦截 tools/ 目录绕过 BotWorkspaceService 直写 bot_private_workspaces 或新增 getShell", () => {
+  it("负例｜RFP-03 & S-02 拦截 tools/ 目录绕过 BotWorkspaceService 直写 bot_private_workspaces 或直调 getShell / get / findActiveByWorkspaceRoot", () => {
     const problems = withFixture({
       "packages/tasks-server/src/tools/ExtraBotTool.ts": `
         export const q = "DELETE FROM bot_private_workspaces WHERE project_id = 'p1'";
         export const lookup = (projects: { getShell: (id: string) => unknown }) => projects.getShell("p1");
+        export const full = (projectStore: { get: (id: string) => unknown }) => projectStore.get("p1");
+        export const byRoot = (projects: { findActiveByWorkspaceRoot: (r: string) => unknown }) =>
+          projects.findActiveByWorkspaceRoot("/tmp/x");
       `,
     });
     assert.deepStrictEqual(
       problems.map((p) => p.rule),
-      ["tool-layer-store-bypass", "tool-layer-store-bypass"],
+      [
+        "tool-layer-store-bypass",
+        "tool-layer-store-bypass",
+        "tool-layer-store-bypass",
+        "tool-layer-store-bypass",
+      ],
     );
   });
 

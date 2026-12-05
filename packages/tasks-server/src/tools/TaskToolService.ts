@@ -1677,14 +1677,13 @@ const make = Effect.gen(function* () {
           if (refusal !== null) return { isError: true, text: refusal };
           let rollbackWorkspaceId: ProjectId | null = null;
           if (needsManagedPrivateWorkspace && Option.isSome(botWorkspaces)) {
-            const preExistingPrivate = yield* botWorkspaces.value.listPrivateWorkspaceIds;
-            const created = yield* botWorkspaces.value.createWorkspace({
+            const provisioned = yield* botWorkspaces.value.provisionWorkspace({
               name: input.name,
               ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
             });
-            projectId = created.projectId;
-            if (created.privateWorkspace && !preExistingPrivate.includes(created.projectId)) {
-              rollbackWorkspaceId = created.projectId;
+            projectId = provisioned.workspace.projectId;
+            if (provisioned.newlyRecordedPrivate) {
+              rollbackWorkspaceId = provisioned.workspace.projectId;
             }
           }
           if (projectId === undefined)
@@ -1705,17 +1704,21 @@ const make = Effect.gen(function* () {
             ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
             ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
           };
-          const saved = yield* bots
-            .save(bot)
-            .pipe(
-              Effect.onError(() =>
-                rollbackWorkspaceId !== null && Option.isSome(botWorkspaces)
-                  ? botWorkspaces.value
-                      .rollbackPrivateWorkspace(rollbackWorkspaceId)
-                      .pipe(Effect.ignore)
-                  : Effect.void,
-              ),
-            );
+          const saved = yield* bots.save(bot).pipe(
+            Effect.onError(() =>
+              rollbackWorkspaceId !== null && Option.isSome(botWorkspaces)
+                ? botWorkspaces.value.rollbackPrivateWorkspace(rollbackWorkspaceId).pipe(
+                    Effect.tapCause((cause) =>
+                      Effect.logWarning(
+                        "Failed to roll back private bot workspace after bot_create save failure",
+                        { projectId: rollbackWorkspaceId, cause },
+                      ),
+                    ),
+                    Effect.ignore,
+                  )
+                : Effect.void,
+            ),
+          );
           return { isError: false, text: json({ bot: saved }) };
         }
         case "bot_update": {
@@ -1801,14 +1804,13 @@ const make = Effect.gen(function* () {
           if (refusal !== null) return { isError: true, text: refusal };
           let rollbackWorkspaceId: ProjectId | null = null;
           if (needsManagedPrivateWorkspace && Option.isSome(botWorkspaces)) {
-            const preExistingPrivate = yield* botWorkspaces.value.listPrivateWorkspaceIds;
-            const created = yield* botWorkspaces.value.createWorkspace({
+            const provisioned = yield* botWorkspaces.value.provisionWorkspace({
               name,
               ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
             });
-            projectId = created.projectId;
-            if (created.privateWorkspace && !preExistingPrivate.includes(created.projectId)) {
-              rollbackWorkspaceId = created.projectId;
+            projectId = provisioned.workspace.projectId;
+            if (provisioned.newlyRecordedPrivate) {
+              rollbackWorkspaceId = provisioned.workspace.projectId;
             }
           }
           if (projectId === undefined)
@@ -1829,17 +1831,21 @@ const make = Effect.gen(function* () {
             ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
             ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
           };
-          const saved = yield* bots
-            .save(bot)
-            .pipe(
-              Effect.onError(() =>
-                rollbackWorkspaceId !== null && Option.isSome(botWorkspaces)
-                  ? botWorkspaces.value
-                      .rollbackPrivateWorkspace(rollbackWorkspaceId)
-                      .pipe(Effect.ignore)
-                  : Effect.void,
-              ),
-            );
+          const saved = yield* bots.save(bot).pipe(
+            Effect.onError(() =>
+              rollbackWorkspaceId !== null && Option.isSome(botWorkspaces)
+                ? botWorkspaces.value.rollbackPrivateWorkspace(rollbackWorkspaceId).pipe(
+                    Effect.tapCause((cause) =>
+                      Effect.logWarning(
+                        "Failed to roll back private bot workspace after bot_update save failure",
+                        { projectId: rollbackWorkspaceId, cause },
+                      ),
+                    ),
+                    Effect.ignore,
+                  )
+                : Effect.void,
+            ),
+          );
           return { isError: false, text: json({ bot: saved }) };
         }
         case "agent_preset_apply": {
