@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
@@ -15,15 +9,12 @@ import {
   FolderLockIcon,
   FolderOpenIcon,
   FolderPlusIcon,
-  LockIcon,
   MessageSquareIcon,
   PinIcon,
   PinOffIcon,
-  PlusIcon,
   SearchIcon,
   SparklesIcon,
   Trash2Icon,
-  XIcon,
 } from "lucide-react";
 import { n, part, plural, useGT, useMessages } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -42,17 +33,12 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import {
-  BOT_MEMORY_CONTEXT_BUDGET,
   BOTS_RPC_METHODS,
-  botMemoryContext,
   defaultBotAppearance,
   TaskAgentId,
   type Bot,
   type BotAppearance,
   type BotAvatarEngineId,
-  type BotMemory,
-  type BotMemoryMode,
-  type BotMemoryProposal,
   type BotWriteInput,
 } from "@t3tools/tasks-contracts/v1";
 import {
@@ -92,7 +78,6 @@ import {
   AlertDialogTitle,
 } from "../../../../apps/web/src/components/ui/alert-dialog.tsx";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
-import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
 import { Textarea } from "../../../../apps/web/src/components/ui/textarea.tsx";
 import {
   Select,
@@ -111,8 +96,7 @@ import {
 import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
-import { formatRelativeTimeLabel } from "../../../../apps/web/src/timestampFormat.ts";
-import { ensureLocalApi, readLocalApi } from "../../../../apps/web/src/localApi.ts";
+import { readLocalApi } from "../../../../apps/web/src/localApi.ts";
 import {
   claimPendingBotWorkspacePath,
   isPrivateBotWorkspaceProject,
@@ -168,8 +152,6 @@ function normalizeWorkspacePath(value: string): string {
 function compactWorkspacePath(value: string): string {
   return value.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 }
-
-type StudioTab = "profile" | "memory";
 
 const readSearchString = (search: Record<string, unknown>, key: string) => {
   const value = search[key];
@@ -323,7 +305,6 @@ function BotStudioForm({
   const [marketQuery, setMarketQuery] = useState("");
   const [marketExpanded, setMarketExpanded] = useState(false);
   const customizerRef = useRef<HTMLDivElement | null>(null);
-  const [studioTab, setStudioTab] = useState<StudioTab>("profile");
   const [pinOnCreate, setPinOnCreate] = useState<boolean>(false);
   const [groupOnCreate, setGroupOnCreate] = useState<string | null>(null);
 
@@ -355,12 +336,6 @@ function BotStudioForm({
       projectOptions.find((project) => project.defaultModelSelection)?.defaultModelSelection ??
       undefined,
   );
-  const [memoryMode, setMemoryMode] = useState<BotMemoryMode>(bot?.memoryMode ?? "evie");
-  const [savedMemoryMode, setSavedMemoryMode] = useState(bot?.memoryMode);
-  if (bot && bot.memoryMode !== savedMemoryMode) {
-    setSavedMemoryMode(bot.memoryMode);
-    if (bot.memoryMode !== undefined) setMemoryMode(bot.memoryMode);
-  }
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(
     bot?.agent.config.runtimeMode ?? source?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
   );
@@ -434,7 +409,7 @@ function BotStudioForm({
           projectId,
           allowedProjectIds: [projectId],
           name: effectiveName,
-          memoryMode,
+          memoryMode: bot?.memoryMode ?? "evie",
           appearance,
           config: {
             ...bot?.agent.config,
@@ -477,7 +452,6 @@ function BotStudioForm({
     selection,
     runtimeMode,
     projectId,
-    memoryMode,
     avatarEngine,
     avatarIcon,
     avatarColor,
@@ -676,7 +650,7 @@ function BotStudioForm({
       projectId: targetProjectId,
       allowedProjectIds: [targetProjectId],
       name: blueprint.name,
-      memoryMode,
+      memoryMode: "evie",
       appearance: blueprintAppearance,
       config: {
         role: blueprint.role,
@@ -823,249 +797,209 @@ function BotStudioForm({
           </div>
         ) : null}
 
-        {/* Existing Bot Mode Switcher: Profile vs Memory */}
-        {bot ? (
-          <div className="flex justify-center">
-            <div
-              role="tablist"
-              aria-label={gt`Bot studio sections`}
-              className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/45 p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={studioTab === "profile"}
-                onClick={() => setStudioTab("profile")}
-                className={cn(
-                  "cursor-pointer rounded-full px-4 py-1 text-xs font-medium transition-all",
-                  studioTab === "profile"
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {gt`Persona & Look`}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={studioTab === "memory"}
-                onClick={() => setStudioTab("memory")}
-                className={cn(
-                  "cursor-pointer rounded-full px-4 py-1 text-xs font-medium transition-all",
-                  studioTab === "memory"
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {gt({ context: "bot memory" })`Memory`}
-              </button>
-            </div>
-          </div>
+        {/* Grok-Bot-Style Marketplace (Creation Mode Only) */}
+        {!bot && !threadId ? (
+          <BotMarketplaceSection
+            activeBlueprintId={activeBlueprintId}
+            category={marketCategory}
+            query={marketQuery}
+            expanded={marketExpanded}
+            editable={editable}
+            canQuickCreate={editable && selection !== undefined && projectId !== null}
+            onCategoryChange={(next) => {
+              setMarketCategory(next);
+              if (next !== "all") setMarketExpanded(true);
+            }}
+            onQueryChange={setMarketQuery}
+            onToggleExpanded={() => setMarketExpanded((prev) => !prev)}
+            onSelect={(blueprint) => applyBlueprint(blueprint, true)}
+            onQuickCreate={createFromBlueprint}
+          />
         ) : null}
 
-        {studioTab === "profile" ? (
-          <>
-            {/* Grok-Bot-Style Marketplace (Creation Mode Only) */}
-            {!bot && !threadId ? (
-              <BotMarketplaceSection
-                activeBlueprintId={activeBlueprintId}
-                category={marketCategory}
-                query={marketQuery}
-                expanded={marketExpanded}
-                editable={editable}
-                canQuickCreate={editable && selection !== undefined && projectId !== null}
-                onCategoryChange={(next) => {
-                  setMarketCategory(next);
-                  if (next !== "all") setMarketExpanded(true);
-                }}
-                onQueryChange={setMarketQuery}
-                onToggleExpanded={() => setMarketExpanded((prev) => !prev)}
-                onSelect={(blueprint) => applyBlueprint(blueprint, true)}
-                onQuickCreate={createFromBlueprint}
-              />
-            ) : null}
+        {/* Open Centered Hero Stage: Live Interactive Avatar + Inline Editable Title */}
+        <div ref={customizerRef} className="scroll-mt-4">
+          {!bot && !threadId ? (
+            <div className="mb-3 flex items-center gap-3">
+              <div className="h-px flex-1 bg-border/60" />
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {gt`Or customize your bot below`}
+              </span>
+              <div className="h-px flex-1 bg-border/60" />
+            </div>
+          ) : null}
+          <section className="relative flex flex-col items-center pt-2 pb-1 text-center">
+            <div
+              aria-hidden
+              style={{
+                background: `radial-gradient(circle, ${avatarColor}28 0%, ${avatarColor}0a 42%, transparent 72%)`,
+              }}
+              className="pointer-events-none absolute top-0 left-1/2 h-56 w-72 -translate-x-1/2 rounded-full blur-xl transition-all duration-500"
+            />
 
-            {/* Open Centered Hero Stage: Live Interactive Avatar + Inline Editable Title */}
-            <div ref={customizerRef} className="scroll-mt-4">
-              {!bot && !threadId ? (
-                <div className="mb-3 flex items-center gap-3">
-                  <div className="h-px flex-1 bg-border/60" />
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    {gt`Or customize your bot below`}
-                  </span>
-                  <div className="h-px flex-1 bg-border/60" />
-                </div>
-              ) : null}
-              <section className="relative flex flex-col items-center pt-2 pb-1 text-center">
-                <div
-                  aria-hidden
-                  style={{
-                    background: `radial-gradient(circle, ${avatarColor}28 0%, ${avatarColor}0a 42%, transparent 72%)`,
-                  }}
-                  className="pointer-events-none absolute top-0 left-1/2 h-56 w-72 -translate-x-1/2 rounded-full blur-xl transition-all duration-500"
+            {/* Subtle Floating Controls (Top-Right of Stage) */}
+            <div className="absolute top-0 right-0 flex items-center gap-1">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={!editable}
+                      aria-label={gt`Randomize avatar`}
+                      onClick={randomizeAvatar}
+                    >
+                      <DicesIcon className="size-3.5 text-muted-foreground" />
+                    </Button>
+                  }
                 />
+                <TooltipPopup side="bottom">{gt`Randomize look`}</TooltipPopup>
+              </Tooltip>
 
-                {/* Subtle Floating Controls (Top-Right of Stage) */}
-                <div className="absolute top-0 right-0 flex items-center gap-1">
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          disabled={!editable}
-                          aria-label={gt`Randomize avatar`}
-                          onClick={randomizeAvatar}
-                        >
-                          <DicesIcon className="size-3.5 text-muted-foreground" />
-                        </Button>
-                      }
-                    />
-                    <TooltipPopup side="bottom">{gt`Randomize look`}</TooltipPopup>
-                  </Tooltip>
-
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          aria-label={isPinned ? gt`Unpin bot` : gt`Pin to top`}
-                          onClick={() => {
-                            if (bot) {
-                              updateBotOrganization((current) => togglePinBot(current, botKey));
-                            } else {
-                              setPinOnCreate((prev) => !prev);
-                            }
-                          }}
-                        >
-                          {isPinned ? (
-                            <PinOffIcon className="size-3.5 text-foreground" />
-                          ) : (
-                            <PinIcon className="size-3.5 text-muted-foreground" />
-                          )}
-                        </Button>
-                      }
-                    />
-                    <TooltipPopup side="bottom">
-                      {isPinned ? gt`Unpin from top` : gt`Pin centered at top of sidebar`}
-                    </TooltipPopup>
-                  </Tooltip>
-                </div>
-
-                <div className="relative my-1 flex h-[154px] w-[154px] items-center justify-center">
-                  <BotAvatar
-                    botId={id}
-                    appearance={appearance}
-                    size={144}
-                    state="idle"
-                    live
-                    interactive
-                  />
-                </div>
-
-                {/* Direct Inline Editable Hero Name & Role */}
-                <input
-                  value={name}
-                  disabled={!editable}
-                  aria-label={gt`Name`}
-                  placeholder={gt`Give your bot a name...`}
-                  onChange={(event) => setName(event.target.value)}
-                  onBlur={saveNow}
-                  className="mt-2 w-full max-w-md rounded-xl bg-transparent px-3 py-1 text-center text-2xl font-semibold tracking-tight text-foreground outline-none transition-colors placeholder:text-muted-foreground/45 hover:bg-muted/35 focus:bg-muted/45"
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={isPinned ? gt`Unpin bot` : gt`Pin to top`}
+                      onClick={() => {
+                        if (bot) {
+                          updateBotOrganization((current) => togglePinBot(current, botKey));
+                        } else {
+                          setPinOnCreate((prev) => !prev);
+                        }
+                      }}
+                    >
+                      {isPinned ? (
+                        <PinOffIcon className="size-3.5 text-foreground" />
+                      ) : (
+                        <PinIcon className="size-3.5 text-muted-foreground" />
+                      )}
+                    </Button>
+                  }
                 />
-                <input
-                  value={role}
-                  disabled={!editable}
-                  aria-label={gt`Role`}
-                  placeholder={gt`Add a short role or specialty (optional)`}
-                  onChange={(event) => setRole(event.target.value)}
-                  onBlur={saveNow}
-                  className="mt-0.5 w-full max-w-md rounded-lg bg-transparent px-3 py-0.5 text-center text-sm text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/40 hover:bg-muted/30 focus:bg-muted/40 focus:text-foreground"
-                />
-              </section>
+                <TooltipPopup side="bottom">
+                  {isPinned ? gt`Unpin from top` : gt`Pin centered at top of sidebar`}
+                </TooltipPopup>
+              </Tooltip>
             </div>
 
-            {/* Visual Avatar Customizer: Segmented Style Bar + Color Orbs + Real SVG Shape Gallery */}
-            <section className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-card/45 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div
-                  role="radiogroup"
-                  aria-label={gt`Avatar style`}
-                  className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-0.5"
-                >
-                  {BOT_AVATAR_ENGINES.map((engine) => {
-                    const selected = avatarEngine === engine.id;
-                    return (
-                      <button
-                        key={engine.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        disabled={!editable}
-                        data-testid={`studio-engine-${engine.id}`}
-                        onClick={() => handleEngineChange(engine.id)}
-                        className={cn(
-                          "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
-                          selected
-                            ? "bg-background text-foreground shadow-2xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {engine.label}
-                      </button>
-                    );
-                  })}
-                </div>
+            <div className="relative my-1 flex h-[154px] w-[154px] items-center justify-center">
+              <BotAvatar
+                botId={id}
+                appearance={appearance}
+                size={144}
+                state="idle"
+                live
+                interactive
+              />
+            </div>
 
-                <div
-                  role="radiogroup"
-                  aria-label={gt`Color`}
-                  className="flex flex-wrap items-center gap-1.5"
-                >
-                  {BOT_AVATAR_SWATCHES.map((swatch) => {
-                    const selected = avatarColor.toLowerCase() === swatch.hex.toLowerCase();
-                    return (
-                      <Tooltip key={swatch.id}>
-                        <TooltipTrigger
-                          render={
-                            <button
-                              type="button"
-                              role="radio"
-                              aria-checked={selected}
-                              aria-label={swatch.label}
-                              disabled={!editable}
-                              onClick={() => setAvatarColor(swatch.hex)}
-                              style={{ backgroundColor: swatch.hex }}
-                              className={cn(
-                                "relative inline-flex size-5.5 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-115 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                                selected &&
-                                  "scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-card",
-                              )}
-                            />
-                          }
-                        >
-                          {selected ? (
-                            <CheckIcon aria-hidden className="size-3 text-white drop-shadow-xs" />
-                          ) : null}
-                        </TooltipTrigger>
-                        <TooltipPopup side="top">{swatch.label}</TooltipPopup>
-                      </Tooltip>
-                    );
-                  })}
-                </div>
-              </div>
+            {/* Direct Inline Editable Hero Name & Role */}
+            <input
+              value={name}
+              disabled={!editable}
+              aria-label={gt`Name`}
+              placeholder={gt`Give your bot a name...`}
+              onChange={(event) => setName(event.target.value)}
+              onBlur={saveNow}
+              className="mt-2 w-full max-w-md rounded-xl bg-transparent px-3 py-1 text-center text-2xl font-semibold tracking-tight text-foreground outline-none transition-colors placeholder:text-muted-foreground/45 hover:bg-muted/35 focus:bg-muted/45"
+            />
+            <input
+              value={role}
+              disabled={!editable}
+              aria-label={gt`Role`}
+              placeholder={gt`Add a short role or specialty (optional)`}
+              onChange={(event) => setRole(event.target.value)}
+              onBlur={saveNow}
+              className="mt-0.5 w-full max-w-md rounded-lg bg-transparent px-3 py-0.5 text-center text-sm text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/40 hover:bg-muted/30 focus:bg-muted/40 focus:text-foreground"
+            />
+          </section>
+        </div>
 
-              {/* Real Visual Silhouette Shape Gallery */}
+        {/* Visual Avatar Customizer: Segmented Style Bar + Color Orbs + Real SVG Shape Gallery */}
+        <section className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-card/45 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="radiogroup"
+              aria-label={gt`Avatar style`}
+              className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-0.5"
+            >
+              {BOT_AVATAR_ENGINES.map((engine) => {
+                const selected = avatarEngine === engine.id;
+                return (
+                  <button
+                    key={engine.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={!editable}
+                    data-testid={`studio-engine-${engine.id}`}
+                    onClick={() => handleEngineChange(engine.id)}
+                    className={cn(
+                      "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
+                      selected
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {engine.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label={gt`Color`}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {BOT_AVATAR_SWATCHES.map((swatch) => {
+                const selected = avatarColor.toLowerCase() === swatch.hex.toLowerCase();
+                return (
+                  <Tooltip key={swatch.id}>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          aria-label={swatch.label}
+                          disabled={!editable}
+                          onClick={() => setAvatarColor(swatch.hex)}
+                          style={{ backgroundColor: swatch.hex }}
+                          className={cn(
+                            "relative inline-flex size-5.5 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-115 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                            selected &&
+                              "scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-card",
+                          )}
+                        />
+                      }
+                    >
+                      {selected ? (
+                        <CheckIcon aria-hidden className="size-3 text-white drop-shadow-xs" />
+                      ) : null}
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">{swatch.label}</TooltipPopup>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Real Visual Silhouette Shape Gallery */}
+          {(() => {
+            const originalShapes = shapes.filter((shape) => shape.original);
+            const classicShapes = shapes.filter((shape) => !shape.original);
+            const renderShapeGrid = (list: typeof shapes) => (
               <div
-                role="radiogroup"
-                aria-label={gt`Shape`}
                 className={cn(
                   "grid grid-cols-6 gap-1.5",
-                  shapes.length === 16 ? "sm:grid-cols-8" : "sm:grid-cols-9",
+                  list.length <= 12 ? "sm:grid-cols-6" : "sm:grid-cols-9",
                 )}
               >
-                {shapes.map((shape) => {
+                {list.map((shape) => {
                   const selected = avatarIcon === shape.id;
                   return (
                     <Tooltip key={shape.id}>
@@ -1100,245 +1034,249 @@ function BotStudioForm({
                   );
                 })}
               </div>
-            </section>
-
-            {/* Editorial SOUL Writing Surface */}
-            <section className="flex flex-col rounded-2xl border border-border/60 bg-card/45 transition-colors focus-within:border-foreground/25 focus-within:bg-card/75">
-              <div className="flex items-center justify-between px-4 pt-3.5 pb-1.5">
-                <label
-                  htmlFor="bot-studio-soul-input"
-                  className="text-xs font-medium text-foreground/85"
-                >
-                  {gt`Soul instructions`}
-                </label>
-                <span className="text-[11px] text-muted-foreground">
-                  {gt`Responsibilities, tone & standing rules`}
-                </span>
-              </div>
-              <div className="px-4 pb-3.5 text-sm text-foreground [&_textarea]:max-h-96 [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:leading-relaxed">
-                <Textarea
-                  id="bot-studio-soul-input"
-                  unstyled
-                  className="block w-full"
-                  aria-label={gt`Instructions`}
-                  placeholder={gt`Tell this bot what it owns, how it thinks, and how to report back...`}
-                  value={instructions}
-                  disabled={!editable}
-                  aria-invalid={instructions.trim() === ""}
-                  onChange={(event) => setInstructions(event.target.value)}
-                  onBlur={saveNow}
-                />
-              </div>
-            </section>
-
-            {/* Unified Horizontal Capability & Workspace Bar + Mounted Folders */}
-            <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/45">
-              <div className="grid divide-y divide-border/50 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                <div className="flex flex-col gap-1.5 p-3.5">
-                  <span className="text-[11px] font-medium text-muted-foreground">{gt`Model`}</span>
-                  {selection ? (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <ProviderModelPicker
-                        environmentId={environmentId}
-                        activeInstanceId={selection.instanceId}
-                        model={selection.model}
-                        lockedProvider={null}
-                        instanceEntries={providers}
-                        modelOptionsByInstance={models}
-                        disabled={!editable}
-                        onInstanceModelChange={(instanceId, model) =>
-                          setSelection({ instanceId, model })
-                        }
-                      />
-                      {selectedProvider ? (
-                        <TraitsPicker
-                          provider={selectedProvider.driverKind}
-                          instanceId={selection.instanceId}
-                          models={selectedProvider.models}
-                          model={selection.model}
-                          modelOptions={selection.options}
-                          onPromptEdit={setInstructions}
-                          onModelOptionsChange={(options) =>
-                            setSelection({
-                              instanceId: selection.instanceId,
-                              model: selection.model,
-                              ...(options ? { options } : {}),
-                            })
-                          }
-                          allowPromptInjectedEffort={false}
-                        />
-                      ) : null}
-                    </div>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">
-                      {gt`Configure a provider first`}
-                    </span>
-                  )}
+            );
+            if (originalShapes.length === 0) {
+              return (
+                <div role="radiogroup" aria-label={gt`Shape`}>
+                  {renderShapeGrid(shapes)}
                 </div>
-
-                <div className="flex flex-col gap-1.5 p-3.5">
+              );
+            }
+            return (
+              <div role="radiogroup" aria-label={gt`Shape`} className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
                   <span className="text-[11px] font-medium text-muted-foreground">
-                    {gt`Permissions`}
+                    {gt`Evie Originals`}
                   </span>
-                  <Select
-                    value={runtimeMode}
-                    disabled={!editable}
-                    onValueChange={(value) => {
-                      if (value) setRuntimeMode(value);
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Permissions`} className="w-full">
-                      <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="start" alignItemWithTrigger={false}>
-                      {runtimeModeOptions.map((mode) => {
-                        const option = runtimeModeConfig[mode];
-                        const Icon = option.icon;
-                        return (
-                          <SelectItem key={mode} value={mode} className="min-w-60">
-                            <div className="grid gap-0.5">
-                              <span className="inline-flex items-center gap-1.5 font-medium">
-                                <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                                {m(option.label)}
-                              </span>
-                              <span className="text-xs leading-4 text-muted-foreground">
-                                {m(option.description)}
-                              </span>
-                            </div>
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectPopup>
-                  </Select>
+                  {renderShapeGrid(originalShapes)}
                 </div>
-
-                <BotWorkspaceField
-                  projectOptions={projectOptions}
-                  selectedProject={selectedProject}
-                  selectedProjectOption={selectedProjectOption}
-                  projectId={projectId}
-                  editable={editable}
-                  creatingWorkspace={creatingWorkspace}
-                  canCreateWorkspace={canCreateWorkspace}
-                  canPickLocalFolder={canPickLocalFolder}
-                  onSelectProject={(nextId) => {
-                    setExplicitProjectId(nextId);
-                    setWorkspaceTouched(true);
-                  }}
-                  onCreatePrivateWorkspace={() => {
-                    void handleCreatePrivateWorkspace();
-                  }}
-                  onPickLocalFolder={() => {
-                    void handlePickLocalFolder();
-                  }}
-                />
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    {gt`Classic`}
+                  </span>
+                  {renderShapeGrid(classicShapes)}
+                </div>
               </div>
+            );
+          })()}
+        </section>
 
-              <BotMountedFolders
-                environmentId={environmentId}
-                projectId={projectId}
-                workspaceRoot={selectedProject?.workspaceRoot ?? null}
-                isScratch={selectedProject?.isScratch === true}
-                disabled={!editable}
-                variant="studio"
-              />
-            </section>
+        {/* Editorial SOUL Writing Surface */}
+        <section className="flex flex-col rounded-2xl border border-border/60 bg-card/45 transition-colors focus-within:border-foreground/25 focus-within:bg-card/75">
+          <div className="flex items-center justify-between px-4 pt-3.5 pb-1.5">
+            <label
+              htmlFor="bot-studio-soul-input"
+              className="text-xs font-medium text-foreground/85"
+            >
+              {gt`Soul instructions`}
+            </label>
+            <span className="text-[11px] text-muted-foreground">
+              {gt`Responsibilities, tone & standing rules`}
+            </span>
+          </div>
+          <div className="px-4 pb-3.5 text-sm text-foreground [&_textarea]:max-h-96 [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:leading-relaxed">
+            <Textarea
+              id="bot-studio-soul-input"
+              unstyled
+              className="block w-full"
+              aria-label={gt`Instructions`}
+              placeholder={gt`Tell this bot what it owns, how it thinks, and how to report back...`}
+              value={instructions}
+              disabled={!editable}
+              aria-invalid={instructions.trim() === ""}
+              onChange={(event) => setInstructions(event.target.value)}
+              onBlur={saveNow}
+            />
+          </div>
+        </section>
 
-            {/* Optional Sidebar Group Selector + Quiet Footer Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-2">
-                {organization.groups.length > 0 ? (
-                  <Select
-                    value={assignedGroupId ?? "__none__"}
-                    onValueChange={(value) => {
-                      const nextGroup = value === "__none__" ? null : (value ?? null);
-                      if (bot) {
-                        updateBotOrganization((current) =>
-                          assignBotToGroup(current, botKey, nextGroup),
-                        );
-                      } else {
-                        setGroupOnCreate(nextGroup);
-                      }
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Sidebar group`} className="min-w-36">
-                      <SelectValue>
-                        {assignedGroupId
-                          ? (organization.groups.find((g) => g.id === assignedGroupId)?.name ??
-                            gt`Ungrouped`)
-                          : gt`Ungrouped`}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      <SelectItem value="__none__">{gt`Ungrouped`}</SelectItem>
-                      {organization.groups.map((group) => (
-                        <SelectItem key={group.id} value={group.id}>
-                          {group.name}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                ) : null}
-
-                {!bot ? (
-                  <button
-                    type="button"
-                    onClick={() => setPinOnCreate((prev) => !prev)}
-                    className={cn(
-                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                      pinOnCreate
-                        ? "border-foreground/25 bg-accent text-foreground"
-                        : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <PinIcon aria-hidden className="size-3" />
-                    <span>{pinOnCreate ? gt`Pinned to top` : gt`Pin to sidebar top`}</span>
-                  </button>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
+        {/* Unified Horizontal Capability & Workspace Bar + Mounted Folders */}
+        <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/45">
+          <div className="grid divide-y divide-border/50 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            <div className="flex flex-col gap-1.5 p-3.5">
+              <span className="text-[11px] font-medium text-muted-foreground">{gt`Model`}</span>
+              {selection ? (
+                <div className="flex flex-wrap items-center gap-1">
+                  <ProviderModelPicker
+                    environmentId={environmentId}
+                    activeInstanceId={selection.instanceId}
+                    model={selection.model}
+                    lockedProvider={null}
+                    instanceEntries={providers}
+                    modelOptionsByInstance={models}
                     disabled={!editable}
-                    className="text-muted-foreground hover:text-destructive"
-                    onClick={() => {
-                      void client.memory({ agentId: id }).then(
-                        (entries) => setRemoval(entries.length),
-                        (cause: unknown) => setError(cause),
-                      );
-                    }}
-                  >
-                    <Trash2Icon className="size-3.5" />
-                    {gt`Remove bot`}
-                  </Button>
-                )}
-              </div>
-
-              {!bot ? (
-                <Button
-                  size="default"
-                  disabled={!editable || draft === null}
-                  onClick={create}
-                  className="rounded-full px-6"
-                >
-                  {busy ? gt`Creating…` : gt`Create & start chatting`}
-                </Button>
+                    onInstanceModelChange={(instanceId, model) =>
+                      setSelection({ instanceId, model })
+                    }
+                  />
+                  {selectedProvider ? (
+                    <TraitsPicker
+                      provider={selectedProvider.driverKind}
+                      instanceId={selection.instanceId}
+                      models={selectedProvider.models}
+                      model={selection.model}
+                      modelOptions={selection.options}
+                      onPromptEdit={setInstructions}
+                      onModelOptionsChange={(options) =>
+                        setSelection({
+                          instanceId: selection.instanceId,
+                          model: selection.model,
+                          ...(options ? { options } : {}),
+                        })
+                      }
+                      allowPromptInjectedEffort={false}
+                    />
+                  ) : null}
+                </div>
               ) : (
                 <span className="text-xs text-muted-foreground">
-                  {gt`Changes save automatically`}
+                  {gt`Configure a provider first`}
                 </span>
               )}
             </div>
-          </>
-        ) : bot ? (
-          <MemoryStudioTab
-            bot={bot}
+
+            <div className="flex flex-col gap-1.5 p-3.5">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {gt`Permissions`}
+              </span>
+              <Select
+                value={runtimeMode}
+                disabled={!editable}
+                onValueChange={(value) => {
+                  if (value) setRuntimeMode(value);
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt`Permissions`} className="w-full">
+                  <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {runtimeModeOptions.map((mode) => {
+                    const option = runtimeModeConfig[mode];
+                    const Icon = option.icon;
+                    return (
+                      <SelectItem key={mode} value={mode} className="min-w-60">
+                        <div className="grid gap-0.5">
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                            {m(option.label)}
+                          </span>
+                          <span className="text-xs leading-4 text-muted-foreground">
+                            {m(option.description)}
+                          </span>
+                        </div>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectPopup>
+              </Select>
+            </div>
+
+            <BotWorkspaceField
+              projectOptions={projectOptions}
+              selectedProject={selectedProject}
+              selectedProjectOption={selectedProjectOption}
+              projectId={projectId}
+              editable={editable}
+              creatingWorkspace={creatingWorkspace}
+              canCreateWorkspace={canCreateWorkspace}
+              canPickLocalFolder={canPickLocalFolder}
+              onSelectProject={(nextId) => {
+                setExplicitProjectId(nextId);
+                setWorkspaceTouched(true);
+              }}
+              onCreatePrivateWorkspace={() => {
+                void handleCreatePrivateWorkspace();
+              }}
+              onPickLocalFolder={() => {
+                void handlePickLocalFolder();
+              }}
+            />
+          </div>
+
+          <BotMountedFolders
             environmentId={environmentId}
-            memoryMode={memoryMode}
-            editable={editable}
-            onMemoryModeChange={setMemoryMode}
+            projectId={projectId}
+            workspaceRoot={selectedProject?.workspaceRoot ?? null}
+            isScratch={selectedProject?.isScratch === true}
+            disabled={!editable}
+            variant="studio"
           />
-        ) : null}
+        </section>
+
+        {/* Optional Sidebar Group Selector + Quiet Footer Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {organization.groups.length > 0 ? (
+              <Select
+                value={assignedGroupId ?? "__none__"}
+                onValueChange={(value) => {
+                  const nextGroup = value === "__none__" ? null : (value ?? null);
+                  if (bot) {
+                    updateBotOrganization((current) =>
+                      assignBotToGroup(current, botKey, nextGroup),
+                    );
+                  } else {
+                    setGroupOnCreate(nextGroup);
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt`Sidebar group`} className="min-w-36">
+                  <SelectValue>
+                    {assignedGroupId
+                      ? (organization.groups.find((g) => g.id === assignedGroupId)?.name ??
+                        gt`Ungrouped`)
+                      : gt`Ungrouped`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="__none__">{gt`Ungrouped`}</SelectItem>
+                  {organization.groups.map((group) => (
+                    <SelectItem key={group.id} value={group.id}>
+                      {group.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            ) : null}
+
+            {!bot ? (
+              <button
+                type="button"
+                onClick={() => setPinOnCreate((prev) => !prev)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  pinOnCreate
+                    ? "border-foreground/25 bg-accent text-foreground"
+                    : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <PinIcon aria-hidden className="size-3" />
+                <span>{pinOnCreate ? gt`Pinned to top` : gt`Pin to sidebar top`}</span>
+              </button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!editable}
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  void client.memory({ agentId: id }).then(
+                    (entries) => setRemoval(entries.length),
+                    (cause: unknown) => setError(cause),
+                  );
+                }}
+              >
+                <Trash2Icon className="size-3.5" />
+                {gt`Remove bot`}
+              </Button>
+            )}
+          </div>
+
+          {bot ? (
+            <span className="text-xs text-muted-foreground">{gt`Changes save automatically`}</span>
+          ) : null}
+        </div>
       </div>
 
       <AlertDialog
@@ -1584,371 +1522,6 @@ function ProjectLabel({
       <ProjectFavicon project={project.favicon} className="size-4 shrink-0" />
       <span className="truncate">{project.name}</span>
     </span>
-  );
-}
-
-function MemoryStudioTab({
-  bot,
-  environmentId,
-  memoryMode,
-  editable,
-  onMemoryModeChange,
-}: {
-  readonly bot: Bot;
-  readonly environmentId: EnvironmentId;
-  readonly memoryMode: BotMemoryMode;
-  readonly editable: boolean;
-  readonly onMemoryModeChange: (mode: BotMemoryMode) => void;
-}) {
-  const gt = useGT();
-  const managed = memoryMode === "agent";
-  const client = readTasksWebClient(environmentId).bots;
-  const canWrite = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.remember);
-  const thread = useThreadShell(scopeThreadRef(environmentId, bot.threadId));
-  const [entries, setEntries] = useState<ReadonlyArray<BotMemory> | null>(null);
-  const [proposals, setProposals] = useState<ReadonlyArray<BotMemoryProposal>>([]);
-  const [newMemoryText, setNewMemoryText] = useState("");
-  const [error, setError] = useState<unknown>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads the bot's memories and pending proposals on mount and after runs finish.
-  useEffect(() => {
-    let disposed = false;
-    void Promise.all([
-      client.memory({ agentId: bot.agent.id }),
-      client
-        .proposals({ agentId: bot.agent.id })
-        .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
-    ]).then(
-      ([memory, nextProposals]) => {
-        if (!disposed) {
-          setEntries(memory);
-          setProposals(nextProposals);
-        }
-      },
-      (cause: unknown) => {
-        if (!disposed) setError(cause);
-      },
-    );
-    return () => {
-      disposed = true;
-    };
-  }, [
-    client,
-    bot.agent.id,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Run changes refresh facts saved through MCP while this page stays open.
-    thread?.latestRun?.runId,
-    thread?.latestRun?.status,
-  ]);
-
-  const mutate = async (run: () => Promise<unknown>) => {
-    setError(null);
-    try {
-      await run();
-      const [memory, nextProposals] = await Promise.all([
-        client.memory({ agentId: bot.agent.id }),
-        client
-          .proposals({ agentId: bot.agent.id })
-          .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
-      ]);
-      setEntries(memory);
-      setProposals(nextProposals);
-    } catch (cause) {
-      setError(cause);
-    }
-  };
-
-  const addMemory = () => {
-    const trimmed = newMemoryText.trim();
-    if (trimmed.length === 0 || !canWrite) return;
-    setNewMemoryText("");
-    void mutate(() =>
-      client.remember({
-        agentId: bot.agent.id,
-        id: `user:${randomUUID()}`,
-        projectId: null,
-        text: trimmed.slice(0, 2000),
-        source: "studio:manual",
-      }),
-    );
-  };
-
-  const context = botMemoryContext(entries ?? []);
-  const inContext = new Set(context.selected.map((entry) => entry.id));
-  const budgetPct = Math.min(100, Math.round((context.used / BOT_MEMORY_CONTEXT_BUDGET) * 100));
-
-  return (
-    <div className="flex flex-col gap-4">
-      <BotError error={error} />
-
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/60 bg-card/45 p-4">
-        <div className="space-y-0.5">
-          <div className="text-sm font-medium text-foreground">{gt`Memory storage`}</div>
-          <p className="text-xs text-muted-foreground">
-            {managed
-              ? gt`The agent manages its own memory.`
-              : gt`Evie injects locked & learned facts on every turn. Type “记住：…” in chat to save instantly.`}
-          </p>
-        </div>
-        <div className="inline-flex rounded-full bg-muted/70 p-0.5">
-          {(["evie", "agent"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              disabled={!editable}
-              onClick={() => onMemoryModeChange(mode)}
-              className={cn(
-                "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all",
-                memoryMode === mode
-                  ? "bg-background text-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {mode === "evie" ? gt`Evie memory` : gt`Agent managed`}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {!managed ? (
-        <div className="flex flex-col gap-3 rounded-2xl border border-border/60 bg-card/45 p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{gt`Context injection budget`}</span>
-            <span className="tabular-nums">
-              {context.used.toLocaleString()} / {BOT_MEMORY_CONTEXT_BUDGET.toLocaleString()}
-            </span>
-          </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-            <div
-              style={{ width: `${budgetPct}%` }}
-              className="h-full rounded-full bg-foreground/75 transition-[width] duration-300"
-            />
-          </div>
-          {canWrite ? (
-            <div className="flex items-center gap-2 pt-1">
-              <Input
-                value={newMemoryText}
-                placeholder={gt`Add a locked rule or fact...`}
-                aria-label={gt`Add memory`}
-                onChange={(event) => setNewMemoryText(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    addMemory();
-                  }
-                }}
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={newMemoryText.trim().length === 0}
-                onClick={addMemory}
-              >
-                <PlusIcon className="size-3.5" />
-                {gt`Add`}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {!managed && proposals.length > 0 ? (
-        <div className="flex flex-col gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
-          <div className="text-xs font-medium text-foreground">
-            {gt`Pending memory suggestions (${{ count: proposals.length }})`}
-          </div>
-          {proposals.map((proposal) => (
-            <div
-              key={proposal.id}
-              className="flex items-start justify-between gap-3 rounded-xl border border-border/70 bg-background p-3"
-            >
-              <p className="min-w-0 flex-1 whitespace-pre-wrap text-xs text-foreground">
-                {proposal.text}
-              </p>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={!canWrite}
-                  onClick={() =>
-                    void mutate(() =>
-                      client.acceptProposal({ agentId: bot.agent.id, id: proposal.id }),
-                    )
-                  }
-                >
-                  <CheckIcon className="size-3" />
-                  {gt`Accept`}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={!canWrite}
-                  onClick={() =>
-                    void mutate(() =>
-                      client.rejectProposal({ agentId: bot.agent.id, id: proposal.id }),
-                    )
-                  }
-                >
-                  <XIcon className="size-3" />
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/60 bg-card/45">
-        {context.entries.map((entry) => (
-          <MemoryEntry
-            key={`${entry.id}:${entry.updatedAt}`}
-            entry={entry}
-            inContext={!managed && inContext.has(entry.id)}
-            disabled={!canWrite}
-            onSave={(value) => {
-              void mutate(() => client.remember({ ...entry, text: value }));
-            }}
-            onDelete={() => {
-              const text = entry.text.length > 200 ? `${entry.text.slice(0, 199)}…` : entry.text;
-              void ensureLocalApi()
-                .dialogs.confirm(
-                  gt`Delete this memory?
-${{ text }}`,
-                  {
-                    variant: "destructive",
-                  },
-                )
-                .then((confirmed) => {
-                  if (confirmed)
-                    void mutate(() => client.forget({ agentId: bot.agent.id, id: entry.id }));
-                });
-            }}
-          />
-        ))}
-        {entries?.length === 0 && !managed ? (
-          <p className="px-4 py-8 text-center text-xs text-muted-foreground">
-            {gt`No memories yet. Add a locked rule above or type “记住：…” in chat.`}
-          </p>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function handleMemoryKey(
-  event: ReactKeyboardEvent<HTMLTextAreaElement>,
-  onSave: () => void,
-  onCancel: () => void,
-) {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    onCancel();
-  } else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-    event.preventDefault();
-    onSave();
-  }
-}
-
-function MemoryEntry({
-  entry,
-  inContext,
-  disabled,
-  onSave,
-  onDelete,
-}: {
-  readonly entry: BotMemory;
-  readonly inContext: boolean;
-  readonly disabled: boolean;
-  readonly onSave: (text: string) => void;
-  readonly onDelete: () => void;
-}) {
-  const gt = useGT();
-  const [text, setText] = useState<string | null>(null);
-  const open = useRef(false);
-  const editing = text !== null;
-  const edit = () => {
-    open.current = true;
-    setText(entry.text);
-  };
-  const close = (save: boolean) => {
-    if (!open.current) return;
-    open.current = false;
-    const value = text?.trim() ?? "";
-    setText(null);
-    if (save && value !== "" && value !== entry.text) onSave(value);
-  };
-  return (
-    <div
-      className={cn(
-        "group/memory flex items-start gap-3 px-4 py-3 transition-colors",
-        editing && "bg-muted/40",
-      )}
-    >
-      <div className="grid min-w-0 flex-1 gap-1">
-        {editing ? (
-          <div className="text-sm text-foreground [&_textarea]:min-h-0 [&_textarea]:resize-none [&_textarea]:p-0">
-            <Textarea
-              unstyled
-              className="block w-full"
-              aria-label={gt`Memory text`}
-              autoFocus
-              maxLength={2000}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              onBlur={() => close(true)}
-              onKeyDown={(event) =>
-                handleMemoryKey(
-                  event,
-                  () => close(true),
-                  () => close(false),
-                )
-              }
-            />
-          </div>
-        ) : (
-          <button
-            type="button"
-            disabled={disabled}
-            className={cn(
-              "cursor-text whitespace-pre-wrap break-words text-left text-sm leading-relaxed outline-none",
-              !inContext && "text-muted-foreground",
-            )}
-            onClick={edit}
-          >
-            {entry.text}
-          </button>
-        )}
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {entry.owner === "user" ? (
-            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-foreground/75">
-              <LockIcon aria-hidden className="size-2.5" />
-              {gt`Locked`}
-            </span>
-          ) : null}
-          <span className="truncate">
-            {editing ? gt`Enter to save · Esc to cancel` : formatRelativeTimeLabel(entry.updatedAt)}
-          </span>
-        </div>
-      </div>
-      {editing ? null : (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt`Delete memory`}
-                disabled={disabled}
-                className="opacity-0 group-focus-within/memory:opacity-100 group-any-hover/memory:opacity-100 pointer-coarse:opacity-100"
-                onClick={onDelete}
-              >
-                <XIcon />
-              </Button>
-            }
-          />
-          <TooltipPopup side="top">{gt`Delete memory`}</TooltipPopup>
-        </Tooltip>
-      )}
-    </div>
   );
 }
 

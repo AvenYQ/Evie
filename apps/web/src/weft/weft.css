@@ -1006,3 +1006,35 @@ html
   background: var(--app-theme-accent, var(--primary));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-theme-accent, var(--primary)) 22%, transparent);
 }
+
+/* Bot chats use a serene personal-assistant header (single centered Bot pill) distinct from
+   engineering project breadcrumbs; clicking the pill opens the right Bot cockpit on demand. */
+[data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol > li:not(:last-child),
+[data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"])
+  > ol
+  > li:last-child
+  > button:not([data-bot-chat-header-trigger]),
+[data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol > li:last-child > h2 {
+  display: none;
+}
+[data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol,
+[data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol > li:last-child {
+  justify-content: center;
+}
+[data-chat-header]:has([data-bot-chat-header="true"]) [data-workspace-titlebar-controls] {
+  display: none;
+}
+[data-chat-header]:has([data-bot-chat-header="true"]) > div:has([data-bot-chat-header="true"]) {
+  padding-right: 0;
+}
+/* Hide top-right engineering layout controls (Terminal / Details / Right Panel) on Bot chats
+   when the right panel is closed — the centered Bot pill owns opening the Bot panel. */
+:has(> [data-chat-column] [data-bot-chat-header="true"]):not(:has([data-right-panel-tabbar]))
+  > [data-workspace-titlebar-controls] {
+  display: none;
+}
+
+/* Hide the host composer while inspecting an in-place Bot-to-Bot conversation overlay. */
+[data-chat-canvas]:has([data-bot-conversation-overlay="true"]) [data-chat-composer-overlay="true"] {
+  display: none;
+}

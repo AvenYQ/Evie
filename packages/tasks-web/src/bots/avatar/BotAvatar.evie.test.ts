@@ -71,12 +71,31 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
     }
   });
 
-  it("resolves valid SVG paths and eye anchors for every curated OpenBot shape", () => {
+  it("resolves valid SVG paths and eye anchors for every Evie Original and OpenBot shape", () => {
+    const originals = OPENBOT_SHAPES.filter((shape) => shape.original);
+    expect(originals.map((shape) => shape.id)).toEqual(
+      expect.arrayContaining([
+        "puppy",
+        "shiba",
+        "duck",
+        "panda",
+        "fox",
+        "owl",
+        "whale",
+        "octopus",
+        "penguin",
+        "dino",
+        "jade-seal",
+        "official-hat",
+      ]),
+    );
     for (const shape of OPENBOT_SHAPES) {
       const def = openBotDefFor(shape.id);
       expect(def.id).toBe(shape.id);
       expect(def.body.path.length).toBeGreaterThan(20);
       expect(def.eyes.spacing).toBeGreaterThan(0);
+      const frame = liveFrame(def, { color: "#4A86E8", state: "idle", size: 96 });
+      expect(frame.color.toLowerCase()).toBe("#4a86e8");
     }
   });
 

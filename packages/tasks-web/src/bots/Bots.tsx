@@ -5,9 +5,12 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import {
+  ArrowLeftRightIcon,
+  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -20,7 +23,6 @@ import {
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
   PanelLeftIcon,
-  PanelRightIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -122,7 +124,7 @@ import {
   type BotGroup,
   type BotOrganizationState,
 } from "./botOrganization.ts";
-import { setBotWorkbenchDismissed, shouldAutoOpenBotWorkbench } from "./botWorkbenchPref.ts";
+import { setBotWorkbenchDismissed } from "./botWorkbenchPref.ts";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
   botPage,
@@ -136,16 +138,21 @@ import {
   useRememberedBotCount,
   type BotSectionList,
 } from "./botData.tsx";
-import {
-  BotCollaborationsHeader,
-  BotCollaborationsHeaderPill,
-} from "./BotCollaborationsHeader.tsx";
 import { BotCollaborationStripView } from "./BotCollaborationStrip.tsx";
+import { BotConversationOverlayView } from "./BotConversationOverlay.tsx";
+import { BotMentionNotificationCard } from "./BotMentionNotificationCard.tsx";
+import {
+  closeBotConversation,
+  useActiveBotConversation,
+  type ActiveBotConversation,
+} from "./botConversationStore.ts";
 
 export {
   BotAvatar,
-  BotCollaborationsHeaderPill,
   BotCollaborationStripView,
+  BotConversationOverlayView,
+  BotHeaderPill,
+  BotMentionNotificationCard,
   BOTS_ORDER_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
   botOrderKey,
@@ -722,7 +729,6 @@ function PinnedBotTile(props: {
   readonly onSettings: () => void;
   readonly onStartCreateGroup: (botKey: string) => void;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const status = useBotStatus(props.environmentId, props.bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
@@ -817,26 +823,6 @@ function PinnedBotTile(props: {
           {m(status.label.label)}
         </span>
       ) : null}
-
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              aria-label={gt`Settings for ${{ name: props.bot.agent.name }}`}
-              data-testid={`sidebar-bot-settings-${props.bot.agent.id}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                props.onSettings();
-              }}
-              className="absolute top-1 right-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground opacity-0 outline-none transition-all hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/pinned-bot:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          }
-        >
-          <SettingsIcon aria-hidden className="size-3" />
-        </TooltipTrigger>
-        <TooltipPopup side="top">{gt`Settings for ${{ name: props.bot.agent.name }}`}</TooltipPopup>
-      </Tooltip>
     </div>
   );
 
@@ -1472,56 +1458,8 @@ export function BotRow({
           </span>
         )}
 
-        <span className="relative ml-auto flex h-6 min-w-6 shrink-0 items-center justify-end">
-          <span className="inline-flex items-center justify-end gap-1 tabular-nums text-secondary-label transition-opacity group-any-hover/sidebar-row:opacity-0 group-focus-visible/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-row:opacity-0">
-            {trailingStatus}
-          </span>
-          <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100 group-focus-visible/sidebar-row:pointer-events-auto group-focus-visible/sidebar-row:opacity-100 group-has-[:focus-visible]/sidebar-row:pointer-events-auto group-has-[:focus-visible]/sidebar-row:opacity-100">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={isPinned ? gt`Unpin bot` : gt`Pin to top`}
-                    data-testid={`sidebar-bot-pin-${bot.agent.id}`}
-                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      updateBotOrganization((current) => togglePinBot(current, key));
-                    }}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                  />
-                }
-              >
-                {isPinned ? (
-                  <PinOffIcon aria-hidden className="size-3.5" />
-                ) : (
-                  <PinIcon aria-hidden className="size-3.5" />
-                )}
-              </TooltipTrigger>
-              <TooltipPopup side="top">{isPinned ? gt`Unpin bot` : gt`Pin to top`}</TooltipPopup>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={gt`Settings for ${{ name: bot.agent.name }}`}
-                    data-testid={`sidebar-bot-settings-${bot.agent.id}`}
-                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onSettings();
-                    }}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                  />
-                }
-              >
-                <SettingsIcon aria-hidden className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipPopup side="top">{gt`Settings for ${{ name: bot.agent.name }}`}</TooltipPopup>
-            </Tooltip>
-          </span>
+        <span className="ml-auto inline-flex h-6 shrink-0 items-center justify-end gap-1 tabular-nums text-secondary-label">
+          {trailingStatus}
         </span>
       </div>
     </div>
@@ -1550,12 +1488,13 @@ export function BotRow({
 export function BotHeader({
   environmentId,
   threadId,
+  fallback = null,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly fallback?: ReactNode;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const { bots, loaded, enabled } = useBots(environmentId);
   const bot = useMemo(
     () =>
@@ -1581,10 +1520,9 @@ export function BotHeader({
   const openFeature = useRightPanelStore((state) => state.openFeature);
   const closePanel = useRightPanelStore((state) => state.close);
 
-  const autoOpenedForKeyRef = useRef<string | null>(null);
   const prevCloseRevisionRef = useRef<{ key: string; rev: number } | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-opens the Bot Cockpit on wide screens for first-visit bot chats and remembers explicit user dismissal
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- populates Bot Cockpit only if the user explicitly opens an empty right panel
   useEffect(() => {
     if (chatKey === null || bot === null) return;
 
@@ -1603,25 +1541,10 @@ export function BotHeader({
     if (panelState?.isOpen === true && panelState.surfaces.length === 0) {
       setBotWorkbenchDismissed(chatKey, false);
       openFeature(threadRef, BOT_INSPECTOR_SURFACE_ID);
-      return;
-    }
-
-    if (autoOpenedForKeyRef.current === chatKey) return;
-    autoOpenedForKeyRef.current = chatKey;
-
-    if (
-      shouldAutoOpenBotWorkbench({
-        threadKey: chatKey,
-        viewportWidth: typeof window === "undefined" ? 0 : window.innerWidth,
-        isPanelOpen: panelState?.isOpen === true,
-        surfaceCount: panelState?.surfaces.length ?? 0,
-        closeRevision,
-      })
-    ) {
-      openFeature(threadRef, BOT_INSPECTOR_SURFACE_ID);
     }
   }, [bot, chatKey, closeRevision, openFeature, panelState, threadRef]);
 
+  if (!enabled || (loaded && bot === null)) return fallback;
   if (bot === null) return null;
 
   const inspectorSurfaceId = `feature:${BOT_INSPECTOR_SURFACE_ID}`;
@@ -1644,13 +1567,107 @@ export function BotHeader({
       bot={bot}
       inspectorOpen={inspectorOpen}
       onToggleInspector={toggleInspector}
-      onOpenStudio={() => {
-        void navigate(botPage(environmentId, { bot: bot.agent.id }));
-      }}
-      workbenchLabel={gt`Bot cockpit`}
-      workbenchShortLabel={gt`Cockpit`}
-      studioLabel={gt`Bot Studio`}
+      workbenchLabel={gt`Bot settings & cockpit`}
     />
+  );
+}
+
+/**
+ * Serene GrokBot-style centered header pill for Bot chats:
+ * - Normal mode: ONE single `[avatar + Bot name]` pill (click toggles the right Cockpit panel).
+ * - Bot-to-Bot overlay mode: `[avatar Bot A] ⇄ [avatar Bot B]` (click returns to main chat).
+ */
+function BotHeaderPill({
+  bot,
+  avatarState,
+  inspectorOpen,
+  activeConversation,
+  workbenchLabel,
+  onToggleInspector,
+  onCloseConversation,
+}: {
+  readonly bot: Bot;
+  readonly avatarState: ReturnType<typeof botStatusToAvatarState>;
+  readonly inspectorOpen: boolean;
+  readonly activeConversation: Pick<ActiveBotConversation, "peerBot" | "peerName"> | null;
+  readonly workbenchLabel: string;
+  readonly onToggleInspector: () => void;
+  readonly onCloseConversation: () => void;
+}) {
+  if (activeConversation !== null) {
+    return (
+      <div
+        data-bot-chat-header="true"
+        data-testid="bot-chat-header-badge"
+        className="inline-flex shrink-0 items-center gap-2"
+      >
+        <button
+          type="button"
+          data-bot-chat-header-trigger="true"
+          data-testid="bot-chat-header-dual-pill"
+          onClick={onCloseConversation}
+          className="inline-flex h-8 max-w-96 cursor-pointer items-center gap-2 rounded-full border border-border/65 bg-card/75 px-3 text-xs font-medium text-foreground outline-none transition-colors hover:border-border hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <BotAvatar botId={bot.agent.id} appearance={bot.appearance} size={18} state="idle" />
+            <span className="max-w-32 truncate">{bot.agent.name}</span>
+          </span>
+          <ArrowLeftRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            {activeConversation.peerBot ? (
+              <BotAvatar
+                botId={activeConversation.peerBot.agent.id}
+                appearance={activeConversation.peerBot.appearance}
+                size={18}
+                state="idle"
+              />
+            ) : (
+              <BotIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="max-w-32 truncate">{activeConversation.peerName}</span>
+          </span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-bot-chat-header="true"
+      data-testid="bot-chat-header-badge"
+      className="inline-flex shrink-0 items-center"
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              data-bot-chat-header-trigger="true"
+              data-testid="bot-chat-header-workbench-toggle"
+              aria-label={workbenchLabel}
+              aria-pressed={inspectorOpen}
+              onClick={onToggleInspector}
+              className={cn(
+                "inline-flex h-8 max-w-64 cursor-pointer items-center gap-2 rounded-full border px-3 text-xs font-medium text-foreground outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                inspectorOpen
+                  ? "border-border bg-accent"
+                  : "border-border/60 bg-card/70 hover:border-border hover:bg-accent/55",
+              )}
+            />
+          }
+        >
+          <BotAvatar
+            botId={bot.agent.id}
+            appearance={bot.appearance}
+            size={20}
+            state={avatarState}
+            live
+          />
+          <span className="truncate">{bot.agent.name}</span>
+        </TooltipTrigger>
+        <TooltipPopup side="bottom">{workbenchLabel}</TooltipPopup>
+      </Tooltip>
+    </div>
   );
 }
 
@@ -1659,71 +1676,20 @@ function BotHeaderBadge(props: {
   readonly bot: Bot;
   readonly inspectorOpen: boolean;
   readonly onToggleInspector: () => void;
-  readonly onOpenStudio: () => void;
   readonly workbenchLabel: string;
-  readonly workbenchShortLabel: string;
-  readonly studioLabel: string;
 }) {
-  const m = useMessages();
   const status = useBotStatus(props.environmentId, props.bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
+  const activeConversation = useActiveBotConversation(props.environmentId, props.bot.threadId);
   return (
-    <div
-      data-testid="bot-chat-header-badge"
-      className="ml-1 inline-flex shrink-0 items-center gap-1"
-    >
-      <BotCollaborationsHeader environmentId={props.environmentId} bot={props.bot} />
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              data-testid="bot-chat-header-workbench-toggle"
-              aria-pressed={props.inspectorOpen}
-              onClick={props.onToggleInspector}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring",
-                props.inspectorOpen
-                  ? "border-border bg-accent text-accent-foreground"
-                  : "border-border/70 bg-background/70 text-foreground/85 hover:border-border hover:bg-accent/50 hover:text-foreground",
-              )}
-            />
-          }
-        >
-          <BotAvatar
-            botId={props.bot.agent.id}
-            appearance={props.bot.appearance}
-            size={18}
-            state={avatarState}
-            live
-          />
-          {status.label !== null && status.label.kind !== "draft" ? (
-            <span className={cn("text-[11px]", status.label.className)}>
-              {m(status.label.label)}
-            </span>
-          ) : (
-            <span className="hidden text-[11px] sm:inline">{props.workbenchShortLabel}</span>
-          )}
-          <PanelRightIcon aria-hidden className="size-3.5 opacity-75" />
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">{props.workbenchLabel}</TooltipPopup>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              data-testid="bot-chat-header-studio-button"
-              aria-label={props.studioLabel}
-              onClick={props.onOpenStudio}
-              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          }
-        >
-          <SettingsIcon aria-hidden className="size-3.5" />
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">{props.studioLabel}</TooltipPopup>
-      </Tooltip>
-    </div>
+    <BotHeaderPill
+      bot={props.bot}
+      avatarState={avatarState}
+      inspectorOpen={props.inspectorOpen}
+      activeConversation={activeConversation}
+      workbenchLabel={props.workbenchLabel}
+      onToggleInspector={props.onToggleInspector}
+      onCloseConversation={closeBotConversation}
+    />
   );
 }

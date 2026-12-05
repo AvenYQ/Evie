@@ -51,15 +51,11 @@ export interface AutoOpenDecisionInput {
 }
 
 /**
- * Pure decision rule for whether a bot chat should auto-open its right cockpit.
- * Never overrides an existing surface or an explicit user close action.
+ * Personal-assistant Bot chats start serene with the right panel closed;
+ * the user opens the cockpit on demand by clicking the top Bot avatar pill.
  */
-export function shouldAutoOpenBotWorkbench(input: AutoOpenDecisionInput): boolean {
-  if (input.viewportWidth < BOT_WORKBENCH_AUTO_OPEN_MIN_WIDTH) return false;
-  if (input.isPanelOpen) return false;
-  if (input.surfaceCount > 0) return false;
-  if (input.closeRevision > 0) return false;
-  return !isBotWorkbenchDismissed(input.threadKey);
+export function shouldAutoOpenBotWorkbench(_input: AutoOpenDecisionInput): boolean {
+  return false;
 }
 
 /**

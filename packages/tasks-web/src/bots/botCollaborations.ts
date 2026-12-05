@@ -37,13 +37,6 @@ export interface BotCollaborationItem {
   readonly updatedAt: string;
 }
 
-export interface BotCollaborationPeerSummary {
-  readonly key: string;
-  readonly peerBot: Bot | null;
-  readonly peerName: string;
-  readonly active: boolean;
-}
-
 const STATUS_PRIORITY: Readonly<Record<BotCollaborationStatus, number>> = {
   live: 5,
   waiting: 4,
@@ -402,24 +395,6 @@ export function buildBotCollaborations(input: {
   });
 }
 
-/** Extracts unique peer Bots for the compact overlapping avatar stack in the chat header. */
-export function summarizeCollaborationPeers(
-  items: ReadonlyArray<BotCollaborationItem>,
-): ReadonlyArray<BotCollaborationPeerSummary> {
-  const byPeer = new Map<string, BotCollaborationPeerSummary>();
-  for (const item of items) {
-    const key = item.peerBot?.agent.id ?? `name:${item.peerName}`;
-    const active = item.status === "live" || item.status === "waiting";
-    const existing = byPeer.get(key);
-    if (!existing) {
-      byPeer.set(key, { key, peerBot: item.peerBot, peerName: item.peerName, active });
-    } else if (active && !existing.active) {
-      byPeer.set(key, { ...existing, active: true });
-    }
-  }
-  return [...byPeer.values()];
-}
-
 /** Shared live snapshot of a Bot's tasks + all related runs (including delegated peer Bot runs). */
 export function useBotTasksSnapshot(environmentId: EnvironmentId, bot: Bot) {
   const canReadTasks = readTasksWebAccess(environmentId).canReadTasks;
@@ -514,7 +489,6 @@ export function useBotCollaborations(
   },
 ): {
   readonly items: ReadonlyArray<BotCollaborationItem>;
-  readonly peers: ReadonlyArray<BotCollaborationPeerSummary>;
   readonly activeCount: number;
   readonly isEmptyMainChat: boolean;
 } {
@@ -542,7 +516,6 @@ export function useBotCollaborations(
       }),
     [bot, bots, tasks, runs, thread],
   );
-  const peers = useMemo(() => summarizeCollaborationPeers(items), [items]);
   const activeCount = useMemo(
     () => items.filter((item) => item.status === "live" || item.status === "waiting").length,
     [items],
@@ -550,7 +523,6 @@ export function useBotCollaborations(
 
   return {
     items,
-    peers,
     activeCount,
     isEmptyMainChat: (thread?.projection.turnItems.length ?? 0) === 0,
   };

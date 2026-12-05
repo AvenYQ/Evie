@@ -103,9 +103,8 @@ function SidebarBots() {
 function ChatHeaderRunCounts(props: ExperimentalWebThreadAccessoryProps) {
   return (
     <Suspense fallback={null}>
-      <LazyThreadRunCounts {...props} fallback={null} />
       <LazyThreadSeen {...props} />
-      <LazyBotHeader {...props} />
+      <LazyBotHeader {...props} fallback={<LazyThreadRunCounts {...props} fallback={null} />} />
     </Suspense>
   );
 }

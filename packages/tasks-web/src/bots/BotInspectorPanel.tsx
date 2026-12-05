@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowRightIcon,
-  ArrowUpRightIcon,
   BotIcon,
   BrainIcon,
   CalendarClockIcon,
@@ -18,10 +17,7 @@ import {
   FolderOpenIcon,
   ListTodoIcon,
   LockIcon,
-  MessageSquareIcon,
   MessagesSquareIcon,
-  PinIcon,
-  PinOffIcon,
   PlayIcon,
   PlusIcon,
   SearchIcon,
@@ -32,7 +28,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { n, part, plural, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
@@ -100,11 +96,9 @@ import {
   useBotCollaborations,
   useBotTasksSnapshot,
   type BotCollaborationItem,
-  type BotCollaborationStatus,
 } from "./botCollaborations.ts";
+import { openBotConversation } from "./botConversationStore.ts";
 import { BotMountedFolders, countExtraMountedFolders } from "./BotMountedFolders.tsx";
-import { botOrderKey } from "./botOrder.ts";
-import { togglePinBot, updateBotOrganization, useBotOrganization } from "./botOrganization.ts";
 import { formatBotMemoryMarkdown } from "./botWorkbenchPref.ts";
 import {
   filterBotWorkbenchTasks,
@@ -118,7 +112,7 @@ import {
   type WorkbenchTaskItem,
 } from "./botWorkbenchHelpers.ts";
 
-type CockpitTab = "overview" | "chats" | "tasks" | "memory" | "materials";
+type CockpitTab = "overview" | "tasks" | "memory" | "materials";
 
 export default function BotInspectorPanel({
   environmentId,
@@ -251,9 +245,6 @@ export function BotCockpitContent({
   const status = useBotStatus(environmentId, bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
   const resolvedAvatar = resolveBotAvatarConfig(bot.agent.id, bot.appearance);
-  const organization = useBotOrganization();
-  const key = botOrderKey(environmentId, bot);
-  const isPinned = organization.pinnedKeys.includes(key);
 
   const projects = useProjects();
   const serverConfigs = useServerConfigs();
@@ -293,9 +284,6 @@ export function BotCockpitContent({
     initialCollaborations !== undefined && collaborationsLive.items.length === 0
       ? initialCollaborations
       : collaborationsLive.items;
-  const activeCollabCount = collaborations.filter(
-    (entry) => entry.status === "live" || entry.status === "waiting",
-  ).length;
   const memoryLive = useBotMemoryLive(environmentId, bot);
   const scheduledQuery = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
@@ -357,18 +345,9 @@ export function BotCockpitContent({
     readonly id: CockpitTab;
     readonly label: string;
     readonly badge?: number;
-    readonly badgeTone?: "live" | "amber" | "muted";
+    readonly badgeTone?: "amber" | "muted";
   }> = [
     { id: "overview", label: gt`Overview` },
-    {
-      id: "chats",
-      label: gt({ context: "bot-to-bot chats tab" })`Chats`,
-      ...(activeCollabCount > 0
-        ? { badge: activeCollabCount, badgeTone: "live" as const }
-        : collaborations.length > 0
-          ? { badge: collaborations.length, badgeTone: "muted" as const }
-          : {}),
-    },
     {
       id: "tasks",
       label: gt`Tasks`,
@@ -423,28 +402,7 @@ export function BotCockpitContent({
               {bot.agent.config.role || gt`Personal assistant`}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={isPinned ? gt`Unpin bot` : gt`Pin bot`}
-                    onClick={() => updateBotOrganization((current) => togglePinBot(current, key))}
-                  >
-                    {isPinned ? (
-                      <PinOffIcon className="size-3.5 text-foreground" />
-                    ) : (
-                      <PinIcon className="size-3.5 text-muted-foreground" />
-                    )}
-                  </Button>
-                }
-              />
-              <TooltipPopup side="bottom">
-                {isPinned ? gt`Unpin from top of sidebar` : gt`Pin prominently at top`}
-              </TooltipPopup>
-            </Tooltip>
+          <div className="flex shrink-0 items-center">
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -463,7 +421,7 @@ export function BotCockpitContent({
           </div>
         </div>
 
-        {/* Clean 5-Tab Pill Bar: Overview · Chats · Tasks · Memory · Files & Soul */}
+        {/* Clean 4-Tab Pill Bar: Overview · Tasks · Memory · Files & Soul */}
         <div
           role="tablist"
           aria-label={gt`Bot cockpit sections`}
@@ -484,8 +442,8 @@ export function BotCockpitContent({
                   if (item.id !== "materials") setFocusSoulOnMaterials(false);
                 }}
                 className={cn(
-                  "flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium transition-all",
-                  item.id === "materials" && "flex-[1.45]",
+                  "flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-all",
+                  item.id === "materials" && "flex-[1.3]",
                   active
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -496,13 +454,11 @@ export function BotCockpitContent({
                   <span
                     className={cn(
                       "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
-                      item.badgeTone === "live"
-                        ? "bg-sky-500 text-white"
-                        : item.badgeTone === "amber"
-                          ? "bg-amber-500 text-white"
-                          : active
-                            ? "bg-foreground/10 text-foreground"
-                            : "bg-foreground/10 text-muted-foreground",
+                      item.badgeTone === "amber"
+                        ? "bg-amber-500 text-white"
+                        : active
+                          ? "bg-foreground/10 text-foreground"
+                          : "bg-foreground/10 text-muted-foreground",
                     )}
                   >
                     {item.badge > 99 ? "99+" : item.badge}
@@ -527,7 +483,6 @@ export function BotCockpitContent({
             isPrivateWorkspace={isPrivateWorkspace}
             mountedFolderCount={mountedFolderCount}
             tasks={tasksLive.tasks}
-            runs={tasksLive.runs}
             memories={memoryLive.entries}
             proposals={memoryLive.proposals}
             schedules={botSchedules}
@@ -543,14 +498,6 @@ export function BotCockpitContent({
               setFocusSoulOnMaterials(options?.focusSoul === true);
               setTab(nextTab);
             }}
-          />
-        ) : null}
-
-        {tab === "chats" ? (
-          <CollaborationsTab
-            environmentId={environmentId}
-            bot={bot}
-            collaborations={collaborations}
           />
         ) : null}
 
@@ -592,239 +539,11 @@ export function BotCockpitContent({
             projectRoot={project?.workspaceRoot ?? null}
             isPrivateWorkspace={isPrivateWorkspace}
             isScratchWorkspace={isScratchWorkspace}
-            tasks={tasksLive.tasks}
             focusSoul={focusSoulOnMaterials}
             onConsumedFocusSoul={() => setFocusSoulOnMaterials(false)}
           />
         ) : null}
       </div>
-    </div>
-  );
-}
-
-function collaborationStatusMeta(
-  status: BotCollaborationStatus,
-  gt: ReturnType<typeof useGT>,
-): { readonly label: string; readonly className: string; readonly pulsing: boolean } {
-  switch (status) {
-    case "live":
-      return {
-        label: gt`In conversation`,
-        className: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
-        pulsing: true,
-      };
-    case "waiting":
-      return {
-        label: gt`Needs attention`,
-        className: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
-        pulsing: true,
-      };
-    case "queued":
-      return {
-        label: gt`Queued`,
-        className: "bg-muted text-muted-foreground",
-        pulsing: false,
-      };
-    case "failed":
-      return {
-        label: gt`Blocked`,
-        className: "bg-destructive/12 text-destructive",
-        pulsing: false,
-      };
-    case "done":
-      return {
-        label: gt`Replied`,
-        className: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
-        pulsing: false,
-      };
-  }
-}
-
-function CollaborationsTab({
-  environmentId,
-  bot,
-  collaborations,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly bot: Bot;
-  readonly collaborations: ReadonlyArray<BotCollaborationItem>;
-}) {
-  const gt = useGT();
-  const navigate = useNavigate();
-  const openThread = useRightPanelStore((state) => state.openThread);
-  const threadRef = useMemo(
-    () => scopeThreadRef(environmentId, bot.threadId as ThreadId),
-    [environmentId, bot.threadId],
-  );
-
-  const activeItems = collaborations.filter(
-    (entry) => entry.status === "live" || entry.status === "waiting",
-  );
-  const historyItems = collaborations.filter(
-    (entry) => entry.status !== "live" && entry.status !== "waiting",
-  );
-
-  const renderCard = (item: BotCollaborationItem) => {
-    const badge = collaborationStatusMeta(item.status, gt);
-    const isLive = item.status === "live" || item.status === "waiting";
-    const showMainChatButton =
-      item.peerChatThreadId !== null && item.peerChatThreadId !== item.targetThreadId;
-    return (
-      <div
-        key={item.key}
-        data-testid="bot-collaboration-card-item"
-        className={cn(
-          "flex flex-col gap-2.5 rounded-2xl border p-3 transition-colors",
-          isLive
-            ? "border-sky-500/30 bg-sky-500/[0.05]"
-            : "border-border/60 bg-card/45 hover:border-border/90",
-        )}
-      >
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted/65">
-            {item.peerBot ? (
-              <BotAvatar
-                botId={item.peerBot.agent.id}
-                appearance={item.peerBot.appearance}
-                size={28}
-                state={
-                  item.status === "live"
-                    ? "working"
-                    : item.status === "waiting"
-                      ? "waiting"
-                      : "idle"
-                }
-                live={isLive}
-              />
-            ) : (
-              <BotIcon aria-hidden className="size-4 text-muted-foreground" />
-            )}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-semibold text-foreground">
-                {item.direction === "incoming"
-                  ? gt`From ${{ name: item.peerName }}`
-                  : item.peerName}
-              </span>
-              <span
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.25 text-[10px] font-medium",
-                  badge.className,
-                )}
-              >
-                {badge.pulsing ? (
-                  <span className="size-1 animate-pulse rounded-full bg-current" />
-                ) : null}
-                {badge.label}
-              </span>
-              {item.updatedAt ? (
-                <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                  {formatRelativeTimeLabel(item.updatedAt)}
-                </span>
-              ) : null}
-            </div>
-            {item.peerBot?.agent.config.role ? (
-              <p className="truncate text-[10.5px] text-muted-foreground">
-                {item.peerBot.agent.config.role}
-              </p>
-            ) : null}
-            <p className="mt-1 text-xs font-medium leading-snug text-foreground/95">{item.title}</p>
-          </div>
-        </div>
-
-        {item.sentPreview || item.replyPreview ? (
-          <div className="flex flex-col gap-1.5 rounded-xl bg-background/60 px-2.5 py-2 text-[11px]">
-            {item.sentPreview ? (
-              <div className="flex items-start gap-1.5">
-                <span className="shrink-0 rounded bg-muted px-1 py-0.25 text-[9.5px] font-medium text-muted-foreground">
-                  {item.direction === "incoming" ? gt`Brief` : gt`Sent`}
-                </span>
-                <p className="line-clamp-2 min-w-0 flex-1 leading-relaxed text-muted-foreground">
-                  {item.sentPreview}
-                </p>
-              </div>
-            ) : null}
-            {item.replyPreview ? (
-              <div className="flex items-start gap-1.5">
-                <span className="shrink-0 rounded bg-primary/10 px-1 py-0.25 text-[9.5px] font-medium text-primary">
-                  {gt`Reply`}
-                </span>
-                <p className="line-clamp-3 min-w-0 flex-1 leading-relaxed text-foreground/85">
-                  {item.replyPreview}
-                </p>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className="flex items-center justify-end gap-1.5">
-          {showMainChatButton ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: { environmentId, threadId: item.peerChatThreadId! },
-                });
-              }}
-            >
-              <MessageSquareIcon className="size-3" />
-              {gt`Go to bot chat`}
-            </Button>
-          ) : null}
-          {item.targetThreadId ? (
-            <Button
-              size="xs"
-              variant={isLive ? "default" : "outline"}
-              onClick={() => openThread(threadRef, item.targetThreadId!)}
-            >
-              <span>{isLive ? gt`Watch live work` : gt`Open conversation`}</span>
-              <ArrowUpRightIcon className="size-3" />
-            </Button>
-          ) : (
-            <span className="text-[11px] text-muted-foreground">{gt`Waiting to start`}</span>
-          )}
-        </div>
-      </div>
-    );
-  };
-
-  return (
-    <div data-testid="bot-collaborations-tab" className="flex flex-col gap-4">
-      {collaborations.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border/65 px-4 py-8 text-center">
-          <div className="flex size-10 items-center justify-center rounded-2xl bg-muted/65 text-muted-foreground">
-            <MessagesSquareIcon aria-hidden className="size-5" />
-          </div>
-          <p className="text-xs font-medium text-foreground">{gt`No bot-to-bot chats yet`}</p>
-          <p className="max-w-xs text-[11px] leading-relaxed text-muted-foreground">
-            {gt`Mention @another bot here or let this bot delegate work to peers. Every inter-bot conversation appears here so you can click to inspect it side-by-side.`}
-          </p>
-        </div>
-      ) : (
-        <>
-          {activeItems.length > 0 ? (
-            <section className="flex flex-col gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
-                <span>{gt`Active conversations (${{ count: activeItems.length }})`}</span>
-              </div>
-              {activeItems.map(renderCard)}
-            </section>
-          ) : null}
-
-          {historyItems.length > 0 ? (
-            <section className="flex flex-col gap-2">
-              <div className="text-[11px] font-medium text-muted-foreground">
-                {gt`Recent collaborations (${{ count: historyItems.length }})`}
-              </div>
-              {historyItems.map(renderCard)}
-            </section>
-          ) : null}
-        </>
-      )}
     </div>
   );
 }
@@ -839,7 +558,6 @@ function OverviewTab({
   isPrivateWorkspace,
   mountedFolderCount,
   tasks,
-  runs,
   memories,
   proposals,
   schedules,
@@ -861,7 +579,6 @@ function OverviewTab({
   readonly isPrivateWorkspace: boolean;
   readonly mountedFolderCount: number;
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
-  readonly runs: ReadonlyArray<TaskAgentRun>;
   readonly memories: ReadonlyArray<BotMemory>;
   readonly proposals: ReadonlyArray<BotMemoryProposal>;
   readonly schedules: ReadonlyArray<ScheduledTask>;
@@ -902,7 +619,6 @@ function OverviewTab({
     () => scopeThreadRef(environmentId, bot.threadId as ThreadId),
     [environmentId, bot.threadId],
   );
-  const openPanel = useRightPanelStore((state) => state.open);
   const openFile = useRightPanelStore((state) => state.openFile);
   const openThread = useRightPanelStore((state) => state.openThread);
 
@@ -910,7 +626,6 @@ function OverviewTab({
   const [dispatching, setDispatching] = useState(false);
   const [proposalBusy, setProposalBusy] = useState(false);
 
-  const activeRuns = useMemo(() => runs.filter((run) => run.completedAt === null), [runs]);
   const openTasks = useMemo(
     () => tasks.filter((task) => !isTaskCompletedStatus(task.status)),
     [tasks],
@@ -1001,26 +716,7 @@ function OverviewTab({
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* 1. Conditional Attention Signals (0 height when calm!) */}
-      {activeRuns.length > 0 ? (
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/8 px-3 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="size-2 shrink-0 animate-pulse rounded-full bg-sky-500" />
-            <span className="truncate text-xs font-medium text-foreground">
-              {gt`${plural({ count: activeRuns.length }, { one: part`${n} background run active`, other: part`${n} background runs active` })}`}
-            </span>
-          </div>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => openThread(threadRef, activeRuns[0]!.threadId)}
-          >
-            {gt`Inspect`}
-            <ArrowUpRightIcon className="size-3" />
-          </Button>
-        </div>
-      ) : null}
-
+      {/* 1. Conditional Memory Proposal Signal (0 height when calm) */}
       {topProposal !== null ? (
         <div className="flex flex-col gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/8 p-3">
           <div className="flex items-center justify-between gap-2">
@@ -1065,83 +761,70 @@ function OverviewTab({
         </div>
       ) : null}
 
-      {/* 1.5 Bot-to-Bot Conversations Glance Card */}
+      {/* 1.5 Quiet Single-Line Bot-to-Bot History (0 height when none) */}
       {collaborations.length > 0 ? (
         <section
           data-testid="bot-overview-collaborations-card"
-          className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-card/45 p-3"
+          className="flex flex-col gap-1.5 rounded-2xl border border-border/60 bg-card/45 p-3"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <MessagesSquareIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <span>{gt`Bot-to-Bot Chats`}</span>
-              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
-                {collaborations.length}
-              </span>
+          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <MessagesSquareIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <span>{gt`Bot-to-Bot Chats`}</span>
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+              {collaborations.length}
             </span>
-            <button
-              type="button"
-              onClick={() => onGoToTab("chats")}
-              className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <span>{gt`All`}</span>
-              <ArrowRightIcon className="size-3" />
-            </button>
           </div>
 
-          <div className="flex flex-col gap-1">
-            {collaborations.slice(0, 3).map((item) => {
-              const badge = collaborationStatusMeta(item.status, gt);
+          <div className="flex flex-col gap-0.5">
+            {collaborations.slice(0, 5).map((item) => {
               const isLive = item.status === "live" || item.status === "waiting";
               return (
                 <button
                   key={item.key}
                   type="button"
+                  data-testid="bot-overview-collaboration-row"
                   disabled={item.targetThreadId === null}
                   onClick={() => {
-                    if (item.targetThreadId) openThread(threadRef, item.targetThreadId);
+                    if (!item.targetThreadId) return;
+                    openBotConversation({
+                      environmentId,
+                      hostThreadId: bot.threadId as ThreadId,
+                      targetThreadId: item.targetThreadId,
+                      currentBot: bot,
+                      peerBot: item.peerBot,
+                      peerName: item.peerName,
+                    });
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-accent/55 disabled:cursor-default disabled:opacity-70"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-accent/55 disabled:cursor-default disabled:opacity-65"
                 >
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-muted/65">
+                  <span className="relative flex size-5 shrink-0 items-center justify-center">
                     {item.peerBot ? (
                       <BotAvatar
                         botId={item.peerBot.agent.id}
                         appearance={item.peerBot.appearance}
-                        size={20}
+                        size={18}
                         state={item.status === "live" ? "working" : "idle"}
                         live={isLive}
                       />
                     ) : (
                       <BotIcon aria-hidden className="size-3.5 text-muted-foreground" />
                     )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-medium text-foreground">
-                        {item.direction === "incoming"
-                          ? gt`From ${{ name: item.peerName }}`
-                          : item.peerName}
-                      </span>
+                    {isLive ? (
                       <span
-                        className={cn(
-                          "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.25 text-[9.5px] font-medium",
-                          badge.className,
-                        )}
-                      >
-                        {badge.pulsing ? (
-                          <span className="size-1 animate-pulse rounded-full bg-current" />
-                        ) : null}
-                        {badge.label}
-                      </span>
-                    </div>
-                    <p className="truncate text-[11px] text-muted-foreground">{item.title}</p>
-                  </div>
-                  {item.targetThreadId ? (
-                    <ArrowUpRightIcon
-                      aria-hidden
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                    />
+                        aria-hidden
+                        className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-sky-500 ring-1 ring-card"
+                      />
+                    ) : null}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                    {item.direction === "incoming"
+                      ? gt`From ${{ name: item.peerName }}`
+                      : item.peerName}
+                  </span>
+                  {item.updatedAt ? (
+                    <span className="shrink-0 text-[10.5px] text-muted-foreground">
+                      {formatRelativeTimeLabel(item.updatedAt)}
+                    </span>
                   ) : null}
                 </button>
               );
@@ -1216,7 +899,20 @@ function OverviewTab({
                   {running ? (
                     <button
                       type="button"
-                      onClick={() => openThread(threadRef, task.latestRun!.threadId)}
+                      onClick={() => {
+                        if (primaryAssignee && primaryAssignee.agent.id !== bot.agent.id) {
+                          openBotConversation({
+                            environmentId,
+                            hostThreadId: bot.threadId as ThreadId,
+                            targetThreadId: task.latestRun!.threadId,
+                            currentBot: bot,
+                            peerBot: primaryAssignee,
+                            peerName: primaryAssignee.agent.name,
+                          });
+                        } else {
+                          openThread(threadRef, task.latestRun!.threadId);
+                        }
+                      }}
                       className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400"
                     >
                       <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
@@ -1370,16 +1066,7 @@ function OverviewTab({
         </div>
 
         {schedules.length === 0 ? (
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>{gt`No scheduled routines yet`}</span>
-            <button
-              type="button"
-              onClick={() => onGoToTab("tasks", { createRoutine: true })}
-              className="cursor-pointer font-medium text-foreground/80 hover:text-foreground"
-            >
-              {gt`Create routine →`}
-            </button>
-          </div>
+          <p className="text-[11px] text-muted-foreground">{gt`No scheduled routines yet`}</p>
         ) : (
           <div className="flex flex-col gap-1.5">
             {schedules.slice(0, 3).map((task) => (
@@ -1481,14 +1168,14 @@ function OverviewTab({
               ) : null}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button size="xs" variant="ghost" onClick={() => openPanel(threadRef, "files")}>
-              {gt`Explorer`}
-            </Button>
-            <Button size="xs" variant="ghost" onClick={() => openPanel(threadRef, "diff")}>
-              {gt`Diff`}
-            </Button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onGoToTab("materials")}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <span>{gt`Manage`}</span>
+            <ArrowRightIcon className="size-3" />
+          </button>
         </div>
 
         {recentFiles.length > 0 ? (
@@ -2024,7 +1711,20 @@ function TasksAndRoutinesTab({
                                   aria-label={
                                     task.latestRun ? gt`Open background run` : gt`Open bot chat`
                                   }
-                                  onClick={() => openThread(threadRef, inspectThreadId)}
+                                  onClick={() => {
+                                    if (peerAssignee) {
+                                      openBotConversation({
+                                        environmentId,
+                                        hostThreadId: bot.threadId as ThreadId,
+                                        targetThreadId: inspectThreadId,
+                                        currentBot: bot,
+                                        peerBot: peerAssignee,
+                                        peerName: peerAssignee.agent.name,
+                                      });
+                                    } else {
+                                      openThread(threadRef, inspectThreadId);
+                                    }
+                                  }}
                                 >
                                   <ExternalLinkIcon className="size-3 text-muted-foreground" />
                                 </Button>
@@ -2839,7 +2539,6 @@ function MaterialsAndSoulTab({
   projectRoot,
   isPrivateWorkspace,
   isScratchWorkspace,
-  tasks,
   focusSoul,
   onConsumedFocusSoul,
 }: {
@@ -2849,7 +2548,6 @@ function MaterialsAndSoulTab({
   readonly projectRoot: string | null;
   readonly isPrivateWorkspace: boolean;
   readonly isScratchWorkspace: boolean;
-  readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly focusSoul: boolean;
   readonly onConsumedFocusSoul: () => void;
 }) {
@@ -2863,7 +2561,6 @@ function MaterialsAndSoulTab({
   );
   const openFile = useRightPanelStore((state) => state.openFile);
   const openPanel = useRightPanelStore((state) => state.open);
-  const openThread = useRightPanelStore((state) => state.openThread);
 
   const soulSectionRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
@@ -2896,10 +2593,6 @@ function MaterialsAndSoulTab({
   const filteredFiles = useMemo(
     () => search.entries.filter((entry) => matchesFileCategory(entry.path, category)).slice(0, 30),
     [search.entries, category],
-  );
-  const outputs = useMemo(
-    () => tasks.filter((task) => task.output !== null && task.output.trim().length > 0),
-    [tasks],
   );
 
   const dirtySoul = instructions.trim() !== bot.agent.config.instructions.trim();
@@ -3085,39 +2778,7 @@ function MaterialsAndSoulTab({
         )}
       </section>
 
-      {/* SECTION 2 — Task Outputs / Deliverables */}
-      {outputs.length > 0 ? (
-        <section className="flex flex-col gap-2 border-t border-border/50 pt-4">
-          <div className="text-xs font-medium text-foreground">
-            {gt`Recent outputs (${{ count: outputs.length }})`}
-          </div>
-          {outputs.slice(0, 5).map((task) => (
-            <div
-              key={task.id}
-              className="flex flex-col gap-1.5 rounded-2xl border border-border/60 bg-card/45 p-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate text-xs font-medium text-foreground">{task.title}</span>
-                {task.latestRun ? (
-                  <button
-                    type="button"
-                    onClick={() => openThread(threadRef, task.latestRun!.threadId)}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[10.5px] text-muted-foreground hover:text-foreground"
-                  >
-                    <span>{gt`Run`}</span>
-                    <ExternalLinkIcon className="size-2.5" />
-                  </button>
-                ) : null}
-              </div>
-              <p className="line-clamp-3 whitespace-pre-wrap text-[11px] text-muted-foreground">
-                {task.output}
-              </p>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
-      {/* SECTION 3 — SOUL.md & Skills */}
+      {/* SECTION 2 — SOUL.md & Skills */}
       <section ref={soulSectionRef} className="flex flex-col gap-3 border-t border-border/50 pt-4">
         <div className="flex flex-col rounded-2xl border border-border/60 bg-card/45 transition-colors focus-within:border-foreground/25 focus-within:bg-card/75">
           <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">

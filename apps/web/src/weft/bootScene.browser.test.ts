@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { fakeTimers } from "../../test/render";
 import "./weft.css";
-import { startWeftBootScene } from "./bootScene";
+import { pickBootDuckScene, startWeftBootScene } from "./bootScene";
 
 // The stock boot markup from index.html, with the shell's background left to inherit (no theme selected).
-function mount({ errorFirst = false, logoStyle = "width:64px;height:64px;display:block" } = {}) {
+function mount({
+  errorFirst = false,
+  logoStyle = "width:64px;height:64px;display:block",
+  now = new Date(2026, 11, 7, 10, 30),
+  roll = 0.5,
+} = {}) {
   document.body.style.backgroundColor = "rgb(12, 34, 56)";
   const root = document.createElement("div");
   root.id = "root";
@@ -12,7 +17,7 @@ function mount({ errorFirst = false, logoStyle = "width:64px;height:64px;display
     <div id="boot-shell-card">${errorFirst ? `<div id="boot-error"></div>` : ""}<img id="boot-shell-logo" src="/src/weft/evie-mark.svg" alt="Evie" style="${logoStyle}" /></div>
   </div>`;
   document.body.append(root);
-  const stop = startWeftBootScene();
+  const stop = startWeftBootScene(document, { now, roll });
   return {
     root,
     stop,
@@ -52,21 +57,32 @@ describe("startWeftBootScene", () => {
     expect(getComputedStyle(cover).pointerEvents).toBe("none");
   });
 
-  it("waits at rest, then hops and settles before fading out", async () => {
-    using scene = mount();
+  it("selects distinct time-of-day scenes and occasional surprise ducks", () => {
+    expect(pickBootDuckScene(new Date(2026, 11, 7, 7, 30), 0.5)).toBe("morning");
+    expect(pickBootDuckScene(new Date(2026, 11, 7, 10, 30), 0.5)).toBe("work");
+    expect(pickBootDuckScene(new Date(2026, 11, 7, 12, 30), 0.5)).toBe("lunch");
+    expect(pickBootDuckScene(new Date(2026, 11, 7, 16, 0), 0.5)).toBe("afternoon");
+    expect(pickBootDuckScene(new Date(2026, 11, 7, 22, 30), 0.5)).toBe("night");
+    expect(pickBootDuckScene(new Date(2026, 11, 7, 2, 15), 0.5)).toBe("night");
+    expect(pickBootDuckScene(new Date(2026, 11, 7, 10, 30), 0.05)).toBe("surprise");
+  });
+
+  it("waits at rest, then plays the time-of-day duck scene and fades out", async () => {
+    using scene = mount({ now: new Date(2026, 11, 7, 22, 30), roll: 0.5 });
     const cover = scene.cover()!;
+    expect(cover.dataset.weftBootScene).toBe("night");
     scene.appears("<div></div>");
     await settleObservers();
     expect(animationsIn(cover)).toHaveLength(0);
 
     scene.appears();
     await vi.waitFor(() => {
-      expect(animationsIn(cover)).toHaveLength(2);
+      expect(animationsIn(cover).length).toBeGreaterThanOrEqual(2);
     });
     const duck = cover.querySelector('[data-evie-part="duck"]')!;
     const svg = cover.querySelector<SVGSVGElement>("[data-weft-boot-mark] > svg")!;
     expect(getComputedStyle(svg).overflow).toBe("visible");
-    expect(duck.getAnimations()[0]!.effect?.getTiming().delay).toBe(80);
+    expect(duck.getAnimations()[0]!.effect?.getTiming().delay).toBe(60);
     expect(getComputedStyle(scene.root).transform).toBe("none");
     expect(getComputedStyle(scene.root).opacity).toBe("1");
 

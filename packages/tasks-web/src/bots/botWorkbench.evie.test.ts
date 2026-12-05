@@ -31,7 +31,7 @@ describe("botWorkbenchPref & helpers", () => {
     }
   });
 
-  it("auto-opens on wide viewports when untouched and never dismissed", () => {
+  it("keeps the Bot cockpit closed by default so Bot chats open in serene assistant posture", () => {
     expect(
       shouldAutoOpenBotWorkbench({
         threadKey: "env-1:thread-bot-1",
@@ -40,7 +40,7 @@ describe("botWorkbenchPref & helpers", () => {
         surfaceCount: 0,
         closeRevision: 0,
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("does not auto-open on narrow viewports or when already closed/populated", () => {

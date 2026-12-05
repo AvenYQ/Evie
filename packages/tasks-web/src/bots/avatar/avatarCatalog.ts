@@ -7,6 +7,7 @@ import {
   type OpenBotStateInput,
 } from "../../../vendor/avatarEngines.mjs";
 import { EVIE_OPENBOT_POSES } from "./openBotPoses.ts";
+import { EVIE_ORIGINAL_SHAPES } from "./evieOriginalShapes.ts";
 
 export type BotAvatarState = "idle" | "thinking" | "working" | "waiting" | "done" | "blocked";
 
@@ -41,7 +42,7 @@ export const BOT_AVATAR_ENGINES: ReadonlyArray<BotAvatarEngineOption> = [
   {
     id: "openbot-fluffy",
     label: "毛茸茸",
-    badge: "OpenBot",
+    badge: "Evie 3D",
     description: "5 层体积绒毛与立体黑豆眼",
   },
   {
@@ -53,13 +54,13 @@ export const BOT_AVATAR_ENGINES: ReadonlyArray<BotAvatarEngineOption> = [
   {
     id: "openbot-glass",
     label: "透亮玻璃",
-    badge: "OpenBot",
+    badge: "Evie 3D",
     description: "3D 折射玻璃与高光质感",
   },
   {
     id: "openbot-flat",
     label: "轻立体",
-    badge: "OpenBot",
+    badge: "Evie 3D",
     description: "清爽分层轮廓与轻盈动效",
   },
 ];
@@ -67,6 +68,7 @@ export const BOT_AVATAR_ENGINES: ReadonlyArray<BotAvatarEngineOption> = [
 export interface BotAvatarShapeOption {
   readonly id: string;
   readonly label: string;
+  readonly original?: boolean;
 }
 
 const OPENBOT_SHAPE_LABELS: Readonly<Record<string, string>> = {
@@ -95,6 +97,7 @@ const OPENBOT_SHAPE_LABELS: Readonly<Record<string, string>> = {
 };
 
 const OPENBOT_ALL_DEFS: ReadonlyArray<OpenBotAvatarDef> = [
+  ...EVIE_ORIGINAL_SHAPES.map((entry) => entry.def),
   ...galleryDefs,
   ...examples.filter((item) => !galleryDefs.some((entry) => entry.id === item.id)),
 ];
@@ -124,12 +127,17 @@ const CURATED_OPENBOT_IDS = [
   "witch-hat",
 ] as const;
 
-export const OPENBOT_SHAPES: ReadonlyArray<BotAvatarShapeOption> = CURATED_OPENBOT_IDS.filter(
-  (id) => OPENBOT_DEFS_BY_ID.has(id),
-).map((id) => ({
-  id,
-  label: OPENBOT_SHAPE_LABELS[id] ?? id,
-}));
+export const OPENBOT_SHAPES: ReadonlyArray<BotAvatarShapeOption> = [
+  ...EVIE_ORIGINAL_SHAPES.map((entry) => ({
+    id: entry.id,
+    label: entry.label,
+    original: true,
+  })),
+  ...CURATED_OPENBOT_IDS.filter((id) => OPENBOT_DEFS_BY_ID.has(id)).map((id) => ({
+    id,
+    label: OPENBOT_SHAPE_LABELS[id] ?? id,
+  })),
+];
 
 const GROK_SHAPE_LABELS: Readonly<Record<string, string>> = {
   cloud: "云团",

@@ -7,7 +7,7 @@ import {
   type Bot,
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
-import { buildBotCollaborations, summarizeCollaborationPeers } from "./botCollaborations.ts";
+import { buildBotCollaborations } from "./botCollaborations.ts";
 import type { WorkbenchTaskItem } from "./botWorkbenchHelpers.ts";
 
 function makeBot(id: string, name: string, threadId: string, role = ""): Bot {
@@ -153,12 +153,6 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
     expect(items[1]?.exchangeCount).toBe(2);
     expect(items[1]?.sentPreview).toContain("正式汇报稿");
     expect(items[1]?.replyPreview).toContain("初稿已完成");
-
-    const peers = summarizeCollaborationPeers(items);
-    expect(peers.map((p) => [p.peerName, p.active])).toEqual([
-      ["文本审计专员", true],
-      ["礼部尚书", false],
-    ]);
 
     // Receiver Bot side (徐光启 / auditor): sees incoming live task from lead (张居正)!
     const incomingItems = buildBotCollaborations({
