@@ -89,8 +89,8 @@ else
     echo "✗ 和官方 ${TAG} 冲突了。冲突文件："
     git diff --name-only --diff-filter=U
     cat <<'GUIDE'
-  按 docs/evie/AGENTS.md 的冲突策略表处理：
-    · Evie 自有目录（weft/、apps/*/src/weft|product/、docs/evie/、*.evie.test.*）取我方；
+  按 Evie 冲突策略处理（由 check-evie-identity / check-evie-governance 校验）：
+    · Evie 自有目录（weft/、apps/*/src/weft|product/、packages/tasks-*、*.evie.test.*）取我方；
     · 身份文件取上游结构、把 evieIdentity 的常量引用贴回去，改完必须重跑守卫；
     · 上游文件里 1~2 行的底座钩子，以上游代码为主再把钩子贴回；
     · apps/mobile、apps/marketing、infra/relay 整块取上游。

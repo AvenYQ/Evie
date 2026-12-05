@@ -31,7 +31,7 @@ const TEST_CONFIG_PACKAGES = [
 // from their own directory, as CI does, so they keep one plain project.
 const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 
-// Evie lint burn-down (docs/evie/AGENTS.md): the moved-in tasks source, exempt until each
+// Evie lint burn-down (enforced by scripts/check-evie-governance.ts): the moved-in tasks source, exempt until each
 // file is brought up to standard. Remove a file when it passes; never add one.
 const EVIE_TASKS_SOURCE_BURN_DOWN: Array<string> = [
   "packages/tasks-contracts/src/v1/automations.ts",
@@ -855,7 +855,7 @@ export default defineConfig({
         },
       },
       {
-        // Evie lint burn-down (docs/evie/AGENTS.md): the moved-in tasks source, exempt until
+        // Evie lint burn-down (enforced by scripts/check-evie-governance.ts): the moved-in tasks source, exempt until
         // each file is brought up to standard. Never add a file here.
         files: EVIE_TASKS_SOURCE_BURN_DOWN,
         rules: {
@@ -868,7 +868,7 @@ export default defineConfig({
         },
       },
       {
-        // Evie lint burn-down (docs/evie/AGENTS.md): the moved-in tasks tests, which wait on
+        // Evie lint burn-down (enforced by scripts/check-evie-governance.ts): the moved-in tasks tests, which wait on
         // wall-clock milestones instead of awaiting the event that marks them, and whose skips
         // name the batch that restores them instead of a tracking issue. Never add a file.
         files: EVIE_TASKS_TEST_BURN_DOWN,
