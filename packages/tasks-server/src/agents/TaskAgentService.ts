@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import {
@@ -544,7 +545,66 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const sourceWake = yield* Effect.serviceOption(TaskSourceWake);
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry);
+  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const jobs = yield* Queue.bounded<ReconciliationJob>(RECONCILIATION_QUEUE_CAPACITY);
+
+  /** Records a non-waking "Messaged <Bot>" whisper in the source chat when a Bot task run starts. */
+  const recordBotDispatchNotice = Effect.fn("TaskAgentService.recordBotDispatchNotice")(
+    function* (input: {
+      readonly task: Task;
+      readonly agent: TaskAgent;
+      readonly runId: TaskAgentRunId;
+      readonly runThreadId: ThreadId;
+    }) {
+      const sourceThreadId = input.task.sourceThreadId;
+      if (sourceThreadId === null || sourceThreadId === input.runThreadId) return;
+      if (Option.isNone(sql)) return;
+
+      const sourceRun = yield* repository.findLatestAgentRunByThreadId({
+        threadId: sourceThreadId,
+      });
+      if (Option.isSome(sourceRun)) return;
+
+      const botRows = yield* sql.value<{
+        readonly agentId: string;
+        readonly threadId: string;
+      }>`SELECT agent_id AS "agentId", thread_id AS "threadId"
+         FROM bots
+         WHERE thread_id = ${sourceThreadId} OR agent_id = ${input.agent.id}`;
+      if (botRows.length === 0) return;
+      // Do not emit "Messaged <self>" when a Bot runs its own background task.
+      if (
+        botRows.some((row) => row.threadId === sourceThreadId && row.agentId === input.agent.id)
+      ) {
+        return;
+      }
+
+      yield* threads.dispatch({
+        type: "thread.notification.record",
+        commandId: CommandId.make(`task-agent-dispatch:${input.runId}`),
+        threadId: sourceThreadId,
+        notification: {
+          source: {
+            kind: "task_agent_run",
+            step: "sent",
+            agentId: input.agent.id,
+            agentName: input.agent.name,
+            childThreadId: input.runThreadId,
+            tasks: [
+              {
+                id: input.task.id,
+                title: input.task.title,
+                status: input.task.status,
+              },
+            ],
+          },
+          outcome: "updated",
+          summary: `Messaged ${input.agent.name}`,
+        },
+      });
+    },
+    (effect) => effect.pipe(Effect.catchCause(() => Effect.void)),
+  );
 
   // Persistent read-only resolver so read-only worker enforcement survives server restarts.
   yield* registerReadOnlyThreadResolver((threadId) =>
@@ -1417,6 +1477,12 @@ const make = Effect.gen(function* () {
         role: agent.config.role,
         ...(trigger !== null ? { triggerRunId: trigger.run.id } : {}),
       });
+      yield* recordBotDispatchNotice({
+        task: startedTask,
+        agent,
+        runId: run.id,
+        runThreadId: threadId,
+      });
     }).pipe(
       Effect.onInterrupt(() =>
         finishUnrecoverableRun({
@@ -1730,6 +1796,14 @@ ${message.text}`,
           role: agent.config.role,
           continuesRunId: run.id,
         });
+        if (message.type === "send") {
+          yield* recordBotDispatchNotice({
+            task,
+            agent,
+            runId: continuation.id,
+            runThreadId: run.threadId,
+          });
+        }
         return { ok: true, run: continuation, continued: true } satisfies MessageRunResult;
       }),
     ).pipe(

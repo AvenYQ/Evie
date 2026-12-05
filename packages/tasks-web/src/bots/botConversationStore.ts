@@ -3,6 +3,8 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { Bot } from "@t3tools/tasks-contracts/v1";
 
+export type BotConversationDirection = "outgoing" | "incoming";
+
 export interface ActiveBotConversation {
   readonly environmentId: EnvironmentId;
   readonly hostThreadId: ThreadId;
@@ -10,6 +12,12 @@ export interface ActiveBotConversation {
   readonly currentBot: Bot;
   readonly peerBot: Bot | null;
   readonly peerName: string;
+  /**
+   * Who initiated the target thread relative to `currentBot`:
+   * - `"outgoing"`: `currentBot` sent instructions (`user_message`) and `peerBot` replied (`assistant_message`).
+   * - `"incoming"`: `peerBot` sent instructions (`user_message`) and `currentBot` replied (`assistant_message`).
+   */
+  readonly direction?: BotConversationDirection | undefined;
 }
 
 const listeners = new Set<() => void>();

@@ -1013,10 +1013,24 @@ function timelineEntryIsSteer(entry: TimelineEntry): boolean {
   );
 }
 
+function isPassiveBotSentWorkEntry(
+  entry: Extract<TimelineEntry, { kind: "work" }>["entry"],
+): boolean {
+  if (entry.itemType !== "notification") return false;
+  const item = entry.projectedItem?.item;
+  if (item?.type !== "notification") return false;
+  return (
+    (item.source.kind === "bot_mention" && item.source.step === "sent") ||
+    (item.source.kind === "task_agent_run" && item.source.step === "sent")
+  );
+}
+
 export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
   return (
     (entry.kind === "message" && entry.message.role === "user" && !timelineEntryIsSteer(entry)) ||
-    (entry.kind === "work" && entry.entry.itemType === "notification")
+    (entry.kind === "work" &&
+      entry.entry.itemType === "notification" &&
+      !isPassiveBotSentWorkEntry(entry.entry))
   );
 }
 
@@ -2228,6 +2242,29 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
+      if (isPassiveBotSentWorkEntry(timelineEntry.entry)) {
+        const previousRow = nextRows.at(-1);
+        if (
+          previousRow?.kind === "work" &&
+          !previousRow.isExpandedToolGroup &&
+          previousRow.groupedEntries.length > 0 &&
+          previousRow.groupedEntries.every(isPassiveBotSentWorkEntry)
+        ) {
+          nextRows[nextRows.length - 1] = {
+            ...previousRow,
+            groupedEntries: [...previousRow.groupedEntries, timelineEntry.entry],
+          };
+        } else {
+          nextRows.push({
+            kind: "work",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            groupedEntries: [timelineEntry.entry],
+            isExpandedToolGroup: false,
+          });
+        }
+        continue;
+      }
       if (
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.runId != null && itemizedRunIds.has(timelineEntry.entry.runId)) ||

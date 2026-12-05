@@ -135,6 +135,10 @@ export interface ExperimentalWebComposerRecipient {
 export interface ExperimentalWebNotificationCardProps {
   readonly environmentId: EnvironmentId;
   readonly notification: Extract<OrchestrationV2TurnItem, { type: "notification" }>;
+  /** Consecutive grouped notifications when multiple whispers collapse into one inline row. */
+  readonly groupedNotifications?: ReadonlyArray<
+    Extract<OrchestrationV2TurnItem, { type: "notification" }>
+  >;
   readonly createdAt: string;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId) => void;

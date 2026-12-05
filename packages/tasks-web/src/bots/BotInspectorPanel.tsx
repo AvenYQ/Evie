@@ -839,6 +839,7 @@ function OverviewTab({
                       currentBot: bot,
                       peerBot: item.peerBot,
                       peerName: item.peerName,
+                      direction: item.direction,
                     });
                   }}
                   className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-accent/55 disabled:cursor-default disabled:opacity-65"
@@ -954,6 +955,7 @@ function OverviewTab({
                             currentBot: bot,
                             peerBot: primaryAssignee,
                             peerName: primaryAssignee.agent.name,
+                            direction: "outgoing",
                           });
                         } else {
                           openThread(threadRef, task.latestRun!.threadId);
@@ -1766,6 +1768,7 @@ function TasksAndRoutinesTab({
                                         currentBot: bot,
                                         peerBot: peerAssignee,
                                         peerName: peerAssignee.agent.name,
+                                        direction: "outgoing",
                                       });
                                     } else {
                                       openThread(threadRef, inspectThreadId);

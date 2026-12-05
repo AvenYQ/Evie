@@ -140,7 +140,7 @@ import {
   type BotSectionList,
 } from "./botData.tsx";
 import { BotCollaborationStripView } from "./BotCollaborationStrip.tsx";
-import { BotConversationOverlayView } from "./BotConversationOverlay.tsx";
+import { BotConversationOverlayView, BotDialogueStream } from "./BotConversationOverlay.tsx";
 import { BotMentionNotificationCard } from "./BotMentionNotificationCard.tsx";
 import {
   closeBotConversation,
@@ -152,6 +152,7 @@ export {
   BotAvatar,
   BotCollaborationStripView,
   BotConversationOverlayView,
+  BotDialogueStream,
   BotHeaderPill,
   BotMentionNotificationCard,
   BOTS_ORDER_STORAGE_KEY,
@@ -1783,12 +1784,20 @@ function BotHeaderPill({
   readonly bot: Bot;
   readonly avatarState: ReturnType<typeof botStatusToAvatarState>;
   readonly inspectorOpen: boolean;
-  readonly activeConversation: Pick<ActiveBotConversation, "peerBot" | "peerName"> | null;
+  readonly activeConversation: Pick<
+    ActiveBotConversation,
+    "peerBot" | "peerName" | "direction"
+  > | null;
   readonly workbenchLabel: string;
   readonly onToggleInspector: () => void;
   readonly onCloseConversation: () => void;
 }) {
   if (activeConversation !== null) {
+    const isIncoming = activeConversation.direction === "incoming";
+    const leftBot = isIncoming ? activeConversation.peerBot : bot;
+    const leftName = isIncoming ? activeConversation.peerName : bot.agent.name;
+    const rightBot = isIncoming ? bot : activeConversation.peerBot;
+    const rightName = isIncoming ? bot.agent.name : activeConversation.peerName;
     return (
       <div
         data-bot-chat-header="true"
@@ -1800,25 +1809,34 @@ function BotHeaderPill({
           data-bot-chat-header-trigger="true"
           data-testid="bot-chat-header-dual-pill"
           onClick={onCloseConversation}
-          className="inline-flex h-8 max-w-96 cursor-pointer items-center gap-2 rounded-full border border-border/65 bg-card/75 px-3 text-xs font-medium text-foreground outline-none transition-colors hover:border-border hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-8 max-w-lg cursor-pointer items-center gap-2 rounded-full border border-border/60 bg-card/80 px-3.5 text-xs font-medium text-foreground shadow-sm backdrop-blur-xl outline-none transition-colors duration-150 hover:border-border hover:bg-accent/65 focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            <BotAvatar botId={bot.agent.id} appearance={bot.appearance} size={18} state="idle" />
-            <span className="max-w-32 truncate">{bot.agent.name}</span>
-          </span>
-          <ArrowLeftRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            {activeConversation.peerBot ? (
+            {leftBot ? (
               <BotAvatar
-                botId={activeConversation.peerBot.agent.id}
-                appearance={activeConversation.peerBot.appearance}
+                botId={leftBot.agent.id}
+                appearance={leftBot.appearance}
                 size={18}
                 state="idle"
               />
             ) : (
               <BotIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             )}
-            <span className="max-w-32 truncate">{activeConversation.peerName}</span>
+            <span className="max-w-44 truncate">{leftName}</span>
+          </span>
+          <ArrowLeftRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/80" />
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            {rightBot ? (
+              <BotAvatar
+                botId={rightBot.agent.id}
+                appearance={rightBot.appearance}
+                size={18}
+                state="idle"
+              />
+            ) : (
+              <BotIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="max-w-44 truncate">{rightName}</span>
           </span>
         </button>
       </div>

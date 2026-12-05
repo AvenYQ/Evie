@@ -1,21 +1,23 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import * as Option from "effect/Option";
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
+import { BotIcon } from "lucide-react";
+import ChatMarkdown from "../../../../apps/web/src/components/ChatMarkdown.tsx";
 import { Spinner } from "../../../../apps/web/src/components/ui/spinner.tsx";
-import { ReadOnlyThreadTimeline } from "../../../../apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx";
-import type { TurnItemSource } from "../../../../apps/web/src/components/chat/timelineRowContext.ts";
-import { orchestrationEnvironment } from "../../../../apps/web/src/state/orchestration.ts";
+import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { useEnvironmentThread } from "../../../../apps/web/src/state/threads.ts";
+import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import type { ActiveBotConversation } from "./botConversationStore.ts";
-
-const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
-const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
-const ignore = () => {};
-const renderNoHtml = () => null;
+import {
+  buildBotDialogueState,
+  formatDialogueTimestamp,
+  shouldShowTimestampDivider,
+  type BotDialogueSpeaker,
+} from "./botConversationMessages.ts";
 
 /**
- * Presentational shell for the GrokBot-style in-place Bot-to-Bot conversation view:
- * clean scrollable dialogue body + ONE centered "关闭聊天" pill at the bottom.
+ * Presentational shell for the Grok/WeChat-style in-place Bot-to-Bot conversation view:
+ * serene scrollable two-person chat canvas with soft top fade + ONE centered "关闭聊天" pill at bottom.
  */
 export function BotConversationOverlayView({
   onClose,
@@ -44,8 +46,15 @@ export function BotConversationOverlayView({
       data-testid="bot-conversation-overlay"
       className="absolute inset-0 z-30 flex min-h-0 flex-col bg-background"
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
-      <div className="flex shrink-0 items-center justify-center border-t border-border/40 bg-background/95 px-4 py-3 backdrop-blur-sm">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Soft top fade scrim so messages glide cleanly beneath the frosted top dual-pill */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-7 bg-gradient-to-b from-background via-background/75 to-transparent"
+        />
+        {children}
+      </div>
+      <div className="flex shrink-0 items-center justify-center border-t border-border/35 bg-background/90 px-4 py-3 backdrop-blur-md">
         <button
           type="button"
           data-testid="bot-conversation-close"
@@ -59,9 +68,180 @@ export function BotConversationOverlayView({
   );
 }
 
+function SpeakerAvatar({
+  speaker,
+  working = false,
+}: {
+  readonly speaker: BotDialogueSpeaker;
+  readonly working?: boolean;
+}) {
+  return (
+    <span
+      data-testid="bot-dialogue-avatar"
+      className="mb-1 flex size-6 shrink-0 items-center justify-center"
+    >
+      {speaker.bot ? (
+        <BotAvatar
+          botId={speaker.bot.agent.id}
+          appearance={speaker.bot.appearance}
+          size={22}
+          state={working ? "working" : "idle"}
+          live={working}
+        />
+      ) : (
+        <span className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <BotIcon aria-hidden className="size-3.5" />
+        </span>
+      )}
+    </span>
+  );
+}
+
+function DialogueBubbleRow({
+  speaker,
+  showName,
+  showAvatar,
+  working = false,
+  children,
+}: {
+  readonly speaker: BotDialogueSpeaker;
+  readonly showName: boolean;
+  readonly showAvatar: boolean;
+  readonly working?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div
+      data-testid="bot-dialogue-bubble"
+      data-speaker={speaker.name}
+      className="flex items-end gap-2.5"
+    >
+      {showAvatar ? (
+        <SpeakerAvatar speaker={speaker} working={working} />
+      ) : (
+        <span aria-hidden className="size-6 shrink-0" />
+      )}
+      <div className="min-w-0 max-w-2xl flex-1">
+        {showName ? (
+          <div
+            data-testid="bot-dialogue-speaker-name"
+            className={cn(
+              "mb-1.5 pl-1 text-xs font-medium",
+              speaker.accentColor === null && "text-muted-foreground",
+            )}
+            style={speaker.accentColor ? { color: speaker.accentColor } : undefined}
+          >
+            {speaker.name}
+          </div>
+        ) : null}
+        <div className="rounded-2xl border border-border/50 bg-card/85 px-4 py-3 text-sm leading-relaxed text-foreground/95 shadow-2xs">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
- * Live-connected Bot-to-Bot conversation overlay rendering the target thread's real messages
- * read-only in place over the host Bot's chat canvas.
+ * Pure presentational WeChat/Grok-style two-person chat list (shared by live overlay and browser tests).
+ */
+export function BotDialogueStream({
+  dialogue,
+  scrollRef,
+}: {
+  readonly dialogue: ReturnType<typeof buildBotDialogueState>;
+  readonly scrollRef?: RefObject<HTMLDivElement | null> | undefined;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  return (
+    <div
+      ref={scrollRef}
+      data-testid="bot-dialogue-scroll"
+      className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-6 pb-8 sm:px-8"
+    >
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
+        {dialogue.messages.map((message, index) => {
+          const previous = index > 0 ? dialogue.messages[index - 1]! : null;
+          const next = index + 1 < dialogue.messages.length ? dialogue.messages[index + 1]! : null;
+          const showTimestamp = shouldShowTimestampDivider(
+            previous?.timestampMs ?? null,
+            message.timestampMs,
+          );
+          const nextShowsTimestamp =
+            next !== null && shouldShowTimestampDivider(message.timestampMs, next.timestampMs);
+          const sameAsPrev = previous !== null && previous.role === message.role && !showTimestamp;
+          const sameAsNext = next !== null && next.role === message.role && !nextShowsTimestamp;
+          return (
+            <Fragment key={message.id}>
+              {showTimestamp && message.timestampMs !== null ? (
+                <div
+                  data-testid="bot-dialogue-timestamp"
+                  className="py-1.5 text-center text-xs text-muted-foreground/70 tabular-nums"
+                >
+                  {formatDialogueTimestamp(message.timestampMs, locale)}
+                </div>
+              ) : null}
+              <DialogueBubbleRow
+                speaker={message.speaker}
+                showName={!sameAsPrev}
+                showAvatar={!sameAsNext}
+                working={message.streaming}
+              >
+                <ChatMarkdown
+                  text={message.text}
+                  cwd={undefined}
+                  isStreaming={message.streaming}
+                  streamingId={message.id}
+                  lineBreaks
+                  className="text-sm leading-relaxed text-foreground/95"
+                />
+              </DialogueBubbleRow>
+            </Fragment>
+          );
+        })}
+
+        {dialogue.isResponderWorking ? (
+          <DialogueBubbleRow
+            speaker={dialogue.responder}
+            showName={dialogue.messages.at(-1)?.role !== "responder"}
+            showAvatar
+            working
+          >
+            <div
+              data-testid="bot-dialogue-typing"
+              className="inline-flex items-center gap-2 text-xs text-muted-foreground"
+            >
+              <span className="inline-flex items-center gap-1" aria-hidden>
+                <span className="size-1.5 animate-pulse rounded-full bg-muted-foreground/70" />
+                <span
+                  className="size-1.5 animate-pulse rounded-full bg-muted-foreground/50"
+                  style={{ animationDelay: "150ms" }}
+                />
+                <span
+                  className="size-1.5 animate-pulse rounded-full bg-muted-foreground/35"
+                  style={{ animationDelay: "300ms" }}
+                />
+              </span>
+              <span>{gt`Working…`}</span>
+            </div>
+          </DialogueBubbleRow>
+        ) : null}
+
+        {dialogue.endedWithoutReply !== null ? (
+          <div className="py-2 text-center text-xs text-muted-foreground/75">
+            {dialogue.endedWithoutReply === "failed" ? gt`blocked` : gt`Cancelled`}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Live-connected Bot-to-Bot conversation overlay rendering a pure WeChat/Grok-style two-person
+ * chat record: all bubbles left-aligned with speaker name (in each Bot's color) above and
+ * circular Bot avatar anchored at bottom-left, zero tool calls or system prompts.
  */
 export function BotConversationOverlay({
   conversation,
@@ -74,36 +254,35 @@ export function BotConversationOverlay({
   const { environmentId, targetThreadId } = conversation;
   const threadState = useEnvironmentThread(environmentId, targetThreadId);
   const projection = Option.getOrNull(threadState.data);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledTargetRef = useRef<string | null>(null);
 
-  const turnItemSource = useMemo<TurnItemSource>(
-    () => ({
-      detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
-    }),
-    [environmentId],
+  const dialogue = useMemo(
+    () => (projection === null ? null : buildBotDialogueState(projection, conversation)),
+    [conversation, projection],
   );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-scrolls the chat record on initial load and when new messages arrive near bottom
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || dialogue === null) return;
+    const isInitialForTarget = lastScrolledTargetRef.current !== targetThreadId;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (isInitialForTarget || distanceFromBottom < 120) {
+      el.scrollTop = el.scrollHeight;
+      lastScrolledTargetRef.current = targetThreadId;
+    }
+  }, [dialogue, targetThreadId]);
 
   return (
     <BotConversationOverlayView onClose={onClose}>
-      {projection === null ? (
+      {dialogue === null ? (
         <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
           <Spinner size="sm" />
           <span>{gt`Loading conversation…`}</span>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <ReadOnlyThreadTimeline
-            threadKey={`bot-conv-${encodeURIComponent(targetThreadId)}`}
-            projection={projection}
-            historyControls={undefined}
-            turnItemSource={turnItemSource}
-            attachmentUrls={noAttachmentUrls}
-            onImageExpand={ignore}
-            onFileOpen={ignore}
-            renderHtmlRender={renderNoHtml}
-          >
-            {() => null}
-          </ReadOnlyThreadTimeline>
-        </div>
+        <BotDialogueStream dialogue={dialogue} scrollRef={scrollRef} />
       )}
     </BotConversationOverlayView>
   );

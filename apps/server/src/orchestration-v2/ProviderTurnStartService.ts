@@ -1421,7 +1421,9 @@ export const layer: Layer.Layer<
           ? []
           : projection.turnItems.filter(
               (item): item is Extract<OrchestrationV2TurnItem, { type: "notification" }> =>
-                item.type === "notification" && item.runId === null,
+                item.type === "notification" &&
+                item.runId === null &&
+                !(item.source.kind === "task_agent_run" && item.source.step === "sent"),
             );
       const notificationNote = recordedNotificationsNote(recordedNotifications);
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.

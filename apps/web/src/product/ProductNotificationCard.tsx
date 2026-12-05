@@ -18,6 +18,7 @@ export const hasProductNotificationCard = (kind: OrchestrationV2NotificationSour
 
 export function ProductNotificationCard(props: {
   readonly item: Extract<OrchestrationV2TurnItem, { type: "notification" }>;
+  readonly groupedItems?: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "notification" }>>;
   readonly createdAt: string;
 }) {
   const ctx = use(TimelineRowCtx);
@@ -42,6 +43,7 @@ export function ProductNotificationCard(props: {
     <entry.component
       environmentId={ctx.activeThreadEnvironmentId}
       notification={props.item}
+      {...(props.groupedItems ? { groupedNotifications: props.groupedItems } : {})}
       createdAt={props.createdAt}
       timestampFormat={ctx.timestampFormat}
       onOpenThread={ctx.onOpenThread}

@@ -18,8 +18,9 @@ import {
 import { useBots } from "./botData.tsx";
 
 /**
- * Renders ONE quiet centered whisper ONLY when a receiver Bot's own chat is empty while it is
- * actively handling delegated work. Active chats render nothing at all.
+ * Renders ONE quiet centered whisper when a receiver Bot is handling delegated work from another
+ * Bot (live on any chat, or recent on an empty chat). Outgoing chats stay clean and rely on inline
+ * timeline whispers ("已发消息给 ...").
  */
 export function BotCollaborationStripView({
   items,
@@ -31,15 +32,16 @@ export function BotCollaborationStripView({
   readonly onOpenItem: (item: BotCollaborationItem) => void;
 }) {
   const gt = useGT();
-  if (items.length === 0 || !isEmptyMainChat) return null;
+  const incomingItems = items.filter((item) => item.direction === "incoming");
+  const visibleItems = isEmptyMainChat
+    ? incomingItems
+    : incomingItems.filter((item) => item.status === "live" || item.status === "waiting");
+  if (visibleItems.length === 0) return null;
 
-  const primary = items[0]!;
-  const hasIncomingOrLive = primary.direction === "incoming" || primary.status === "live";
-  if (!hasIncomingOrLive) return null;
-
+  const primary = visibleItems[0]!;
   const isLive = primary.status === "live" || primary.status === "waiting";
   const canOpen = primary.targetThreadId !== null;
-  const remainingCount = items.length - 1;
+  const remainingCount = visibleItems.length - 1;
 
   return (
     <div
@@ -118,11 +120,15 @@ function BotCollaborationStripConnected({
   );
   const thread = useQuietThreadProjection(threadRef);
   const isEmptyChat = (thread?.projection.turnItems.length ?? 0) === 0;
-  // Non-empty chats never render the incoming whisper banner, so skip the 4-RPC snapshot and live
-  // subscription completely unless this receiver chat is actually empty.
+  const hasLiveAssignedRun =
+    bot.latestTaskRun !== null &&
+    bot.latestTaskRun !== undefined &&
+    bot.latestTaskRun.completedAt === null;
+  // Idle non-empty chats never render the incoming whisper banner, so skip the 4-RPC snapshot and
+  // live subscription unless this receiver chat is empty or currently running an assigned task.
   const { items, isEmptyMainChat } = useBotCollaborations(environmentId, bot, {
     bots,
-    enabled: activeConversation === null && isEmptyChat,
+    enabled: activeConversation === null && (isEmptyChat || hasLiveAssignedRun),
   });
 
   if (activeConversation !== null) {
@@ -144,6 +150,7 @@ function BotCollaborationStripConnected({
           currentBot: bot,
           peerBot: item.peerBot,
           peerName: item.peerName,
+          direction: item.direction,
         });
       }}
     />

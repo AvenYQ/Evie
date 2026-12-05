@@ -3333,3 +3333,119 @@ it.live("bot tools answer invalid arguments with what is wrong and what is allow
     }),
   ),
 );
+
+it.live(
+  "records an immediate sent whisper in the dispatching bot's chat when assigning a task to another bot, never for self-assignment",
+  () =>
+    runSlice("bot-dispatch-sent-whisper", ({ cwd, sendAsPerson, v2Runs, threads }) =>
+      Effect.gen(function* () {
+        const bots = yield* BotService;
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        yield* projects.apply({
+          sequence: 1,
+          eventId: EventId.make("dispatch-whisper-project"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: timestamp,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId,
+            title: "Cabinet",
+            workspaceRoot: cwd,
+            defaultModelSelection: agentModel,
+            scripts: [],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        });
+        const chief = yield* bots.save({
+          id: TaskAgentId.make("chief-bot"),
+          projectId,
+          allowedProjectIds: [projectId],
+          name: "内阁首辅·张居正",
+          config: agent.config,
+        });
+        const minister = yield* bots.save({
+          id: TaskAgentId.make("minister-bot"),
+          projectId,
+          allowedProjectIds: [projectId],
+          name: "历局·徐光启",
+          config: agent.config,
+        });
+        const held = yield* sendAsPerson(chief.threadId, `派发给徐光启。 ${HOLD}`);
+        yield* eventually(
+          "chief bot turn running",
+          v2Runs(chief.threadId).pipe(
+            Effect.map((runs) =>
+              Option.fromNullishOr(
+                runs.find((run) => run.id === held.run.id && run.status === "running"),
+              ),
+            ),
+          ),
+        );
+
+        const created = yield* callTaskTool(chief.threadId, "task_create", {
+          projectId,
+          title: "合流文本门禁核心提交",
+          description: "请在独立 worktree 完成合流与全绿验收。",
+          status: "To Do",
+          audience: "agent",
+          tags: [`bot:${minister.agent.id}`],
+        });
+        assert.isFalse(created.isError, created.text);
+
+        const sentNotice = yield* eventually(
+          "dispatch whisper recorded in chief bot chat",
+          threads
+            .getThreadRecords(chief.threadId, ["turnItems"], { turnItemTypes: ["notification"] })
+            .pipe(
+              Effect.map((records) =>
+                Option.fromNullishOr(
+                  records.turnItems.find(
+                    (item) =>
+                      item.type === "notification" &&
+                      item.source.kind === "task_agent_run" &&
+                      item.source.step === "sent",
+                  ),
+                ),
+              ),
+            ),
+        );
+        assert(sentNotice.type === "notification");
+        assert.isNull(sentNotice.runId);
+        assert(sentNotice.source.kind === "task_agent_run");
+        assert.strictEqual(sentNotice.source.step, "sent");
+        assert.strictEqual(sentNotice.source.agentId, minister.agent.id);
+        assert.strictEqual(sentNotice.source.agentName, "历局·徐光启");
+        assert.isString(sentNotice.source.childThreadId);
+
+        // Assigning background work to self must NOT record a "Messaged <self>" whisper.
+        const selfAssigned = yield* callTaskTool(chief.threadId, "bot_assign", {
+          title: "首辅自行整理备忘",
+          description: "自行处理。",
+          requestId: "self-work-1",
+        });
+        assert.isFalse(selfAssigned.isError, selfAssigned.text);
+        const repository = yield* TaskRepository;
+        yield* eventually(
+          "chief self run started",
+          repository
+            .searchAgentRuns({ agentId: chief.agent.id, limit: 5 })
+            .pipe(Effect.map((runs) => (runs.length > 0 ? Option.some(runs[0]!) : Option.none()))),
+        );
+        const allSentNotices = (yield* threads.getThreadRecords(chief.threadId, ["turnItems"], {
+          turnItemTypes: ["notification"],
+        })).turnItems.filter(
+          (item) =>
+            item.type === "notification" &&
+            item.source.kind === "task_agent_run" &&
+            item.source.step === "sent",
+        );
+        assert.lengthOf(allSentNotices, 1);
+      }),
+    ),
+);

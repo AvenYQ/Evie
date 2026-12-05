@@ -1,7 +1,11 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
+import {
+  hasProductNotificationCard,
+  ProductNotificationCard,
+} from "../../product/ProductNotificationCard";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
@@ -99,6 +103,28 @@ export const WorkGroupSection = memo(function WorkGroupSection({
         groupedEntries={groupedEntries}
         workspaceRoot={workspaceRoot}
       />
+    );
+  }
+
+  if (
+    nonEmptyEntries.length > 1 &&
+    nonEmptyEntries.every((entry) => {
+      const item = entry.projectedItem?.item;
+      return item?.type === "notification" && hasProductNotificationCard(item.source.kind);
+    })
+  ) {
+    const groupedItems = nonEmptyEntries.map(
+      (entry) =>
+        entry.projectedItem!.item as Extract<OrchestrationV2TurnItem, { type: "notification" }>,
+    );
+    return (
+      <section aria-label={gt`Activity`}>
+        <ProductNotificationCard
+          item={groupedItems[0]!}
+          groupedItems={groupedItems}
+          createdAt={nonEmptyEntries[0]!.createdAt}
+        />
+      </section>
     );
   }
 

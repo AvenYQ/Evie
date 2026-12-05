@@ -13,6 +13,7 @@ import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import {
   BotCollaborationStripView,
   BotConversationOverlayView,
+  BotDialogueStream,
   BotHeaderPill,
   BotMentionNotificationCard,
 } from "@t3tools/tasks-web/bots";
@@ -290,25 +291,32 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                 </div>
                 <div className="relative min-h-0 flex-1">
                   <BotConversationOverlayView onClose={onCloseOverlay}>
-                    <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
-                      <div className="space-y-1">
-                        <div className="text-2xs font-medium text-muted-foreground">
-                          内阁首辅·张居正
-                        </div>
-                        <div className="max-w-lg rounded-2xl bg-muted/55 px-3.5 py-2.5 text-xs leading-relaxed text-foreground/90">
-                          请先完成 Evie 文本审计阶段 1 全量盘点，把约束直接转化为可执行测试与 lint
-                          门禁。
-                        </div>
-                      </div>
-                      <div className="space-y-1">
-                        <div className="text-2xs font-medium text-muted-foreground">
-                          历局·徐光启
-                        </div>
-                        <div className="max-w-lg rounded-2xl bg-muted/55 px-3.5 py-2.5 text-xs leading-relaxed text-foreground/90">
-                          已接令开工，已完成首轮盘点并登记 18 组消融方案，执行完毕后立即回禀内阁。
-                        </div>
-                      </div>
-                    </div>
+                    <BotDialogueStream
+                      dialogue={{
+                        initiator: { bot: zhang, name: zhang.agent.name, accentColor: "#4A86E8" },
+                        responder: { bot: xu, name: xu.agent.name, accentColor: "#4E9A74" },
+                        messages: [
+                          {
+                            id: "d-1",
+                            role: "initiator",
+                            speaker: { bot: zhang, name: zhang.agent.name, accentColor: "#4A86E8" },
+                            text: "**Evie 文本审计阶段 1**\n\n请先完成全量盘点，把约束直接转化为可执行测试与 lint 门禁。",
+                            timestampMs: new Date(2026, 11, 6, 4, 49).getTime(),
+                            streaming: false,
+                          },
+                          {
+                            id: "d-2",
+                            role: "responder",
+                            speaker: { bot: xu, name: xu.agent.name, accentColor: "#4E9A74" },
+                            text: "已接令开工，已完成首轮盘点并登记 18 组消融方案，执行完毕后立即回禀内阁。",
+                            timestampMs: new Date(2026, 11, 6, 4, 51).getTime(),
+                            streaming: false,
+                          },
+                        ],
+                        isResponderWorking: false,
+                        endedWithoutReply: null,
+                      }}
+                    />
                   </BotConversationOverlayView>
                 </div>
               </section>
@@ -356,8 +364,20 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       await userEvent.click(screen.getByTestId("bot-collaboration-open-live"));
       expect(onOpenItem).toHaveBeenCalledOnce();
 
-      // 4. Dual-Bot overlay shows [Bot A ⇄ Bot B] pill and centered "关闭聊天" button.
+      // 4. Dual-Bot overlay shows [Bot A ⇄ Bot B] pill, WeChat/Grok bubbles with speaker names + bottom-left avatars, and centered "关闭聊天" button.
       await expect.element(screen.getByTestId("bot-chat-header-dual-pill")).toBeVisible();
+      const dialogueBubbles = screen.container.querySelectorAll(
+        '[data-testid="bot-dialogue-bubble"]',
+      );
+      expect(dialogueBubbles).toHaveLength(2);
+      expect(dialogueBubbles[0]?.getAttribute("data-speaker")).toBe("内阁首辅·张居正");
+      expect(dialogueBubbles[1]?.getAttribute("data-speaker")).toBe("历局·徐光启");
+      expect(screen.container.querySelectorAll('[data-testid="bot-dialogue-avatar"]')).toHaveLength(
+        2,
+      );
+      expect(
+        screen.container.querySelector('[data-testid="bot-dialogue-timestamp"]')?.textContent,
+      ).toBe("12月6日周日 04:49");
       const closeBtn = screen.getByTestId("bot-conversation-close");
       await expect.element(closeBtn).toBeVisible();
 
@@ -474,5 +494,131 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     );
     expect(controls ? getComputedStyle(controls).display : "").toBe("none");
     expect(inlineDetails ? getComputedStyle(inlineDetails).display : "").toBe("none");
+  });
+
+  it("renders grouped right-aligned Grok-style 'Messaged A and B' task_agent_run sent whispers and respects initiator-first dual pill order", async () => {
+    const envId = EnvironmentId.make("local");
+    const zhang = makeBot(
+      "agent-zhang-2",
+      "内阁首辅·张居正",
+      "统揽政务",
+      "thread-zhang-2",
+      "round",
+      "#4A86E8",
+      "openbot-fluffy",
+    );
+    const xu = makeBot(
+      "agent-xu-2",
+      "历局·徐光启",
+      "研发主官",
+      "thread-xu-2",
+      "owl",
+      "#4E9A74",
+      "openbot-glass",
+    );
+    const lu = makeBot(
+      "agent-lu-2",
+      "锦衣卫指挥使·陆炳",
+      "代码审阅",
+      "thread-lu-2",
+      "shield",
+      "#D97757",
+      "openbot-glass",
+    );
+    const onOpenThread = vi.fn();
+
+    const sentXu = {
+      id: TurnItemId.make("notif-sent-xu"),
+      threadId: zhang.threadId,
+      runId: null,
+      type: "notification" as const,
+      outcome: "updated" as const,
+      summary: "Messaged 历局·徐光启",
+      source: {
+        kind: "task_agent_run" as const,
+        step: "sent" as const,
+        agentId: xu.agent.id,
+        agentName: xu.agent.name,
+        childThreadId: ThreadId.make("run-thread-xu"),
+        tasks: [{ id: "task-xu", title: "合流提交", status: "In Progress" }],
+      },
+      startedAt: IsoDateTime.make("2026-12-06T04:49:00.000Z"),
+      updatedAt: IsoDateTime.make("2026-12-06T04:49:00.000Z"),
+      completedAt: IsoDateTime.make("2026-12-06T04:49:00.000Z"),
+    } as unknown as Parameters<typeof BotMentionNotificationCard>[0]["notification"];
+
+    const sentLu = {
+      id: TurnItemId.make("notif-sent-lu"),
+      threadId: zhang.threadId,
+      runId: null,
+      type: "notification" as const,
+      outcome: "updated" as const,
+      summary: "Messaged 锦衣卫指挥使·陆炳",
+      source: {
+        kind: "task_agent_run" as const,
+        step: "sent" as const,
+        agentId: lu.agent.id,
+        agentName: lu.agent.name,
+        childThreadId: ThreadId.make("run-thread-lu"),
+        tasks: [{ id: "task-lu", title: "终审复核", status: "In Progress" }],
+      },
+      startedAt: IsoDateTime.make("2026-12-06T04:49:01.000Z"),
+      updatedAt: IsoDateTime.make("2026-12-06T04:49:01.000Z"),
+      completedAt: IsoDateTime.make("2026-12-06T04:49:01.000Z"),
+    } as unknown as Parameters<typeof BotMentionNotificationCard>[0]["notification"];
+
+    await using screen = await render(
+      <TooltipProvider>
+        <div className="flex flex-col gap-4 bg-background p-4 text-foreground">
+          <BotHeaderPill
+            bot={xu}
+            avatarState="idle"
+            inspectorOpen={false}
+            activeConversation={{
+              peerBot: zhang,
+              peerName: zhang.agent.name,
+              direction: "incoming",
+            }}
+            workbenchLabel="Bot 设定与工作台"
+            onToggleInspector={() => {}}
+            onCloseConversation={() => {}}
+          />
+          <BotMentionNotificationCard
+            environmentId={envId}
+            notification={sentXu}
+            groupedNotifications={[sentXu, sentLu]}
+            createdAt="2026-12-06T04:49:00.000Z"
+            timestampFormat="24-hour"
+            onOpenThread={onOpenThread}
+            renderMarkdown={(text) => <span>{text}</span>}
+            botsOverride={[zhang, xu, lu]}
+          />
+        </div>
+      </TooltipProvider>,
+      { locale: "zh", router: `/${envId}/project-thread` },
+    );
+
+    // Dual-pill keeps initiator (首辅) on the left and responder (徐光启) on the right even when opened from 徐光启.
+    const dualPillText =
+      screen.getByTestId("bot-chat-header-dual-pill").element().textContent ?? "";
+    expect(dualPillText.indexOf("内阁首辅·张居正")).toBeGreaterThanOrEqual(0);
+    expect(dualPillText.indexOf("历局·徐光启")).toBeGreaterThan(
+      dualPillText.indexOf("内阁首辅·张居正"),
+    );
+
+    // Grouped Grok-style right-aligned whisper displays both peers on one line with Chinese "和".
+    const whisper = screen.getByTestId("bot-collaboration-whisper");
+    await expect.element(whisper).toBeVisible();
+    expect(whisper.element().className).toContain("justify-end");
+    const whisperText = whisper.element().textContent ?? "";
+    expect(whisperText).toContain("已发消息给");
+    expect(whisperText).toContain("历局·徐光启");
+    expect(whisperText).toContain("和");
+    expect(whisperText).toContain("锦衣卫指挥使·陆炳");
+
+    const peerButtons = whisper.element().querySelectorAll("button");
+    expect(peerButtons).toHaveLength(2);
+    await userEvent.click(peerButtons[1]!);
+    expect(onOpenThread).toHaveBeenCalledWith("run-thread-lu");
   });
 });

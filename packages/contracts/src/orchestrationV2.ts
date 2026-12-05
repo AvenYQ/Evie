@@ -1593,7 +1593,7 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
-    // Evie task-agent runs that finished for tasks created in this thread.
+    // Evie task-agent runs dispatched from or finished for tasks created in this thread.
     Schema.Struct({
       kind: Schema.Literal("task_agent_run"),
       tasks: Schema.Array(
@@ -1606,6 +1606,12 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       ),
       /** The run's own thread, when the notification reports one run. */
       childThreadId: Schema.optional(ThreadId),
+      /** Dispatch vs completion step; omitted on legacy completion notifications. */
+      step: Schema.optional(Schema.Literals(["sent", "reply"])),
+      /** Executing agent id, when known at notification time. */
+      agentId: Schema.optional(TrimmedNonEmptyString),
+      /** Executing agent display name, when known at notification time. */
+      agentName: Schema.optional(TrimmedNonEmptyString),
     }),
     Schema.Struct({ kind: Schema.Literal("system") }),
     // A change to an agent's memory, shown to the user. The model learns memory changes from

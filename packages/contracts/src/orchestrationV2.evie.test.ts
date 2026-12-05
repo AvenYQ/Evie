@@ -20,6 +20,14 @@ describe("agent memory, bot mentions and project moves", () => {
         botThreadId: "bot-thread",
         step: "reply",
       },
+      {
+        kind: "task_agent_run",
+        tasks: [{ id: "task-1", title: "Audit text", status: "In Progress" }],
+        childThreadId: "run-thread-1",
+        step: "sent",
+        agentId: "bot-2",
+        agentName: "Xu Guangqi",
+      },
     ] as const;
     for (const source of sources) {
       const decoded = decodeSource(source);
