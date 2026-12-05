@@ -6,16 +6,17 @@
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { setSidebarCompactForTests } from "../adaptiveSidebar/adaptiveSidebar";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { BotsSection } from "@t3tools/tasks-web/bots";
 import {
   BOTS_ORGANIZATION_STORAGE_KEY,
+  BotsSection,
   resetBotOrganizationCacheForTests,
-} from "../../../../packages/tasks-web/src/bots/botOrganization.ts";
+} from "@t3tools/tasks-web/bots";
 
 function makeBot(input: {
   readonly id: string;
@@ -82,9 +83,12 @@ describe("Evie Grok-Bot sidebar section", () => {
     stack.defer(() => {
       window.localStorage.removeItem("evie:sidebar:sections-open");
       window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      setSidebarCompactForTests(false);
       window.localStorage.removeItem("evie:sidebar-compact");
       resetBotOrganizationCacheForTests();
     });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
 
     const envId = EnvironmentId.make("local");
     const vave = makeBot({
@@ -122,11 +126,13 @@ describe("Evie Grok-Bot sidebar section", () => {
     resetBotOrganizationCacheForTests();
 
     await using screen = await render(
-      <SidebarProvider>
-        <TooltipProvider>
-          <BotsSection lists={[{ environmentId: envId, bots: [vave, atlas], loaded: true }]} />
-        </TooltipProvider>
-      </SidebarProvider>,
+      <div style={{ width: 236 }}>
+        <SidebarProvider>
+          <TooltipProvider>
+            <BotsSection lists={[{ environmentId: envId, bots: [vave, atlas], loaded: true }]} />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
       { router: `/bots?environment=${envId}&bot=${encodeURIComponent(vave.agent.id)}` },
     );
 
@@ -170,9 +176,11 @@ describe("Evie Grok-Bot sidebar section", () => {
     using stack = new DisposableStack();
     stack.defer(() => {
       window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      setSidebarCompactForTests(false);
       window.localStorage.removeItem("evie:sidebar-compact");
       resetBotOrganizationCacheForTests();
     });
+    await page.viewport(1280, 800);
 
     const envId = EnvironmentId.make("local");
     const vave = makeBot({
@@ -192,7 +200,7 @@ describe("Evie Grok-Bot sidebar section", () => {
       icon: "cloud",
     });
 
-    window.localStorage.setItem("evie:sidebar-compact", "true");
+    setSidebarCompactForTests(true);
     window.localStorage.setItem(
       BOTS_ORGANIZATION_STORAGE_KEY,
       JSON.stringify({

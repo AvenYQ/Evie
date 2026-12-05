@@ -68,10 +68,7 @@ export function SidebarFixedSections({ hidden = false }: SidebarFixedSectionsPro
         </div>
       ) : null}
       {HAS_SIDEBAR_SECTIONS ? (
-        <div
-          data-testid="sidebar-bots-slot"
-          className="[[data-sidebar-compact=false]_&]:border-b [[data-sidebar-compact=false]_&]:border-sidebar-border/45 [[data-sidebar-compact=false]_&]:pb-2"
-        >
+        <div data-testid="sidebar-bots-slot" className="[[data-sidebar-compact=false]_&]:pb-1">
           <ProductSidebarSections placement="top" />
         </div>
       ) : null}

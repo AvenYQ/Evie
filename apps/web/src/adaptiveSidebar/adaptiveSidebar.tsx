@@ -124,6 +124,10 @@ export function toggleSidebarCompact() {
   compactStore.toggle();
 }
 
+export function setSidebarCompactForTests(compact: boolean) {
+  compactStore.set(compact);
+}
+
 function writeFullSidebarWidth(width: number) {
   try {
     setLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, width, Schema.Finite);

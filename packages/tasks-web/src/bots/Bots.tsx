@@ -106,6 +106,7 @@ import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import { botStatusToAvatarState, resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
 import { BOTS_ORDER_STORAGE_KEY, botOrderKey, orderBots } from "./botOrder.ts";
 import {
+  BOTS_ORGANIZATION_STORAGE_KEY,
   assignBotToGroup,
   botGroupIdOf,
   botGroupNameOf,
@@ -113,6 +114,7 @@ import {
   deleteBotGroup,
   partitionBots,
   renameBotGroup,
+  resetBotOrganizationCacheForTests,
   toggleBotGroupCollapsed,
   togglePinBot,
   updateBotOrganization,
@@ -135,7 +137,12 @@ import {
   type BotSectionList,
 } from "./botData.tsx";
 
-export { BOTS_ORDER_STORAGE_KEY, botOrderKey };
+export {
+  BOTS_ORDER_STORAGE_KEY,
+  BOTS_ORGANIZATION_STORAGE_KEY,
+  botOrderKey,
+  resetBotOrganizationCacheForTests,
+};
 
 export const BOT_INSPECTOR_SURFACE_ID = "bot.inspector";
 
@@ -280,12 +287,18 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
     );
   }
   return (
-    <div data-testid="sidebar-bots-container" className="flex flex-col gap-0.5">
+    <div data-testid="sidebar-bots-container" className="flex flex-col gap-0">
       <div
         data-testid="sidebar-bots-header"
-        className="mx-0.5 flex h-7 items-center justify-between gap-1"
+        data-weft-section="sidebar-bots-header"
+        className="group/sidebar-section relative mx-0.5 flex h-7 items-center justify-between gap-1"
       >
-        <span className="px-2 text-xs font-medium text-sidebar-muted-foreground">{gt`Bots`}</span>
+        <span
+          data-sidebar-section-label=""
+          className="px-2 text-sm font-normal text-sidebar-foreground"
+        >
+          {gt`Bots`}
+        </span>
         <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
           <SidebarHeaderIconButton
             data-testid="sidebar-bots-new-button"
@@ -334,9 +347,18 @@ function UnavailableComputerBots({ environmentId }: { readonly environmentId: En
       ).map(({ bot }) => bot);
   if (!connected && lastBots.length === 0) return null;
   return (
-    <div data-testid="sidebar-bots-container" className="flex flex-col gap-0.5">
-      <div data-testid="sidebar-bots-header" className="mx-0.5 flex h-7 items-center gap-1">
-        <span className="px-2 text-xs font-medium text-sidebar-muted-foreground">{gt`Bots`}</span>
+    <div data-testid="sidebar-bots-container" className="flex flex-col gap-0">
+      <div
+        data-testid="sidebar-bots-header"
+        data-weft-section="sidebar-bots-header"
+        className="group/sidebar-section relative mx-0.5 flex h-7 items-center gap-1"
+      >
+        <span
+          data-sidebar-section-label=""
+          className="px-2 text-sm font-normal text-sidebar-foreground"
+        >
+          {gt`Bots`}
+        </span>
       </div>
       {connected ? (
         <div
@@ -456,10 +478,11 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     <div
       data-testid="sidebar-bots-container"
       data-evie-bots-section=""
-      className="flex flex-col gap-1"
+      className="flex flex-col gap-0"
     >
       <div
         data-testid="sidebar-bots-header"
+        data-weft-section="sidebar-bots-header"
         className="group/sidebar-section relative mx-0.5 flex h-7 items-center gap-1"
       >
         <button
@@ -467,9 +490,11 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           data-testid="sidebar-bots-toggle"
           aria-expanded={open}
           onClick={toggle}
-          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          <span className="min-w-0 truncate">{gt`Bots`}</span>
+          <span data-sidebar-section-label="" className="min-w-0 truncate">
+            {gt`Bots`}
+          </span>
           <ChevronDownIcon
             aria-hidden
             className={cn(
@@ -503,7 +528,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       </div>
 
       {open ? (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5 pt-0.5">
           {partitioned.pinned.length > 0 ? (
             <PinnedBotsStage
               entries={partitioned.pinned}
@@ -524,7 +549,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           {creatingGroup !== null ? (
             <div
               data-testid="sidebar-bots-create-group-row"
-              className="mx-1.5 flex items-center gap-1.5 rounded-lg bg-sidebar-row-hover/60 px-2 py-1.5 ring-1 ring-inset ring-sidebar-border/70"
+              className="flex items-center gap-1.5 rounded-lg bg-sidebar-row-hover/60 px-2 py-1.5 ring-1 ring-inset ring-sidebar-border/70"
             >
               <FolderIcon aria-hidden className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
               <input
@@ -595,7 +620,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
               type="button"
               data-testid="sidebar-bots-empty-cta"
               onClick={create}
-              className="mx-1.5 flex cursor-pointer items-center gap-2.5 rounded-xl border border-dashed border-sidebar-border/80 bg-sidebar-row-hover/30 px-3 py-2.5 text-left transition-all duration-200 hover:border-sidebar-border hover:bg-sidebar-row-hover/70"
+              className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-dashed border-sidebar-border/80 bg-sidebar-row-hover/30 px-3 py-2.5 text-left transition-all duration-200 hover:border-sidebar-border hover:bg-sidebar-row-hover/70"
             >
               <BotAvatar
                 botId="evie-starter-bot"

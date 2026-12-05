@@ -124,11 +124,13 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   gap: 0;
 }
 
-/* Section headers ("Projects", "Chats"): 40px row, 36px box, same typography as Tasks (14px/400),
-   left-aligned label with trailing chevron, single 1px top divider (8px above, 4px below). */
+/* Section headers ("Bots", "Projects", "Chats"): 40px row, 36px box, unified 14px/400 typography,
+   left-aligned label (x16) with trailing chevron, single 1px top divider (10px above, 6px below). */
 [data-app-sidebar] [data-weft-section] {
   margin-inline: 0;
   height: 40px;
+  display: flex;
+  align-items: center;
   margin-block-end: 0;
 
   &:first-child {
@@ -149,7 +151,8 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     pointer-events: none;
   }
 
-  & > button {
+  & > button,
+  & > [data-sidebar-section-label] {
     height: 36px;
     border-radius: 8px;
     padding-inline: 8px;
@@ -158,11 +161,36 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     font-size: 0.875rem;
     font-weight: 400;
     color: var(--sidebar-foreground);
-
-    &:hover {
-      background: var(--sidebar-row-hover);
-    }
   }
+
+  & > [data-sidebar-section-label] {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  & > button:hover {
+    background: var(--sidebar-row-hover);
+  }
+}
+
+/* Top fixed section header ("Bots"): shares the exact [data-weft-section] geometry without a
+   top divider under the search bar. */
+[data-app-sidebar] [data-testid="sidebar-fixed-sections"] [data-weft-section] {
+  margin-block-start: 0;
+
+  &::before {
+    display: none;
+  }
+}
+
+/* Flat mode: when the first list section ("Chats") immediately follows the top Bots slot without
+   pinned drag markers, match the 10px breathing room above its single divider. */
+[data-app-sidebar]
+  [data-testid="sidebar-fixed-sections"]
+  + [data-sidebar="group"]
+  ul[role="presentation"]
+  > [data-weft-section]:first-child {
+  margin-block-start: 11px;
 }
 
 /* Project folder rows: 40px row pitch, 36px visible box, 8px radius, 12px chevron x24, title x38. */

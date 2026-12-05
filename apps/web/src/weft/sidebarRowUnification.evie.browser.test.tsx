@@ -3,12 +3,15 @@ import "./sidebar-compact.css";
 import "./weft.css";
 
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { BotsSection } from "@t3tools/tasks-web/bots";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { setSidebarCompactForTests } from "../adaptiveSidebar/adaptiveSidebar";
 import ThreadSidebar from "../components/Sidebar";
 import { Sidebar, SidebarProvider } from "../components/ui/sidebar";
+import { TooltipProvider } from "../components/ui/tooltip";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -20,6 +23,25 @@ import { useUiStateStore } from "../uiStateStore";
 vi.mock("../state/entities", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
+vi.mock("../product/FeatureRpc", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../product/FeatureRpc")>();
+  return {
+    ...actual,
+    useExperimentalFeatureRpcPermission: () => true,
+  };
+});
+vi.mock("../product/ProductSlots", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../product/ProductSlots")>();
+  return {
+    ...actual,
+    ProductSidebarSections: (props?: { readonly placement?: "top" | "inline" }) =>
+      props?.placement === "top" ? (
+        <BotsSection
+          lists={[{ environmentId: EnvironmentId.make("local"), bots: [], loaded: true }]}
+        />
+      ) : null,
+  };
+});
 vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
   isCommandPaletteOpen: () => false,
@@ -77,10 +99,13 @@ describe("Evie sidebar row unification", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     stack.defer(() => {
       window.localStorage.removeItem("evie:sidebar:sections-open");
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
       useUiStateStore.getState().setSidebarProjectScopeKeys([]);
       document.documentElement.classList.remove("dark");
       document.documentElement.removeAttribute("data-theme-id");
     });
+    setSidebarCompactForTests(false);
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
 
     const envId = EnvironmentId.make("local");
@@ -135,11 +160,17 @@ describe("Evie sidebar row unification", () => {
 
     await using screen = await render(
       <div style={{ width: 236, height: 760 }}>
-        <SidebarProvider defaultOpen style={{ "--sidebar-width": "236px" } as React.CSSProperties}>
-          <Sidebar side="left" collapsible="offcanvas" data-app-sidebar="">
-            <ThreadSidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-          </Sidebar>
-        </SidebarProvider>
+        <TooltipProvider>
+          <SidebarProvider
+            defaultOpen
+            data-sidebar-compact="false"
+            style={{ "--sidebar-width": "236px" } as React.CSSProperties}
+          >
+            <Sidebar side="left" collapsible="offcanvas" data-app-sidebar="">
+              <ThreadSidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+            </Sidebar>
+          </SidebarProvider>
+        </TooltipProvider>
       </div>,
       { router: "/tasks" },
     );
@@ -186,11 +217,16 @@ describe("Evie sidebar row unification", () => {
     expect(getComputedStyle(newThreadButton).borderRadius).toBe("8px");
     expect(Math.abs(relRight(newThreadBox.right) - 8)).toBeLessThanOrEqual(1);
 
-    // 2. Legacy Tasks/Workers sidebar nav rows stay hidden while Bots lives in the top rail.
+    // 2. Legacy Tasks/Workers sidebar nav rows stay hidden while Bots lives in the top rail
+    //    without a duplicate bottom border above the Projects ::before divider.
     expect(screen.container.querySelector('[data-testid="sidebar-nav-section"]')).toBeNull();
+    const botsSlot = screen.getByTestId("sidebar-bots-slot").element() as HTMLElement;
+    expect(getComputedStyle(botsSlot).borderBottomWidth).toBe("0px");
 
-    // 3. Section headers ("Projects", "Chats"): 40px row, 36px button, unified typography,
-    //    left-aligned label (~x16) with trailing chevron, single 1px top divider
+    // 3. Section headers ("Bots", "Projects", "Chats"): same hierarchy level — 40px row,
+    //    36px button, identical typography (14px/400/sidebar-foreground), left-aligned label
+    //    (~x16) with trailing chevron, and single 1px top divider on Projects & Chats only.
+    const botsHeader = screen.getByTestId("sidebar-bots-header").element() as HTMLElement;
     const projectsHeader = screen
       .getByTestId("sidebar-projects-group-header")
       .element() as HTMLElement;
@@ -199,9 +235,10 @@ describe("Evie sidebar row unification", () => {
       projectsHeader.querySelector<HTMLElement>("[data-sidebar-section-label]")!,
     );
     expect(projectsLabelStyle.fontWeight).toBe("400");
-    for (const [header, name] of [
-      [projectsHeader, "Projects"],
-      [chatsHeader, "Chats"],
+    for (const [header, name, expectTopDivider] of [
+      [botsHeader, "Bots", false],
+      [projectsHeader, "Projects", true],
+      [chatsHeader, "Chats", true],
     ] as const) {
       assertRowPitch(header, `${name} header`);
       const headerButton = header.querySelector<HTMLElement>(":scope > button")!;
@@ -221,14 +258,40 @@ describe("Evie sidebar row unification", () => {
         labelEl.getBoundingClientRect().left,
       );
 
-      // Single continuous 1px top partition divider on the section header li.
+      const headerStyle = getComputedStyle(header);
+      expect(headerStyle.borderTopWidth, `${name} borderTopWidth`).toBe("0px");
+      expect(headerStyle.paddingTop, `${name} paddingTop`).toBe("0px");
       const divider = getComputedStyle(header, "::before");
-      expect(divider.content).not.toBe("none");
-      expect(divider.height).toBe("1px");
-      expect(divider.left).toBe("0px");
-      expect(divider.right).toBe("0px");
-      expect(divider.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      if (expectTopDivider) {
+        // Single continuous 1px top partition divider on Projects & Chats (no duplicate border-t).
+        expect(divider.content).not.toBe("none");
+        expect(divider.height).toBe("1px");
+        expect(divider.left).toBe("0px");
+        expect(divider.right).toBe("0px");
+        expect(divider.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      } else {
+        // Bots sits directly below the search bar with no top divider.
+        expect(divider.display).toBe("none");
+      }
     }
+
+    // Bots card, Projects folder, and Chats row share consistent section divider spacing.
+    const botsEmptyCta = screen.getByTestId("sidebar-bots-empty-cta").element() as HTMLElement;
+    const botsHeaderButton = botsHeader.querySelector<HTMLElement>(":scope > button")!;
+    const projectsHeaderButton = projectsHeader.querySelector<HTMLElement>(":scope > button")!;
+    const chatsHeaderButton = chatsHeader.querySelector<HTMLElement>(":scope > button")!;
+    const botsHeaderToCardGap =
+      botsEmptyCta.getBoundingClientRect().top - botsHeaderButton.getBoundingClientRect().bottom;
+    expect(Math.abs(botsHeaderToCardGap - 4)).toBeLessThanOrEqual(1);
+    const botsDividerTop = projectsHeader.getBoundingClientRect().top - 5;
+    const botsGapAboveDivider = botsDividerTop - botsEmptyCta.getBoundingClientRect().bottom;
+    expect(Math.abs(botsGapAboveDivider - 10)).toBeLessThanOrEqual(2);
+    const projectsGapBelowDivider =
+      projectsHeaderButton.getBoundingClientRect().top - (botsDividerTop + 1);
+    const chatsDividerTop = chatsHeader.getBoundingClientRect().top - 5;
+    const chatsGapBelowDivider =
+      chatsHeaderButton.getBoundingClientRect().top - (chatsDividerTop + 1);
+    expect(Math.abs(projectsGapBelowDivider - chatsGapBelowDivider)).toBeLessThanOrEqual(1);
 
     // 4. Project folder row + thread rows + Show more row + Chats row (all 40px pitch, 0 gap)
     const folderLi = screen.container.querySelector<HTMLElement>(
