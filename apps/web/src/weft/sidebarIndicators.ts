@@ -378,7 +378,7 @@ export function createWeftSidebarIndicators(list: HTMLUListElement) {
       }
       top += el.offsetTop;
       left += el.offsetLeft;
-      const parent = el.offsetParent;
+      const parent: Element | null = el.offsetParent;
       if (!(parent instanceof HTMLElement)) break;
       if (parent !== list) {
         top += parent.clientTop;
