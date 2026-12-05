@@ -18,6 +18,8 @@ import {
   FolderOpenIcon,
   ListTodoIcon,
   LockIcon,
+  MessageSquareIcon,
+  MessagesSquareIcon,
   PinIcon,
   PinOffIcon,
   PlayIcon,
@@ -94,6 +96,13 @@ import { readTasksWebClient } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import { botStatusToAvatarState, resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
 import { botPage, botsChanged, errorReason, useBots, useBotStatus } from "./botData.tsx";
+import {
+  useBotCollaborations,
+  useBotTasksSnapshot,
+  type BotCollaborationItem,
+  type BotCollaborationStatus,
+} from "./botCollaborations.ts";
+import { BotMountedFolders, countExtraMountedFolders } from "./BotMountedFolders.tsx";
 import { botOrderKey } from "./botOrder.ts";
 import { togglePinBot, updateBotOrganization, useBotOrganization } from "./botOrganization.ts";
 import { formatBotMemoryMarkdown } from "./botWorkbenchPref.ts";
@@ -101,16 +110,15 @@ import {
   filterBotWorkbenchTasks,
   isTaskCompletedStatus,
   matchesFileCategory,
-  mergeBotWorkbenchTasks,
   nextToggledTaskStatus,
   splitFilePath,
-  visibleTaskTags,
+  splitTaskTagsAndBots,
   type WorkbenchFileCategory,
   type WorkbenchTaskFilter,
   type WorkbenchTaskItem,
 } from "./botWorkbenchHelpers.ts";
 
-type CockpitTab = "overview" | "tasks" | "memory" | "materials";
+type CockpitTab = "overview" | "chats" | "tasks" | "memory" | "materials";
 
 export default function BotInspectorPanel({
   environmentId,
@@ -164,65 +172,9 @@ export default function BotInspectorPanel({
     );
   }
 
-  return <BotCockpitContent key={bot.agent.id} environmentId={environmentId} bot={bot} />;
-}
-
-function useBotTasksLive(environmentId: EnvironmentId, bot: Bot) {
-  const client = readTasksWebClient(environmentId);
-  const [tasks, setTasks] = useState<ReadonlyArray<WorkbenchTaskItem>>([]);
-  const [runs, setRuns] = useState<ReadonlyArray<TaskAgentRun>>([]);
-  const [loading, setLoading] = useState(true);
-
-  const fetchSnapshot = useCallback(async () => {
-    const [threadRes, taggedRes, runsRes] = await Promise.all([
-      client.tasks.threadTasks({ threadId: bot.threadId, limit: 50 }).catch(() => ({ tasks: [] })),
-      client.tasks
-        .search({ tags: [`bot:${bot.agent.id}`], archive: "active", limit: 50 })
-        .catch(() => ({ tasks: [] })),
-      client.agents.searchRuns({ agentId: bot.agent.id, limit: 15 }).catch(() => ({ runs: [] })),
-    ]);
-    return {
-      runs: runsRes.runs,
-      tasks: mergeBotWorkbenchTasks({
-        threadTasks: threadRes.tasks,
-        taggedTasks: taggedRes.tasks,
-        runs: runsRes.runs,
-      }),
-    };
-  }, [client, bot.agent.id, bot.threadId]);
-
-  const reload = useCallback(async () => {
-    const next = await fetchSnapshot();
-    setRuns(next.runs);
-    setTasks(next.tasks);
-    setLoading(false);
-  }, [fetchSnapshot]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads tasks/runs and subscribes to live task changes for this bot
-  useEffect(() => {
-    let active = true;
-    const sync = () => {
-      void fetchSnapshot().then((next) => {
-        if (!active) return;
-        setRuns(next.runs);
-        setTasks(next.tasks);
-        setLoading(false);
-      });
-    };
-    sync();
-    const unsubscribe = client.tasks.subscribe((event) => {
-      if (!active) return;
-      if (event.kind === "changed" && (event.listChanged || event.runsChanged)) {
-        sync();
-      }
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [client, fetchSnapshot]);
-
-  return { tasks, runs, loading, reload };
+  return (
+    <BotCockpitContent key={bot.agent.id} environmentId={environmentId} bot={bot} bots={bots} />
+  );
 }
 
 function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
@@ -275,13 +227,27 @@ function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
 export function BotCockpitContent({
   environmentId,
   bot,
+  bots: botsProp,
+  initialCollaborations,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
+  readonly bots?: ReadonlyArray<Bot>;
+  readonly initialCollaborations?: ReadonlyArray<BotCollaborationItem>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
+  const { bots: liveBots } = useBots(environmentId);
+  const allBots = botsProp ?? liveBots;
+  const botsByAgentId = useMemo(() => {
+    const map = new Map<string, Bot>();
+    map.set(bot.agent.id, bot);
+    for (const entry of allBots) {
+      map.set(entry.agent.id, entry);
+    }
+    return map;
+  }, [bot, allBots]);
   const status = useBotStatus(environmentId, bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
   const resolvedAvatar = resolveBotAvatarConfig(bot.agent.id, bot.appearance);
@@ -308,13 +274,28 @@ export function BotCockpitContent({
       isPrivateBotWorkspaceProject(project, projectClaims, scratchWorkspaceRoot));
   const displayProjectTitle =
     project === null ? null : isScratchWorkspace ? gt`General sandbox` : project.title;
+  const mountedFolderCount = isScratchWorkspace
+    ? 0
+    : countExtraMountedFolders(project?.trackedFolders);
 
   const [tab, setTab] = useState<CockpitTab>("overview");
   const [openRoutineOnTasks, setOpenRoutineOnTasks] = useState(false);
   const [focusSoulOnMaterials, setFocusSoulOnMaterials] = useState(false);
   const [extracting, setExtracting] = useState(false);
 
-  const tasksLive = useBotTasksLive(environmentId, bot);
+  const tasksLive = useBotTasksSnapshot(environmentId, bot);
+  const collaborationsLive = useBotCollaborations(environmentId, bot, {
+    bots: allBots,
+    tasks: tasksLive.tasks,
+    runs: tasksLive.runs,
+  });
+  const collaborations =
+    initialCollaborations !== undefined && collaborationsLive.items.length === 0
+      ? initialCollaborations
+      : collaborationsLive.items;
+  const activeCollabCount = collaborations.filter(
+    (entry) => entry.status === "live" || entry.status === "waiting",
+  ).length;
   const memoryLive = useBotMemoryLive(environmentId, bot);
   const scheduledQuery = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
@@ -376,18 +357,27 @@ export function BotCockpitContent({
     readonly id: CockpitTab;
     readonly label: string;
     readonly badge?: number;
-    readonly accentBadge?: boolean;
+    readonly badgeTone?: "live" | "amber" | "muted";
   }> = [
     { id: "overview", label: gt`Overview` },
     {
+      id: "chats",
+      label: gt({ context: "bot-to-bot chats tab" })`Chats`,
+      ...(activeCollabCount > 0
+        ? { badge: activeCollabCount, badgeTone: "live" as const }
+        : collaborations.length > 0
+          ? { badge: collaborations.length, badgeTone: "muted" as const }
+          : {}),
+    },
+    {
       id: "tasks",
       label: gt`Tasks`,
-      ...(openTaskCount > 0 ? { badge: openTaskCount } : {}),
+      ...(openTaskCount > 0 ? { badge: openTaskCount, badgeTone: "muted" as const } : {}),
     },
     {
       id: "memory",
       label: gt({ context: "bot memory" })`Memory`,
-      ...(proposalCount > 0 ? { badge: proposalCount, accentBadge: true } : {}),
+      ...(proposalCount > 0 ? { badge: proposalCount, badgeTone: "amber" as const } : {}),
     },
     { id: "materials", label: gt`Files & Soul` },
   ];
@@ -473,11 +463,11 @@ export function BotCockpitContent({
           </div>
         </div>
 
-        {/* Clean 4-Tab Pill Bar: Overview · Tasks · Memory · Files & Soul */}
+        {/* Clean 5-Tab Pill Bar: Overview · Chats · Tasks · Memory · Files & Soul */}
         <div
           role="tablist"
           aria-label={gt`Bot cockpit sections`}
-          className="relative mt-3 grid grid-cols-4 gap-0.5 rounded-xl bg-muted/65 p-1"
+          className="relative mt-3 flex items-center gap-0.5 rounded-xl bg-muted/65 p-1"
         >
           {tabs.map((item) => {
             const active = tab === item.id;
@@ -494,7 +484,8 @@ export function BotCockpitContent({
                   if (item.id !== "materials") setFocusSoulOnMaterials(false);
                 }}
                 className={cn(
-                  "flex cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium transition-all",
+                  "flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium transition-all",
+                  item.id === "materials" && "flex-[1.45]",
                   active
                     ? "bg-background text-foreground shadow-2xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -505,11 +496,13 @@ export function BotCockpitContent({
                   <span
                     className={cn(
                       "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums",
-                      item.accentBadge
-                        ? "bg-amber-500 text-white"
-                        : active
-                          ? "bg-foreground/10 text-foreground"
-                          : "bg-foreground/10 text-muted-foreground",
+                      item.badgeTone === "live"
+                        ? "bg-sky-500 text-white"
+                        : item.badgeTone === "amber"
+                          ? "bg-amber-500 text-white"
+                          : active
+                            ? "bg-foreground/10 text-foreground"
+                            : "bg-foreground/10 text-muted-foreground",
                     )}
                   >
                     {item.badge > 99 ? "99+" : item.badge}
@@ -527,9 +520,12 @@ export function BotCockpitContent({
           <OverviewTab
             environmentId={environmentId}
             bot={bot}
+            botsByAgentId={botsByAgentId}
+            collaborations={collaborations}
             projectTitle={displayProjectTitle}
             projectRoot={project?.workspaceRoot ?? null}
             isPrivateWorkspace={isPrivateWorkspace}
+            mountedFolderCount={mountedFolderCount}
             tasks={tasksLive.tasks}
             runs={tasksLive.runs}
             memories={memoryLive.entries}
@@ -550,10 +546,19 @@ export function BotCockpitContent({
           />
         ) : null}
 
+        {tab === "chats" ? (
+          <CollaborationsTab
+            environmentId={environmentId}
+            bot={bot}
+            collaborations={collaborations}
+          />
+        ) : null}
+
         {tab === "tasks" ? (
           <TasksAndRoutinesTab
             environmentId={environmentId}
             bot={bot}
+            botsByAgentId={botsByAgentId}
             tasks={tasksLive.tasks}
             runs={tasksLive.runs}
             tasksLoading={tasksLive.loading}
@@ -586,6 +591,7 @@ export function BotCockpitContent({
             projectTitle={displayProjectTitle}
             projectRoot={project?.workspaceRoot ?? null}
             isPrivateWorkspace={isPrivateWorkspace}
+            isScratchWorkspace={isScratchWorkspace}
             tasks={tasksLive.tasks}
             focusSoul={focusSoulOnMaterials}
             onConsumedFocusSoul={() => setFocusSoulOnMaterials(false)}
@@ -596,12 +602,242 @@ export function BotCockpitContent({
   );
 }
 
+function collaborationStatusMeta(
+  status: BotCollaborationStatus,
+  gt: ReturnType<typeof useGT>,
+): { readonly label: string; readonly className: string; readonly pulsing: boolean } {
+  switch (status) {
+    case "live":
+      return {
+        label: gt`In conversation`,
+        className: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+        pulsing: true,
+      };
+    case "waiting":
+      return {
+        label: gt`Needs attention`,
+        className: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+        pulsing: true,
+      };
+    case "queued":
+      return {
+        label: gt`Queued`,
+        className: "bg-muted text-muted-foreground",
+        pulsing: false,
+      };
+    case "failed":
+      return {
+        label: gt`Blocked`,
+        className: "bg-destructive/12 text-destructive",
+        pulsing: false,
+      };
+    case "done":
+      return {
+        label: gt`Replied`,
+        className: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
+        pulsing: false,
+      };
+  }
+}
+
+function CollaborationsTab({
+  environmentId,
+  bot,
+  collaborations,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly collaborations: ReadonlyArray<BotCollaborationItem>;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const openThread = useRightPanelStore((state) => state.openThread);
+  const threadRef = useMemo(
+    () => scopeThreadRef(environmentId, bot.threadId as ThreadId),
+    [environmentId, bot.threadId],
+  );
+
+  const activeItems = collaborations.filter(
+    (entry) => entry.status === "live" || entry.status === "waiting",
+  );
+  const historyItems = collaborations.filter(
+    (entry) => entry.status !== "live" && entry.status !== "waiting",
+  );
+
+  const renderCard = (item: BotCollaborationItem) => {
+    const badge = collaborationStatusMeta(item.status, gt);
+    const isLive = item.status === "live" || item.status === "waiting";
+    const showMainChatButton =
+      item.peerChatThreadId !== null && item.peerChatThreadId !== item.targetThreadId;
+    return (
+      <div
+        key={item.key}
+        data-testid="bot-collaboration-card-item"
+        className={cn(
+          "flex flex-col gap-2.5 rounded-2xl border p-3 transition-colors",
+          isLive
+            ? "border-sky-500/30 bg-sky-500/[0.05]"
+            : "border-border/60 bg-card/45 hover:border-border/90",
+        )}
+      >
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted/65">
+            {item.peerBot ? (
+              <BotAvatar
+                botId={item.peerBot.agent.id}
+                appearance={item.peerBot.appearance}
+                size={28}
+                state={
+                  item.status === "live"
+                    ? "working"
+                    : item.status === "waiting"
+                      ? "waiting"
+                      : "idle"
+                }
+                live={isLive}
+              />
+            ) : (
+              <BotIcon aria-hidden className="size-4 text-muted-foreground" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-xs font-semibold text-foreground">
+                {item.direction === "incoming"
+                  ? gt`From ${{ name: item.peerName }}`
+                  : item.peerName}
+              </span>
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.25 text-[10px] font-medium",
+                  badge.className,
+                )}
+              >
+                {badge.pulsing ? (
+                  <span className="size-1 animate-pulse rounded-full bg-current" />
+                ) : null}
+                {badge.label}
+              </span>
+              {item.updatedAt ? (
+                <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                  {formatRelativeTimeLabel(item.updatedAt)}
+                </span>
+              ) : null}
+            </div>
+            {item.peerBot?.agent.config.role ? (
+              <p className="truncate text-[10.5px] text-muted-foreground">
+                {item.peerBot.agent.config.role}
+              </p>
+            ) : null}
+            <p className="mt-1 text-xs font-medium leading-snug text-foreground/95">{item.title}</p>
+          </div>
+        </div>
+
+        {item.sentPreview || item.replyPreview ? (
+          <div className="flex flex-col gap-1.5 rounded-xl bg-background/60 px-2.5 py-2 text-[11px]">
+            {item.sentPreview ? (
+              <div className="flex items-start gap-1.5">
+                <span className="shrink-0 rounded bg-muted px-1 py-0.25 text-[9.5px] font-medium text-muted-foreground">
+                  {item.direction === "incoming" ? gt`Brief` : gt`Sent`}
+                </span>
+                <p className="line-clamp-2 min-w-0 flex-1 leading-relaxed text-muted-foreground">
+                  {item.sentPreview}
+                </p>
+              </div>
+            ) : null}
+            {item.replyPreview ? (
+              <div className="flex items-start gap-1.5">
+                <span className="shrink-0 rounded bg-primary/10 px-1 py-0.25 text-[9.5px] font-medium text-primary">
+                  {gt`Reply`}
+                </span>
+                <p className="line-clamp-3 min-w-0 flex-1 leading-relaxed text-foreground/85">
+                  {item.replyPreview}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-1.5">
+          {showMainChatButton ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: { environmentId, threadId: item.peerChatThreadId! },
+                });
+              }}
+            >
+              <MessageSquareIcon className="size-3" />
+              {gt`Go to bot chat`}
+            </Button>
+          ) : null}
+          {item.targetThreadId ? (
+            <Button
+              size="xs"
+              variant={isLive ? "default" : "outline"}
+              onClick={() => openThread(threadRef, item.targetThreadId!)}
+            >
+              <span>{isLive ? gt`Watch live work` : gt`Open conversation`}</span>
+              <ArrowUpRightIcon className="size-3" />
+            </Button>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">{gt`Waiting to start`}</span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div data-testid="bot-collaborations-tab" className="flex flex-col gap-4">
+      {collaborations.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border/65 px-4 py-8 text-center">
+          <div className="flex size-10 items-center justify-center rounded-2xl bg-muted/65 text-muted-foreground">
+            <MessagesSquareIcon aria-hidden className="size-5" />
+          </div>
+          <p className="text-xs font-medium text-foreground">{gt`No bot-to-bot chats yet`}</p>
+          <p className="max-w-xs text-[11px] leading-relaxed text-muted-foreground">
+            {gt`Mention @another bot here or let this bot delegate work to peers. Every inter-bot conversation appears here so you can click to inspect it side-by-side.`}
+          </p>
+        </div>
+      ) : (
+        <>
+          {activeItems.length > 0 ? (
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
+                <span>{gt`Active conversations (${{ count: activeItems.length }})`}</span>
+              </div>
+              {activeItems.map(renderCard)}
+            </section>
+          ) : null}
+
+          {historyItems.length > 0 ? (
+            <section className="flex flex-col gap-2">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {gt`Recent collaborations (${{ count: historyItems.length }})`}
+              </div>
+              {historyItems.map(renderCard)}
+            </section>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 function OverviewTab({
   environmentId,
   bot,
+  botsByAgentId,
+  collaborations,
   projectTitle,
   projectRoot,
   isPrivateWorkspace,
+  mountedFolderCount,
   tasks,
   runs,
   memories,
@@ -618,9 +854,12 @@ function OverviewTab({
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
+  readonly botsByAgentId: ReadonlyMap<string, Bot>;
+  readonly collaborations: ReadonlyArray<BotCollaborationItem>;
   readonly projectTitle: string | null;
   readonly projectRoot: string | null;
   readonly isPrivateWorkspace: boolean;
+  readonly mountedFolderCount: number;
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly runs: ReadonlyArray<TaskAgentRun>;
   readonly memories: ReadonlyArray<BotMemory>;
@@ -826,6 +1065,91 @@ function OverviewTab({
         </div>
       ) : null}
 
+      {/* 1.5 Bot-to-Bot Conversations Glance Card */}
+      {collaborations.length > 0 ? (
+        <section
+          data-testid="bot-overview-collaborations-card"
+          className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-card/45 p-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <MessagesSquareIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <span>{gt`Bot-to-Bot Chats`}</span>
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                {collaborations.length}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => onGoToTab("chats")}
+              className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <span>{gt`All`}</span>
+              <ArrowRightIcon className="size-3" />
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            {collaborations.slice(0, 3).map((item) => {
+              const badge = collaborationStatusMeta(item.status, gt);
+              const isLive = item.status === "live" || item.status === "waiting";
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  disabled={item.targetThreadId === null}
+                  onClick={() => {
+                    if (item.targetThreadId) openThread(threadRef, item.targetThreadId);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-accent/55 disabled:cursor-default disabled:opacity-70"
+                >
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-muted/65">
+                    {item.peerBot ? (
+                      <BotAvatar
+                        botId={item.peerBot.agent.id}
+                        appearance={item.peerBot.appearance}
+                        size={20}
+                        state={item.status === "live" ? "working" : "idle"}
+                        live={isLive}
+                      />
+                    ) : (
+                      <BotIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {item.direction === "incoming"
+                          ? gt`From ${{ name: item.peerName }}`
+                          : item.peerName}
+                      </span>
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.25 text-[9.5px] font-medium",
+                          badge.className,
+                        )}
+                      >
+                        {badge.pulsing ? (
+                          <span className="size-1 animate-pulse rounded-full bg-current" />
+                        ) : null}
+                        {badge.label}
+                      </span>
+                    </div>
+                    <p className="truncate text-[11px] text-muted-foreground">{item.title}</p>
+                  </div>
+                  {item.targetThreadId ? (
+                    <ArrowUpRightIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       {/* 2. Tasks & Progress Card */}
       <section className="flex flex-col gap-2.5 rounded-2xl border border-border/60 bg-card/45 p-3">
         <div className="flex items-center justify-between gap-2">
@@ -852,6 +1176,12 @@ function OverviewTab({
           <div className="flex flex-col gap-1">
             {openTasks.slice(0, 3).map((task) => {
               const running = task.latestRun !== undefined && task.latestRun.completedAt === null;
+              const { assignedBots } = splitTaskTagsAndBots(
+                task.tags,
+                botsByAgentId,
+                task.latestRun?.agentId,
+              );
+              const primaryAssignee = assignedBots[0]?.bot ?? null;
               return (
                 <div
                   key={task.id}
@@ -873,6 +1203,16 @@ function OverviewTab({
                   >
                     {task.title}
                   </button>
+                  {primaryAssignee && primaryAssignee.agent.id !== bot.agent.id ? (
+                    <span className="inline-flex max-w-24 shrink-0 items-center gap-1 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                      <BotAvatar
+                        botId={primaryAssignee.agent.id}
+                        appearance={primaryAssignee.appearance}
+                        size={12}
+                      />
+                      <span className="truncate">{primaryAssignee.agent.name}</span>
+                    </span>
+                  ) : null}
                   {running ? (
                     <button
                       type="button"
@@ -1130,6 +1470,15 @@ function OverviewTab({
                   {gt({ context: "bot private workspace" })`Private`}
                 </span>
               ) : null}
+              {mountedFolderCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onGoToTab("materials")}
+                  className="shrink-0 cursor-pointer rounded-full bg-muted px-1.5 py-0.25 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {gt`+${{ count: mountedFolderCount }} folders`}
+                </button>
+              ) : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -1211,6 +1560,7 @@ const INTERVAL_HOURS = [1, 2, 4, 6, 12] as const;
 function TasksAndRoutinesTab({
   environmentId,
   bot,
+  botsByAgentId,
   tasks,
   runs,
   tasksLoading,
@@ -1222,6 +1572,7 @@ function TasksAndRoutinesTab({
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
+  readonly botsByAgentId: ReadonlyMap<string, Bot>;
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly runs: ReadonlyArray<TaskAgentRun>;
   readonly tasksLoading: boolean;
@@ -1557,7 +1908,11 @@ function TasksAndRoutinesTab({
             {filteredTasks.map((task) => {
               const done = sameTaskStatus(task.status, "Done");
               const expanded = expandedTaskId === task.id;
-              const tags = visibleTaskTags(task.tags, bot.agent.id);
+              const { assignedBots, plainTags } = splitTaskTagsAndBots(
+                task.tags,
+                botsByAgentId,
+                task.latestRun?.agentId,
+              );
               const runActive = task.latestRun !== undefined && task.latestRun.completedAt === null;
               return (
                 <div
@@ -1608,7 +1963,39 @@ function TasksAndRoutinesTab({
                           ) : null}
                           {task.status}
                         </span>
-                        {tags.slice(0, 3).map((tag) => (
+                        {assignedBots.map((assignee) => {
+                          const isRunningThisBot =
+                            runActive && task.latestRun?.agentId === assignee.agentId;
+                          return (
+                            <span
+                              key={assignee.agentId}
+                              data-testid="task-assignee-bot-pill"
+                              className={cn(
+                                "inline-flex max-w-44 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                                isRunningThisBot
+                                  ? "bg-sky-500/12 text-sky-600 dark:text-sky-400"
+                                  : "bg-muted/75 text-foreground/85",
+                              )}
+                            >
+                              {assignee.bot ? (
+                                <BotAvatar
+                                  botId={assignee.bot.agent.id}
+                                  appearance={assignee.bot.appearance}
+                                  size={13}
+                                />
+                              ) : (
+                                <BotIcon
+                                  aria-hidden
+                                  className="size-3 shrink-0 text-muted-foreground"
+                                />
+                              )}
+                              <span className="truncate">
+                                {assignee.bot?.agent.name ?? gt`Removed bot`}
+                              </span>
+                            </span>
+                          );
+                        })}
+                        {plainTags.slice(0, 3).map((tag) => (
                           <span
                             key={tag}
                             className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[10px]"
@@ -1620,23 +2007,35 @@ function TasksAndRoutinesTab({
                       </div>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5">
-                      {task.latestRun ? (
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button
-                                size="icon-xs"
-                                variant="ghost"
-                                aria-label={gt`Open background run`}
-                                onClick={() => openThread(threadRef, task.latestRun!.threadId)}
-                              >
-                                <ExternalLinkIcon className="size-3 text-muted-foreground" />
-                              </Button>
-                            }
-                          />
-                          <TooltipPopup side="top">{gt`Inspect run thread`}</TooltipPopup>
-                        </Tooltip>
-                      ) : null}
+                      {(() => {
+                        const peerAssignee = assignedBots.find(
+                          (entry) => entry.agentId !== bot.agent.id && entry.bot !== null,
+                        )?.bot;
+                        const inspectThreadId =
+                          task.latestRun?.threadId ?? peerAssignee?.threadId ?? null;
+                        if (!inspectThreadId) return null;
+                        return (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label={
+                                    task.latestRun ? gt`Open background run` : gt`Open bot chat`
+                                  }
+                                  onClick={() => openThread(threadRef, inspectThreadId)}
+                                >
+                                  <ExternalLinkIcon className="size-3 text-muted-foreground" />
+                                </Button>
+                              }
+                            />
+                            <TooltipPopup side="top">
+                              {task.latestRun ? gt`Inspect run thread` : gt`Open bot conversation`}
+                            </TooltipPopup>
+                          </Tooltip>
+                        );
+                      })()}
                       {canMutateTasks ? (
                         <Tooltip>
                           <TooltipTrigger
@@ -1944,6 +2343,8 @@ function TasksAndRoutinesTab({
             <div className="divide-y divide-border/45 border-t border-border/45">
               {runs.slice(0, 8).map((run) => {
                 const isRunning = run.completedAt === null;
+                const runBot = botsByAgentId.get(run.agentId) ?? null;
+                const runTask = tasks.find((entry) => entry.id === run.taskId) ?? null;
                 return (
                   <button
                     key={run.id}
@@ -1962,7 +2363,14 @@ function TasksAndRoutinesTab({
                               : "bg-emerald-500",
                         )}
                       />
-                      <span className="truncate font-medium text-foreground">{run.status}</span>
+                      {runBot ? (
+                        <span className="shrink-0 font-medium text-foreground">
+                          {runBot.agent.name}
+                        </span>
+                      ) : null}
+                      <span className="truncate text-muted-foreground">
+                        {runTask ? runTask.title : run.status}
+                      </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
                       <span>{formatRelativeTimeLabel(run.startedAt)}</span>
@@ -2430,6 +2838,7 @@ function MaterialsAndSoulTab({
   projectTitle,
   projectRoot,
   isPrivateWorkspace,
+  isScratchWorkspace,
   tasks,
   focusSoul,
   onConsumedFocusSoul,
@@ -2439,6 +2848,7 @@ function MaterialsAndSoulTab({
   readonly projectTitle: string | null;
   readonly projectRoot: string | null;
   readonly isPrivateWorkspace: boolean;
+  readonly isScratchWorkspace: boolean;
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly focusSoul: boolean;
   readonly onConsumedFocusSoul: () => void;
@@ -2593,6 +3003,13 @@ function MaterialsAndSoulTab({
               {gt`Diff`}
             </Button>
           </div>
+          <BotMountedFolders
+            environmentId={environmentId}
+            projectId={bot.projectId}
+            workspaceRoot={projectRoot}
+            isScratch={isScratchWorkspace}
+            variant="cockpit"
+          />
         </div>
 
         <div className="flex flex-col gap-2">

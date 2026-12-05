@@ -50,6 +50,17 @@ export function chatHeaderAccessoryElements(
   );
 }
 
+function chatSubheaderElements(
+  product: ExperimentalWebProductComposition,
+  props: ExperimentalWebThreadAccessoryProps,
+): ReadonlyArray<ReactNode> {
+  return product.features.flatMap((feature) =>
+    feature.chatSubheader
+      ? [createElement(feature.chatSubheader, { ...props, key: feature.id })]
+      : [],
+  );
+}
+
 const rowNavigation = WEB_PRODUCT.navigation.filter((item) => item.placement === undefined);
 const footerNavigation = WEB_PRODUCT.navigation.filter((item) => item.placement === "footer");
 
@@ -185,6 +196,10 @@ export function ProductThreadRowAccessory(props: ExperimentalWebThreadRowAccesso
 
 export function ProductChatHeaderAccessory(props: ExperimentalWebThreadAccessoryProps) {
   return chatHeaderAccessoryElements(WEB_PRODUCT, props);
+}
+
+export function ProductChatSubheader(props: ExperimentalWebThreadAccessoryProps) {
+  return chatSubheaderElements(WEB_PRODUCT, props);
 }
 
 export function ProductSidebarSections(props?: {

@@ -4,7 +4,9 @@ import {
   galleryDefs,
   grok,
   type OpenBotAvatarDef,
+  type OpenBotStateInput,
 } from "../../../vendor/avatarEngines.mjs";
+import { EVIE_OPENBOT_POSES } from "./openBotPoses.ts";
 
 export type BotAvatarState = "idle" | "thinking" | "working" | "waiting" | "done" | "blocked";
 
@@ -250,18 +252,18 @@ export function resolveBotAvatarConfig(
   return { engine, icon, color };
 }
 
-export function openBotStateForState(state: BotAvatarState): string {
-  return state;
+export function openBotStateForState(state: BotAvatarState): OpenBotStateInput {
+  return state === "idle" ? "idle" : EVIE_OPENBOT_POSES[state];
 }
 
 export function grokStateForState(state: BotAvatarState): string {
   switch (state) {
     case "thinking":
-      return "thinking";
+      return "curious";
     case "working":
       return "working";
     case "waiting":
-      return "approving";
+      return "listening";
     case "done":
       return "happy";
     case "blocked":

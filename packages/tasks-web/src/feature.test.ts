@@ -18,10 +18,11 @@ describe("TASKS_WEB_FEATURE (Evie Bots UI registration)", () => {
     expect((feature.navigation ?? []).map((item) => item.path)).toEqual([]);
     expect(feature.sidebarSection).toBeDefined();
     expect(feature.chatHeaderAccessory).toBeDefined();
+    expect(feature.chatSubheader).toBeDefined();
     expect(feature.threadActions).toBeDefined();
     expect(feature.composerRecipients).toBeDefined();
     expect(feature.subscribeComposerRecipients).toBeDefined();
-    expect(feature.notificationCard?.kinds).toEqual(["bot_mention"]);
+    expect(feature.notificationCard?.kinds).toEqual(["bot_mention", "task_agent_run"]);
     expect(feature.settings).toBeUndefined();
     expect(feature.coordinator).toBeUndefined();
   });

@@ -997,3 +997,12 @@ html
 [data-weft-inline-approval-actions] {
   display: none;
 }
+
+/* Subagent approval card header dot: echoes the sidebar's theme-accent approval halo. */
+[data-weft-child-approval-dot] {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--app-theme-accent, var(--primary));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-theme-accent, var(--primary)) 22%, transparent);
+}

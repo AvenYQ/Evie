@@ -117,9 +117,22 @@ describe("startPromptSuggestionMotion", () => {
       const suggestionText = screen.container.querySelector<HTMLElement>(
         '[data-weft-suggestion-text="true"]',
       )!;
-      expect(surface.querySelector(".weft-suggestion-canvas")).not.toBeNull();
-      expect(surface.querySelector(".weft-suggestion-rim")).not.toBeNull();
-      expect(screen.container.querySelector(".weft-suggestion-bloom")).not.toBeNull();
+      const canvas = surface.querySelector<HTMLElement>(".weft-suggestion-canvas")!;
+      const rim = surface.querySelector<HTMLElement>(".weft-suggestion-rim")!;
+      const bloom = surface.querySelector<HTMLElement>(".weft-suggestion-bloom")!;
+      expect(canvas).not.toBeNull();
+      expect(rim).not.toBeNull();
+      expect(bloom).not.toBeNull();
+
+      // Glow canvas, rim sheen, and inner bloom must stay strictly contained inside the composer border.
+      const surfaceRect = surface.getBoundingClientRect();
+      for (const layer of [canvas, rim, bloom]) {
+        const rect = layer.getBoundingClientRect();
+        expect(rect.left).toBeGreaterThanOrEqual(surfaceRect.left - 0.5);
+        expect(rect.right).toBeLessThanOrEqual(surfaceRect.right + 0.5);
+        expect(rect.top).toBeGreaterThanOrEqual(surfaceRect.top - 0.5);
+        expect(rect.bottom).toBeLessThanOrEqual(surfaceRect.bottom + 0.5);
+      }
 
       vi.advanceTimersByTime(64);
       const breathBefore = Number.parseFloat(
@@ -133,7 +146,7 @@ describe("startPromptSuggestionMotion", () => {
         new PointerEvent("pointerenter", { bubbles: true, clientX: 80, clientY: 60 }),
       );
       surface.dispatchEvent(
-        new PointerEvent("pointermove", { bubbles: true, clientX: 120, clientY: 62 }),
+        new PointerEvent("pointermove", { bubbles: true, clientX: 54, clientY: 62 }),
       );
       vi.advanceTimersByTime(1100);
       const breathAfter = Number.parseFloat(

@@ -21,7 +21,7 @@ import {
   mergeBotWorkbenchTasks,
   nextToggledTaskStatus,
   splitFilePath,
-  visibleTaskTags,
+  splitTaskTagsAndBots,
 } from "./botWorkbenchHelpers.ts";
 
 describe("botWorkbenchPref & helpers", () => {
@@ -172,11 +172,44 @@ describe("botWorkbenchPref & helpers", () => {
 
     expect(filterBotWorkbenchTasks(merged, "open").map((t) => t.id)).toEqual([t1]);
     expect(filterBotWorkbenchTasks(merged, "done").map((t) => t.id)).toEqual([t2]);
-    expect(visibleTaskTags(["bot:agent-1", "vave"], "agent-1")).toEqual(["vave"]);
     expect(isTaskCompletedStatus("Done")).toBe(true);
     expect(isTaskCompletedStatus("In Progress")).toBe(false);
     expect(nextToggledTaskStatus("To Do")).toBe("Done");
     expect(nextToggledTaskStatus("Done")).toBe("To Do");
+  });
+
+  it("resolves internal bot:bot:<uuid> routing tags to real Bot names instead of raw UUIDs", () => {
+    const auditBotId = TaskAgentId.make("bot:11ec31b8-4a2e-4614-a5d3-98edfd466674");
+    const auditBot = {
+      agent: {
+        id: auditBotId,
+        name: "文本审计专员",
+      },
+      appearance: { color: "purple" },
+    } as unknown as import("@t3tools/tasks-contracts/v1").Bot;
+    const botsByAgentId = new Map([[auditBotId as string, auditBot]]);
+
+    const resolved = splitTaskTagsAndBots(
+      [`bot:${auditBotId}`, "evie-agent-text-audit"],
+      botsByAgentId,
+    );
+    expect(resolved.plainTags).toEqual(["evie-agent-text-audit"]);
+    expect(resolved.assignedBots).toHaveLength(1);
+    expect(resolved.assignedBots[0]?.bot?.agent.name).toBe("文本审计专员");
+
+    // Also resolves missing-prefix tags and attaches active run's bot without duplicates.
+    const withRun = splitTaskTagsAndBots(
+      ["bot:11ec31b8-4a2e-4614-a5d3-98edfd466674", "evie-agent-text-audit"],
+      botsByAgentId,
+      auditBotId,
+    );
+    expect(withRun.assignedBots).toHaveLength(1);
+    expect(withRun.assignedBots[0]?.bot?.agent.name).toBe("文本审计专员");
+
+    // Deleted bots still never leak raw `#bot:bot:<uuid>` into plainTags.
+    const missing = splitTaskTagsAndBots(["bot:bot:deleted-uuid", "vave"], botsByAgentId);
+    expect(missing.plainTags).toEqual(["vave"]);
+    expect(missing.assignedBots).toEqual([{ agentId: "bot:deleted-uuid", bot: null }]);
   });
 
   it("categorizes and splits workspace file paths accurately", () => {

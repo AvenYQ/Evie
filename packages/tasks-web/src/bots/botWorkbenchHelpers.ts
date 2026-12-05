@@ -1,4 +1,10 @@
-import { sameTaskStatus, type Task, type TaskAgentRun } from "@t3tools/tasks-contracts/v1";
+import type { ThreadId } from "@t3tools/contracts";
+import {
+  sameTaskStatus,
+  type Bot,
+  type Task,
+  type TaskAgentRun,
+} from "@t3tools/tasks-contracts/v1";
 
 export type WorkbenchTaskFilter = "open" | "all" | "done";
 export type WorkbenchFileCategory = "all" | "docs" | "data" | "code";
@@ -11,6 +17,7 @@ export interface WorkbenchTaskItem {
   readonly status: string;
   readonly tags: ReadonlyArray<string>;
   readonly audience: Task["audience"];
+  readonly sourceThreadId?: ThreadId | null | undefined;
   readonly updatedAt: string;
   readonly latestRun?: TaskAgentRun | undefined;
 }
@@ -34,6 +41,7 @@ export function mergeBotWorkbenchTasks(input: {
     readonly status: string;
     readonly tags: ReadonlyArray<string>;
     readonly audience: Task["audience"];
+    readonly sourceThreadId?: ThreadId | null | undefined;
     readonly updatedAt: string;
   }>;
   readonly taggedTasks: ReadonlyArray<Task>;
@@ -57,6 +65,7 @@ export function mergeBotWorkbenchTasks(input: {
       status: task.status,
       tags: task.tags,
       audience: task.audience,
+      sourceThreadId: task.sourceThreadId,
       updatedAt: task.updatedAt,
       latestRun: latestRunByTaskId.get(task.id),
     });
@@ -71,6 +80,7 @@ export function mergeBotWorkbenchTasks(input: {
       status: task.status,
       tags: task.tags,
       audience: task.audience,
+      sourceThreadId: task.sourceThreadId ?? prev?.sourceThreadId ?? null,
       updatedAt: task.updatedAt,
       latestRun: latestRunByTaskId.get(task.id),
     });
@@ -93,9 +103,57 @@ export function filterBotWorkbenchTasks(
   return tasks.filter((task) => !isTaskCompletedStatus(task.status));
 }
 
-export function visibleTaskTags(tags: ReadonlyArray<string>, botAgentId: string): string[] {
-  const ownTag = `bot:${botAgentId}`;
-  return tags.filter((tag) => tag !== ownTag);
+export interface TaskBotAssignee {
+  readonly agentId: string;
+  readonly bot: Bot | null;
+}
+
+function parseBotTagAgentId(tag: string): string | null {
+  if (!tag.startsWith("bot:")) return null;
+  const rest = tag.slice(4).trim();
+  return rest.length > 0 ? rest : null;
+}
+
+/**
+ * Separates internal `bot:<agentId>` routing tags from normal `#tags` and resolves each assigned
+ * Bot against the environment's Bot catalog so UI displays real Bot names instead of raw UUID tags.
+ */
+export function splitTaskTagsAndBots(
+  tags: ReadonlyArray<string>,
+  botsByAgentId: ReadonlyMap<string, Bot>,
+  latestRunAgentId?: string | null,
+): {
+  readonly assignedBots: ReadonlyArray<TaskBotAssignee>;
+  readonly plainTags: ReadonlyArray<string>;
+} {
+  const assignedBots: TaskBotAssignee[] = [];
+  const seenAgentIds = new Set<string>();
+  const plainTags: string[] = [];
+
+  const pushBot = (rawAgentId: string) => {
+    const matched =
+      botsByAgentId.get(rawAgentId) ??
+      (rawAgentId.startsWith("bot:") ? undefined : botsByAgentId.get(`bot:${rawAgentId}`));
+    const canonicalId = matched?.agent.id ?? rawAgentId;
+    if (seenAgentIds.has(canonicalId)) return;
+    seenAgentIds.add(canonicalId);
+    assignedBots.push({ agentId: canonicalId, bot: matched ?? null });
+  };
+
+  for (const tag of tags) {
+    const agentId = parseBotTagAgentId(tag);
+    if (agentId !== null) {
+      pushBot(agentId);
+      continue;
+    }
+    plainTags.push(tag);
+  }
+
+  if (latestRunAgentId) {
+    pushBot(latestRunAgentId);
+  }
+
+  return { assignedBots, plainTags };
 }
 
 export function nextToggledTaskStatus(currentStatus: string): "Done" | "To Do" {

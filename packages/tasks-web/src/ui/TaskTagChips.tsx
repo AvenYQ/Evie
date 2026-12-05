@@ -19,8 +19,10 @@ export function splitTagChips(tags: ReadonlyArray<string>, limit = VISIBLE_TAG_C
 export function TaskTagChips(props: {
   readonly tags: ReadonlyArray<string>;
   readonly triggerTags: ReadonlySet<string>;
+  readonly tagLabels?: ReadonlyMap<string, string>;
 }) {
   if (props.tags.length === 0) return null;
+  const labelFor = (tag: string) => props.tagLabels?.get(tag) ?? tag;
   const { visible, hidden } = splitTagChips(props.tags);
   return (
     <Tooltip>
@@ -37,13 +39,13 @@ export function TaskTagChips(props: {
               tone={props.triggerTags.has(tag) ? "dim" : "neutral"}
               className="min-w-0 max-w-32 shrink justify-start"
             >
-              <span className="truncate">{tag}</span>
+              <span className="truncate">{labelFor(tag)}</span>
             </TablePill>
           </span>
         ))}
         {hidden > 0 ? <TablePill>+{hidden}</TablePill> : null}
       </TooltipTrigger>
-      <TooltipPopup>{props.tags.join(", ")}</TooltipPopup>
+      <TooltipPopup>{props.tags.map(labelFor).join(", ")}</TooltipPopup>
     </Tooltip>
   );
 }

@@ -8,21 +8,10 @@ import type {
   ProviderApprovalOption,
   RuntimeRequestId,
 } from "@t3tools/contracts";
-import { useMessages } from "gt-react";
+import { useLocale, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
-import {
-  memo,
-  use,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent,
-} from "react";
+import { memo, use, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "~/lib/utils";
-import { isInSideChatPane } from "~/lib/sideChatPane";
-import { getI18nSnapshot, subscribeI18n } from "../i18n/runtime";
 import { type PendingApproval } from "../session-logic";
 import { BackgroundThreadContext } from "../components/chat/backgroundThread";
 import { ComposerBanner } from "../components/chat/ComposerBanner";
@@ -35,27 +24,62 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover"
 
 type Kind = PendingApproval["requestKind"];
 
-interface ApprovalMessages {
+export interface ApprovalMessages {
+  readonly locale: string;
   readonly question: Readonly<Record<Kind, string>>;
+  readonly subagentQuestion: Readonly<Record<Kind, string>>;
   readonly kind: Readonly<Record<Kind, string>>;
+  readonly subagentBadge: string;
+  readonly openSubagent: string;
   readonly remaining: (count: number) => string;
   readonly decisions: Readonly<Partial<Record<ProviderApprovalDecision, string>>>;
+  readonly childDecisions: Readonly<Partial<Record<ProviderApprovalDecision, string>>>;
   readonly declineWithFeedback: string;
   readonly declineOnly: string;
   readonly submitting: string;
   readonly expired: string;
+  readonly subagentExpired: string;
   readonly failed: string;
   readonly choices: string;
+  readonly subagentAriaLabel: (title: string) => string;
+}
+
+const ZH_PROVIDER_OPTION_LABELS: Readonly<Record<string, string>> = {
+  allow: "允许",
+  approve: "允许",
+  "allow once": "允许本次",
+  "approve once": "允许本次",
+  "allow for this session": "本会话中都允许",
+  "always allow this session": "本会话中都允许",
+  "allow for session": "本会话中都允许",
+  "always allow": "始终允许",
+  deny: "拒绝",
+  decline: "拒绝",
+  reject: "拒绝",
+  cancel: "取消",
+};
+
+function localizeApprovalOptionLabel(label: string, locale: string): string {
+  if (!locale.toLowerCase().startsWith("zh")) return label;
+  return ZH_PROVIDER_OPTION_LABELS[label.trim().toLowerCase()] ?? label;
 }
 
 const CATALOG: Readonly<Record<string, ApprovalMessages>> = {
   en: {
+    locale: "en",
     question: {
       command: "Allow this command to run?",
       "file-change": "Allow these file changes?",
       "file-read": "Allow reading this file?",
       permission: "Grant this permission?",
       "mcp-elicitation": "Allow this app access?",
+    },
+    subagentQuestion: {
+      command: "Allow this subagent to run this command?",
+      "file-change": "Allow this subagent to change these files?",
+      "file-read": "Allow this subagent to read this file?",
+      permission: "Grant this permission to the subagent?",
+      "mcp-elicitation": "Allow this subagent to access the app?",
     },
     kind: {
       command: "Run command",
@@ -64,27 +88,46 @@ const CATALOG: Readonly<Record<string, ApprovalMessages>> = {
       permission: "App permission",
       "mcp-elicitation": "App access",
     },
+    subagentBadge: "Subagent",
+    openSubagent: "Open thread",
     remaining: (count) => `${count} more waiting`,
     decisions: {
       accept: "Allow",
       acceptForSession: "Allow for this session",
       cancel: "Cancel",
     },
+    childDecisions: {
+      accept: "Approve",
+      acceptForSession: "Allow for this session",
+      cancel: "Cancel",
+      decline: "Decline",
+    },
     declineWithFeedback: "Decline, and tell it what to do instead",
     declineOnly: "Just decline",
     submitting: "Submitting…",
     expired:
       "The agent process is gone, so this request can't be answered. Interrupt or restart the run.",
+    subagentExpired:
+      "The subagent process is gone, so this request can't be answered. Interrupt or restart the subagent to respond.",
     failed: "Couldn't submit. The request is still waiting, so choose again.",
     choices: "Approval choices",
+    subagentAriaLabel: (title) => `Approval from ${title}`,
   },
   zh: {
+    locale: "zh",
     question: {
       command: "允许运行这个命令吗？",
       "file-change": "允许修改这些文件吗？",
       "file-read": "允许读取这个文件吗？",
       permission: "允许授予这个权限吗？",
       "mcp-elicitation": "允许这个应用访问吗？",
+    },
+    subagentQuestion: {
+      command: "允许该子智能体运行这个命令吗？",
+      "file-change": "允许该子智能体修改这些文件吗？",
+      "file-read": "允许该子智能体读取这个文件吗？",
+      permission: "允许为该子智能体授予此权限吗？",
+      "mcp-elicitation": "允许该子智能体访问这个应用吗？",
     },
     kind: {
       command: "运行命令",
@@ -93,27 +136,37 @@ const CATALOG: Readonly<Record<string, ApprovalMessages>> = {
       permission: "应用权限",
       "mcp-elicitation": "应用访问",
     },
+    subagentBadge: "子智能体",
+    openSubagent: "查看子会话",
     remaining: (count) => `后面还有 ${count} 项`,
     decisions: {
       accept: "允许",
       acceptForSession: "本会话中都允许",
       cancel: "取消",
     },
+    childDecisions: {
+      accept: "允许",
+      acceptForSession: "本会话中都允许",
+      cancel: "取消",
+      decline: "拒绝",
+    },
     declineWithFeedback: "拒绝，并告诉它怎么做",
     declineOnly: "直接拒绝",
     submitting: "提交中…",
     expired: "Agent 进程已断开，这个请求无法再提交。中断或重新运行后会产生新的请求。",
+    subagentExpired: "子智能体进程已断开，这个请求无法再提交。请中断或重启该子会话后重试。",
     failed: "提交失败，请求仍在等待，请再选一次。",
     choices: "审批选项",
+    subagentAriaLabel: (title) => `来自 ${title} 的子智能体审批`,
   },
 };
 
-function useApprovalMessages(): ApprovalMessages {
-  const { locale } = useSyncExternalStore(subscribeI18n, getI18nSnapshot);
+export function useApprovalMessages(): ApprovalMessages {
+  const locale = useLocale();
   return CATALOG[locale] ?? CATALOG[locale.split("-")[0] ?? ""] ?? CATALOG.en!;
 }
 
-function isAtomCommandResult(
+export function isAtomCommandResult(
   value: unknown,
 ): value is Parameters<typeof isAtomCommandInterrupted>[0] {
   return typeof value === "object" && value !== null && "_tag" in value;
@@ -126,34 +179,50 @@ const DEFAULT_DECISIONS: ReadonlyArray<ProviderApprovalDecision> = [
   "decline",
 ];
 
-interface Choice {
+export interface ApprovalChoice {
   readonly decision: ProviderApprovalDecision;
   readonly label: string;
   readonly warning?: string | undefined;
 }
 
 /** Approvals first, in the provider's order, then cancel; decline is always the last row. */
-function orderChoices(
+export function orderApprovalChoices(
   options: ReadonlyArray<ProviderApprovalOption> | undefined,
   t: ApprovalMessages,
-): { choices: Choice[]; canDecline: boolean } {
-  const source: Choice[] = options
+  mode: "feedback" | "direct" = "feedback",
+): { choices: ApprovalChoice[]; canDecline: boolean } {
+  const fallbackLabels = mode === "direct" ? t.childDecisions : t.decisions;
+  const source: ApprovalChoice[] = options
     ? options.map((option) => ({
         decision: option.decision,
-        label: option.label,
+        label: localizeApprovalOptionLabel(option.label, t.locale),
         warning: option.warning,
       }))
-    : DEFAULT_DECISIONS.map((decision) => ({ decision, label: t.decisions[decision] ?? decision }));
+    : DEFAULT_DECISIONS.map((decision) => ({
+        decision,
+        label: fallbackLabels[decision] ?? decision,
+      }));
   const rank = (decision: ProviderApprovalDecision) => (decision === "cancel" ? 1 : 0);
   const choices = source
     .filter((choice) => choice.decision !== "decline")
     .toSorted((a, b) => rank(a.decision) - rank(b.decision));
-  const canDecline = source.some((choice) => choice.decision === "decline");
-  if (canDecline) choices.push({ decision: "decline", label: t.declineWithFeedback });
+  const declineChoice = source.find((choice) => choice.decision === "decline");
+  const canDecline = declineChoice !== undefined;
+  if (canDecline) {
+    choices.push({
+      decision: "decline",
+      label: mode === "feedback" ? t.declineWithFeedback : declineChoice.label,
+      warning: declineChoice.warning,
+    });
+  }
   return { choices, canDecline };
 }
 
-const SHORTCUT_BLOCKERS =
+export function isEventInSideChatPane(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-side-chat-pane]") !== null;
+}
+
+export const SHORTCUT_BLOCKERS =
   'select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]';
 
 export const ComposerApprovalCard = memo(function ComposerApprovalCard({
@@ -184,7 +253,7 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
   const [failed, setFailed] = useState(false);
   const live = approval.responseCapability === "live";
   const locked = !live || disabled || isResponding;
-  const { choices } = orderChoices(approval.options, t);
+  const { choices } = orderApprovalChoices(approval.options, t, "feedback");
 
   const respond = async (decision: ProviderApprovalDecision) => {
     if (locked) return;
@@ -219,7 +288,7 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
     const handler = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
-      if (isInSideChatPane(target)) return;
+      if (isEventInSideChatPane(target)) return;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       if (target instanceof HTMLElement && target.closest(SHORTCUT_BLOCKERS)) return;
       const digit = Number.parseInt(event.key, 10);

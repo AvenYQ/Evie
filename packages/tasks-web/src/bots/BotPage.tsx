@@ -19,7 +19,6 @@ import {
   MessageSquareIcon,
   PinIcon,
   PinOffIcon,
-  PlayIcon,
   PlusIcon,
   SearchIcon,
   SparklesIcon,
@@ -133,7 +132,6 @@ import {
   hexToLegacyColor,
   resolveBotAvatarConfig,
   shapesForEngine,
-  type BotAvatarState,
 } from "./avatar/avatarCatalog.ts";
 import { useAutosave } from "./botAutosave.ts";
 import {
@@ -145,7 +143,10 @@ import {
   type BotBlueprintCategory,
 } from "./botBlueprints.ts";
 import { botsChanged, errorCode, errorReason, errorText, useBots } from "./botData.tsx";
+import { BotMountedFolders } from "./BotMountedFolders.tsx";
 import { botOrderKey } from "./botOrder.ts";
+
+export { BotMountedFolders };
 import {
   assignBotToGroup,
   botGroupIdOf,
@@ -167,14 +168,6 @@ function normalizeWorkspacePath(value: string): string {
 function compactWorkspacePath(value: string): string {
   return value.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 }
-
-const AUDITION_STATES: ReadonlyArray<{ readonly id: BotAvatarState; readonly label: string }> = [
-  { id: "idle", label: "待机" },
-  { id: "thinking", label: "思考" },
-  { id: "working", label: "执行" },
-  { id: "done", label: "开心" },
-  { id: "waiting", label: "待确认" },
-];
 
 type StudioTab = "profile" | "memory";
 
@@ -325,7 +318,6 @@ function BotStudioForm({
   const [avatarEngine, setAvatarEngine] = useState<BotAvatarEngineId>(initialResolvedAvatar.engine);
   const [avatarIcon, setAvatarIcon] = useState<string>(initialResolvedAvatar.icon);
   const [avatarColor, setAvatarColor] = useState<string>(initialResolvedAvatar.color);
-  const [previewStateIndex, setPreviewStateIndex] = useState(0);
   const [activeBlueprintId, setActiveBlueprintId] = useState<string | null>(null);
   const [marketCategory, setMarketCategory] = useState<"all" | BotBlueprintCategory>("all");
   const [marketQuery, setMarketQuery] = useState("");
@@ -419,7 +411,6 @@ function BotStudioForm({
   const editable = canWrite && !busy;
   const PermissionIcon = runtimeModeConfig[runtimeMode].icon;
   const effectiveName = name.trim();
-  const previewState = AUDITION_STATES[previewStateIndex % AUDITION_STATES.length]!;
 
   const appearance: BotAppearance = useMemo(() => {
     const base = bot?.appearance ?? defaultBotAppearance(id);
@@ -919,25 +910,6 @@ function BotStudioForm({
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <button
-                          type="button"
-                          aria-label={gt`Preview state: ${{ state: previewState.label }}`}
-                          onClick={() =>
-                            setPreviewStateIndex((prev) => (prev + 1) % AUDITION_STATES.length)
-                          }
-                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 text-[11px] font-medium text-muted-foreground backdrop-blur-xs transition-colors hover:border-border hover:text-foreground"
-                        />
-                      }
-                    >
-                      <PlayIcon aria-hidden className="size-2.5" />
-                      <span>{previewState.label}</span>
-                    </TooltipTrigger>
-                    <TooltipPopup side="bottom">{gt`Click to audition expressions`}</TooltipPopup>
-                  </Tooltip>
-
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
                         <Button
                           size="icon-xs"
                           variant="ghost"
@@ -986,7 +958,7 @@ function BotStudioForm({
                     botId={id}
                     appearance={appearance}
                     size={144}
-                    state={previewState.id}
+                    state="idle"
                     live
                     interactive
                   />
@@ -1159,106 +1131,117 @@ function BotStudioForm({
               </div>
             </section>
 
-            {/* Unified Horizontal Capability & Workspace Bar */}
-            <section className="grid divide-y divide-border/50 rounded-2xl border border-border/60 bg-card/45 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-              <div className="flex flex-col gap-1.5 p-3.5">
-                <span className="text-[11px] font-medium text-muted-foreground">{gt`Model`}</span>
-                {selection ? (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <ProviderModelPicker
-                      environmentId={environmentId}
-                      activeInstanceId={selection.instanceId}
-                      model={selection.model}
-                      lockedProvider={null}
-                      instanceEntries={providers}
-                      modelOptionsByInstance={models}
-                      disabled={!editable}
-                      onInstanceModelChange={(instanceId, model) =>
-                        setSelection({ instanceId, model })
-                      }
-                    />
-                    {selectedProvider ? (
-                      <TraitsPicker
-                        provider={selectedProvider.driverKind}
-                        instanceId={selection.instanceId}
-                        models={selectedProvider.models}
+            {/* Unified Horizontal Capability & Workspace Bar + Mounted Folders */}
+            <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/45">
+              <div className="grid divide-y divide-border/50 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                <div className="flex flex-col gap-1.5 p-3.5">
+                  <span className="text-[11px] font-medium text-muted-foreground">{gt`Model`}</span>
+                  {selection ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <ProviderModelPicker
+                        environmentId={environmentId}
+                        activeInstanceId={selection.instanceId}
                         model={selection.model}
-                        modelOptions={selection.options}
-                        onPromptEdit={setInstructions}
-                        onModelOptionsChange={(options) =>
-                          setSelection({
-                            instanceId: selection.instanceId,
-                            model: selection.model,
-                            ...(options ? { options } : {}),
-                          })
+                        lockedProvider={null}
+                        instanceEntries={providers}
+                        modelOptionsByInstance={models}
+                        disabled={!editable}
+                        onInstanceModelChange={(instanceId, model) =>
+                          setSelection({ instanceId, model })
                         }
-                        allowPromptInjectedEffort={false}
                       />
-                    ) : null}
-                  </div>
-                ) : (
-                  <span className="text-xs text-muted-foreground">
-                    {gt`Configure a provider first`}
+                      {selectedProvider ? (
+                        <TraitsPicker
+                          provider={selectedProvider.driverKind}
+                          instanceId={selection.instanceId}
+                          models={selectedProvider.models}
+                          model={selection.model}
+                          modelOptions={selection.options}
+                          onPromptEdit={setInstructions}
+                          onModelOptionsChange={(options) =>
+                            setSelection({
+                              instanceId: selection.instanceId,
+                              model: selection.model,
+                              ...(options ? { options } : {}),
+                            })
+                          }
+                          allowPromptInjectedEffort={false}
+                        />
+                      ) : null}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      {gt`Configure a provider first`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5 p-3.5">
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    {gt`Permissions`}
                   </span>
-                )}
-              </div>
+                  <Select
+                    value={runtimeMode}
+                    disabled={!editable}
+                    onValueChange={(value) => {
+                      if (value) setRuntimeMode(value);
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={gt`Permissions`} className="w-full">
+                      <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="start" alignItemWithTrigger={false}>
+                      {runtimeModeOptions.map((mode) => {
+                        const option = runtimeModeConfig[mode];
+                        const Icon = option.icon;
+                        return (
+                          <SelectItem key={mode} value={mode} className="min-w-60">
+                            <div className="grid gap-0.5">
+                              <span className="inline-flex items-center gap-1.5 font-medium">
+                                <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                                {m(option.label)}
+                              </span>
+                              <span className="text-xs leading-4 text-muted-foreground">
+                                {m(option.description)}
+                              </span>
+                            </div>
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectPopup>
+                  </Select>
+                </div>
 
-              <div className="flex flex-col gap-1.5 p-3.5">
-                <span className="text-[11px] font-medium text-muted-foreground">
-                  {gt`Permissions`}
-                </span>
-                <Select
-                  value={runtimeMode}
-                  disabled={!editable}
-                  onValueChange={(value) => {
-                    if (value) setRuntimeMode(value);
+                <BotWorkspaceField
+                  projectOptions={projectOptions}
+                  selectedProject={selectedProject}
+                  selectedProjectOption={selectedProjectOption}
+                  projectId={projectId}
+                  editable={editable}
+                  creatingWorkspace={creatingWorkspace}
+                  canCreateWorkspace={canCreateWorkspace}
+                  canPickLocalFolder={canPickLocalFolder}
+                  onSelectProject={(nextId) => {
+                    setExplicitProjectId(nextId);
+                    setWorkspaceTouched(true);
                   }}
-                >
-                  <SelectTrigger size="sm" aria-label={gt`Permissions`} className="w-full">
-                    <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="start" alignItemWithTrigger={false}>
-                    {runtimeModeOptions.map((mode) => {
-                      const option = runtimeModeConfig[mode];
-                      const Icon = option.icon;
-                      return (
-                        <SelectItem key={mode} value={mode} className="min-w-60">
-                          <div className="grid gap-0.5">
-                            <span className="inline-flex items-center gap-1.5 font-medium">
-                              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                              {m(option.label)}
-                            </span>
-                            <span className="text-xs leading-4 text-muted-foreground">
-                              {m(option.description)}
-                            </span>
-                          </div>
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectPopup>
-                </Select>
+                  onCreatePrivateWorkspace={() => {
+                    void handleCreatePrivateWorkspace();
+                  }}
+                  onPickLocalFolder={() => {
+                    void handlePickLocalFolder();
+                  }}
+                />
               </div>
 
-              <BotWorkspaceField
-                projectOptions={projectOptions}
-                selectedProject={selectedProject}
-                selectedProjectOption={selectedProjectOption}
+              <BotMountedFolders
+                environmentId={environmentId}
                 projectId={projectId}
-                editable={editable}
-                creatingWorkspace={creatingWorkspace}
-                canCreateWorkspace={canCreateWorkspace}
-                canPickLocalFolder={canPickLocalFolder}
-                onSelectProject={(nextId) => {
-                  setExplicitProjectId(nextId);
-                  setWorkspaceTouched(true);
-                }}
-                onCreatePrivateWorkspace={() => {
-                  void handleCreatePrivateWorkspace();
-                }}
-                onPickLocalFolder={() => {
-                  void handlePickLocalFolder();
-                }}
+                workspaceRoot={selectedProject?.workspaceRoot ?? null}
+                isScratch={selectedProject?.isScratch === true}
+                disabled={!editable}
+                variant="studio"
               />
             </section>
 

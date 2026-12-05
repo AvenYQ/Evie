@@ -1,0 +1,251 @@
+import "../index.css";
+import "../weft/weft.css";
+import "./adaptiveSidebar.css";
+
+import {
+  ChartNoAxesColumnIcon,
+  CircleDotIcon,
+  FolderIcon,
+  PanelLeftIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  SettingsIcon,
+  SquarePenIcon,
+} from "lucide-react";
+import { BotAvatar } from "@t3tools/tasks-web/bots";
+import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { render } from "../../test/render";
+
+describe("Evie compact collapsed sidebar rail layout", () => {
+  it("hides duplicate fixedHeader search bar and centers all footer icons including Update pill", async () => {
+    await page.viewport(320, 900);
+    document.documentElement.classList.add("dark");
+
+    try {
+      await using screen = await render(
+        <div
+          data-sidebar-compact="true"
+          style={{
+            width: 92,
+            height: 820,
+            background: "var(--sidebar)",
+            borderRight: "1px solid var(--sidebar-border)",
+          }}
+          className="flex flex-col"
+        >
+          <div data-app-sidebar="" className="flex h-full w-full flex-col">
+            <div data-sidebar="sidebar" className="flex h-full w-full flex-col bg-sidebar">
+              {/* Mirrors SidebarFolderDrop > [SidebarChromeHeader, fixedHeader, ScrollArea, SidebarFooter] */}
+              <div className="flex h-full min-h-0 flex-1 flex-col">
+                <div className="drag-region relative flex h-11 shrink-0 flex-row items-center gap-2 pr-3">
+                  <span className="text-sm font-semibold">Evie</span>
+                </div>
+
+                {/* Upstream fixedHeader search + new-thread bar (must be hidden in compact mode) */}
+                <div className="w-full shrink-0" data-testid="upstream-fixed-header">
+                  <div data-sidebar="group" className="flex flex-col p-2">
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex flex-1 items-center gap-1 rounded-md border px-2 py-1">
+                        <SearchIcon className="size-4" />
+                        <input type="search" role="combobox" aria-label="Search chats" />
+                      </div>
+                      <button type="button" aria-label="New chat">
+                        <SquarePenIcon className="size-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div data-slot="scroll-area" className="min-h-0 flex-1 overflow-y-auto">
+                  <div data-slot="sidebar-content" data-sidebar="content" className="flex flex-col">
+                    <div data-sidebar="group" data-testid="sidebar-fixed-sections">
+                      <div
+                        data-testid="sidebar-bots-compact-rail"
+                        className="flex flex-col items-center gap-1.5 px-1 py-1"
+                      >
+                        <button
+                          type="button"
+                          data-testid="compact-rail-expand"
+                          aria-label="Expand sidebar"
+                          className="inline-flex size-10 items-center justify-center rounded-xl text-sidebar-muted-foreground"
+                        >
+                          <PanelLeftIcon className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="compact-rail-search"
+                          aria-label="Search"
+                          className="inline-flex size-10 items-center justify-center rounded-xl text-sidebar-muted-foreground"
+                        >
+                          <SearchIcon className="size-4" />
+                        </button>
+                        <div aria-hidden className="h-px w-6 bg-sidebar-border/60" />
+                        <button
+                          type="button"
+                          data-testid="compact-bot-pinned-item"
+                          className="relative inline-flex size-12 items-center justify-center rounded-2xl bg-sidebar-row-active"
+                        >
+                          <BotAvatar
+                            botId="bot:pinned"
+                            appearance={{
+                              shape: "capsule",
+                              color: "navy",
+                              accessory: "none",
+                              avatarEngine: "openbot-glass",
+                              avatarIcon: "bull",
+                              avatarColor: "#5C6BC0",
+                            }}
+                            size={38}
+                            state="idle"
+                          />
+                        </button>
+                        <div aria-hidden className="h-px w-5 bg-sidebar-border/55" />
+                        {(
+                          [
+                            ["bot:a", "openbot-fluffy", "cloud", "#8B6CE8"],
+                            ["bot:b", "openbot-fluffy", "ghost", "#4E9A74"],
+                            ["bot:c", "openbot-glass", "cat", "#2FA4A9"],
+                            ["bot:d", "openbot-fluffy", "bunny", "#E09F3E"],
+                          ] as const
+                        ).map(([id, engine, icon, color]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            data-testid="compact-bot-item"
+                            className="relative inline-flex size-10 items-center justify-center rounded-xl"
+                          >
+                            <BotAvatar
+                              botId={id}
+                              appearance={{
+                                shape: "capsule",
+                                color: "purple",
+                                accessory: "none",
+                                avatarEngine: engine,
+                                avatarIcon: icon,
+                                avatarColor: color,
+                              }}
+                              size={32}
+                              state="idle"
+                            />
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          aria-label="New bot"
+                          className="mt-0.5 inline-flex size-10 items-center justify-center rounded-xl border border-dashed border-sidebar-border/75 text-sidebar-muted-foreground"
+                        >
+                          <PlusIcon className="size-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Mirrors SidebarChromeFooter + SidebarUpdatePill (`ml-auto shrink-0`) */}
+                <div data-sidebar="footer" className="flex flex-col p-2">
+                  <ul data-sidebar="menu" className="flex flex-row items-center gap-1">
+                    <li data-sidebar="menu-item">
+                      <button
+                        type="button"
+                        data-sidebar="menu-button"
+                        data-testid="footer-settings"
+                        className="inline-flex items-center text-sidebar-muted-foreground"
+                      >
+                        <SettingsIcon className="size-4" />
+                        <span>Settings</span>
+                      </button>
+                    </li>
+                    <li data-sidebar="menu-item">
+                      <button
+                        type="button"
+                        data-sidebar="menu-button"
+                        data-testid="footer-prs"
+                        className="inline-flex items-center text-sidebar-muted-foreground"
+                      >
+                        <FolderIcon className="size-4" />
+                        <span>Pull requests</span>
+                      </button>
+                    </li>
+                    <li data-sidebar="menu-item">
+                      <button
+                        type="button"
+                        data-sidebar="menu-button"
+                        data-testid="footer-issues"
+                        className="inline-flex items-center text-sidebar-muted-foreground"
+                      >
+                        <CircleDotIcon className="size-4" />
+                        <span>Issues</span>
+                      </button>
+                    </li>
+                    <li data-sidebar="menu-item">
+                      <button
+                        type="button"
+                        data-sidebar="menu-button"
+                        data-testid="footer-usage"
+                        className="inline-flex items-center text-sidebar-muted-foreground"
+                      >
+                        <ChartNoAxesColumnIcon className="size-4" />
+                        <span>Usage</span>
+                      </button>
+                    </li>
+                    <li data-sidebar="menu-item" className="ml-auto shrink-0">
+                      <button
+                        type="button"
+                        data-testid="footer-update"
+                        className="inline-flex size-8 items-center justify-center rounded-full text-sidebar-muted-foreground"
+                      >
+                        <RefreshCwIcon className="size-4" />
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>,
+        { router: false },
+      );
+
+      // 1. Upstream fixedHeader search bar is completely hidden (no duplicate search icon).
+      const upstreamHeader = screen.getByTestId("upstream-fixed-header").element();
+      expect(window.getComputedStyle(upstreamHeader).display).toBe("none");
+      expect(upstreamHeader.getBoundingClientRect().height).toBe(0);
+
+      // 2. Single compact search icon is visible and centered on the 92px rail axis.
+      const sidebarRect = screen.container
+        .querySelector<HTMLElement>('[data-sidebar="sidebar"]')!
+        .getBoundingClientRect();
+      const railCenterX = sidebarRect.left + sidebarRect.width / 2;
+
+      const compactSearch = screen.getByTestId("compact-rail-search").element();
+      const compactSearchRect = compactSearch.getBoundingClientRect();
+      expect(compactSearchRect.width).toBeGreaterThan(0);
+      expect(
+        Math.abs(compactSearchRect.left + compactSearchRect.width / 2 - railCenterX),
+      ).toBeLessThan(1.5);
+
+      // 3. All footer buttons — including SidebarUpdatePill with `ml-auto` — align dead-center.
+      for (const testId of [
+        "footer-settings",
+        "footer-prs",
+        "footer-issues",
+        "footer-usage",
+        "footer-update",
+      ]) {
+        const rect = screen.getByTestId(testId).element().getBoundingClientRect();
+        const buttonCenterX = rect.left + rect.width / 2;
+        expect(
+          Math.abs(buttonCenterX - railCenterX),
+          `${testId} should be centered on rail axis`,
+        ).toBeLessThan(1.5);
+        expect(Math.round(rect.width)).toBe(40);
+        expect(Math.round(rect.height)).toBe(40);
+      }
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  });
+});
