@@ -263,7 +263,7 @@ function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
   return { entries, proposals, loading, reload };
 }
 
-function BotCockpitContent({
+export function BotCockpitContent({
   environmentId,
   bot,
 }: {
@@ -366,7 +366,7 @@ function BotCockpitContent({
     },
     {
       id: "memory",
-      label: gt`Memory`,
+      label: gt({ context: "bot memory" })`Memory`,
       ...(proposalCount > 0 ? { badge: proposalCount, accentBadge: true } : {}),
     },
     { id: "materials", label: gt`Files & Soul` },
@@ -912,7 +912,7 @@ function OverviewTab({
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
             <BrainIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>MEMORY.md</span>
+            <span>{gt`Memory (MEMORY.md)`}</span>
             <span className="text-[11px] font-normal tabular-nums text-muted-foreground">
               {bot.memoryMode === "agent"
                 ? gt`Self-managed`
@@ -1146,7 +1146,7 @@ function OverviewTab({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground/85">
               <SparkleIcon aria-hidden className="size-3 text-muted-foreground" />
-              <span>SOUL.md</span>
+              <span>{gt`Soul (SOUL.md)`}</span>
               {skills.length > 0 ? (
                 <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                   {gt`${{ count: skills.length }} skills`}
@@ -2080,7 +2080,7 @@ function MemoryTab({
       {/* Budget & Actions */}
       <div className="rounded-2xl border border-border/60 bg-card/45 p-3">
         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-          <span className="font-medium text-foreground/85">MEMORY.md</span>
+          <span className="font-medium text-foreground/85">{gt`Memory (MEMORY.md)`}</span>
           <span className="tabular-nums">
             {context.used.toLocaleString()} / {BOT_MEMORY_CONTEXT_BUDGET.toLocaleString()}
           </span>
@@ -2670,7 +2670,7 @@ function MaterialsAndSoulTab({
           <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
               <SparkleIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <span>SOUL.md</span>
+              <span>{gt`Soul (SOUL.md)`}</span>
             </span>
             <div className="flex items-center gap-1">
               <Tooltip>

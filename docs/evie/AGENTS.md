@@ -47,7 +47,7 @@ Mac mini 每天用 `weft/publish.sh` 把最新的官方 `v*-nightly.*` tag **`gi
 
 ## 5. 统一交付门禁与防返工硬纪律
 
-改完东西必须走**唯一入口** `./weft/verify.sh`（覆盖身份守卫、主题校验、全量 `.evie.test`、`tasks-*` 包测试、`apps/web` 的 `src/weft` 与 `src/sidebarSections` 浏览器测试及 `typecheck`、`apps/desktop` 测试及 `typecheck`、`apps/server` 与 `packages/shared` `typecheck`），任何一条红都别交付：
+改完东西必须走**唯一入口** `./weft/verify.sh`（覆盖身份守卫、主题校验、`i18n-check` 与 `check-evie-zh` 中文漏翻/错译校验、全量 `.evie.test`、`tasks-*` 包测试、`apps/web` 的 `src/weft` 与 `src/sidebarSections` 浏览器测试及 `typecheck`、`apps/desktop` 测试及 `typecheck`、`apps/server` 与 `packages/shared` `typecheck`），任何一条红都别交付：
 
 1. **严禁跳检与绕过门禁**：交付或发版前必须完整跑通 `./weft/verify.sh` 以及受改动文件的 `vp fmt --check`、`vp lint`、`vp run knip:check`。严禁手工挑跑半套命令，严禁使用 `git commit --no-verify` 绕过 pre-commit 钩子。
 2. **唯一开发主仓原则**：禁止在 `~/.evie/.../brain/.../scratch/` 等临时目录另起独立 `git clone` 改代码；所有 Evie 开发必须在唯一主仓的 worktree 中进行，合入 `evie/main` 后及时清理已合并的旧分支与 worktree。手动发版时 `weft/publish.sh` 会扫描未合入本地分支并阻断，防止漏发已验证的修复。

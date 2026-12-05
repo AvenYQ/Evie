@@ -8,6 +8,7 @@
     "../../packages/tasks-web/src/ui/**/*.{ts,tsx}",
     "../../packages/tasks-web/src/markdown/**/*.{ts,tsx}",
     "../../packages/tasks-web/src/bots/**/*.{ts,tsx}",
+    "../../packages/tasks-web/src/feature.tsx",
     "!**/*.test.{ts,tsx}"
   ],
   "files": {
