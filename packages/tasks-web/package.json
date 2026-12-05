@@ -23,6 +23,14 @@
       "types": "./src/bots/Bots.tsx",
       "import": "./src/bots/Bots.tsx"
     },
+    "./botStudio": {
+      "types": "./src/bots/BotPage.tsx",
+      "import": "./src/bots/BotPage.tsx"
+    },
+    "./botInspector": {
+      "types": "./src/bots/BotInspectorPanel.tsx",
+      "import": "./src/bots/BotInspectorPanel.tsx"
+    },
     "./openTask": {
       "types": "./src/ui/openTask.ts",
       "import": "./src/ui/openTask.ts"

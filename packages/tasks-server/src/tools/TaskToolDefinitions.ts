@@ -1,6 +1,7 @@
 import {
   BotAppearance,
   BotAppearanceStyle,
+  BotAvatarEngineId,
   BotMemoryMode,
   BotPortraitId,
   TASK_CREATE_BATCH_LIMIT,
@@ -47,6 +48,9 @@ const botAppearance = {
     {
       style: literals(BotAppearanceStyle.literals),
       portrait: literals(BotPortraitId.literals),
+      avatarEngine: literals(BotAvatarEngineId.literals),
+      avatarIcon: id,
+      avatarColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
       shape: literals(BotAppearance.fields.shape.literals),
       color: literals(BotAppearance.fields.color.literals),
       accessory: literals(BotAppearance.fields.accessory.literals),
@@ -55,7 +59,7 @@ const botAppearance = {
   ),
   type: ["object", "null"],
   description:
-    "The bot's face: a portrait (style portrait) or a shape character (style character). Leave it out for the default look; null resets it.",
+    "The bot's avatar look: set avatarEngine (openbot-fluffy, grok, openbot-glass, openbot-flat), avatarIcon (e.g. cat, shield, brain, cloud, crystal, witch-hat, crown), and avatarColor (#RRGGBB) alongside legacy shape/color/accessory. Leave it out for the default look; null resets it.",
 };
 /** bot_create's and bot_update's settings besides id, name and instructions. */
 const botFields = {

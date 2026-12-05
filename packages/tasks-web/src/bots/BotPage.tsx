@@ -9,6 +9,7 @@ import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   CheckIcon,
+  ChevronDownIcon,
   DicesIcon,
   LockIcon,
   MessageSquareIcon,
@@ -16,6 +17,8 @@ import {
   PinOffIcon,
   PlayIcon,
   PlusIcon,
+  SearchIcon,
+  SparklesIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -117,7 +120,12 @@ import {
   type BotAvatarState,
 } from "./avatar/avatarCatalog.ts";
 import { useAutosave } from "./botAutosave.ts";
-import { BOT_BLUEPRINTS, type BotBlueprint } from "./botBlueprints.ts";
+import {
+  BOT_BLUEPRINT_CATEGORIES,
+  BOT_BLUEPRINTS,
+  type BotBlueprint,
+  type BotBlueprintCategory,
+} from "./botBlueprints.ts";
 import { botsChanged, errorCode, errorReason, errorText, useBots } from "./botData.tsx";
 import { botOrderKey } from "./botOrder.ts";
 import {
@@ -248,6 +256,10 @@ function BotStudioForm({
   const [avatarColor, setAvatarColor] = useState<string>(initialResolvedAvatar.color);
   const [previewStateIndex, setPreviewStateIndex] = useState(0);
   const [activeBlueprintId, setActiveBlueprintId] = useState<string | null>(null);
+  const [marketCategory, setMarketCategory] = useState<"all" | BotBlueprintCategory>("all");
+  const [marketQuery, setMarketQuery] = useState("");
+  const [marketExpanded, setMarketExpanded] = useState(false);
+  const customizerRef = useRef<HTMLDivElement | null>(null);
   const [studioTab, setStudioTab] = useState<StudioTab>("profile");
   const [pinOnCreate, setPinOnCreate] = useState<boolean>(false);
   const [groupOnCreate, setGroupOnCreate] = useState<string | null>(null);
@@ -351,7 +363,7 @@ function BotStudioForm({
           appearance,
           config: {
             ...bot?.agent.config,
-            role: role.trim() || "Personal assistant",
+            role: role.trim() || gt`Personal assistant`,
             instructions,
             modelSelection: selection,
             runtimeMode,
@@ -421,10 +433,9 @@ function BotStudioForm({
     }
   };
 
-  const create = () => {
-    if (!draft) return;
+  const saveAndOpen = (input: BotWriteInput) => {
     void act(async () => {
-      const saved = await client.save(draft);
+      const saved = await client.save(input);
       const savedKey = botOrderKey(environmentId, saved);
       if (pinOnCreate || groupOnCreate) {
         updateBotOrganization((current) => {
@@ -456,7 +467,37 @@ function BotStudioForm({
     });
   };
 
-  const applyBlueprint = (blueprint: BotBlueprint) => {
+  const create = () => {
+    if (!draft) return;
+    saveAndOpen(draft);
+  };
+
+  const createFromBlueprint = (blueprint: BotBlueprint) => {
+    if (!editable || selection === undefined || projectId === null) return;
+    const blueprintAppearance: BotAppearance = {
+      ...defaultBotAppearance(id),
+      color: hexToLegacyColor(blueprint.color),
+      avatarEngine: blueprint.engine,
+      avatarIcon: blueprint.icon,
+      avatarColor: blueprint.color,
+    };
+    saveAndOpen({
+      id,
+      projectId,
+      allowedProjectIds: [projectId],
+      name: blueprint.name,
+      memoryMode,
+      appearance: blueprintAppearance,
+      config: {
+        role: blueprint.role,
+        instructions: blueprint.instructions,
+        modelSelection: selection,
+        runtimeMode,
+      },
+    });
+  };
+
+  const applyBlueprint = (blueprint: BotBlueprint, scrollToCustomizer = false) => {
     setActiveBlueprintId(blueprint.id);
     setName(blueprint.name);
     setRole(blueprint.role);
@@ -464,6 +505,9 @@ function BotStudioForm({
     setAvatarEngine(blueprint.engine);
     setAvatarIcon(blueprint.icon);
     setAvatarColor(blueprint.color);
+    if (scrollToCustomizer) {
+      customizerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   };
 
   const handleEngineChange = (nextEngine: BotAvatarEngineId) => {
@@ -558,7 +602,7 @@ function BotStudioForm({
             }
       }
     >
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-5 pt-4 pb-16 sm:px-8">
+      <div className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-5 pt-4 pb-16 sm:px-8">
         <BotError error={error} />
 
         {bot && restoreNotices.length > 0 ? (
@@ -619,7 +663,7 @@ function BotStudioForm({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {gt`Memory`}
+                {gt({ context: "bot memory" })`Memory`}
               </button>
             </div>
           </div>
@@ -627,145 +671,145 @@ function BotStudioForm({
 
         {studioTab === "profile" ? (
           <>
-            {/* Quiet Starter Blueprint Pills (Creation Mode Only) */}
+            {/* Grok-Bot-Style Marketplace (Creation Mode Only) */}
             {!bot && !threadId ? (
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                {BOT_BLUEPRINTS.map((blueprint) => {
-                  const selected = activeBlueprintId === blueprint.id;
-                  return (
-                    <button
-                      key={blueprint.id}
-                      type="button"
-                      disabled={!editable}
-                      data-testid={`studio-blueprint-${blueprint.id}`}
-                      onClick={() => applyBlueprint(blueprint)}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all duration-150",
-                        selected
-                          ? "border-foreground/25 bg-accent text-foreground shadow-2xs"
-                          : "border-border/60 bg-card/45 text-muted-foreground hover:border-border hover:bg-accent/40 hover:text-foreground",
-                      )}
-                    >
-                      <span
-                        aria-hidden
-                        style={{ backgroundColor: blueprint.color }}
-                        className="size-2 rounded-full"
-                      />
-                      <span>{blueprint.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <BotMarketplaceSection
+                activeBlueprintId={activeBlueprintId}
+                category={marketCategory}
+                query={marketQuery}
+                expanded={marketExpanded}
+                editable={editable}
+                canQuickCreate={editable && selection !== undefined && projectId !== null}
+                onCategoryChange={(next) => {
+                  setMarketCategory(next);
+                  if (next !== "all") setMarketExpanded(true);
+                }}
+                onQueryChange={setMarketQuery}
+                onToggleExpanded={() => setMarketExpanded((prev) => !prev)}
+                onSelect={(blueprint) => applyBlueprint(blueprint, true)}
+                onQuickCreate={createFromBlueprint}
+              />
             ) : null}
 
             {/* Open Centered Hero Stage: Live Interactive Avatar + Inline Editable Title */}
-            <section className="relative flex flex-col items-center pt-2 pb-1 text-center">
-              <div
-                aria-hidden
-                style={{
-                  background: `radial-gradient(circle, ${avatarColor}28 0%, ${avatarColor}0a 42%, transparent 72%)`,
-                }}
-                className="pointer-events-none absolute top-0 left-1/2 h-56 w-72 -translate-x-1/2 rounded-full blur-xl transition-all duration-500"
-              />
-
-              {/* Subtle Floating Controls (Top-Right of Stage) */}
-              <div className="absolute top-0 right-0 flex items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={gt`Preview state: ${{ state: previewState.label }}`}
-                        onClick={() =>
-                          setPreviewStateIndex((prev) => (prev + 1) % AUDITION_STATES.length)
-                        }
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 text-[11px] font-medium text-muted-foreground backdrop-blur-xs transition-colors hover:border-border hover:text-foreground"
-                      />
-                    }
-                  >
-                    <PlayIcon aria-hidden className="size-2.5" />
-                    <span>{previewState.label}</span>
-                  </TooltipTrigger>
-                  <TooltipPopup side="bottom">{gt`Click to audition expressions`}</TooltipPopup>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        disabled={!editable}
-                        aria-label={gt`Randomize avatar`}
-                        onClick={randomizeAvatar}
-                      >
-                        <DicesIcon className="size-3.5 text-muted-foreground" />
-                      </Button>
-                    }
-                  />
-                  <TooltipPopup side="bottom">{gt`Randomize look`}</TooltipPopup>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label={isPinned ? gt`Unpin bot` : gt`Pin to top`}
-                        onClick={() => {
-                          if (bot) {
-                            updateBotOrganization((current) => togglePinBot(current, botKey));
-                          } else {
-                            setPinOnCreate((prev) => !prev);
-                          }
-                        }}
-                      >
-                        {isPinned ? (
-                          <PinOffIcon className="size-3.5 text-foreground" />
-                        ) : (
-                          <PinIcon className="size-3.5 text-muted-foreground" />
-                        )}
-                      </Button>
-                    }
-                  />
-                  <TooltipPopup side="bottom">
-                    {isPinned ? gt`Unpin from top` : gt`Pin centered at top of sidebar`}
-                  </TooltipPopup>
-                </Tooltip>
-              </div>
-
-              <div className="relative my-1 flex h-[154px] w-[154px] items-center justify-center">
-                <BotAvatar
-                  botId={id}
-                  appearance={appearance}
-                  size={144}
-                  state={previewState.id}
-                  live
-                  interactive
+            <div ref={customizerRef} className="scroll-mt-4">
+              {!bot && !threadId ? (
+                <div className="mb-3 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-border/60" />
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    {gt`Or customize your bot below`}
+                  </span>
+                  <div className="h-px flex-1 bg-border/60" />
+                </div>
+              ) : null}
+              <section className="relative flex flex-col items-center pt-2 pb-1 text-center">
+                <div
+                  aria-hidden
+                  style={{
+                    background: `radial-gradient(circle, ${avatarColor}28 0%, ${avatarColor}0a 42%, transparent 72%)`,
+                  }}
+                  className="pointer-events-none absolute top-0 left-1/2 h-56 w-72 -translate-x-1/2 rounded-full blur-xl transition-all duration-500"
                 />
-              </div>
 
-              {/* Direct Inline Editable Hero Name & Role */}
-              <input
-                value={name}
-                disabled={!editable}
-                aria-label={gt`Name`}
-                placeholder={gt`Give your bot a name...`}
-                onChange={(event) => setName(event.target.value)}
-                onBlur={saveNow}
-                className="mt-2 w-full max-w-md rounded-xl bg-transparent px-3 py-1 text-center text-2xl font-semibold tracking-tight text-foreground outline-none transition-colors placeholder:text-muted-foreground/45 hover:bg-muted/35 focus:bg-muted/45"
-              />
-              <input
-                value={role}
-                disabled={!editable}
-                aria-label={gt`Role`}
-                placeholder={gt`Add a short role or specialty (optional)`}
-                onChange={(event) => setRole(event.target.value)}
-                onBlur={saveNow}
-                className="mt-0.5 w-full max-w-md rounded-lg bg-transparent px-3 py-0.5 text-center text-sm text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/40 hover:bg-muted/30 focus:bg-muted/40 focus:text-foreground"
-              />
-            </section>
+                {/* Subtle Floating Controls (Top-Right of Stage) */}
+                <div className="absolute top-0 right-0 flex items-center gap-1">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={gt`Preview state: ${{ state: previewState.label }}`}
+                          onClick={() =>
+                            setPreviewStateIndex((prev) => (prev + 1) % AUDITION_STATES.length)
+                          }
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 text-[11px] font-medium text-muted-foreground backdrop-blur-xs transition-colors hover:border-border hover:text-foreground"
+                        />
+                      }
+                    >
+                      <PlayIcon aria-hidden className="size-2.5" />
+                      <span>{previewState.label}</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom">{gt`Click to audition expressions`}</TooltipPopup>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          disabled={!editable}
+                          aria-label={gt`Randomize avatar`}
+                          onClick={randomizeAvatar}
+                        >
+                          <DicesIcon className="size-3.5 text-muted-foreground" />
+                        </Button>
+                      }
+                    />
+                    <TooltipPopup side="bottom">{gt`Randomize look`}</TooltipPopup>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={isPinned ? gt`Unpin bot` : gt`Pin to top`}
+                          onClick={() => {
+                            if (bot) {
+                              updateBotOrganization((current) => togglePinBot(current, botKey));
+                            } else {
+                              setPinOnCreate((prev) => !prev);
+                            }
+                          }}
+                        >
+                          {isPinned ? (
+                            <PinOffIcon className="size-3.5 text-foreground" />
+                          ) : (
+                            <PinIcon className="size-3.5 text-muted-foreground" />
+                          )}
+                        </Button>
+                      }
+                    />
+                    <TooltipPopup side="bottom">
+                      {isPinned ? gt`Unpin from top` : gt`Pin centered at top of sidebar`}
+                    </TooltipPopup>
+                  </Tooltip>
+                </div>
+
+                <div className="relative my-1 flex h-[154px] w-[154px] items-center justify-center">
+                  <BotAvatar
+                    botId={id}
+                    appearance={appearance}
+                    size={144}
+                    state={previewState.id}
+                    live
+                    interactive
+                  />
+                </div>
+
+                {/* Direct Inline Editable Hero Name & Role */}
+                <input
+                  value={name}
+                  disabled={!editable}
+                  aria-label={gt`Name`}
+                  placeholder={gt`Give your bot a name...`}
+                  onChange={(event) => setName(event.target.value)}
+                  onBlur={saveNow}
+                  className="mt-2 w-full max-w-md rounded-xl bg-transparent px-3 py-1 text-center text-2xl font-semibold tracking-tight text-foreground outline-none transition-colors placeholder:text-muted-foreground/45 hover:bg-muted/35 focus:bg-muted/45"
+                />
+                <input
+                  value={role}
+                  disabled={!editable}
+                  aria-label={gt`Role`}
+                  placeholder={gt`Add a short role or specialty (optional)`}
+                  onChange={(event) => setRole(event.target.value)}
+                  onBlur={saveNow}
+                  className="mt-0.5 w-full max-w-md rounded-lg bg-transparent px-3 py-0.5 text-center text-sm text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/40 hover:bg-muted/30 focus:bg-muted/40 focus:text-foreground"
+                />
+              </section>
+            </div>
 
             {/* Visual Avatar Customizer: Segmented Style Bar + Color Orbs + Real SVG Shape Gallery */}
             <section className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-card/45 p-4">
@@ -1554,5 +1598,301 @@ function MemoryEntry({
         </Tooltip>
       )}
     </div>
+  );
+}
+
+const MARKETPLACE_COLLAPSED_COUNT = 6;
+
+export function BotMarketplaceSection({
+  activeBlueprintId,
+  category,
+  query,
+  expanded,
+  editable,
+  canQuickCreate,
+  onCategoryChange,
+  onQueryChange,
+  onToggleExpanded,
+  onSelect,
+  onQuickCreate,
+}: {
+  readonly activeBlueprintId: string | null;
+  readonly category: "all" | BotBlueprintCategory;
+  readonly query: string;
+  readonly expanded: boolean;
+  readonly editable: boolean;
+  readonly canQuickCreate: boolean;
+  readonly onCategoryChange: (next: "all" | BotBlueprintCategory) => void;
+  readonly onQueryChange: (next: string) => void;
+  readonly onToggleExpanded: () => void;
+  readonly onSelect: (blueprint: BotBlueprint) => void;
+  readonly onQuickCreate: (blueprint: BotBlueprint) => void;
+}) {
+  const gt = useGT();
+  const normalizedQuery = query.trim().toLowerCase();
+  const heroBlueprint = BOT_BLUEPRINTS.find((item) => item.featuredHero) ?? BOT_BLUEPRINTS[0]!;
+  const showHeroCard =
+    normalizedQuery === "" && (category === "all" || category === heroBlueprint.category);
+
+  const catalogItems = useMemo(() => {
+    return BOT_BLUEPRINTS.filter((item) => {
+      if (showHeroCard && item.id === heroBlueprint.id) return false;
+      if (category !== "all" && item.category !== category) return false;
+      if (!normalizedQuery) return true;
+      return (
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        item.tagline.toLowerCase().includes(normalizedQuery) ||
+        item.role.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [category, heroBlueprint.id, normalizedQuery, showHeroCard]);
+
+  const shouldSlice = category === "all" && normalizedQuery === "" && !expanded;
+  const visibleItems = shouldSlice
+    ? catalogItems.slice(0, MARKETPLACE_COLLAPSED_COUNT)
+    : catalogItems;
+  const hiddenCount = catalogItems.length - visibleItems.length;
+
+  const categoryLabelOf = (id: BotBlueprintCategory) =>
+    BOT_BLUEPRINT_CATEGORIES.find((entry) => entry.id === id)?.label ?? id;
+
+  return (
+    <section
+      data-testid="bot-marketplace"
+      className="flex flex-col gap-3.5 rounded-2xl border border-border/60 bg-card/35 p-4"
+    >
+      {/* Header + Inline Search */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <SparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <span>{gt`Bot Marketplace`}</span>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {gt`Pick a ready-made specialist, or let Bot Builder design and create one for you.`}
+          </p>
+        </div>
+        <div className="relative w-full sm:w-52">
+          <SearchIcon
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground/70"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder={gt`Search templates...`}
+            aria-label={gt`Search bot templates`}
+            className="h-8 w-full rounded-lg border border-border/60 bg-background/70 pr-3 pl-8 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-foreground/30 focus:bg-background"
+          />
+        </div>
+      </div>
+
+      {/* #1 Featured Hero Card: Bot Builder */}
+      {showHeroCard ? (
+        <div
+          data-testid={`studio-blueprint-${heroBlueprint.id}`}
+          style={{
+            background: `linear-gradient(135deg, ${heroBlueprint.color}14 0%, transparent 62%)`,
+          }}
+          className={cn(
+            "relative flex flex-col gap-3 rounded-2xl border p-3.5 transition-all sm:flex-row sm:items-center sm:justify-between",
+            activeBlueprintId === heroBlueprint.id
+              ? "border-foreground/30 shadow-2xs"
+              : "border-border/75 hover:border-foreground/20",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div className="flex size-13 shrink-0 items-center justify-center rounded-2xl bg-background/80 shadow-2xs ring-1 ring-border/50">
+              <BotShapePreview
+                engine={heroBlueprint.engine}
+                icon={heroBlueprint.icon}
+                color={heroBlueprint.color}
+                size={42}
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-semibold text-foreground">{heroBlueprint.name}</span>
+                {heroBlueprint.badge ? (
+                  <span
+                    style={{
+                      backgroundColor: `${heroBlueprint.color}1f`,
+                      color: heroBlueprint.color,
+                    }}
+                    className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                  >
+                    {heroBlueprint.badge}
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {heroBlueprint.tagline}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 sm:flex-col sm:items-stretch lg:flex-row lg:items-center">
+            <Button
+              size="sm"
+              disabled={!canQuickCreate}
+              data-testid={`studio-blueprint-quick-create-${heroBlueprint.id}`}
+              onClick={() => onQuickCreate(heroBlueprint)}
+              className="rounded-full px-3.5 text-xs"
+            >
+              {gt`Add & chat`}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!editable}
+              onClick={() => onSelect(heroBlueprint)}
+              className="rounded-full px-3 text-xs"
+            >
+              {gt`Customize`}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Category Filter Pills */}
+      <div
+        role="tablist"
+        aria-label={gt`Bot marketplace categories`}
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={category === "all"}
+          onClick={() => onCategoryChange("all")}
+          className={cn(
+            "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+            category === "all"
+              ? "bg-foreground text-background"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          {gt`All (${{ count: BOT_BLUEPRINTS.length }})`}
+        </button>
+        {BOT_BLUEPRINT_CATEGORIES.map((entry) => {
+          const selected = category === entry.id;
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => onCategoryChange(entry.id)}
+              className={cn(
+                "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                selected
+                  ? "bg-foreground text-background"
+                  : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {entry.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Template Grid */}
+      {visibleItems.length > 0 ? (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {visibleItems.map((blueprint) => {
+            const selected = activeBlueprintId === blueprint.id;
+            return (
+              <div
+                key={blueprint.id}
+                data-testid={`studio-blueprint-${blueprint.id}`}
+                className={cn(
+                  "group/card flex flex-col justify-between gap-2.5 rounded-xl border p-3 transition-all duration-150",
+                  selected
+                    ? "border-foreground/30 bg-accent/65 shadow-2xs"
+                    : "border-border/60 bg-background/60 hover:border-border hover:bg-accent/35",
+                )}
+              >
+                <button
+                  type="button"
+                  disabled={!editable}
+                  onClick={() => onSelect(blueprint)}
+                  className="flex cursor-pointer items-start gap-2.5 text-left outline-none"
+                >
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-card shadow-2xs ring-1 ring-border/50">
+                    <BotShapePreview
+                      engine={blueprint.engine}
+                      icon={blueprint.icon}
+                      color={blueprint.color}
+                      size={28}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-xs font-semibold text-foreground">
+                        {blueprint.name}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                      {blueprint.tagline}
+                    </p>
+                  </div>
+                </button>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="rounded-md bg-muted/65 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {blueprint.badge ?? categoryLabelOf(blueprint.category)}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!editable}
+                      onClick={() => onSelect(blueprint)}
+                      className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-45"
+                    >
+                      {gt`Use`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canQuickCreate}
+                      onClick={() => onQuickCreate(blueprint)}
+                      className="cursor-pointer rounded-md bg-foreground/90 px-2 py-0.5 text-[11px] font-medium text-background transition-colors hover:bg-foreground disabled:opacity-45"
+                    >
+                      {gt`Quick add`}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-dashed border-border/60 py-6 text-center text-xs text-muted-foreground">
+          {gt`No matching templates found. Try another keyword or customize one below.`}
+        </div>
+      )}
+
+      {/* Expand / Collapse Footer */}
+      {category === "all" &&
+      normalizedQuery === "" &&
+      catalogItems.length > MARKETPLACE_COLLAPSED_COUNT ? (
+        <div className="flex justify-center pt-0.5">
+          <button
+            type="button"
+            data-testid="bot-marketplace-toggle-all"
+            onClick={onToggleExpanded}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+          >
+            <span>
+              {expanded
+                ? gt`Show fewer templates`
+                : gt`Show all ${{ count: hiddenCount }} more templates`}
+            </span>
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3 transition-transform", expanded && "rotate-180")}
+            />
+          </button>
+        </div>
+      ) : null}
+    </section>
   );
 }
