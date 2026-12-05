@@ -506,7 +506,13 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           type="button"
           data-testid="sidebar-bots-toggle"
           aria-expanded={open}
-          onClick={toggle}
+          onClick={() => {
+            if (open) {
+              setCreatingGroup(null);
+              setNewGroupName("");
+            }
+            toggle();
+          }}
           className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <span data-sidebar-section-label="" className="min-w-0 truncate">
@@ -521,7 +527,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           />
         </button>
         <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
-          {hasAnyBots ? (
+          {open && hasAnyBots ? (
             <SidebarHeaderIconButton
               data-testid="sidebar-bots-new-group-button"
               label={gt`New group`}

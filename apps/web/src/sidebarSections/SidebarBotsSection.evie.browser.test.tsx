@@ -162,7 +162,9 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(rowAvatar?.dataset.avatarEngine).toBe("grok");
     expect(Number.parseInt(rowAvatar?.style.width ?? "0", 10)).toBeLessThan(40);
 
-    // Collapsing Bots section removes real body synchronously while animating the smooth iOS curtain.
+    // Collapsing Bots section removes real body, group rows, and group-level header actions synchronously
+    // while animating the smooth iOS curtain, and persists `feature:bots`.
+    await expect.element(screen.getByTestId("sidebar-bots-new-group-button")).toBeVisible();
     const toggle = screen.getByTestId("sidebar-bots-toggle");
     await act(() => {
       (toggle.element() as HTMLButtonElement).click();
@@ -173,6 +175,16 @@ describe("Evie Grok-Bot sidebar section", () => {
       "[data-evie-bots-disclosure-curtain]",
     )!;
     expect(curtainHost.getAnimations().length).toBeGreaterThan(0);
+    expect(screen.container.querySelector('[data-testid="sidebar-bot-group"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid="sidebar-bot-row"]')).toBeNull();
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-bots-new-group-button"]'),
+    ).toBeNull();
+    expect(
+      header.element().querySelector('[data-testid*="group"]'),
+      "RFP-07: collapsed Bots header must not expose sub-group action buttons",
+    ).toBeNull();
+    await expect.element(screen.getByTestId("sidebar-bots-new-button")).toBeVisible();
     expect(JSON.parse(window.localStorage.getItem("evie:sidebar:sections-open") ?? "{}")).toEqual({
       "feature:bots": false,
     });
@@ -187,6 +199,83 @@ describe("Evie Grok-Bot sidebar section", () => {
       '[data-evie-bots-disclosure="open"]',
     )!;
     expect(openDisclosure.getAnimations().length).toBeGreaterThan(0);
+  });
+
+  it("RFP-07: mounts with sub-groups and group-level header actions hidden when Bots section starts collapsed (open === false)", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      window.localStorage.removeItem("evie:sidebar:sections-open");
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      resetBotOrganizationCacheForTests();
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    const envId = EnvironmentId.make("local");
+    const vave = makeBot({
+      id: "bot:vave",
+      name: "VAVE 降本专家",
+      threadId: "thread-bot-vave",
+      projectId: "proj-alpha",
+    });
+    const atlas = makeBot({
+      id: "bot:atlas",
+      name: "Atlas",
+      threadId: "thread-bot-atlas",
+      projectId: "proj-alpha",
+    });
+
+    window.localStorage.setItem(
+      "evie:sidebar:sections-open",
+      JSON.stringify({ "feature:bots": false }),
+    );
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({
+        pinnedKeys: [],
+        groups: [
+          {
+            id: "grp-a",
+            name: "研发组",
+            collapsed: false,
+            botKeys: [`${envId}:${vave.agent.id}`],
+          },
+          {
+            id: "grp-b",
+            name: "运营组",
+            collapsed: false,
+            botKeys: [`${envId}:${atlas.agent.id}`],
+          },
+        ],
+      }),
+    );
+    resetBotOrganizationCacheForTests();
+
+    await using screen = await render(
+      <div style={{ width: 236 }}>
+        <SidebarProvider>
+          <TooltipProvider>
+            <BotsSection lists={[{ environmentId: envId, bots: [vave, atlas], loaded: true }]} />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+    );
+
+    const toggle = screen.getByTestId("sidebar-bots-toggle");
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.container.querySelector('[data-testid="sidebar-bot-group"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid="sidebar-bot-row"]')).toBeNull();
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-bots-create-group-row"]'),
+    ).toBeNull();
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-bots-new-group-button"]'),
+    ).toBeNull();
+    expect(
+      screen.getByTestId("sidebar-bots-header").element().querySelector('[data-testid*="group"]'),
+    ).toBeNull();
   });
 
   it("keeps pinned and regular bots visible in the slim compact icon rail", async () => {

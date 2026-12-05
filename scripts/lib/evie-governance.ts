@@ -11,7 +11,9 @@ export interface EvieGovernanceProblem {
     | "feature-migration-isolation"
     | "frozen-upstream-surface"
     | "upstream-identity-test"
-    | "hardcoded-dev-origin";
+    | "hardcoded-dev-origin"
+    | "tool-layer-store-bypass"
+    | "duplicate-bot-test-harness";
   readonly why: string;
   readonly fix: string;
 }
@@ -315,6 +317,74 @@ export const findEvieGovernanceProblems = (
         });
       }
     });
+  }
+
+  for (const rel of walkFiles(repoRoot, "packages/tasks-server/src/tools")) {
+    if (!/\.[cm]?[jt]sx?$/.test(rel) || TEST_FILE.test(rel)) continue;
+    const lines = NodeFS.readFileSync(NodePath.join(repoRoot, rel), "utf8").split("\n");
+    let getShellCalls = 0;
+    lines.forEach((line, index) => {
+      if (COMMENT_LINE.test(line)) return;
+      if (line.includes("bot_private_workspaces")) {
+        problems.push({
+          path: rel,
+          line: index + 1,
+          rule: "tool-layer-store-bypass",
+          why: "工具层直接引用了 bot_private_workspaces 表，绕过了领域服务边界",
+          fix: "通过 BotWorkspaceService 执行工作区查询、显隐切换或回滚，工具层保持薄转发",
+        });
+      }
+      if (/\b(?:projects|projectStore)\.getShell\s*\(/.test(line)) {
+        getShellCalls += 1;
+        const maxAllowed = rel === "packages/tasks-server/src/tools/TaskToolService.ts" ? 1 : 0;
+        if (getShellCalls > maxAllowed) {
+          problems.push({
+            path: rel,
+            line: index + 1,
+            rule: "tool-layer-store-bypass",
+            why: "工具层新增了直接调用底层 ProjectStoreV2.getShell 的分支，绕过 BotWorkspaceService 或 TaskToolContextResolver",
+            fix: "改由 BotWorkspaceService.getWorkspace 或 TaskToolContextResolver 解析项目状态",
+          });
+        }
+      }
+    });
+  }
+
+  const botsDirFiles = walkFiles(repoRoot, "packages/tasks-server/src/bots");
+  const botsFileSet = new Set(botsDirFiles);
+  for (const rel of botsDirFiles) {
+    const testMatch = /^packages\/tasks-server\/src\/bots\/([^/]+?)(?:\.evie)?\.test\.ts$/.exec(
+      rel,
+    );
+    if (!testMatch?.[1]) continue;
+    const stem = testMatch[1];
+    const expectedModule = `packages/tasks-server/src/bots/${stem}.ts`;
+    if (!botsFileSet.has(expectedModule)) {
+      problems.push({
+        path: rel,
+        rule: "duplicate-bot-test-harness",
+        why: `packages/tasks-server/src/bots 下新增了无对应生产模块 (${stem}.ts) 的平行测试文件`,
+        fix: "将测试用例并入对应的 <Service>.evie.test.ts 并复用 BotWorkspaceService.testkit.ts",
+      });
+    }
+    if (rel.endsWith(".evie.test.ts")) {
+      const lines = NodeFS.readFileSync(NodePath.join(repoRoot, rel), "utf8").split("\n");
+      lines.forEach((line, index) => {
+        if (COMMENT_LINE.test(line)) return;
+        if (
+          line.includes("runExperimentalFeatureMigrations") ||
+          line.includes("NodeSqliteClient.layer")
+        ) {
+          problems.push({
+            path: rel,
+            line: index + 1,
+            rule: "duplicate-bot-test-harness",
+            why: "在 *.evie.test.ts 中重复内联搭建了内存 SQLite 与 FeatureMigrations Harness",
+            fix: "统一从 packages/tasks-server/src/bots/BotWorkspaceService.testkit.ts 导入共享 Harness",
+          });
+        }
+      });
+    }
   }
 
   return problems;

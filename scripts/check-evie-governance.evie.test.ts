@@ -97,4 +97,32 @@ describe("check-evie-governance", () => {
       ["hardcoded-dev-origin"],
     );
   });
+
+  it("负例｜RFP-03 拦截 tools/ 目录绕过 BotWorkspaceService 直写 bot_private_workspaces 或新增 getShell", () => {
+    const problems = withFixture({
+      "packages/tasks-server/src/tools/ExtraBotTool.ts": `
+        export const q = "DELETE FROM bot_private_workspaces WHERE project_id = 'p1'";
+        export const lookup = (projects: { getShell: (id: string) => unknown }) => projects.getShell("p1");
+      `,
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      ["tool-layer-store-bypass", "tool-layer-store-bypass"],
+    );
+  });
+
+  it("负例｜RFP-04 拦截 bots/ 同目录新建无对应模块的平行测试文件或重复内联 SQLite Harness", () => {
+    const problems = withFixture({
+      "packages/tasks-server/src/bots/BotWorkspaceService.ts": "export const ok = true;\n",
+      "packages/tasks-server/src/bots/BotWorkspaceVisibility.evie.test.ts": `
+        import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+        const db = NodeSqliteClient.layer({ filename: ":memory:" });
+        export { db };
+      `,
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      ["duplicate-bot-test-harness", "duplicate-bot-test-harness"],
+    );
+  });
 });

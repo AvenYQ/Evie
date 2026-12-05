@@ -833,6 +833,28 @@ export default defineConfig({
         },
       },
       {
+        files: ["packages/tasks-server/src/tools/**"],
+        excludeFiles: ["**/*.{test,spec,testkit}.{ts,tsx}"],
+        rules: {
+          "t3code/no-tool-layer-workspace-bypass": "error",
+        },
+      },
+      {
+        files: ["**/*.evie.browser.test.{ts,tsx}"],
+        rules: {
+          "t3code/no-browser-test-top-level-side-effects": "error",
+        },
+      },
+      {
+        files: ["apps/web/src/weft/**/*.evie.browser.test.{ts,tsx}"],
+        rules: {
+          "t3code/no-browser-test-top-level-side-effects": [
+            "error",
+            { allowStylesheetImports: true },
+          ],
+        },
+      },
+      {
         // Evie lint burn-down (docs/evie/AGENTS.md): the moved-in tasks source, exempt until
         // each file is brought up to standard. Never add a file here.
         files: EVIE_TASKS_SOURCE_BURN_DOWN,

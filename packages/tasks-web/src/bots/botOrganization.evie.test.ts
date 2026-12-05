@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as BotOrganizationModule from "./botOrganization.ts";
 import {
   assignBotToGroup,
   botGroupIdOf,
@@ -9,6 +10,8 @@ import {
   renameBotGroup,
   toggleBotGroupCollapsed,
   togglePinBot,
+  type BotGroup,
+  type BotOrganizationState,
 } from "./botOrganization.ts";
 
 interface FakeBot {
@@ -65,5 +68,82 @@ describe("Evie bot organization (pinned showcase & custom groups)", () => {
     const afterDelete = partitionBots(BOTS, (item) => item.key, state);
     expect(afterDelete.groups.map((entry) => entry.group.id)).toEqual(["grp-eng"]);
     expect(afterDelete.ungrouped.map((item) => item.name)).toEqual(["VAVE", "Ops", "Research"]);
+  });
+
+  it("RFP-05: preserves untouched forward-compatible extension properties on frozen input states across every exported pure state transformer", () => {
+    const topLevelSentinel = Object.freeze({ schemaRevision: 2, syncEpoch: "future-v2" });
+    const groupSentinel = Object.freeze({ badge: "custom" });
+
+    const seedGroup = Object.freeze({
+      id: "grp-alpha",
+      name: "Alpha",
+      collapsed: false,
+      botKeys: Object.freeze(["local:bot-vave"]),
+      __groupExtension: groupSentinel,
+    }) as unknown as BotGroup;
+
+    const secondGroup = Object.freeze({
+      id: "grp-beta",
+      name: "Beta",
+      collapsed: true,
+      botKeys: Object.freeze(["local:bot-ops"]),
+      __groupExtension: groupSentinel,
+    }) as unknown as BotGroup;
+
+    const frozenState = Object.freeze({
+      pinnedKeys: Object.freeze(["local:bot-review"]),
+      groups: Object.freeze([seedGroup, secondGroup]),
+      __forwardCompatExtension: topLevelSentinel,
+    }) as unknown as BotOrganizationState;
+
+    const pureTransformers: Readonly<
+      Record<string, (state: BotOrganizationState) => BotOrganizationState>
+    > = {
+      togglePinBot: (s) => togglePinBot(s, "local:bot-research"),
+      createBotGroup: (s) =>
+        createBotGroup(s, "Gamma", { id: "grp-gamma", initialBotKey: "local:bot-vave" }),
+      renameBotGroup: (s) => renameBotGroup(s, "grp-alpha", "Alpha Renamed"),
+      deleteBotGroup: (s) => deleteBotGroup(s, "grp-beta"),
+      toggleBotGroupCollapsed: (s) => toggleBotGroupCollapsed(s, "grp-alpha"),
+      assignBotToGroup: (s) => assignBotToGroup(s, "local:bot-research", "grp-alpha"),
+    };
+
+    const nonTransformerFunctionExports = new Set([
+      "botGroupIdOf",
+      "botGroupNameOf",
+      "partitionBots",
+      "resetBotOrganizationCacheForTests",
+      "updateBotOrganization",
+      "useBotOrganization",
+    ]);
+
+    const actualFunctionExports = Object.entries(BotOrganizationModule)
+      .filter(([, value]) => typeof value === "function")
+      .map(([name]) => name)
+      .sort();
+    const registeredFunctionExports = [
+      ...Object.keys(pureTransformers),
+      ...nonTransformerFunctionExports,
+    ].sort();
+
+    // Any new pure transformer added to botOrganization.ts must be registered in pureTransformers above.
+    expect(actualFunctionExports).toEqual(registeredFunctionExports);
+
+    for (const [name, run] of Object.entries(pureTransformers)) {
+      const next = run(frozenState);
+      expect(next, `${name} should produce a new state reference`).not.toBe(frozenState);
+      expect(
+        (next as unknown as Record<string, unknown>).__forwardCompatExtension,
+        `${name} must preserve untouched top-level state properties via ...state`,
+      ).toBe(topLevelSentinel);
+
+      const survivingAlpha = next.groups.find((group) => group.id === "grp-alpha");
+      if (survivingAlpha) {
+        expect(
+          (survivingAlpha as unknown as Record<string, unknown>).__groupExtension,
+          `${name} must preserve untouched group-level extension properties via ...group`,
+        ).toBe(groupSentinel);
+      }
+    }
   });
 });

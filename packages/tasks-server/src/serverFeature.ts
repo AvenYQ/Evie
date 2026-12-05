@@ -60,6 +60,9 @@ const TaskRecoveryLive = Layer.effectDiscard(
  * Automations, schedule, instruction updates, and inbox stay in the package
  * but are intentionally not registered here until batch 4.
  */
+export { BotToolkit } from "./bots/BotToolDefinitions.ts";
+export { ACTIVE_TASK_TOOL_SPECS } from "./mcp/TaskMcpTools.ts";
+export { TASK_TOOL_SPECS } from "./tools/TaskToolDefinitions.ts";
 export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
   id: TASKS_FEATURE_ID,
   version: 1,

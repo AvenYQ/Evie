@@ -64,6 +64,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ACTIVE_TASK_TOOL_SPECS, BotToolkit, TASK_TOOL_SPECS } from "@t3tools/tasks-server/feature";
 import { PUBLIC_SERVER_PRODUCT } from "./publicProduct.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -332,6 +333,38 @@ const seedProject = (workspaceRoot: string) =>
   });
 
 describe("Evie tasks server wiring", () => {
+  it("enforces RFP-02 dual-surface Bot MCP tool registration boundary between BotToolkit and TASK_TOOL_SPECS", () => {
+    // Lifecycle provisioning tools run from external orchestrator/builder chats where caller() is not yet the target bot.
+    const ORCHESTRATOR_ONLY_BOT_TOOLS = ["bot_create", "bot_update"] as const;
+    // Self-service tools bound to the calling bot's own permanent chat via McpInvocationContext.
+    const BOT_CHAT_ONLY_SELF_TOOLS = [
+      "bot_assign",
+      "bot_forget",
+      "bot_history_search",
+      "bot_memory",
+      "bot_remember",
+    ] as const;
+    // Any new dual-surface Bot capability (usable both from orchestrator chats and standalone BotMcpToolsLive sessions)
+    // MUST be wired in BOTH TASK_TOOL_SPECS and BotToolkit and listed here.
+    const SHARED_DUAL_SURFACE_BOT_TOOLS: ReadonlyArray<string> = [];
+
+    const taskSpecBotTools = TASK_TOOL_SPECS.map((spec) => spec.name)
+      .filter((name) => name.startsWith("bot_"))
+      .sort();
+    const activeTaskBotTools = ACTIVE_TASK_TOOL_SPECS.map((spec) => spec.name)
+      .filter((name) => name.startsWith("bot_"))
+      .sort();
+    const botToolkitTools = Object.keys(BotToolkit.tools).sort();
+
+    expect(activeTaskBotTools).toEqual(taskSpecBotTools);
+    expect(taskSpecBotTools).toEqual(
+      [...ORCHESTRATOR_ONLY_BOT_TOOLS, ...SHARED_DUAL_SURFACE_BOT_TOOLS].sort(),
+    );
+    expect(botToolkitTools).toEqual(
+      [...BOT_CHAT_ONLY_SELF_TOOLS, ...SHARED_DUAL_SURFACE_BOT_TOOLS].sort(),
+    );
+  });
+
   it.live(
     "applies all 49 evie.tasks migrations once, serves task RPCs, and keeps both across a restart",
     () =>
@@ -361,10 +394,12 @@ describe("Evie tasks server wiring", () => {
           expect(toolNames).toContain("task_update");
           expect(toolNames).toContain("agent_create");
           expect(toolNames).toContain("agent_preset_apply");
-          // Batch 3 registers the bots: their tools and memory tools are listed.
+          // Batch 3 registers the bots: every tool from both BotToolkit and active bot TASK_TOOL_SPECS is mounted.
           expect(toolNames).toContain("bot_create");
           expect(toolNames).toContain("bot_update");
-          expect(toolNames).toContain("bot_memory");
+          for (const botToolName of Object.keys(BotToolkit.tools)) {
+            expect(toolNames).toContain(botToolName);
+          }
           expect(toolNames).not.toContain("automation_create");
           expect(toolNames).not.toContain("task_schedule_add");
           expect(toolNames).not.toContain("instruction_updates_get");

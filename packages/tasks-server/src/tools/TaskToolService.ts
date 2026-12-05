@@ -663,15 +663,15 @@ const make = Effect.gen(function* () {
    * so neither side of an escalation handoff can be a bot.
    */
   const validateBotGates = Effect.fn("TaskToolService.validateBotGates")(function* (
-    bot: BotWriteInput,
+    config: TaskAgent["config"],
   ) {
-    const releaseError = validateAgentReleaseStatuses(bot.config.releaseStatuses);
+    const releaseError = validateAgentReleaseStatuses(config.releaseStatuses);
     if (releaseError !== null) return releaseError;
-    if (bot.config.readOnly !== true) return null;
+    if (config.readOnly !== true) return null;
     const providers = Option.isSome(providerRegistry)
       ? yield* providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
-    return validateReadOnlyAgentConfig({ config: bot.config, providers });
+    return validateReadOnlyAgentConfig({ config, providers });
   });
   /**
    * A run thread writes instructions only when its latest run's agent lists the tool: runs read
@@ -1631,26 +1631,60 @@ const make = Effect.gen(function* () {
                 resolution,
               }),
             };
-          let projectId =
-            input.createPrivateWorkspace === true && input.projectId === undefined
-              ? undefined
-              : (input.projectId ?? resolution.resolvedProject?.project.id);
-          if (input.createPrivateWorkspace === true && projectId === undefined) {
-            if (Option.isNone(botWorkspaces))
-              return {
-                isError: true,
-                text: json({
-                  error: "Private bot workspace creation is not available on this server.",
-                }),
-              };
-            if (isDryRun) {
-              projectId = ProjectId.make("dry-run:private-workspace");
-            } else {
-              const created = yield* botWorkspaces.value.createWorkspace({
-                name: input.name,
-                ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-              });
-              projectId = created.projectId;
+          const config = buildAgentConfig({
+            name: input.name,
+            modelSelection: modelDecision.modelSelection,
+            patch: input,
+          });
+          const gateError = yield* validateBotGates(config);
+          if (gateError !== null) return { isError: true, text: gateError };
+          const needsManagedPrivateWorkspace =
+            input.createPrivateWorkspace === true && input.projectId === undefined;
+          let projectId = needsManagedPrivateWorkspace
+            ? undefined
+            : (input.projectId ?? resolution.resolvedProject?.project.id);
+          if (needsManagedPrivateWorkspace && Option.isNone(botWorkspaces))
+            return {
+              isError: true,
+              text: json({
+                error: "Private bot workspace creation is not available on this server.",
+              }),
+            };
+          if (!needsManagedPrivateWorkspace && projectId === undefined)
+            return {
+              isError: true,
+              text: json({
+                error:
+                  "Couldn't tell which project this bot works in. Name the project, set createPrivateWorkspace: true, or start from a chat inside it.",
+                resolution,
+              }),
+            };
+          if (isDryRun) {
+            const previewProjectId = projectId ?? ProjectId.make("dry-run:private-workspace");
+            const bot: BotWriteInput = {
+              id: input.id ?? TaskAgentId.make(`bot:${yield* crypto.uuidV4()}`),
+              projectId: previewProjectId,
+              allowedProjectIds: [previewProjectId],
+              name: input.name,
+              config,
+              ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
+              ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
+            };
+            return { isError: false, text: json({ dryRun: true, bot }) };
+          }
+          // The bot's own tag starts it on tasks right away, as an enabled agent's would.
+          const refusal = runStartRefusal(context, agentRunModes(config), "Creating a bot");
+          if (refusal !== null) return { isError: true, text: refusal };
+          let rollbackWorkspaceId: ProjectId | null = null;
+          if (needsManagedPrivateWorkspace && Option.isSome(botWorkspaces)) {
+            const preExistingPrivate = yield* botWorkspaces.value.listPrivateWorkspaceIds;
+            const created = yield* botWorkspaces.value.createWorkspace({
+              name: input.name,
+              ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+            });
+            projectId = created.projectId;
+            if (created.privateWorkspace && !preExistingPrivate.includes(created.projectId)) {
+              rollbackWorkspaceId = created.projectId;
             }
           }
           if (projectId === undefined)
@@ -1667,21 +1701,22 @@ const make = Effect.gen(function* () {
             projectId,
             allowedProjectIds: [projectId],
             name: input.name,
-            config: buildAgentConfig({
-              name: input.name,
-              modelSelection: modelDecision.modelSelection,
-              patch: input,
-            }),
+            config,
             ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
             ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
           };
-          const gateError = yield* validateBotGates(bot);
-          if (gateError !== null) return { isError: true, text: gateError };
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, bot }) };
-          // The bot's own tag starts it on tasks right away, as an enabled agent's would.
-          const refusal = runStartRefusal(context, agentRunModes(bot.config), "Creating a bot");
-          if (refusal !== null) return { isError: true, text: refusal };
-          return { isError: false, text: json({ bot: yield* bots.save(bot) }) };
+          const saved = yield* bots
+            .save(bot)
+            .pipe(
+              Effect.onError(() =>
+                rollbackWorkspaceId !== null && Option.isSome(botWorkspaces)
+                  ? botWorkspaces.value
+                      .rollbackPrivateWorkspace(rollbackWorkspaceId)
+                      .pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            );
+          return { isError: false, text: json({ bot: saved }) };
         }
         case "bot_update": {
           const input = yield* decoders.bot_update(args);
@@ -1703,28 +1738,20 @@ const make = Effect.gen(function* () {
                   invocationContext: context,
                 })
               : null;
-          let projectId =
-            input.projectId ??
-            (input.workspaceRoot ? resolution?.resolvedProject?.project.id : existing.projectId);
-          if (input.createPrivateWorkspace === true && input.projectId === undefined) {
-            if (Option.isNone(botWorkspaces))
-              return {
-                isError: true,
-                text: json({
-                  error: "Private bot workspace creation is not available on this server.",
-                }),
-              };
-            if (isDryRun) {
-              projectId = ProjectId.make("dry-run:private-workspace");
-            } else {
-              const created = yield* botWorkspaces.value.createWorkspace({
-                name: input.name ?? existing.agent.name,
-                ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-              });
-              projectId = created.projectId;
-            }
-          }
-          if (projectId === undefined)
+          const needsManagedPrivateWorkspace =
+            input.createPrivateWorkspace === true && input.projectId === undefined;
+          let projectId = needsManagedPrivateWorkspace
+            ? undefined
+            : (input.projectId ??
+              (input.workspaceRoot ? resolution?.resolvedProject?.project.id : existing.projectId));
+          if (needsManagedPrivateWorkspace && Option.isNone(botWorkspaces))
+            return {
+              isError: true,
+              text: json({
+                error: "Private bot workspace creation is not available on this server.",
+              }),
+            };
+          if (!needsManagedPrivateWorkspace && projectId === undefined)
             return {
               isError: true,
               text: json({
@@ -1747,33 +1774,73 @@ const make = Effect.gen(function* () {
               }),
             };
           const name = input.name ?? existing.agent.name;
+          const config = hasAgentConfigPatch(input)
+            ? buildAgentConfig({
+                name,
+                existing: existing.agent.config,
+                modelSelection: model,
+                patch: input,
+              })
+            : existing.agent.config;
+          const gateError = yield* validateBotGates(config);
+          if (gateError !== null) return { isError: true, text: gateError };
+          if (isDryRun) {
+            const previewProjectId = projectId ?? ProjectId.make("dry-run:private-workspace");
+            const bot: BotWriteInput = {
+              id: existing.agent.id,
+              projectId: previewProjectId,
+              allowedProjectIds: [previewProjectId],
+              name,
+              config,
+              ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
+              ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
+            };
+            return { isError: false, text: json({ dryRun: true, bot }) };
+          }
+          const refusal = yield* botEditRefusal(context, existing, existing.agent.config, config);
+          if (refusal !== null) return { isError: true, text: refusal };
+          let rollbackWorkspaceId: ProjectId | null = null;
+          if (needsManagedPrivateWorkspace && Option.isSome(botWorkspaces)) {
+            const preExistingPrivate = yield* botWorkspaces.value.listPrivateWorkspaceIds;
+            const created = yield* botWorkspaces.value.createWorkspace({
+              name,
+              ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+            });
+            projectId = created.projectId;
+            if (created.privateWorkspace && !preExistingPrivate.includes(created.projectId)) {
+              rollbackWorkspaceId = created.projectId;
+            }
+          }
+          if (projectId === undefined)
+            return {
+              isError: true,
+              text: json({
+                error:
+                  "Couldn't tell which project this bot works in. Name the project, or start from a chat inside it.",
+                resolution,
+              }),
+            };
           const bot: BotWriteInput = {
             id: existing.agent.id,
             projectId,
             allowedProjectIds: [projectId],
             name,
-            config: hasAgentConfigPatch(input)
-              ? buildAgentConfig({
-                  name,
-                  existing: existing.agent.config,
-                  modelSelection: model,
-                  patch: input,
-                })
-              : existing.agent.config,
+            config,
             ...(input.appearance !== undefined ? { appearance: input.appearance } : {}),
             ...(input.memoryMode !== undefined ? { memoryMode: input.memoryMode } : {}),
           };
-          const gateError = yield* validateBotGates(bot);
-          if (gateError !== null) return { isError: true, text: gateError };
-          if (isDryRun) return { isError: false, text: json({ dryRun: true, bot }) };
-          const refusal = yield* botEditRefusal(
-            context,
-            existing,
-            existing.agent.config,
-            bot.config,
-          );
-          if (refusal !== null) return { isError: true, text: refusal };
-          return { isError: false, text: json({ bot: yield* bots.save(bot) }) };
+          const saved = yield* bots
+            .save(bot)
+            .pipe(
+              Effect.onError(() =>
+                rollbackWorkspaceId !== null && Option.isSome(botWorkspaces)
+                  ? botWorkspaces.value
+                      .rollbackPrivateWorkspace(rollbackWorkspaceId)
+                      .pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            );
+          return { isError: false, text: json({ bot: saved }) };
         }
         case "agent_preset_apply": {
           const input = yield* decoders.agent_preset_apply(args);

@@ -16,7 +16,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { makeOptionalFeatureProjects } from "../../../../apps/server/src/extensionApi.ts";
+import {
+  makeOptionalFeatureProjectReader,
+  makeOptionalFeatureProjects,
+} from "../../../../apps/server/src/extensionApi.ts";
 
 export const BOT_WORKSPACES_FOLDER = "bot-workspaces";
 
@@ -46,6 +49,18 @@ export interface BotWorkspaceServiceShape {
   readonly createWorkspace: (
     input: BotWorkspaceCreateInput,
   ) => Effect.Effect<BotWorkspaceResult, TaskError>;
+  /**
+   * Resolves a project's workspace metadata and current private-workspace visibility across either
+   * `ProjectStoreV2` or `ProjectService` via `makeOptionalFeatureProjectReader`.
+   */
+  readonly getWorkspace: (
+    projectId: ProjectId,
+  ) => Effect.Effect<Option.Option<BotWorkspaceResult>, TaskError>;
+  /**
+   * Removes a `bot_private_workspaces` record created during a composite operation whose follow-up
+   * persistence failed, preventing orphaned private-workspace rows.
+   */
+  readonly rollbackPrivateWorkspace: (projectId: ProjectId) => Effect.Effect<void, TaskError>;
   /** All project IDs registered as Bot-private workspaces. */
   readonly listPrivateWorkspaceIds: Effect.Effect<ReadonlyArray<ProjectId>, TaskError>;
 }
@@ -65,6 +80,7 @@ const asWorkspaceError = (cause: unknown) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const featureProjectsOpt = yield* makeOptionalFeatureProjects;
+  const projectReaderOpt = yield* makeOptionalFeatureProjectReader;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -149,6 +165,37 @@ const make = Effect.gen(function* () {
     Effect.mapError(asWorkspaceError),
   );
 
+  const getWorkspace: BotWorkspaceServiceShape["getWorkspace"] = Effect.fn(
+    "BotWorkspaceService.getWorkspace",
+  )(function* (projectId) {
+    if (Option.isNone(projectReaderOpt)) {
+      return yield* new TaskError({
+        message: "Bot workspace lookup is unavailable in this server environment.",
+      });
+    }
+    const project = yield* projectReaderOpt.value.findProjectById(projectId);
+    if (Option.isNone(project)) {
+      return Option.none<BotWorkspaceResult>();
+    }
+    const privateWorkspace = yield* isRecordedPrivate(project.value.id);
+    return Option.some({
+      projectId: project.value.id,
+      title: project.value.title,
+      workspaceRoot: project.value.workspaceRoot,
+      privateWorkspace,
+    } satisfies BotWorkspaceResult);
+  }, Effect.mapError(asWorkspaceError));
+
+  const rollbackPrivateWorkspace: BotWorkspaceServiceShape["rollbackPrivateWorkspace"] = Effect.fn(
+    "BotWorkspaceService.rollbackPrivateWorkspace",
+  )(
+    function* (projectId) {
+      yield* sql`DELETE FROM bot_private_workspaces WHERE project_id = ${projectId}`;
+    },
+    lock.withPermits(1),
+    Effect.mapError(asWorkspaceError),
+  );
+
   const listPrivateWorkspaceIds: BotWorkspaceServiceShape["listPrivateWorkspaceIds"] = sql<{
     readonly projectId: string;
   }>`SELECT project_id AS "projectId" FROM bot_private_workspaces ORDER BY created_at ASC`.pipe(
@@ -158,6 +205,8 @@ const make = Effect.gen(function* () {
 
   return {
     createWorkspace,
+    getWorkspace,
+    rollbackPrivateWorkspace,
     listPrivateWorkspaceIds,
   } satisfies BotWorkspaceServiceShape;
 });

@@ -6,7 +6,99 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
 import { ServerConfig } from "../config.ts";
-import { ProjectService } from "../project/ProjectService.ts";
+import { ProjectStoreV2, type ProjectStoreV2Error } from "../orchestration-v2/ProjectStore.ts";
+import { ProjectService, type ProjectOperationError } from "../project/ProjectService.ts";
+
+export interface FeatureProjectSummary {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}
+
+export type FeatureProjectLookupError = ProjectOperationError | ProjectStoreV2Error;
+
+export interface FeatureProjectReader {
+  readonly findProjectById: (
+    projectId: ProjectId,
+  ) => Effect.Effect<Option.Option<FeatureProjectSummary>, FeatureProjectLookupError>;
+}
+
+const buildFindProjectById = (
+  storeOpt: Option.Option<ProjectStoreV2["Service"]>,
+  serviceOpt: Option.Option<ProjectService["Service"]>,
+): FeatureProjectReader["findProjectById"] | null => {
+  const store = Option.getOrUndefined(storeOpt);
+  const service = Option.getOrUndefined(serviceOpt);
+  const canReadStore =
+    store !== undefined &&
+    (typeof store.getShell === "function" || typeof store.get === "function");
+  const canReadService =
+    service !== undefined &&
+    (typeof service.getShell === "function" || typeof service.getById === "function");
+
+  if (!canReadStore && !canReadService) {
+    return null;
+  }
+
+  return Effect.fn("FeatureProjects.findProjectById")(function* (projectId: ProjectId) {
+    if (canReadStore && store !== undefined) {
+      if (typeof store.getShell === "function") {
+        const shell = yield* store.getShell(projectId);
+        if (Option.isSome(shell)) {
+          return Option.some({
+            id: shell.value.id,
+            title: shell.value.title,
+            workspaceRoot: shell.value.workspaceRoot,
+          });
+        }
+      } else if (typeof store.get === "function") {
+        const row = yield* store.get(projectId);
+        if (Option.isSome(row)) {
+          return Option.some({
+            id: row.value.projectId,
+            title: row.value.title,
+            workspaceRoot: row.value.workspaceRoot,
+          });
+        }
+      }
+    }
+    if (canReadService && service !== undefined) {
+      if (typeof service.getShell === "function") {
+        const shell = yield* service.getShell(projectId);
+        if (Option.isSome(shell)) {
+          return Option.some({
+            id: shell.value.id,
+            title: shell.value.title,
+            workspaceRoot: shell.value.workspaceRoot,
+          });
+        }
+      } else if (typeof service.getById === "function") {
+        const project = yield* service.getById(projectId);
+        if (Option.isSome(project)) {
+          return Option.some({
+            id: project.value.id,
+            title: project.value.title,
+            workspaceRoot: project.value.workspaceRoot,
+          });
+        }
+      }
+    }
+    return Option.none<FeatureProjectSummary>();
+  });
+};
+
+/**
+ * Unified read-only project lookup port across `ProjectStoreV2` and `ProjectService` so product
+ * features never split-brain when mounted in lightweight harnesses that provide only one layer.
+ */
+export const makeOptionalFeatureProjectReader = Effect.gen(function* () {
+  const storeOpt = yield* Effect.serviceOption(ProjectStoreV2);
+  const serviceOpt = yield* Effect.serviceOption(ProjectService);
+  const findProjectById = buildFindProjectById(storeOpt, serviceOpt);
+  return findProjectById === null
+    ? Option.none<FeatureProjectReader>()
+    : Option.some<FeatureProjectReader>({ findProjectById });
+});
 
 /**
  * Project access for product features that keep a project of their own, such
@@ -15,12 +107,19 @@ import { ProjectService } from "../project/ProjectService.ts";
  */
 export const makeFeatureProjects = Effect.gen(function* () {
   const projects = yield* ProjectService;
+  const storeOpt = yield* Effect.serviceOption(ProjectStoreV2);
   const config = yield* ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const crypto = yield* SecureRandom.SecureRandom;
+  const findProjectById =
+    buildFindProjectById(storeOpt, Option.some(projects)) ??
+    Effect.fn("FeatureProjects.findProjectById")(() =>
+      Effect.succeed(Option.none<FeatureProjectSummary>()),
+    );
   return {
     /** The T3 home: the server's base data directory. */
     homeDir: config.baseDir,
+    findProjectById,
     /**
      * The active project rooted at `workspaceRoot`, or a new one with this
      * title. The folder is created when missing.
@@ -75,6 +174,7 @@ export type FeatureProjects = Effect.Success<typeof makeFeatureProjects>;
  */
 export const makeOptionalFeatureProjects = Effect.gen(function* () {
   const projects = yield* Effect.serviceOption(ProjectService);
+  const storeOpt = yield* Effect.serviceOption(ProjectStoreV2);
   const config = yield* Effect.serviceOption(ServerConfig);
   const fileSystem = yield* FileSystem.FileSystem;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -83,8 +183,14 @@ export const makeOptionalFeatureProjects = Effect.gen(function* () {
   }
   const projectService = projects.value;
   const serverConfig = config.value;
+  const findProjectById =
+    buildFindProjectById(storeOpt, Option.some(projectService)) ??
+    Effect.fn("FeatureProjects.findProjectById")(() =>
+      Effect.succeed(Option.none<FeatureProjectSummary>()),
+    );
   return Option.some<FeatureProjects>({
     homeDir: serverConfig.baseDir,
+    findProjectById,
     ensureProjectForWorkspaceRoot: Effect.fn("FeatureProjects.ensureProjectForWorkspaceRoot")(
       function* (input: { readonly title: string; readonly workspaceRoot: string }) {
         yield* fileSystem.makeDirectory(input.workspaceRoot, { recursive: true });

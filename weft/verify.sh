@@ -17,7 +17,7 @@ echo "==> 2/8 Evie 主题、多语言词库与代码静态门禁 (build-themes +
 node "$REPO/weft/build-themes.mjs" --check
 node scripts/i18n-check.ts
 node "$REPO/weft/check-evie-zh.mjs"
-vp lint weft scripts/check-evie-identity.ts scripts/check-evie-governance.ts scripts/lib/evie-branding.ts scripts/lib/evie-governance.ts scripts/lib/evie-zh.ts oxlint-plugin-t3code apps/desktop/src/weft apps/web/src/weft apps/web/src/product apps/server/src/product packages/tasks-contracts packages/tasks-server packages/tasks-web
+vp lint weft scripts/check-evie-identity.ts scripts/check-evie-governance.ts scripts/i18n-check.ts scripts/lib/evie-branding.ts scripts/lib/evie-governance.ts scripts/lib/evie-zh.ts scripts/lib/i18n-catalog-order.ts oxlint-plugin-t3code apps/desktop/src/weft apps/web/src/weft apps/web/src/product apps/web/src/sidebarSections apps/server/src/product packages/tasks-contracts packages/tasks-server packages/tasks-web
 
 echo "==> 3/8 Evie 回归用例 (.evie.test)"
 vp test run .evie.test

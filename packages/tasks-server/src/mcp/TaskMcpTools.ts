@@ -85,7 +85,7 @@ const DEFERRED_TASK_TOOL_NAMES = new Set([
 ]);
 
 /** Batch 3 registers tasks, workers, bots, runs, and shared instructions tools. */
-const ACTIVE_TASK_TOOL_SPECS = TASK_TOOL_SPECS.filter(
+export const ACTIVE_TASK_TOOL_SPECS = TASK_TOOL_SPECS.filter(
   (spec) => !DEFERRED_TASK_TOOL_NAMES.has(spec.name),
 );
 

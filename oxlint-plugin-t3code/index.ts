@@ -15,8 +15,10 @@ import noManualEffectRuntimeInTests from "./rules/no-manual-effect-runtime-in-te
 import noMobileUniwindThemeEscapeHatches from "./rules/no-mobile-uniwind-theme-escape-hatches.ts";
 import noAmbiguousDetailNavigation from "./rules/no-ambiguous-detail-navigation.ts";
 import noBareEffectImport from "./rules/no-bare-effect-import.ts";
+import noBrowserTestTopLevelSideEffects from "./rules/no-browser-test-top-level-side-effects.ts";
 import noCauseInTaggedErrorMessage from "./rules/no-cause-in-tagged-error-message.ts";
 import noGtReexport from "./rules/no-gt-reexport.ts";
+import noToolLayerWorkspaceBypass from "./rules/no-tool-layer-workspace-bypass.ts";
 import noMobilePullRequestGlyphLiterals from "./rules/no-mobile-pull-request-glyph-literals.ts";
 import noNativeTitleTooltip from "./rules/no-native-title-tooltip.ts";
 import noSparklesIcon from "./rules/no-sparkles-icon.ts";
@@ -60,8 +62,10 @@ export default definePlugin({
     "no-mobile-uniwind-theme-escape-hatches": noMobileUniwindThemeEscapeHatches,
     "no-ambiguous-detail-navigation": noAmbiguousDetailNavigation,
     "no-bare-effect-import": noBareEffectImport,
+    "no-browser-test-top-level-side-effects": noBrowserTestTopLevelSideEffects,
     "no-cause-in-tagged-error-message": noCauseInTaggedErrorMessage,
     "no-gt-reexport": noGtReexport,
+    "no-tool-layer-workspace-bypass": noToolLayerWorkspaceBypass,
     "no-mobile-pull-request-glyph-literals": noMobilePullRequestGlyphLiterals,
     "no-native-title-tooltip": noNativeTitleTooltip,
     "no-sparkles-icon": noSparklesIcon,

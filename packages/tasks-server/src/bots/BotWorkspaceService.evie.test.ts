@@ -1,75 +1,20 @@
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { afterEach, describe, expect } from "vite-plus/test";
+import * as Option from "effect/Option";
+import { describe, expect } from "vite-plus/test";
 
-import { ServerConfig } from "../../../../apps/server/src/config.ts";
-import { runExperimentalFeatureMigrations } from "../../../../apps/server/src/extensionApi.ts";
-import { ProjectService } from "../../../../apps/server/src/project/ProjectService.ts";
-import { TASK_MIGRATION_CONTRIBUTION } from "../persistence/migrations/index.ts";
+import { TaskToolService } from "../tools/TaskToolService.ts";
 import {
   BOT_WORKSPACES_FOLDER,
   BotWorkspaceService,
-  BotWorkspaceServiceLive,
   sanitizeBotWorkspaceSlug,
 } from "./BotWorkspaceService.ts";
-
-const directories: string[] = [];
-afterEach(() => {
-  for (const directory of directories.splice(0)) {
-    NodeFS.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-interface FakeProject {
-  readonly id: ProjectId;
-  readonly title: string;
-  readonly workspaceRoot: string;
-}
-
-function makeHarness(seedProjects: ReadonlyArray<FakeProject> = []) {
-  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "evie-bot-workspaces-"));
-  directories.push(home);
-  const projects: FakeProject[] = [...seedProjects];
-
-  const core = Layer.mergeAll(
-    Layer.succeed(ServerConfig, { baseDir: home } as never),
-    Layer.succeed(ProjectService, {
-      bootstrap: (input: { projectId: ProjectId; title: string; workspaceRoot: string }) =>
-        Effect.sync(() => {
-          const existing = projects.find(
-            (project) => project.workspaceRoot === input.workspaceRoot,
-          );
-          if (existing) return { project: existing, created: false };
-          const project: FakeProject = {
-            id: input.projectId,
-            title: input.title,
-            workspaceRoot: input.workspaceRoot,
-          };
-          projects.push(project);
-          return { project, created: true };
-        }),
-    } as never),
-  );
-
-  const database = Layer.effectDiscard(
-    runExperimentalFeatureMigrations([TASK_MIGRATION_CONTRIBUTION]),
-  ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
-
-  const layer = BotWorkspaceServiceLive.pipe(
-    Layer.provideMerge(Layer.mergeAll(database, core, NodeServices.layer, NodeCrypto.layer)),
-  );
-
-  return { home, projects, layer };
-}
+import { createTempBotDir, makeBotWorkspaceHarness } from "./BotWorkspaceService.testkit.ts";
 
 describe("sanitizeBotWorkspaceSlug", () => {
   it("keeps readable Chinese & Latin names while blocking traversal and unsafe chars", () => {
@@ -83,7 +28,7 @@ describe("sanitizeBotWorkspaceSlug", () => {
 it.effect(
   "creates isolated private workspaces under <home>/bot-workspaces without collisions",
   () => {
-    const { home, layer } = makeHarness();
+    const { home, layer } = makeBotWorkspaceHarness();
     return Effect.gen(function* () {
       const service = yield* BotWorkspaceService;
       const first = yield* service.createWorkspace({ name: "VAVE 降本专家" });
@@ -112,18 +57,19 @@ it.effect(
 it.effect(
   "marks newly picked local folders private while keeping pre-existing sidebar projects public",
   () => {
-    const existingDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "evie-public-project-"));
-    const customBotDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "evie-custom-bot-dir-"));
-    directories.push(existingDir, customBotDir);
+    const existingDir = createTempBotDir("evie-public-project-");
+    const customBotDir = createTempBotDir("evie-custom-bot-dir-");
 
     const existingProjectId = ProjectId.make("proj-existing-sidebar");
-    const { layer } = makeHarness([
-      {
-        id: existingProjectId,
-        title: "汽车开关工程",
-        workspaceRoot: NodePath.resolve(existingDir),
-      },
-    ]);
+    const { layer } = makeBotWorkspaceHarness({
+      seedProjects: [
+        {
+          id: existingProjectId,
+          title: "汽车开关工程",
+          workspaceRoot: NodePath.resolve(existingDir),
+        },
+      ],
+    });
 
     return Effect.gen(function* () {
       const service = yield* BotWorkspaceService;
@@ -149,3 +95,189 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+describe("RFP-01: unified read-only project lookup prevents split-brain across server layers", () => {
+  it.effect(
+    "resolves workspace metadata in a ProjectService-only harness without ProjectStoreV2",
+    () => {
+      const publicDir = createTempBotDir("evie-rfp01-public-");
+      const publicId = ProjectId.make("proj-rfp01-service-only");
+      const { layer } = makeBotWorkspaceHarness({
+        mode: "project-service",
+        seedProjects: [{ id: publicId, title: "Public Service Project", workspaceRoot: publicDir }],
+      });
+
+      return Effect.gen(function* () {
+        const service = yield* BotWorkspaceService;
+        const created = yield* service.createWorkspace({ name: "Service Layer Bot" });
+
+        const privateLookup = yield* service.getWorkspace(created.projectId);
+        assert.isTrue(Option.isSome(privateLookup));
+        assert.deepStrictEqual(privateLookup.value, created);
+
+        const publicLookup = yield* service.getWorkspace(publicId);
+        assert.isTrue(Option.isSome(publicLookup));
+        assert.strictEqual(publicLookup.value.privateWorkspace, false);
+        assert.strictEqual(publicLookup.value.title, "Public Service Project");
+
+        const missingLookup = yield* service.getWorkspace(ProjectId.make("proj-unknown"));
+        assert.isTrue(Option.isNone(missingLookup));
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "resolves workspace metadata in a ProjectStoreV2-only harness without ProjectService or ServerConfig",
+    () => {
+      const storeDir = createTempBotDir("evie-rfp01-store-");
+      const storeId = ProjectId.make("proj-rfp01-store-only");
+      const { layer } = makeBotWorkspaceHarness({
+        mode: "project-store",
+        seedProjects: [{ id: storeId, title: "Store Only Project", workspaceRoot: storeDir }],
+      });
+
+      return Effect.gen(function* () {
+        const service = yield* BotWorkspaceService;
+        const lookup = yield* service.getWorkspace(storeId);
+        assert.isTrue(Option.isSome(lookup));
+        assert.deepStrictEqual(lookup.value, {
+          projectId: storeId,
+          title: "Store Only Project",
+          workspaceRoot: storeDir,
+          privateWorkspace: false,
+        });
+
+        const unknown = yield* service.getWorkspace(ProjectId.make("proj-missing-store"));
+        assert.isTrue(Option.isNone(unknown));
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "fails with a sanitized TaskError when neither ProjectStoreV2 nor ProjectService is available",
+    () => {
+      const { layer } = makeBotWorkspaceHarness({ mode: "none" });
+      return Effect.gen(function* () {
+        const service = yield* BotWorkspaceService;
+        const error = yield* service.getWorkspace(ProjectId.make("proj-any")).pipe(Effect.flip);
+        assert.strictEqual(error._tag, "TaskError");
+        assert.include(error.message, "unavailable");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+});
+
+describe("RFP-03: composite bot tool writes leave zero dirty private workspaces on refusal or save failure", () => {
+  it.effect(
+    "does not write bot_private_workspaces when bot_create is refused by runtime mode ceiling or gates",
+    () => {
+      const { toolLayer, defaultModelSelection } = makeBotWorkspaceHarness({ mode: "both" });
+      return Effect.gen(function* () {
+        const tools = yield* TaskToolService;
+        const workspaces = yield* BotWorkspaceService;
+
+        // Caller run has narrower permissions ("approval-required") than requested ("full-access").
+        const refusedByMode = yield* tools.call({
+          name: "bot_create",
+          args: {
+            name: "Blocked Mode Bot",
+            createPrivateWorkspace: true,
+            modelSelection: defaultModelSelection,
+            runtimeMode: "full-access",
+          },
+          context: {
+            source: "provider",
+            mutationPolicy: "allow",
+            live: true,
+            threadId: ThreadId.make("thread-caller"),
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+          },
+        });
+        assert.strictEqual(refusedByMode.isError, true);
+        assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, []);
+      }).pipe(Effect.provide(toolLayer));
+    },
+  );
+
+  it.effect(
+    "rolls back newly recorded bot_private_workspaces when bots.save fails during bot_create or bot_update",
+    () => {
+      const existingProjectId = ProjectId.make("proj-existing-bot");
+      const seededBot: Bot = {
+        agent: {
+          id: TaskAgentId.make("bot:existing"),
+          projectId: existingProjectId,
+          name: "Existing Bot",
+          enabled: true,
+          startStatuses: ["To Do"],
+          startTags: ["bot:bot:existing"],
+          startRunStatuses: [],
+          config: {
+            role: "Helper",
+            instructions: "Help.",
+            modelSelection: {
+              instanceId: "codex" as never,
+              model: "gpt-5.4",
+            },
+            runtimeMode: "full-access",
+          },
+          createdAt: "2026-12-05T00:00:00.000Z",
+          updatedAt: "2026-12-05T00:00:00.000Z",
+          archivedAt: null,
+        },
+        threadId: ThreadId.make("bot-chat:bot:existing"),
+        projectId: existingProjectId,
+        allowedProjectIds: [existingProjectId],
+        appearance: { shape: "circle", color: "coral", accessory: "none" },
+        memoryMode: "evie",
+        chatHasTasks: false,
+        activeTaskRunThreadIds: [],
+      };
+
+      const { toolLayer, defaultModelSelection } = makeBotWorkspaceHarness({
+        mode: "both",
+        failBotSave: true,
+        seedBots: [seededBot],
+      });
+
+      const liveFullAccessContext = {
+        source: "provider" as const,
+        mutationPolicy: "allow" as const,
+        live: true,
+        threadId: ThreadId.make("thread-orchestrator"),
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+      };
+
+      return Effect.gen(function* () {
+        const tools = yield* TaskToolService;
+        const workspaces = yield* BotWorkspaceService;
+
+        const failedCreate = yield* tools.call({
+          name: "bot_create",
+          args: {
+            name: "Rollback Create Bot",
+            createPrivateWorkspace: true,
+            modelSelection: defaultModelSelection,
+            runtimeMode: "full-access",
+          },
+          context: liveFullAccessContext,
+        });
+        assert.strictEqual(failedCreate.isError, true);
+        assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, []);
+
+        const failedUpdate = yield* tools.call({
+          name: "bot_update",
+          args: {
+            id: "bot:existing",
+            createPrivateWorkspace: true,
+          },
+          context: liveFullAccessContext,
+        });
+        assert.strictEqual(failedUpdate.isError, true);
+        assert.deepStrictEqual(yield* workspaces.listPrivateWorkspaceIds, []);
+      }).pipe(Effect.provide(toolLayer));
+    },
+  );
+});
