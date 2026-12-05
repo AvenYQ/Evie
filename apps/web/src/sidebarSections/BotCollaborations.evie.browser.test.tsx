@@ -1,3 +1,6 @@
+import "../index.css";
+import "../weft/weft.css";
+
 import {
   EnvironmentId,
   IsoDateTime,

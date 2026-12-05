@@ -850,6 +850,7 @@ export default defineConfig({
         files: [
           "apps/web/src/weft/**/*.evie.browser.test.{ts,tsx}",
           "apps/web/src/adaptiveSidebar/**/*.evie.browser.test.{ts,tsx}",
+          "apps/web/src/sidebarSections/BotCollaborations.evie.browser.test.tsx",
         ],
         rules: {
           "t3code/no-browser-test-top-level-side-effects": [
