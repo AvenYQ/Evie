@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -513,7 +514,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           <ChevronDownIcon
             aria-hidden
             className={cn(
-              "size-3 shrink-0 opacity-0 transition-[transform,opacity] group-hover/sidebar-section:opacity-75 group-focus-visible/sidebar-section-toggle:opacity-75 pointer-coarse:opacity-75",
+              "size-3 shrink-0 opacity-0 transition-[transform,opacity] duration-250 ease-drawer motion-reduce:transition-none group-hover/sidebar-section:opacity-75 group-focus-visible/sidebar-section-toggle:opacity-75 pointer-coarse:opacity-75",
               !open && "-rotate-90",
             )}
           />
@@ -542,7 +543,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
         </div>
       </div>
 
-      {open ? (
+      <BotsDisclosureBody open={open}>
         <div className="flex flex-col gap-1.5 pt-0.5">
           {partitioned.pinned.length > 0 ? (
             <PinnedBotsStage
@@ -661,9 +662,173 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             </button>
           ) : null}
         </div>
-      ) : null}
+      </BotsDisclosureBody>
     </div>
   );
+}
+
+const IOS_DRAWER_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
+const IOS_ARRIVAL_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+/**
+ * Unmounts live Bots children synchronously on collapse while animating a stripped
+ * visual curtain from the last measured height to 0 so lower sections glide smoothly.
+ */
+function BotsDisclosureBody(props: { readonly open: boolean; readonly children: ReactNode }) {
+  const { open, children } = props;
+  const openBodyRef = useRef<HTMLDivElement | null>(null);
+  const collapseHostRef = useRef<HTMLDivElement | null>(null);
+  const lastOpenBodyRef = useRef<{ node: HTMLDivElement; height: number } | null>(null);
+  const prevOpenRef = useRef<boolean | null>(null);
+  const activeAnimsRef = useRef<Animation[]>([]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives interruptible WAAPI height/curtain choreography on Bots section expand & collapse
+  useLayoutEffect(() => {
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const collapseHost = collapseHostRef.current;
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+
+    if (!open) {
+      const previous = lastOpenBodyRef.current;
+      lastOpenBodyRef.current = null;
+      if (
+        wasOpen === true &&
+        previous &&
+        collapseHost &&
+        collapseHost.isConnected &&
+        !reducedMotion
+      ) {
+        startBotsCollapseCurtain(previous.node, previous.height, collapseHost, activeAnimsRef);
+      }
+      return;
+    }
+
+    const body = openBodyRef.current;
+    if (!body) return;
+
+    const recordHeight = () => {
+      const nextHeight = body.getBoundingClientRect().height;
+      if (nextHeight > 0) {
+        lastOpenBodyRef.current = { node: body, height: nextHeight };
+      }
+    };
+
+    let startHeight = 0;
+    if (collapseHost) {
+      startHeight = collapseHost.getBoundingClientRect().height;
+      for (const anim of activeAnimsRef.current) anim.cancel();
+      activeAnimsRef.current = [];
+      collapseHost.replaceChildren();
+      collapseHost.style.height = "";
+      collapseHost.style.overflow = "";
+    }
+
+    const targetHeight = body.scrollHeight || body.getBoundingClientRect().height;
+    lastOpenBodyRef.current = { node: body, height: targetHeight };
+
+    if (wasOpen === false && !reducedMotion && targetHeight > 0) {
+      body.style.overflow = "hidden";
+      const heightAnim = body.animate(
+        [{ height: `${startHeight}px` }, { height: `${targetHeight}px` }],
+        { duration: 320, easing: IOS_DRAWER_EASE },
+      );
+      const resetBody = () => {
+        body.style.overflow = "";
+        recordHeight();
+      };
+      heightAnim.addEventListener("finish", resetBody, { once: true });
+      heightAnim.addEventListener("cancel", resetBody, { once: true });
+      activeAnimsRef.current.push(heightAnim);
+
+      const contentRoot = body.firstElementChild;
+      const rows = contentRoot ? Array.from(contentRoot.children) : [];
+      rows.forEach((child, index) => {
+        if (!(child instanceof HTMLElement)) return;
+        const delay = Math.min(index * 20, 100);
+        const anim = child.animate(
+          [
+            { opacity: 0, transform: "translate3d(0px, -8px, 0px) scale(0.985)" },
+            { opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
+          ],
+          { duration: 300, delay, easing: IOS_ARRIVAL_EASE, fill: "backwards" },
+        );
+        activeAnimsRef.current.push(anim);
+      });
+    }
+
+    const observer = new ResizeObserver(recordHeight);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [open]);
+
+  return (
+    <>
+      {open ? (
+        <div ref={openBodyRef} data-evie-bots-disclosure="open">
+          {children}
+        </div>
+      ) : null}
+      <div
+        ref={collapseHostRef}
+        aria-hidden="true"
+        data-evie-bots-disclosure-curtain=""
+        className="pointer-events-none"
+      />
+    </>
+  );
+}
+
+function startBotsCollapseCurtain(
+  body: HTMLElement,
+  fallbackHeight: number,
+  collapseHost: HTMLElement,
+  activeAnimsRef: { current: Animation[] },
+) {
+  const height = body.getBoundingClientRect().height || fallbackHeight;
+  for (const anim of activeAnimsRef.current) anim.cancel();
+  activeAnimsRef.current = [];
+  collapseHost.replaceChildren();
+  if (height <= 0) return;
+
+  const clone = body.cloneNode(true) as HTMLElement;
+  clone.removeAttribute("data-evie-bots-disclosure");
+  clone.setAttribute("aria-hidden", "true");
+  clone.inert = true;
+  clone.style.pointerEvents = "none";
+  clone.style.overflow = "visible";
+  for (const el of [clone, ...clone.querySelectorAll("*")]) {
+    if (el.namespaceURI !== "http://www.w3.org/2000/svg") el.removeAttribute("id");
+    el.removeAttribute("data-testid");
+    el.removeAttribute("aria-current");
+  }
+
+  collapseHost.style.overflow = "hidden";
+  collapseHost.append(clone);
+
+  const heightAnim = collapseHost.animate([{ height: `${height}px` }, { height: "0px" }], {
+    duration: 260,
+    easing: IOS_DRAWER_EASE,
+    fill: "forwards",
+  });
+  const contentAnim = clone.animate(
+    [
+      { opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
+      { opacity: 0, transform: "translate3d(0px, -8px, 0px) scale(0.985)" },
+    ],
+    { duration: 220, easing: IOS_DRAWER_EASE, fill: "forwards" },
+  );
+  activeAnimsRef.current.push(heightAnim, contentAnim);
+
+  const cleanup = () => {
+    if (activeAnimsRef.current.includes(heightAnim)) {
+      collapseHost.replaceChildren();
+      collapseHost.style.overflow = "";
+      collapseHost.style.height = "";
+      activeAnimsRef.current = [];
+    }
+  };
+  heightAnim.addEventListener("finish", cleanup, { once: true });
 }
 
 /**
@@ -898,7 +1063,7 @@ function BotGroupBlock(props: {
             <ChevronRightIcon
               aria-hidden
               className={cn(
-                "size-3 shrink-0 transition-transform duration-200 ease-out",
+                "size-3 shrink-0 transition-transform duration-250 ease-drawer motion-reduce:transition-none",
                 !props.group.collapsed && "rotate-90",
               )}
             />
@@ -940,12 +1105,18 @@ function BotGroupBlock(props: {
       </div>
 
       <div
+        inert={props.group.collapsed}
         className={cn(
-          "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
+          "grid transition-[grid-template-rows,opacity] duration-300 ease-drawer motion-reduce:transition-none",
           props.group.collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100",
         )}
       >
-        <div className="overflow-hidden">
+        <div
+          className={cn(
+            "overflow-hidden transition-transform duration-300 ease-drawer motion-reduce:transition-none",
+            props.group.collapsed ? "-translate-y-1.5 scale-98" : "translate-y-0 scale-100",
+          )}
+        >
           {props.entries.length > 0 ? (
             <ul className="flex flex-col gap-0.5 pt-0.5">
               {props.entries.map(({ environmentId, bot }) => (
@@ -1001,7 +1172,7 @@ function CompactBotsRail(props: {
               aria-label={gt`Expand sidebar`}
               data-testid="compact-rail-expand"
               onClick={toggleSidebarCompact}
-              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground outline-none transition-[transform,color,background-color] duration-150 ease-drawer [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
             />
           }
         >
@@ -1018,7 +1189,7 @@ function CompactBotsRail(props: {
               aria-label={gt`Search`}
               data-testid="compact-rail-search"
               onClick={() => openCommandPalette()}
-              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground outline-none transition-[transform,color,background-color] duration-150 ease-drawer [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
             />
           }
         >

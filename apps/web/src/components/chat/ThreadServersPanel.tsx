@@ -15,7 +15,7 @@ import {
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { T, useGT, Var } from "gt-react";
 import { m } from "~/i18n/messages";
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon } from "lucide-react";
 import { type MouseEvent, useState } from "react";
 
 import {
@@ -335,11 +335,13 @@ function ThreadServersList(props: ThreadServersPanelProps) {
           tone="muted"
           className="w-full active:scale-100"
         >
-          {hiddenCount > 0 ? (
-            <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-          ) : (
-            <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
-          )}
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-4 shrink-0 transition-transform duration-250 ease-drawer motion-reduce:transition-none",
+              hiddenCount <= 0 && "rotate-180",
+            )}
+          />
           {hiddenCount > 0 ? (
             <T>
               Show <Var>{Math.min(hiddenCount, SERVER_PAGE_COUNT)}</Var> more

@@ -1,27 +1,27 @@
 import {
+  DURATION_COLLAPSE,
   DURATION_HOVER,
   DURATION_LAYOUT,
   EASE_DRAWER,
-  EASE_IN,
   EASE_OUT,
   EASE_STOCK,
 } from "./motion";
 import type { RowEnterMotion, RowShiftMotion, WeftSidebarIndicators } from "./sidebarIndicators";
 
-// Weft: compositor-only sidebar list motion (Preset A: staggered cascade reveal + clipped
-// collapse curtain + new-thread entry + lockstep indicator follow).
+// Weft: compositor-only sidebar list motion (iOS drawer-eased staggered cascade reveal + clipped
+// collapse curtain + new-thread entry + lockstep indicator follow across sections, folders, shelves, and reveal rows).
 const OPEN_DURATION = DURATION_LAYOUT;
-const CLOSE_DURATION = 210;
-const NEW_THREAD_DURATION = 280;
-const NEW_THREAD_SHIFT_DURATION = 260;
+const CLOSE_DURATION = DURATION_COLLAPSE;
+const NEW_THREAD_DURATION = 300;
+const NEW_THREAD_SHIFT_DURATION = 280;
 const NEW_THREAD_TRAVEL = -10;
-const OPEN_EASING = EASE_OUT;
+const OPEN_EASING = EASE_DRAWER;
 const CLOSE_EASING = EASE_DRAWER;
 const CASCADE_STAGGER = 22;
-const CASCADE_MAX_DELAY = 110;
-const CLOSE_ROW_DURATION = 130;
+const CASCADE_MAX_DELAY = 132;
+const CLOSE_ROW_DURATION = 160;
 const CLOSE_ROW_STAGGER = 14;
-const CLOSE_ROW_MAX_DELAY = 70;
+const CLOSE_ROW_MAX_DELAY = 84;
 const FRESH_INK_DURATION = 560;
 const STOCK_TIMING = { duration: DURATION_HOVER, easing: EASE_STOCK } as const;
 const MAX_FADED_ROWS_PER_UPDATE = 40;
@@ -84,11 +84,18 @@ function snapshotRow(node: HTMLElement): RowSnapshot {
     const headerRow = node.querySelector<HTMLElement>('[data-sidebar-row^="folder:"]');
     folderKey = headerRow?.dataset.sidebarRow ?? null;
     expanded = headerRow?.getAttribute("aria-expanded") === "true";
+  } else {
+    const shelfHeader = node.querySelector<HTMLElement>('[data-sidebar-row^="shelf:"]');
+    if (shelfHeader !== null) {
+      folderKey = shelfHeader.dataset.sidebarRow ?? null;
+      expanded = shelfHeader.getAttribute("aria-expanded") === "true";
+    }
   }
   const parentFolder =
     folderKey === null
-      ? (node.querySelector<HTMLElement>('[data-sidebar-parent^="folder:"]')?.dataset
-          .sidebarParent ?? null)
+      ? (node.querySelector<HTMLElement>(
+          '[data-sidebar-parent^="folder:"], [data-sidebar-parent^="shelf:"]',
+        )?.dataset.sidebarParent ?? null)
       : null;
   return {
     top: node.offsetTop,
@@ -292,14 +299,15 @@ export function createWeftSidebarListMotion(
         }
       }
       const rev = visibleItems.length - 1 - index;
-      const delay = isFolderClose ? Math.min(rev * CLOSE_ROW_STAGGER, CLOSE_ROW_MAX_DELAY) : 0;
-      const duration = isFolderClose ? CLOSE_ROW_DURATION : 160;
+      const shouldStagger = isFolderClose || visibleItems.length > 1;
+      const delay = shouldStagger ? Math.min(rev * CLOSE_ROW_STAGGER, CLOSE_ROW_MAX_DELAY) : 0;
+      const duration = shouldStagger ? CLOSE_ROW_DURATION : 180;
       clone.animate(
         [
-          { opacity, transform: "translateY(0px)" },
-          { opacity: 0, transform: "translateY(-6px)" },
+          { opacity, transform: "translate3d(0px, 0px, 0px) scale(1)" },
+          { opacity: 0, transform: "translate3d(0px, -8px, 0px) scale(0.985)" },
         ],
-        { duration, delay, easing: EASE_IN, fill: "both" },
+        { duration, delay, easing: CLOSE_EASING, fill: "both" },
       );
     });
 
@@ -554,11 +562,12 @@ export function createWeftSidebarListMotion(
       }
 
       if (shouldAnimate) {
-        // Compute planned folder-expand enter timings up front so indicators for a selected row
-        // revealed inside an expanding folder enter together with that row.
+        // Compute planned folder-expand & reveal-more enter timings up front so indicators for a
+        // selected row revealed inside an expanding folder/shelf enter together with that row.
         const plannedFolderEnters = new Map<HTMLElement, RowEnterMotion>();
         for (const [folderKey, group] of enteredByFolder) {
-          if (!openedFolders.has(folderKey)) {
+          const isCascade = openedFolders.has(folderKey) || group.length > 1;
+          if (!isCascade) {
             for (const node of group) {
               const pos = next.get(node)!;
               if (!isNearViewport(pos.top, pos.height)) continue;
@@ -566,7 +575,7 @@ export function createWeftSidebarListMotion(
                 travel: NEW_THREAD_TRAVEL,
                 duration: NEW_THREAD_DURATION,
                 delay: 0,
-                easing: OPEN_EASING,
+                easing: EASE_OUT,
               });
             }
             continue;
@@ -577,8 +586,8 @@ export function createWeftSidebarListMotion(
           });
           visibleGroup.forEach((node, index) => {
             const delay = Math.min(index * CASCADE_STAGGER, CASCADE_MAX_DELAY);
-            const duration = Math.max(120, OPEN_DURATION - delay + 45);
-            const travel = -Math.min(12, 8 + index * 1.5);
+            const duration = Math.max(160, OPEN_DURATION - Math.round(delay * 0.55) + 40);
+            const travel = -Math.min(14, 9 + index * 1.5);
             plannedFolderEnters.set(node, { travel, duration, delay, easing: OPEN_EASING });
           });
         }
@@ -605,11 +614,11 @@ export function createWeftSidebarListMotion(
           collapseFolderCurtain(removedItems, topAnchor, isClose);
         }
 
-        // 2. Animate folder expand (Preset A staggered cascade) & new-thread entry.
+        // 2. Animate folder/section/shelf expand & Show-more cascade + single new-thread entry.
         const animatedFolderEnters = new Set<HTMLElement>();
         for (const [folderKey, group] of enteredByFolder) {
-          const isOpen = openedFolders.has(folderKey);
-          if (isOpen) {
+          const isCascade = openedFolders.has(folderKey) || group.length > 1;
+          if (isCascade) {
             for (const node of group) {
               const plan = plannedFolderEnters.get(node);
               if (plan === undefined) continue;
@@ -618,12 +627,12 @@ export function createWeftSidebarListMotion(
                 [
                   {
                     opacity: 0,
-                    transform: `translateY(${plan.travel}px)`,
+                    transform: `translate3d(0px, ${plan.travel}px, 0px) scale(0.985)`,
                     clipPath: "inset(0px 0px 100% 0px)",
                   },
                   {
                     opacity: 1,
-                    transform: "translateY(0px)",
+                    transform: "translate3d(0px, 0px, 0px) scale(1)",
                     clipPath: "inset(0px 0px 0px 0px)",
                   },
                 ],
@@ -651,10 +660,13 @@ export function createWeftSidebarListMotion(
               markFresh(node);
               const animation = node.animate(
                 [
-                  { opacity: 0, transform: `translateY(${NEW_THREAD_TRAVEL}px) scale(0.985)` },
-                  { opacity: 1, transform: "translateY(0px) scale(1)" },
+                  {
+                    opacity: 0,
+                    transform: `translate3d(0px, ${NEW_THREAD_TRAVEL}px, 0px) scale(0.985)`,
+                  },
+                  { opacity: 1, transform: "translate3d(0px, 0px, 0px) scale(1)" },
                 ],
-                { duration: NEW_THREAD_DURATION, easing: OPEN_EASING },
+                { duration: NEW_THREAD_DURATION, easing: EASE_OUT },
               );
               entering.set(node, { animation, travel: NEW_THREAD_TRAVEL });
               animation.addEventListener(

@@ -50,7 +50,7 @@ export function SidebarListSectionHeader({
         <ChevronDownIcon
           aria-hidden
           className={cn(
-            "size-3 shrink-0 opacity-0 transition-[transform,opacity] group-hover/sidebar-section:opacity-75 group-focus-visible/sidebar-section-toggle:opacity-75 pointer-coarse:opacity-75",
+            "size-3 shrink-0 opacity-0 transition-[transform,opacity] duration-250 ease-drawer motion-reduce:transition-none group-hover/sidebar-section:opacity-75 group-focus-visible/sidebar-section-toggle:opacity-75 pointer-coarse:opacity-75",
             !expanded && "-rotate-90",
           )}
         />

@@ -6,6 +6,7 @@ import {
   useEffect,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from "react";
@@ -24,6 +25,7 @@ import {
   setLocalStorageItem,
 } from "../hooks/useLocalStorage";
 import { shortcutLabelForCommand } from "../keybindings";
+import { cn } from "../lib/utils";
 import { observeResize } from "../lib/observeResize";
 import { productSurface } from "../product/productFlags";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -117,10 +119,11 @@ export function useSidebarCompact(): boolean {
 /** Toggles between expanded sidebar and the slim Bot icon rail with the switch transition. */
 export function toggleSidebarCompact() {
   if (!isAdaptive()) return;
+  const nextCompact = !compactStore.get();
   const wrapper = document.querySelector<HTMLElement>(
     "[data-slot='sidebar-wrapper'][data-sidebar-compact]",
   );
-  if (wrapper) markSidebarSwitching(wrapper);
+  if (wrapper) markSidebarSwitching(wrapper, nextCompact ? "collapsing" : "expanding");
   compactStore.toggle();
 }
 
@@ -152,17 +155,29 @@ function setCompactAttribute(wrapper: HTMLElement, compact: boolean) {
 }
 
 const switchTimers = new WeakMap<HTMLElement, number>();
+const FALLBACK_SWITCH_DURATION_MS = 380;
 
-/** Marks a switch between full and compact for as long as `adaptiveSidebar.css` fades it in. */
-function markSidebarSwitching(wrapper: HTMLElement) {
-  wrapper.setAttribute("data-sidebar-switching", "");
+function clearSnapTransition(wrapper: HTMLElement) {
+  const container = wrapper.querySelector<HTMLElement>("[data-app-sidebar]");
+  const gap = container?.parentElement?.querySelector<HTMLElement>("[data-slot='sidebar-gap']");
+  for (const element of [container, gap]) {
+    element?.style.removeProperty("transition-duration");
+  }
+}
+
+/** Marks a directional switch between full and compact for the full iOS transition duration. */
+function markSidebarSwitching(wrapper: HTMLElement, direction: "collapsing" | "expanding") {
+  clearSnapTransition(wrapper);
+  wrapper.setAttribute("data-sidebar-switching", direction);
   const duration = Number.parseFloat(
     getComputedStyle(wrapper).getPropertyValue("--sidebar-switch-duration"),
   );
+  const cleanupMs =
+    Number.isFinite(duration) && duration > 0 ? duration + 40 : FALLBACK_SWITCH_DURATION_MS;
   window.clearTimeout(switchTimers.get(wrapper));
   switchTimers.set(
     wrapper,
-    window.setTimeout(() => wrapper.removeAttribute("data-sidebar-switching"), duration || 0),
+    window.setTimeout(() => wrapper.removeAttribute("data-sidebar-switching"), cleanupMs),
   );
 }
 
@@ -208,7 +223,7 @@ export function useAdaptiveSidebar(viewportWidth: number) {
             drag = moveSidebarWidthDrag(drag, pointerWidth);
             if (drag.compact !== previous.compact) {
               setCompactAttribute(wrapper, drag.compact);
-              markSidebarSwitching(wrapper);
+              markSidebarSwitching(wrapper, drag.compact ? "collapsing" : "expanding");
               setSnapTransition(wrapper, true);
             } else if (previous.holding && !drag.holding) {
               setSnapTransition(wrapper, false);
@@ -216,6 +231,7 @@ export function useAdaptiveSidebar(viewportWidth: number) {
             return drag.width;
           },
           end: (committed: boolean) => {
+            clearSnapTransition(wrapper);
             if (!committed) setCompactAttribute(wrapper, compact);
           },
         };
@@ -252,10 +268,11 @@ export function useSidebarToggle(toggleSidebar: () => void): () => void {
     isAdaptive()
       ? () => {
           if (window.matchMedia(MOBILE_QUERY).matches) return toggleSidebar();
+          const nextCompact = !compactStore.get();
           const wrapper = document.querySelector<HTMLElement>(
             "[data-slot='sidebar-wrapper'][data-sidebar-compact]",
           );
-          if (wrapper) markSidebarSwitching(wrapper);
+          if (wrapper) markSidebarSwitching(wrapper, nextCompact ? "collapsing" : "expanding");
           compactStore.toggle();
         }
       : toggleSidebar,
@@ -283,9 +300,14 @@ export function useSyncAdaptiveDesktopSidebarOpen() {
 }
 
 /** Desktop toggle button that switches between full sidebar and the slim Bot icon rail. */
-export function AdaptiveSidebarToggleButton(props: {
+export function AdaptiveSidebarToggleButton({
+  variant,
+  className,
+  onToggle,
+  onClick,
+  ...rest
+}: Omit<ComponentProps<typeof Button>, "children" | "size" | "variant"> & {
   readonly variant: "ghost" | "media-navigation";
-  readonly className?: string;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
@@ -293,13 +315,20 @@ export function AdaptiveSidebarToggleButton(props: {
   return (
     <Button
       size="icon"
-      variant={props.variant}
+      variant={variant}
       aria-label={gt`Toggle main sidebar`}
       aria-pressed={!compact}
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
-      onClick={props.onToggle}
-      className={props.className}
+      onClick={(event) => {
+        onClick?.(event);
+        onToggle();
+      }}
+      className={cn(
+        "size-[var(--workspace-titlebar-control-size)]! [-webkit-app-region:no-drag]",
+        className,
+      )}
+      {...rest}
     >
       {compact ? <PanelLeftIcon className="size-4" /> : <PanelLeftCloseIcon className="size-4" />}
     </Button>

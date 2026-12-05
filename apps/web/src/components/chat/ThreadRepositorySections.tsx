@@ -21,13 +21,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  FolderGitIcon,
-  PinOffIcon,
-  PlusIcon,
-} from "lucide-react";
+import { ChevronRightIcon, FolderGitIcon, PinOffIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
 
@@ -92,7 +86,6 @@ const RepositorySection = memo(function RepositorySection(props: {
     }),
   );
   const summary = repositorySectionSummary(status.data);
-  const Chevron = props.expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
 
@@ -111,7 +104,14 @@ const RepositorySection = memo(function RepositorySection(props: {
         aria-controls={props.expanded ? bodyId : undefined}
         onClick={() => props.onToggle(props.sectionKey)}
       >
-        <Chevron className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} aria-hidden />
+        <ChevronRightIcon
+          className={cn(
+            THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+            "transition-transform duration-250 ease-drawer motion-reduce:transition-none",
+            props.expanded && "rotate-90",
+          )}
+          aria-hidden
+        />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="max-w-2/3 shrink-0 truncate">{props.name}</span>
           <span className="min-w-0 truncate font-normal text-muted-foreground">
@@ -143,7 +143,7 @@ const RepositorySection = memo(function RepositorySection(props: {
         </span>
       </ThreadDetailsControl>
       {props.expanded ? (
-        <div id={bodyId} className="flex flex-col ps-4">
+        <div id={bodyId} data-weft-disclosure-body="" className="flex flex-col ps-4">
           <GitActionsControl
             target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
             threadRef={props.threadRef}

@@ -14,10 +14,16 @@ import {
   SquarePenIcon,
 } from "lucide-react";
 import { BotAvatar } from "@t3tools/tasks-web/bots";
-import { describe, expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import {
+  AdaptiveSidebarToggleButton,
+  setSidebarCompactForTests,
+  toggleSidebarCompact,
+  useSidebarCompact,
+} from "./adaptiveSidebar";
 
 describe("Evie compact collapsed sidebar rail layout", () => {
   it("hides duplicate fixedHeader search bar and centers all footer icons including Update pill", async () => {
@@ -247,5 +253,57 @@ describe("Evie compact collapsed sidebar rail layout", () => {
     } finally {
       document.documentElement.classList.remove("dark");
     }
+  });
+
+  it("keeps the top-left collapse button clickable over Electron drag regions and triggers directional iOS switch states", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    const onPointerEnter = vi.fn();
+
+    function ToggleHarness() {
+      const compact = useSidebarCompact();
+      return (
+        <div data-slot="sidebar-wrapper" data-sidebar-compact={String(compact)}>
+          <div data-sidebar-control="">
+            <AdaptiveSidebarToggleButton
+              variant="ghost"
+              className="pointer-events-auto"
+              onPointerEnter={onPointerEnter}
+              onToggle={toggleSidebarCompact}
+            />
+          </div>
+          <button type="button" data-testid="compact-rail-expand" onClick={toggleSidebarCompact}>
+            Expand
+          </button>
+        </div>
+      );
+    }
+
+    await using screen = await render(<ToggleHarness />, { router: false });
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="sidebar-trigger"]',
+    )!;
+
+    // Must opt out of Electron titlebar drag-region hit-testing and forward tooltip/pointer props.
+    expect(trigger.className).toContain("[-webkit-app-region:no-drag]");
+    expect(trigger.getAttribute("aria-pressed")).toBe("true");
+
+    await userEvent.hover(trigger);
+    expect(onPointerEnter).toHaveBeenCalled();
+
+    await userEvent.click(trigger);
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("true");
+    expect(wrapper.getAttribute("data-sidebar-switching")).toBe("collapsing");
+
+    await userEvent.click(screen.getByTestId("compact-rail-expand"));
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
+    expect(wrapper.getAttribute("data-sidebar-switching")).toBe("expanding");
   });
 });

@@ -418,7 +418,10 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
             ) : (
               <AdaptiveSidebarToggleButton
                 variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-                className="pointer-events-auto"
+                className={cn(
+                  "pointer-events-auto [-webkit-app-region:no-drag]",
+                  isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+                )}
                 onToggle={toggleSidebar}
               />
             )

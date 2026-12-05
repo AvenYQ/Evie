@@ -13,8 +13,10 @@
   --weft-ease-in: cubic-bezier(0.4, 0, 1, 1);
   --weft-dur-press: 100ms;
   --weft-dur-hover: 150ms;
-  --weft-dur-state: 200ms;
-  --weft-dur-layout: 250ms;
+  --weft-dur-state: 220ms;
+  --weft-dur-chevron: 260ms;
+  --weft-dur-layout: 300ms;
+  --weft-dur-collapse: 240ms;
 }
 
 /* Theme skins may declare --weft-tick-color, --weft-caret-color, --weft-suggestion-accent, or --weft-suggestion-style to override defaults. */
@@ -193,16 +195,31 @@ html.dark [data-weft-motion] {
   content-visibility: visible !important;
 }
 
-/* Keep folder headers above temporary collapse curtains and harmonize chevron rotation. */
-[data-weft-motion] > :is([data-testid="sidebar-project-folder"], [data-weft-section]) {
+/* Keep folder, section, and shelf headers above temporary collapse curtains and harmonize chevron rotation. */
+[data-weft-motion]
+  > :is(
+    [data-testid="sidebar-project-folder"],
+    [data-weft-section],
+    [data-testid="sidebar-working-header"],
+    [data-testid="sidebar-snoozed-header"],
+    [data-testid="sidebar-settled-header"]
+  ) {
   position: relative;
   z-index: 2;
 }
 [data-weft-motion]
-  > :is([data-testid="sidebar-project-folder"], [data-weft-section])
-  svg.lucide-chevron-down {
-  transition-duration: var(--weft-dur-state);
-  transition-timing-function: var(--weft-ease-out);
+  > :is(
+    [data-testid="sidebar-project-folder"],
+    [data-weft-section],
+    [data-testid="sidebar-working-header"],
+    [data-testid="sidebar-snoozed-header"],
+    [data-testid="sidebar-settled-header"]
+  )
+  svg.lucide-chevron-down,
+[data-evie-bots-section] svg.lucide-chevron-down,
+[data-evie-bots-section] svg.lucide-chevron-right {
+  transition-duration: var(--weft-dur-chevron);
+  transition-timing-function: var(--weft-ease-drawer);
 }
 
 /* Subtle accent ink flash along the 1px guide when a new thread enters an open folder. */
@@ -218,21 +235,53 @@ html.dark [data-weft-motion] {
   }
 }
 
-/* ===== Weft Right Details Card Entrance ===== */
+/* ===== Weft Right Details Card, Right Panel & Bottom Terminal Drawer Motion ===== */
 
-/* The inline card arrives instead of popping in. An animation, not a transition, so the
-   stock top transition (on only while the find bar is open) stays as it is. Never fill
-   forwards: an opacity animation left attached makes this element the backdrop root, and
-   any frosted blur then sees nothing behind it. */
+/* The inline card arrives with an Apple iOS deceleration glide instead of popping in.
+   An animation, not a transition, so the stock top transition (on only while the find bar
+   is open) stays untouched. Never fill forwards: an opacity animation left attached makes
+   this element the backdrop root, and frosted glass blur would then see nothing behind it. */
 @media (prefers-reduced-motion: no-preference) {
   html [data-thread-details-panel="inline"] {
-    animation: weft-details-in var(--weft-dur-layout) var(--weft-ease-out) backwards;
+    animation: weft-details-in 320ms var(--weft-ease-out) backwards;
+  }
+
+  /* Smooth entrance glide for right panel & bottom terminal drawer even when global
+     panelAnimationDurationMs is 0ms — compositor-only so panel geometry stays immediate. */
+  html [data-panel-animations="false"] [data-preview-panel-mode="inline"] > div > div {
+    animation: weft-right-panel-in 280ms var(--weft-ease-out) backwards;
+  }
+
+  html [data-panel-animations="false"] [data-thread-terminal-drawer][data-terminal-owner="drawer"] {
+    animation: weft-terminal-drawer-in 260ms var(--weft-ease-out) backwards;
+  }
+
+  [data-weft-disclosure-body] {
+    animation: weft-disclosure-in 260ms var(--weft-ease-out) backwards;
+  }
+}
+@keyframes weft-disclosure-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.985);
   }
 }
 @keyframes weft-details-in {
   from {
     opacity: 0;
-    translate: 6px 0;
+    transform: translate3d(12px, -4px, 0) scale(0.975);
+  }
+}
+@keyframes weft-right-panel-in {
+  from {
+    opacity: 0.01;
+    transform: translate3d(14px, 0, 0);
+  }
+}
+@keyframes weft-terminal-drawer-in {
+  from {
+    opacity: 0.01;
+    transform: translate3d(0, 12px, 0);
   }
 }
 
@@ -1042,7 +1091,8 @@ html
 }
 
 /* Bot chats use a serene personal-assistant header (single centered Bot pill) distinct from
-   engineering project breadcrumbs; clicking the pill opens the right Bot cockpit on demand. */
+   engineering project breadcrumbs; clicking the pill opens the right Bot cockpit on demand,
+   while keeping all three top-right workspace controls accessible and visually balanced. */
 [data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol > li:not(:last-child),
 [data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"])
   > ol
@@ -1055,24 +1105,10 @@ html
 [data-slot="workspace-breadcrumb"]:has([data-bot-chat-header="true"]) > ol > li:last-child {
   justify-content: center;
 }
-[data-chat-header]:has([data-bot-chat-header="true"]) [data-workspace-titlebar-controls] {
-  display: none;
-}
-[data-chat-header]:has([data-bot-chat-header="true"]) > div:has([data-bot-chat-header="true"]) {
-  padding-right: 0;
-}
-/* Hide top-right engineering layout controls (Terminal / Details / Right Panel) on Bot chats
-   when the right panel is closed — the centered Bot pill owns opening the Bot panel. */
-[data-chat-workspace-layout]:has(> [data-chat-column] [data-bot-chat-header="true"]):not(
-    :has([data-right-panel-tabbar])
-  )
-  > [data-workspace-titlebar-controls] {
-  display: none;
-}
-
-/* Bot chats use the on-demand Bot Cockpit instead of the engineering ThreadDetailsCard. */
-[data-chat-column]:has([data-bot-chat-header="true"]) [data-thread-details-panel="inline"] {
-  display: none;
+@media (min-width: 640px) {
+  [data-chat-header]:has([data-bot-chat-header="true"]) > div:has([data-bot-chat-header="true"]) {
+    padding-left: 6rem;
+  }
 }
 
 /* Hide the host composer while inspecting an in-place Bot-to-Bot conversation overlay. */

@@ -78,7 +78,10 @@ export function ThreadDetailsTasks({
           {count}
           <ChevronDownIcon
             aria-hidden
-            className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+            className={cn(
+              "size-3 shrink-0 transition-transform duration-250 ease-drawer motion-reduce:transition-none",
+              !expanded && "-rotate-90",
+            )}
           />
         </Button>
       }

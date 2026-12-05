@@ -95,7 +95,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <ChevronDownIcon
           aria-hidden
           className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform duration-250 ease-drawer motion-reduce:transition-none",
             collapsed && "-rotate-90",
           )}
         />

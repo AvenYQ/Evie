@@ -7,7 +7,6 @@ import {
   CalendarClockIcon,
   CheckCircle2Icon,
   CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CircleIcon,
   CopyIcon,
@@ -1805,25 +1804,41 @@ function TasksAndRoutinesTab({
                     </div>
                   </div>
 
-                  {expanded ? (
-                    <div className="mt-1 space-y-2 border-t border-border/45 pt-2 pl-6 text-[11.5px]">
-                      {task.description.trim().length > 0 ? (
-                        <p className="whitespace-pre-wrap text-muted-foreground">
-                          {task.description}
-                        </p>
-                      ) : null}
-                      {task.output && task.output.trim().length > 0 ? (
-                        <div className="rounded-xl border border-border/60 bg-background/70 p-2">
-                          <div className="mb-1 text-[10px] font-medium text-muted-foreground">
-                            {gt`Output`}
-                          </div>
-                          <p className="line-clamp-6 whitespace-pre-wrap text-[11px] text-foreground">
-                            {task.output}
-                          </p>
+                  <div
+                    inert={!expanded}
+                    className={cn(
+                      "grid transition-[grid-template-rows,opacity] duration-300 ease-drawer motion-reduce:transition-none",
+                      expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "overflow-hidden transition-transform duration-300 ease-drawer motion-reduce:transition-none",
+                        expanded ? "translate-y-0 scale-100" : "-translate-y-1.5 scale-98",
+                      )}
+                    >
+                      {task.description.trim().length > 0 ||
+                      (task.output && task.output.trim().length > 0) ? (
+                        <div className="mt-1 space-y-2 border-t border-border/45 pt-2 pl-6 text-[11.5px]">
+                          {task.description.trim().length > 0 ? (
+                            <p className="whitespace-pre-wrap text-muted-foreground">
+                              {task.description}
+                            </p>
+                          ) : null}
+                          {task.output && task.output.trim().length > 0 ? (
+                            <div className="rounded-xl border border-border/60 bg-background/70 p-2">
+                              <div className="mb-1 text-[10px] font-medium text-muted-foreground">
+                                {gt`Output`}
+                              </div>
+                              <p className="line-clamp-6 whitespace-pre-wrap text-[11px] text-foreground">
+                                {task.output}
+                              </p>
+                            </div>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>
-                  ) : null}
+                  </div>
                 </div>
               );
             })}
@@ -2074,60 +2089,76 @@ function TasksAndRoutinesTab({
         <section className="rounded-2xl border border-border/60 bg-card/40">
           <button
             type="button"
+            aria-expanded={runsExpanded}
             onClick={() => setRunsExpanded((prev) => !prev)}
             className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-xs font-medium text-foreground/85"
           >
             <span className="inline-flex items-center gap-1.5">
-              {runsExpanded ? (
-                <ChevronDownIcon className="size-3.5 text-muted-foreground" />
-              ) : (
-                <ChevronRightIcon className="size-3.5 text-muted-foreground" />
-              )}
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-3.5 text-muted-foreground transition-transform duration-250 ease-drawer motion-reduce:transition-none",
+                  runsExpanded && "rotate-90",
+                )}
+              />
               <span>{gt`Background runs (${{ count: runs.length }})`}</span>
             </span>
           </button>
-          {runsExpanded ? (
-            <div className="divide-y divide-border/45 border-t border-border/45">
-              {runs.slice(0, 8).map((run) => {
-                const isRunning = run.completedAt === null;
-                const runBot = botsByAgentId.get(run.agentId) ?? null;
-                const runTask = tasks.find((entry) => entry.id === run.taskId) ?? null;
-                return (
-                  <button
-                    key={run.id}
-                    type="button"
-                    onClick={() => openThread(threadRef, run.threadId)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/55"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className={cn(
-                          "size-1.5 shrink-0 rounded-full",
-                          isRunning
-                            ? "animate-pulse bg-sky-500"
-                            : run.status === "failed" || run.status === "blocked"
-                              ? "bg-destructive"
-                              : "bg-emerald-500",
-                        )}
-                      />
-                      {runBot ? (
-                        <span className="shrink-0 font-medium text-foreground">
-                          {runBot.agent.name}
+          <div
+            inert={!runsExpanded}
+            className={cn(
+              "grid transition-[grid-template-rows,opacity] duration-300 ease-drawer motion-reduce:transition-none",
+              runsExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+            )}
+          >
+            <div
+              className={cn(
+                "overflow-hidden transition-transform duration-300 ease-drawer motion-reduce:transition-none",
+                runsExpanded ? "translate-y-0 scale-100" : "-translate-y-1.5 scale-98",
+              )}
+            >
+              <div className="divide-y divide-border/45 border-t border-border/45">
+                {runs.slice(0, 8).map((run) => {
+                  const isRunning = run.completedAt === null;
+                  const runBot = botsByAgentId.get(run.agentId) ?? null;
+                  const runTask = tasks.find((entry) => entry.id === run.taskId) ?? null;
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      onClick={() => openThread(threadRef, run.threadId)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/55"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            isRunning
+                              ? "animate-pulse bg-sky-500"
+                              : run.status === "failed" || run.status === "blocked"
+                                ? "bg-destructive"
+                                : "bg-emerald-500",
+                          )}
+                        />
+                        {runBot ? (
+                          <span className="shrink-0 font-medium text-foreground">
+                            {runBot.agent.name}
+                          </span>
+                        ) : null}
+                        <span className="truncate text-muted-foreground">
+                          {runTask ? runTask.title : run.status}
                         </span>
-                      ) : null}
-                      <span className="truncate text-muted-foreground">
-                        {runTask ? runTask.title : run.status}
                       </span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
-                      <span>{formatRelativeTimeLabel(run.startedAt)}</span>
-                      <ExternalLinkIcon className="size-3" />
-                    </span>
-                  </button>
-                );
-              })}
+                      <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                        <span>{formatRelativeTimeLabel(run.startedAt)}</span>
+                        <ExternalLinkIcon className="size-3" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          ) : null}
+          </div>
         </section>
       ) : null}
     </div>

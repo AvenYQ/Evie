@@ -8,14 +8,58 @@
   overflow: hidden;
 }
 
-/* In compact rail mode the expand button lives centered inside CompactBotsRail below the traffic lights, preventing overlap with the chat header. */
+/* Smoothly fade & retract the top-left collapse button when transitioning into the compact rail;
+   in compact mode the expand button lives centered inside CompactBotsRail below the traffic lights. */
 @media (min-width: 768px) {
+  [data-sidebar-compact] [data-sidebar-control] {
+    transform-origin: center;
+  }
+
   [data-sidebar-compact="true"] [data-sidebar-control] {
-    display: none;
+    opacity: 0;
+    transform: translate3d(-8px, 0, 0) scale(0.9);
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  [data-sidebar-compact="true"] [data-sidebar-control] button {
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-sidebar-compact="false"] [data-sidebar-control] {
+      transition:
+        opacity 240ms cubic-bezier(0.22, 1, 0.36, 1) 60ms,
+        transform 280ms cubic-bezier(0.32, 0.72, 0, 1) 60ms,
+        visibility 0ms linear 0ms;
+    }
+
+    [data-sidebar-compact="true"] [data-sidebar-control] {
+      transition:
+        opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+        transform 180ms cubic-bezier(0.32, 0.72, 0, 1),
+        visibility 0ms linear 180ms;
+    }
   }
 }
 
-/* Keep the titlebar drag region aligned with macOS traffic lights, but hide full-width brand text. */
+/* Keep the titlebar drag region aligned with macOS traffic lights, while smoothly retracting brand text. */
+[data-sidebar-compact]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  .drag-region
+  > :not(.sidebar-stage-backdrop),
+[data-sidebar-compact]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  :has(> [data-slot="scroll-area"])
+  > :first-child:not([data-slot="scroll-area"]):not(:has(> [data-sidebar="group"]))
+  > :not(.sidebar-stage-backdrop) {
+  transition:
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 [data-sidebar-compact="true"]
   [data-app-sidebar]
   [data-sidebar="sidebar"]
@@ -28,7 +72,25 @@
   > :first-child:not([data-slot="scroll-area"]):not(:has(> [data-sidebar="group"]))
   > :not(.sidebar-stage-backdrop) {
   opacity: 0;
+  transform: translate3d(-10px, 0, 0);
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sidebar-compact]
+    [data-app-sidebar]
+    [data-sidebar="sidebar"]
+    .drag-region
+    > :not(.sidebar-stage-backdrop),
+  [data-sidebar-compact]
+    [data-app-sidebar]
+    [data-sidebar="sidebar"]
+    :has(> [data-slot="scroll-area"])
+    > :first-child:not([data-slot="scroll-area"]):not(:has(> [data-sidebar="group"]))
+    > :not(.sidebar-stage-backdrop) {
+    transition: none;
+    transform: none;
+  }
 }
 
 /* Hide upstream's fixedHeader search+new-thread bar above the scroll viewport; CompactBotsRail renders its own single centered search icon. */
@@ -114,9 +176,18 @@
   white-space: nowrap;
 }
 
-/* Smooth width & fade transition when toggling between expanded sidebar and slim Bot icon rail. */
-[data-sidebar-switching] {
-  --sidebar-switch-duration: 180ms;
+/* ===== iOS / iPadOS Split-View Grade Sidebar Collapse & Expand Motion =====
+ * Uses Apple's fluid drawer curve cubic-bezier(0.32, 0.72, 0, 1) with directional
+ * durations (340ms expand, 300ms collapse) and staggered inner content choreography. */
+[data-sidebar-switching="expanding"] {
+  --sidebar-switch-duration: 340ms;
+  --sidebar-switch-ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+[data-sidebar-switching="collapsing"],
+[data-sidebar-switching=""] {
+  --sidebar-switch-duration: 300ms;
+  --sidebar-switch-ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 [data-panel-animations="true"][data-sidebar-switching] {
@@ -127,25 +198,115 @@
   [data-sidebar-switching]
     > [data-slot="sidebar"]
     > :is([data-slot="sidebar-gap"], [data-slot="sidebar-container"]) {
+    will-change: width;
     transition-property: width;
     transition-duration: var(--sidebar-switch-duration);
-    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    transition-timing-function: var(--sidebar-switch-ease, cubic-bezier(0.32, 0.72, 0, 1));
   }
-  [data-sidebar-switching][data-sidebar-compact="true"]
+
+  /* Collapsing into the slim rail: cascade icons smoothly from left into their rail slots. */
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
+    [data-testid="sidebar-bots-compact-rail"]
+    > * {
+    animation: evie-sidebar-rail-item-in 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
+    [data-testid="sidebar-bots-compact-rail"]
+    > :nth-child(2) {
+    animation-delay: 18ms;
+  }
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
+    [data-testid="sidebar-bots-compact-rail"]
+    > :nth-child(3) {
+    animation-delay: 32ms;
+  }
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
+    [data-testid="sidebar-bots-compact-rail"]
+    > :nth-child(4) {
+    animation-delay: 46ms;
+  }
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
+    [data-testid="sidebar-bots-compact-rail"]
+    > :nth-child(5) {
+    animation-delay: 60ms;
+  }
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
+    [data-testid="sidebar-bots-compact-rail"]
+    > :nth-child(6) {
+    animation-delay: 74ms;
+  }
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
+    [data-testid="sidebar-bots-compact-rail"]
+    > :nth-child(n + 7) {
+    animation-delay: 88ms;
+  }
+
+  [data-sidebar-switching="collapsing"][data-sidebar-compact="true"]
     [data-app-sidebar]
-    [data-slot="sidebar-content"],
-  [data-sidebar-switching][data-sidebar-compact="false"]
+    [data-sidebar="footer"]
+    [data-sidebar="menu-item"] {
+    animation: evie-sidebar-footer-compact-in 280ms cubic-bezier(0.22, 1, 0.36, 1) 24ms backwards;
+  }
+
+  /* Expanding back to the full sidebar: layered horizontal arrival following the opening edge. */
+  [data-sidebar-switching="expanding"][data-sidebar-compact="false"]
     [data-app-sidebar]
-    [data-slot="sidebar-content"] {
-    animation: evie-sidebar-rail-fade var(--sidebar-switch-duration) ease-out;
+    [data-sidebar="sidebar"]
+    :has(> [data-slot="scroll-area"])
+    > div:has(> [data-sidebar="group"]) {
+    animation: evie-sidebar-expand-in 310ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  [data-sidebar-switching="expanding"][data-sidebar-compact="false"]
+    [data-app-sidebar]
+    [data-slot="sidebar-content"]
+    > [data-testid="sidebar-fixed-sections"] {
+    animation: evie-sidebar-expand-in 330ms cubic-bezier(0.22, 1, 0.36, 1) 18ms backwards;
+  }
+
+  [data-sidebar-switching="expanding"][data-sidebar-compact="false"]
+    [data-app-sidebar]
+    [data-slot="sidebar-content"]
+    > [data-sidebar="group"]:not([data-testid="sidebar-fixed-sections"]) {
+    animation: evie-sidebar-expand-in 350ms cubic-bezier(0.22, 1, 0.36, 1) 42ms backwards;
+  }
+
+  [data-sidebar-switching="expanding"][data-sidebar-compact="false"]
+    [data-app-sidebar]
+    [data-sidebar="footer"] {
+    animation: evie-sidebar-expand-in 300ms cubic-bezier(0.22, 1, 0.36, 1) 30ms backwards;
   }
 }
 
-@keyframes evie-sidebar-rail-fade {
+@keyframes evie-sidebar-rail-item-in {
   from {
-    opacity: 0.25;
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0) scale(0.92);
   }
   to {
     opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes evie-sidebar-footer-compact-in {
+  from {
+    opacity: 0.2;
+    transform: translate3d(0, 6px, 0) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes evie-sidebar-expand-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }

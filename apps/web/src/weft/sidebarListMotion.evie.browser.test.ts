@@ -130,3 +130,61 @@ describe("selected indicator during a collapse", () => {
     }
   });
 });
+
+describe("shelf headers and show-more cascades in weft list motion", () => {
+  it("cascades shelf rows on open and collapses them behind a clipped curtain on close", () => {
+    using harness = mount();
+    const { list, motion } = harness;
+    const shelfLi = document.createElement("li");
+    shelfLi.dataset.testid = "sidebar-settled-header";
+    shelfLi.style.height = "32px";
+    const shelfBtn = document.createElement("button");
+    shelfBtn.type = "button";
+    shelfBtn.dataset.sidebarRow = "shelf:settled";
+    shelfBtn.setAttribute("aria-expanded", "false");
+    shelfLi.append(shelfBtn);
+    list.append(shelfLi);
+    motion.update(false);
+
+    // Open shelf -> rows cascade with 22ms stagger
+    shelfBtn.setAttribute("aria-expanded", "true");
+    const rows = [thread("s0", "shelf:settled"), thread("s1", "shelf:settled")];
+    for (const row of rows) list.append(row);
+    motion.update(true);
+
+    const delays = rows.map((row) =>
+      Number(row.getAnimations()[0]?.effect?.getTiming().delay ?? -1),
+    );
+    expect(delays).toEqual([0, 22]);
+
+    // Close shelf -> rows collapse behind one clipped curtain anchored below shelf header
+    shelfBtn.setAttribute("aria-expanded", "false");
+    for (const row of rows) row.remove();
+    motion.update(true);
+
+    const curtains = list.querySelectorAll("[data-weft-curtain]");
+    expect(curtains).toHaveLength(1);
+    expect((curtains[0] as HTMLElement).style.top).toBe("32px");
+  });
+
+  it("cascades multiple rows revealed by Show more without marking old threads fresh", () => {
+    using harness = mount();
+    const { list, motion } = harness;
+    const folder = projectFolder("folder:a");
+    const initial = thread("a0", "folder:a");
+    list.append(folder, initial);
+    motion.update(false);
+
+    const revealed = [thread("a1", "folder:a"), thread("a2", "folder:a"), thread("a3", "folder:a")];
+    for (const row of revealed) list.append(row);
+    motion.update(true);
+
+    const delays = revealed.map((row) =>
+      Number(row.getAnimations()[0]?.effect?.getTiming().delay ?? -1),
+    );
+    expect(delays).toEqual([0, 22, 44]);
+    for (const row of revealed) {
+      expect(row.querySelector("button")!.dataset.weftFresh).toBeUndefined();
+    }
+  });
+});

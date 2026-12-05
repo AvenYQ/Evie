@@ -218,19 +218,21 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
             aria-hidden
             className={cn(
               THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-              "transition-transform",
+              "transition-transform duration-250 ease-drawer motion-reduce:transition-none",
               !expanded && "-rotate-90",
             )}
           />
         </ThreadDetailsControl>
       ) : null}
       {expanded ? (
-        <ThreadLineageRowList
-          hiddenCount={hiddenCount}
-          onShowMore={() => setVisibleCount((count) => count + THREAD_LINEAGE_PAGE_COUNT)}
-        >
-          {props.children(visibleRows)}
-        </ThreadLineageRowList>
+        <div data-weft-disclosure-body="">
+          <ThreadLineageRowList
+            hiddenCount={hiddenCount}
+            onShowMore={() => setVisibleCount((count) => count + THREAD_LINEAGE_PAGE_COUNT)}
+          >
+            {props.children(visibleRows)}
+          </ThreadLineageRowList>
+        </div>
       ) : null}
     </div>
   );

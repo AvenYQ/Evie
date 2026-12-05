@@ -6,9 +6,9 @@
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { setSidebarCompactForTests } from "../adaptiveSidebar/adaptiveSidebar";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -162,14 +162,31 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(rowAvatar?.dataset.avatarEngine).toBe("grok");
     expect(Number.parseInt(rowAvatar?.style.width ?? "0", 10)).toBeLessThan(40);
 
-    // Collapsing Bots section hides body and persists under `feature:bots` in sectionOpenStore.
+    // Collapsing Bots section removes real body synchronously while animating the smooth iOS curtain.
     const toggle = screen.getByTestId("sidebar-bots-toggle");
-    await userEvent.click(toggle);
+    await act(() => {
+      (toggle.element() as HTMLButtonElement).click();
+    });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.container.querySelector('[data-testid="sidebar-bots-pinned-stage"]')).toBeNull();
+    const curtainHost = screen.container.querySelector<HTMLElement>(
+      "[data-evie-bots-disclosure-curtain]",
+    )!;
+    expect(curtainHost.getAnimations().length).toBeGreaterThan(0);
     expect(JSON.parse(window.localStorage.getItem("evie:sidebar:sections-open") ?? "{}")).toEqual({
       "feature:bots": false,
     });
+
+    // Re-expanding Bots interrupts the curtain and restores live stage smoothly.
+    await act(() => {
+      (toggle.element() as HTMLButtonElement).click();
+    });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByTestId("sidebar-bots-pinned-stage")).toBeVisible();
+    const openDisclosure = screen.container.querySelector<HTMLElement>(
+      '[data-evie-bots-disclosure="open"]',
+    )!;
+    expect(openDisclosure.getAnimations().length).toBeGreaterThan(0);
   });
 
   it("keeps pinned and regular bots visible in the slim compact icon rail", async () => {

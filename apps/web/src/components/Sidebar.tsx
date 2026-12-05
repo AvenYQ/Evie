@@ -3972,7 +3972,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   >
                                     <ChevronDownIcon
                                       aria-hidden
-                                      className={cn("size-4 shrink-0", !showMore && "rotate-180")}
+                                      className={cn(
+                                        "size-4 shrink-0 transition-transform duration-250 ease-drawer motion-reduce:transition-none",
+                                        !showMore && "rotate-180",
+                                      )}
                                     />
                                     {showMore
                                       ? gt`${plural(

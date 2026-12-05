@@ -55,7 +55,7 @@ export function SidebarSectionHeader(props: {
           data-testid="sidebar-section-chevron"
           className={cn(
             SIDEBAR_SECTION_CHEVRON_SIZE,
-            "shrink-0 transition-transform duration-200 ease-drawer motion-reduce:transition-none",
+            "shrink-0 transition-transform duration-250 ease-drawer motion-reduce:transition-none",
             open && "rotate-90",
           )}
         />
