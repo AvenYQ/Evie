@@ -45,13 +45,19 @@ for (const [key, value] of Object.entries(en)) {
   }
 }
 
-// Guard against Bot Memory colliding with RAM ("内存").
-const botMemoryKey = "59de0df1afe24ffb";
-if (zh[botMemoryKey] !== "记忆") {
-  console.error(
-    `✗ Bot 记忆词条 (${botMemoryKey}) 期望为 "记忆"，实际为 ${JSON.stringify(zh[botMemoryKey])}`,
-  );
-  process.exit(1);
+// Guard against semantic mistranslations in Bot UI (Memory -> 内存, Private -> 私有, Sandbox).
+const requiredTranslations = [
+  ["59de0df1afe24ffb", "记忆", "Bot 记忆词条"],
+  ["5e326ef169cbb303", "专属", "Bot 专属工作区标签"],
+  ["0e8c103ab0b4ba0b", "通用沙盒（不绑定项目）", "Bot 通用沙盒选项"],
+];
+for (const [key, expected, label] of requiredTranslations) {
+  if (zh[key] !== expected) {
+    console.error(
+      `✗ ${label} (${key}) 期望为 ${JSON.stringify(expected)}，实际为 ${JSON.stringify(zh[key])}`,
+    );
+    process.exit(1);
+  }
 }
 
 if (untranslated.length > 0) {

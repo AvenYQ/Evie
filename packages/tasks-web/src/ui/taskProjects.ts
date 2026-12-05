@@ -35,6 +35,7 @@ export function taskProjectsOf(
         favicon: pick,
         groupKey: `${member.environmentId}\0${snapshot.projectKey}`,
         pickId: pick.id,
+        ...(member.isScratch === true || snapshot.isScratch === true ? { isScratch: true } : {}),
         defaultModelSelection: member.defaultModelSelection,
       };
     }),

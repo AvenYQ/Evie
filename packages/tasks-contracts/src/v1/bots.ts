@@ -181,6 +181,11 @@ export const Bot = Schema.Struct({
    * sidebar can offer that menu once no run counts show. Absent from older servers.
    */
   chatHasTasks: Schema.optional(Schema.Boolean),
+  /**
+   * True when the bot's working project is a Bot-private workspace (hidden from the sidebar
+   * Projects list). Absent from older servers.
+   */
+  privateWorkspace: Schema.optional(Schema.Boolean),
 });
 export type Bot = typeof Bot.Type;
 
@@ -202,6 +207,8 @@ export type BotWriteInput = typeof BotWriteInput.Type;
 const BotToolFields = {
   projectId: Schema.optional(ProjectId),
   workspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  /** When true, creates a dedicated private workspace for this bot (hidden from sidebar Projects). */
+  createPrivateWorkspace: Schema.optional(Schema.Boolean),
   modelSelection: Schema.optional(ModelSelection),
   modelAlias: Schema.optional(TrimmedNonEmptyString),
   role: Schema.optional(TrimmedNonEmptyString),
@@ -309,6 +316,22 @@ export const BotMentionResult = Schema.Struct({
 });
 export type BotMentionResult = typeof BotMentionResult.Type;
 
+export const BotWorkspaceCreateInput = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  /** When provided, binds this local folder; when omitted, creates a fresh folder under `<evieHome>/bot-workspaces/`. */
+  workspaceRoot: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotWorkspaceCreateInput = typeof BotWorkspaceCreateInput.Type;
+
+export const BotWorkspaceResult = Schema.Struct({
+  projectId: ProjectId,
+  title: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+  /** True when this workspace is private to Bots and hidden from the sidebar Projects list. */
+  privateWorkspace: Schema.Boolean,
+});
+export type BotWorkspaceResult = typeof BotWorkspaceResult.Type;
+
 export const BOTS_RPC_NAMESPACE = "evie.bots.v1";
 export const BOTS_RPC_METHODS = {
   list: `${BOTS_RPC_NAMESPACE}.list`,
@@ -323,6 +346,8 @@ export const BOTS_RPC_METHODS = {
   assign: `${BOTS_RPC_NAMESPACE}.assign`,
   extract: `${BOTS_RPC_NAMESPACE}.extract`,
   mention: `${BOTS_RPC_NAMESPACE}.mention`,
+  createWorkspace: `${BOTS_RPC_NAMESPACE}.createWorkspace`,
+  privateWorkspaces: `${BOTS_RPC_NAMESPACE}.privateWorkspaces`,
 } as const;
 const agentInput = Schema.Struct({ agentId: TaskAgentId });
 const entryInput = Schema.Struct({ ...agentInput.fields, id: TrimmedNonEmptyString });
@@ -373,6 +398,16 @@ export const BotsRpcGroup = RpcGroup.make(
       description: Schema.String,
     }),
     success: TaskResponse,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.createWorkspace, {
+    payload: BotWorkspaceCreateInput,
+    success: BotWorkspaceResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.privateWorkspaces, {
+    payload: Schema.Struct({}),
+    success: Schema.Array(ProjectId),
     error: TaskError,
   }),
 );

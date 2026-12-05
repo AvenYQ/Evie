@@ -41,6 +41,8 @@ export interface TasksWebRpcClient {
     readonly rejectProposal: RpcUnaryMethod<typeof BOTS_RPC_METHODS.rejectProposal>;
     readonly assign: RpcUnaryMethod<typeof BOTS_RPC_METHODS.assign>;
     readonly mention: RpcUnaryMethod<typeof BOTS_RPC_METHODS.mention>;
+    readonly createWorkspace: RpcUnaryMethod<typeof BOTS_RPC_METHODS.createWorkspace>;
+    readonly privateWorkspaces: RpcUnaryMethod<typeof BOTS_RPC_METHODS.privateWorkspaces>;
   };
 
   readonly tasks: {
@@ -190,6 +192,15 @@ export function createTasksWebRpcClient(
       assign: (input) => request("bots.assign", "canMutateAgents", BOTS_RPC_METHODS.assign, input),
       mention: (input) =>
         request("bots.mention", "canMutateAgents", BOTS_RPC_METHODS.mention, input),
+      createWorkspace: (input) =>
+        request("bots.createWorkspace", "canMutateAgents", BOTS_RPC_METHODS.createWorkspace, input),
+      privateWorkspaces: (input) =>
+        request(
+          "bots.privateWorkspaces",
+          "canReadAgents",
+          BOTS_RPC_METHODS.privateWorkspaces,
+          input,
+        ),
     },
     tasks: {
       create: (input) => request("tasks.create", "canMutateTasks", TASKS_RPC_METHODS.create, input),

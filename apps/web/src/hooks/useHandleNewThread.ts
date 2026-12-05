@@ -34,7 +34,9 @@ import {
   readThreadShells,
   useProjects,
   useQuietThreadShell,
+  useServerConfigs,
 } from "../state/entities";
+import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import {
   draftModelSelectionApplies,
   hasExplicitComposerModelSelection,
@@ -486,7 +488,11 @@ export function useHandleNewThread() {
         : useComposerDraftStore.getState().getDraftSession(routeTarget.draftId)
       : null,
   );
-  const projects = useProjects();
+  const projects = filterPublicProjects(
+    useProjects(),
+    useSidebarProjectClaims(),
+    useServerConfigs(),
+  );
   const handleNewThread = useNewThreadHandler();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const defaultProjectRef = resolveDefaultProjectRef(

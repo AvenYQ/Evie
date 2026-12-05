@@ -957,37 +957,44 @@ const make = Effect.gen(function* () {
     memoryModeChanges: Stream.fromPubSub(memoryModeChanges),
     list: rows.pipe(
       Effect.flatMap((items) =>
-        Effect.forEach(items, (row) =>
-          Effect.gen(function* () {
-            const bot = yield* decode(row, true);
-            const [run] = yield* repository.searchAgentRuns({ agentId: bot.agent.id, limit: 1 });
-            const active = yield* sql<{
-              readonly threadId: string;
-            }>`SELECT r.thread_id AS "threadId"
+        Effect.gen(function* () {
+          const privateRows = yield* sql<{
+            readonly projectId: string;
+          }>`SELECT project_id AS "projectId" FROM bot_private_workspaces`;
+          const privateIds = new Set(privateRows.map((row) => row.projectId));
+          return yield* Effect.forEach(items, (row) =>
+            Effect.gen(function* () {
+              const bot = yield* decode(row, true);
+              const [run] = yield* repository.searchAgentRuns({ agentId: bot.agent.id, limit: 1 });
+              const active = yield* sql<{
+                readonly threadId: string;
+              }>`SELECT r.thread_id AS "threadId"
             FROM task_agent_runs r JOIN tasks t ON t.id = r.task_id
             WHERE r.completed_at IS NULL AND t.root_thread_id = ${bot.threadId}
             ORDER BY r.started_at DESC, r.id ASC LIMIT ${ACTIVE_RUNS_SHOWN}`;
-            // The set `threadTasks` lists; a task created, archived or deleted there changes
-            // the chat's runs, which every client's bot list refetches on.
-            const [tasks] = yield* sql<{ readonly found: number }>`SELECT EXISTS (
+              // The set `threadTasks` lists; a task created, archived or deleted there changes
+              // the chat's runs, which every client's bot list refetches on.
+              const [tasks] = yield* sql<{ readonly found: number }>`SELECT EXISTS (
               SELECT 1 FROM tasks WHERE root_thread_id = ${bot.threadId} AND archived_at IS NULL
             ) AS found`;
-            return {
-              ...bot,
-              activeTaskRunThreadIds: active.map((row) => ThreadId.make(row.threadId)),
-              chatHasTasks: tasks?.found === 1,
-              ...(run === undefined
-                ? {}
-                : {
-                    latestTaskRun: {
-                      threadId: run.threadId,
-                      status: run.status,
-                      completedAt: run.completedAt,
-                    },
-                  }),
-            };
-          }),
-        ),
+              return {
+                ...bot,
+                activeTaskRunThreadIds: active.map((item) => ThreadId.make(item.threadId)),
+                chatHasTasks: tasks?.found === 1,
+                ...(privateIds.has(bot.projectId) ? { privateWorkspace: true } : {}),
+                ...(run === undefined
+                  ? {}
+                  : {
+                      latestTaskRun: {
+                        threadId: run.threadId,
+                        status: run.status,
+                        completedAt: run.completedAt,
+                      },
+                    }),
+              };
+            }),
+          );
+        }),
       ),
       Effect.mapError(asError),
     ),

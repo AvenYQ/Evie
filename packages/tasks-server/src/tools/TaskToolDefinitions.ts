@@ -66,9 +66,14 @@ const botFields = {
   projectId: {
     ...id,
     description:
-      "The bot's working project, where its chat lives. Without it and workspaceRoot, the calling chat's project.",
+      "The bot's working project, where its chat lives. Without it and workspaceRoot, the calling chat's project (or a new private workspace when createPrivateWorkspace is true).",
   },
   workspaceRoot: id,
+  createPrivateWorkspace: {
+    type: "boolean",
+    description:
+      "When true, creates a dedicated private folder under ~/.evie/bot-workspaces for this bot and hides it from the left sidebar Projects list.",
+  },
   modelSelection,
   modelAlias: id,
   role: id,

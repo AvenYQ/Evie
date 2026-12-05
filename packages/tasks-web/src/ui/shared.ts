@@ -22,6 +22,10 @@ export interface TasksWebProject {
   readonly groupKey: string;
   /** The group member a project picker offers. */
   readonly pickId: ProjectId;
+  /** True when this project is the environment's Scratch ("General sandbox / No project") home. */
+  readonly isScratch?: boolean;
+  /** True when this project is a Bot-private workspace hidden from the left sidebar Projects list. */
+  readonly isPrivateBotWorkspace?: boolean;
 }
 
 /**

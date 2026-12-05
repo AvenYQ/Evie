@@ -16,6 +16,7 @@ import {
 import { retryOperational } from "../retryOperational.ts";
 import { BotMentions, withMentionNote } from "./BotMentions.ts";
 import { BotService } from "./BotService.ts";
+import { BotWorkspaceService } from "./BotWorkspaceService.ts";
 
 export const BotContextLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -60,6 +61,8 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.assign]: AuthOrchestrationOperateScope,
     [M.extract]: AuthOrchestrationOperateScope,
     [M.mention]: AuthOrchestrationOperateScope,
+    [M.createWorkspace]: AuthOrchestrationOperateScope,
+    [M.privateWorkspaces]: AuthOrchestrationReadScope,
   },
   handlers: () =>
     BotsRpcGroup.toLayer(
@@ -89,6 +92,10 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
         [M.extract]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.extract(input.agentId, input.requestId)),
         [M.mention]: (input) => Effect.flatMap(BotMentions, (mentions) => mentions.mention(input)),
+        [M.createWorkspace]: (input) =>
+          Effect.flatMap(BotWorkspaceService, (workspaces) => workspaces.createWorkspace(input)),
+        [M.privateWorkspaces]: () =>
+          Effect.flatMap(BotWorkspaceService, (workspaces) => workspaces.listPrivateWorkspaceIds),
       }),
     ),
 });

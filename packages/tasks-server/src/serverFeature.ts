@@ -12,6 +12,7 @@ import { TaskSourceWakeLive } from "./agents/TaskSourceWake.ts";
 import * as BotMentions from "./bots/BotMentions.ts";
 import { BotMcpToolsLive } from "./bots/BotMcpTools.ts";
 import * as Bots from "./bots/BotService.ts";
+import { BotWorkspaceServiceLive } from "./bots/BotWorkspaceService.ts";
 import { BotContextLive, BOTS_RPC_CONTRIBUTION } from "./bots/contributions.ts";
 import { TaskToolContextResolverLive } from "./context/TaskToolContextResolver.ts";
 import { TaskMcpToolsLive } from "./mcp/TaskMcpTools.ts";
@@ -39,6 +40,7 @@ export const TaskServicesLive = TaskToolServiceLive.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       TaskToolContextResolverLive,
+      BotWorkspaceServiceLive,
       BotMentions.layer.pipe(Layer.provideMerge(Bots.layer)),
     ),
   ),

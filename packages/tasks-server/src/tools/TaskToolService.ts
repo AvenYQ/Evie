@@ -94,6 +94,7 @@ import {
 } from "../agents/TaskAgentService.ts";
 import { TaskSourceWake, type WakeTaskBlockedInput } from "../agents/TaskSourceWake.ts";
 import { BotService } from "../bots/BotService.ts";
+import { BotWorkspaceService } from "../bots/BotWorkspaceService.ts";
 import { projectAgentQueues } from "../context/AgentQueues.ts";
 import {
   compactTaskToolContext,
@@ -549,6 +550,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const sourceWake = yield* Effect.serviceOption(TaskSourceWake);
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry);
+  const botWorkspaces = yield* Effect.serviceOption(BotWorkspaceService);
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const randomId = (prefix: string) =>
     crypto.uuidV4().pipe(Effect.map((uuid) => `${prefix}-${uuid}`));
@@ -1629,13 +1631,34 @@ const make = Effect.gen(function* () {
                 resolution,
               }),
             };
-          const projectId = input.projectId ?? resolution.resolvedProject?.project.id;
+          let projectId =
+            input.createPrivateWorkspace === true && input.projectId === undefined
+              ? undefined
+              : (input.projectId ?? resolution.resolvedProject?.project.id);
+          if (input.createPrivateWorkspace === true && projectId === undefined) {
+            if (Option.isNone(botWorkspaces))
+              return {
+                isError: true,
+                text: json({
+                  error: "Private bot workspace creation is not available on this server.",
+                }),
+              };
+            if (isDryRun) {
+              projectId = ProjectId.make("dry-run:private-workspace");
+            } else {
+              const created = yield* botWorkspaces.value.createWorkspace({
+                name: input.name,
+                ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+              });
+              projectId = created.projectId;
+            }
+          }
           if (projectId === undefined)
             return {
               isError: true,
               text: json({
                 error:
-                  "Couldn't tell which project this bot works in. Name the project, or start from a chat inside it.",
+                  "Couldn't tell which project this bot works in. Name the project, set createPrivateWorkspace: true, or start from a chat inside it.",
                 resolution,
               }),
             };
@@ -1680,9 +1703,27 @@ const make = Effect.gen(function* () {
                   invocationContext: context,
                 })
               : null;
-          const projectId =
+          let projectId =
             input.projectId ??
             (input.workspaceRoot ? resolution?.resolvedProject?.project.id : existing.projectId);
+          if (input.createPrivateWorkspace === true && input.projectId === undefined) {
+            if (Option.isNone(botWorkspaces))
+              return {
+                isError: true,
+                text: json({
+                  error: "Private bot workspace creation is not available on this server.",
+                }),
+              };
+            if (isDryRun) {
+              projectId = ProjectId.make("dry-run:private-workspace");
+            } else {
+              const created = yield* botWorkspaces.value.createWorkspace({
+                name: input.name ?? existing.agent.name,
+                ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+              });
+              projectId = created.projectId;
+            }
+          }
           if (projectId === undefined)
             return {
               isError: true,

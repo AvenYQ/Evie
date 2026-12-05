@@ -37,7 +37,7 @@ export { registerTurnContextResolver, TurnContextRefusal } from "./orchestration
 export { registerThreadProjectMoveGate } from "./orchestration-v2/ThreadProjectMoveGate.ts";
 export { registerToolCallHintsResolver, type ToolCallHint } from "./provider/ToolCallHints.ts";
 export { registerToolSearchFilter } from "./mcp/McpToolExposure.ts";
-export { makeFeatureProjects } from "./product/FeatureProjects.ts";
+export { makeFeatureProjects, makeOptionalFeatureProjects } from "./product/FeatureProjects.ts";
 export { BackgroundNotices } from "./background/BackgroundNotices.ts";
 export { ServerSettingsService } from "./serverSettings.ts";
 export { AnalyticsService } from "./telemetry/AnalyticsService.ts";

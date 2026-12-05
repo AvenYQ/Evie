@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { sameTaskTargets } from "../state/taskPages.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
@@ -41,6 +41,10 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildSidebarProjectSnapshots } from "../../../../apps/web/src/sidebarProjectGrouping.ts";
 import { orderItemsByPreferredIds } from "../../../../apps/web/src/components/Sidebar.logic.ts";
+import {
+  filterPublicProjects,
+  useSidebarProjectClaims,
+} from "../../../../apps/web/src/product/sidebarProjectClaims.ts";
 
 import {
   resolveEnvironmentsViewStatus,
@@ -77,8 +81,21 @@ export interface TasksWorkspaceData {
  * The sidebar's logical projects, grouped and ordered as the sidebar shows them. Tasks and
  * Workers follow the sidebar's Computers section; a screen for one computer passes `scoped` false.
  */
-export function useSidebarProjectSnapshots(scoped = true) {
-  const projects = useSidebarComputerProjects(useProjects(), scoped);
+export function useSidebarProjectSnapshots(
+  scoped = true,
+  options?: { readonly includePrivateBotWorkspaces?: boolean },
+) {
+  const allProjects = useSidebarComputerProjects(useProjects(), scoped);
+  const serverConfigs = useServerConfigs();
+  const projectClaims = useSidebarProjectClaims();
+  const resolve = useMessages();
+  const projects = useMemo(
+    () =>
+      options?.includePrivateBotWorkspaces === true
+        ? allProjects
+        : filterPublicProjects(allProjects, projectClaims, serverConfigs),
+    [allProjects, options?.includePrivateBotWorkspaces, projectClaims, serverConfigs],
+  );
   const { environments } = useEnvironments();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const grouping = usePrimarySettings(selectProjectGroupingSettings);
@@ -100,13 +117,17 @@ export function useSidebarProjectSnapshots(scoped = true) {
 
   return useMemo(
     () =>
-      buildSidebarProjectSnapshots({
-        projects: ordered,
-        settings: grouping,
-        primaryEnvironmentId,
-        resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
-      }),
-    [environmentLabelById, grouping, ordered, primaryEnvironmentId],
+      buildSidebarProjectSnapshots(
+        {
+          projects: ordered,
+          settings: grouping,
+          primaryEnvironmentId,
+          resolveEnvironmentLabel: (environmentId) =>
+            environmentLabelById.get(environmentId) ?? null,
+        },
+        resolve,
+      ),
+    [environmentLabelById, grouping, ordered, primaryEnvironmentId, resolve],
   );
 }
 

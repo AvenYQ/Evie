@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { n, part, plural, useGT, useMessages } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -57,7 +58,15 @@ import {
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
 import type { ExperimentalWebRightPanelSurfaceProps } from "../../../../apps/web/src/product/WebFeature.ts";
-import { useProjects, useThreadShell } from "../../../../apps/web/src/state/entities.ts";
+import {
+  useProjects,
+  useServerConfigs,
+  useThreadShell,
+} from "../../../../apps/web/src/state/entities.ts";
+import {
+  isPrivateBotWorkspaceProject,
+  useSidebarProjectClaims,
+} from "../../../../apps/web/src/product/sidebarProjectClaims.ts";
 import { useEnvironment } from "../../../../apps/web/src/state/environments.ts";
 import { useEnvironmentScope } from "../../../../apps/web/src/state/session.ts";
 import { serverEnvironment } from "../../../../apps/web/src/state/server.ts";
@@ -281,6 +290,9 @@ export function BotCockpitContent({
   const isPinned = organization.pinnedKeys.includes(key);
 
   const projects = useProjects();
+  const serverConfigs = useServerConfigs();
+  const projectClaims = useSidebarProjectClaims();
+  const scratchWorkspaceRoot = serverConfigs.get(environmentId)?.scratchWorkspaceRoot;
   const project = useMemo(
     () =>
       projects.find(
@@ -288,6 +300,14 @@ export function BotCockpitContent({
       ) ?? null,
     [projects, environmentId, bot.projectId],
   );
+  const isScratchWorkspace = project !== null && isScratchProject(project, scratchWorkspaceRoot);
+  const isPrivateWorkspace =
+    project !== null &&
+    !isScratchWorkspace &&
+    (bot.privateWorkspace === true ||
+      isPrivateBotWorkspaceProject(project, projectClaims, scratchWorkspaceRoot));
+  const displayProjectTitle =
+    project === null ? null : isScratchWorkspace ? gt`General sandbox` : project.title;
 
   const [tab, setTab] = useState<CockpitTab>("overview");
   const [openRoutineOnTasks, setOpenRoutineOnTasks] = useState(false);
@@ -507,8 +527,9 @@ export function BotCockpitContent({
           <OverviewTab
             environmentId={environmentId}
             bot={bot}
-            projectTitle={project?.title ?? null}
+            projectTitle={displayProjectTitle}
             projectRoot={project?.workspaceRoot ?? null}
+            isPrivateWorkspace={isPrivateWorkspace}
             tasks={tasksLive.tasks}
             runs={tasksLive.runs}
             memories={memoryLive.entries}
@@ -562,8 +583,9 @@ export function BotCockpitContent({
           <MaterialsAndSoulTab
             environmentId={environmentId}
             bot={bot}
-            projectTitle={project?.title ?? null}
+            projectTitle={displayProjectTitle}
             projectRoot={project?.workspaceRoot ?? null}
+            isPrivateWorkspace={isPrivateWorkspace}
             tasks={tasksLive.tasks}
             focusSoul={focusSoulOnMaterials}
             onConsumedFocusSoul={() => setFocusSoulOnMaterials(false)}
@@ -579,6 +601,7 @@ function OverviewTab({
   bot,
   projectTitle,
   projectRoot,
+  isPrivateWorkspace,
   tasks,
   runs,
   memories,
@@ -597,6 +620,7 @@ function OverviewTab({
   readonly bot: Bot;
   readonly projectTitle: string | null;
   readonly projectRoot: string | null;
+  readonly isPrivateWorkspace: boolean;
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly runs: ReadonlyArray<TaskAgentRun>;
   readonly memories: ReadonlyArray<BotMemory>;
@@ -1101,6 +1125,11 @@ function OverviewTab({
             <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
               <FolderOpenIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="truncate">{projectTitle ?? gt`Workspace`}</span>
+              {isPrivateWorkspace ? (
+                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[10px] font-medium text-primary">
+                  {gt({ context: "bot private workspace" })`Private`}
+                </span>
+              ) : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -2400,6 +2429,7 @@ function MaterialsAndSoulTab({
   bot,
   projectTitle,
   projectRoot,
+  isPrivateWorkspace,
   tasks,
   focusSoul,
   onConsumedFocusSoul,
@@ -2408,6 +2438,7 @@ function MaterialsAndSoulTab({
   readonly bot: Bot;
   readonly projectTitle: string | null;
   readonly projectRoot: string | null;
+  readonly isPrivateWorkspace: boolean;
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly focusSoul: boolean;
   readonly onConsumedFocusSoul: () => void;
@@ -2540,8 +2571,13 @@ function MaterialsAndSoulTab({
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-card/45 p-3">
           <div className="min-w-0">
-            <div className="truncate text-xs font-medium text-foreground">
-              {projectTitle ?? gt`Workspace files`}
+            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <span className="truncate">{projectTitle ?? gt`Workspace files`}</span>
+              {isPrivateWorkspace ? (
+                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[10px] font-medium text-primary">
+                  {gt({ context: "bot private workspace" })`Private`}
+                </span>
+              ) : null}
             </div>
             {projectRoot ? (
               <div className="truncate text-[10.5px] text-muted-foreground">{projectRoot}</div>

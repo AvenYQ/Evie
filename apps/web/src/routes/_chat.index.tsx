@@ -18,8 +18,10 @@ import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
   useProjects,
+  useServerConfigs,
   useVisibleThreadShells,
 } from "../state/entities";
+import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import { useEnvironments } from "../state/environments";
 
 function ChatIndexRouteView() {
@@ -35,7 +37,11 @@ function ChatIndexRouteView() {
 }
 
 function IndexDraftLanding() {
-  const projects = useProjects();
+  const projects = filterPublicProjects(
+    useProjects(),
+    useSidebarProjectClaims(),
+    useServerConfigs(),
+  );
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const handleNewThread = useNewThreadHandler();

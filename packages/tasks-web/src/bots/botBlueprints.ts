@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts";
 import type { BotAvatarEngineId } from "@t3tools/tasks-contracts/v1";
 
 export type BotBlueprintCategory =
@@ -7,11 +8,18 @@ export type BotBlueprintCategory =
   | "research"
   | "personal";
 
+/**
+ * Preferred initial workspace when the user has not manually chosen one:
+ * "sandbox" defaults to General sandbox (Scratch); "project" defaults to the first real project.
+ */
+export type BotBlueprintWorkspacePreference = "sandbox" | "project";
+
 export interface BotBlueprint {
   readonly id: string;
   readonly category: BotBlueprintCategory;
   readonly featuredHero?: boolean;
   readonly badge?: string;
+  readonly workspacePreference: BotBlueprintWorkspacePreference;
   readonly name: string;
   readonly tagline: string;
   readonly role: string;
@@ -19,6 +27,39 @@ export interface BotBlueprint {
   readonly icon: string;
   readonly color: string;
   readonly instructions: string;
+}
+
+export interface BotWorkspaceCandidate {
+  readonly id: ProjectId;
+  readonly isScratch?: boolean;
+  readonly isPrivateBotWorkspace?: boolean;
+}
+
+/**
+ * Picks the smartest initial workspace for a blank new bot: defaults to General sandbox
+ * (Scratch) when available so a new bot never unexpectedly binds to the first project.
+ */
+export function resolveDefaultBlankBotProjectId(
+  options: ReadonlyArray<BotWorkspaceCandidate>,
+): ProjectId | null {
+  return options.find((option) => option.isScratch === true)?.id ?? options[0]?.id ?? null;
+}
+
+/** Picks the smartest initial workspace for a marketplace blueprint. */
+export function resolveDefaultProjectIdForBlueprint(
+  blueprint: Pick<BotBlueprint, "workspacePreference">,
+  options: ReadonlyArray<BotWorkspaceCandidate>,
+): ProjectId | null {
+  if (blueprint.workspacePreference === "sandbox") {
+    return resolveDefaultBlankBotProjectId(options);
+  }
+  return (
+    options.find((option) => option.isScratch !== true && option.isPrivateBotWorkspace !== true)
+      ?.id ??
+    options.find((option) => option.isScratch === true)?.id ??
+    options[0]?.id ??
+    null
+  );
 }
 
 export const BOT_BLUEPRINT_CATEGORIES: ReadonlyArray<{
@@ -38,6 +79,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     category: "featured",
     featuredHero: true,
     badge: "首选推荐 · 帮你造机器人",
+    workspacePreference: "sandbox",
     name: "Bot 创建师",
     tagline: "告诉我你想做什么，我帮你设计人设、边界规则与头像，确认后直接为你创建专属机器人",
     role: "专属机器人架构师与创建向导",
@@ -50,10 +92,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
       "- 每个 Bot 只聚焦一个清晰岗位，明确「核心职责」与「绝不越界的红线」，不写空泛鸡汤。",
       "- 对发消息、删文件、改核心配置、外部提交等高影响动作，默认写入「执行前先确认」边界。",
       "标准工作流：",
-      "1. 用 2～4 个简短问题厘清需求：主要做什么场景、绑定哪个项目目录、汇报风格与定时习惯、有哪些必须先问过用户的红线。如果用户已经说得很清楚，不反复盘问，直接出蓝图。",
+      "1. 用 2～4 个简短问题厘清需求：主要做什么场景、绑定已有项目还是新建专属工作区/使用通用沙盒、汇报风格与定时习惯、有哪些必须先问过用户的红线。如果用户已经说得很清楚，不反复盘问，直接出蓝图。",
       '2. 创建前先调用 `agent_search` 检查已有 Bot 避免重复，并调用 `task_context`（`include: ["providers"]`）了解当前可用模型。',
-      "3. 先展示精炼的 Bot 蓝图卡片（名称、角色定位、灵魂指令要点、记忆规则、推荐头像材质/造型/配色与默认项目），明确征得用户确认。",
-      "4. 用户确认后，直接调用 `bot_create` 创建（带上 `name`、`role`、`instructions` 以及 `appearance` 的 `avatarEngine`、`avatarIcon`、`avatarColor` 与兼容的 `shape`/`color`/`accessory`），告知用户新 Bot 已出现在左侧 Bots 栏并可直接开始对话。",
+      "3. 先展示精炼的 Bot 蓝图卡片（名称、角色定位、灵魂指令要点、记忆规则、推荐头像材质/造型/配色与工作区方案），明确征得用户确认。",
+      "4. 用户确认后，直接调用 `bot_create` 创建（带上 `name`、`role`、`instructions`、`appearance` 的 `avatarEngine`/`avatarIcon`/`avatarColor` 与兼容的 `shape`/`color`/`accessory`；如果用户想要独立且不占用左侧项目栏的专属目录，传入 `createPrivateWorkspace: true`），告知用户新 Bot 已出现在左侧 Bots 栏并可直接开始对话。",
       "5. 当用户想调整已有 Bot 时，确认改动点后调用 `bot_update` 精准更新。",
     ].join("\n"),
   },
@@ -61,6 +103,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     id: "chief-of-staff",
     category: "featured",
     badge: "多线程总控",
+    workspacePreference: "sandbox",
     name: "首席幕僚",
     tagline: "统筹每日优先级、跨项目跟进阻塞项，并沉淀早晚简报与待办清单",
     role: "个人事务与跨项目总控幕僚",
@@ -79,6 +122,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     id: "vave-cost-expert",
     category: "featured",
     badge: "降本实战",
+    workspacePreference: "project",
     name: "VAVE 降本专家",
     tagline: "BOM 拆解、物料替代、降本台账更新与方案收益追踪",
     role: "VAVE 价值工程与降本专家",
@@ -97,6 +141,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "code-reviewer",
     category: "engineering",
+    workspacePreference: "project",
     name: "代码架构评审",
     tagline: "严格审查改动风险、并发状态边界、测试覆盖与长期可维护性",
     role: "资深代码与架构评审专家",
@@ -113,6 +158,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "bug-detective",
     category: "engineering",
+    workspacePreference: "project",
     name: "Bug 根因侦探",
     tagline: "从日志与复现路径定位最小根因，补齐回归测试并给出防复发防线",
     role: "故障排查与根因分析专家",
@@ -129,6 +175,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "toolsmith",
     category: "engineering",
+    workspacePreference: "project",
     name: "脚本与工具工匠",
     tagline: "把重复手工流程封装成一键脚本、CLI 或自动化工作流",
     role: "自动化脚本与工具链工程师",
@@ -145,6 +192,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "release-guardian",
     category: "engineering",
+    workspacePreference: "project",
     name: "发布质量守门员",
     tagline: "上线前核验测试门禁、变更清单、打包产物与回滚预案",
     role: "发布核验与质量门禁专员",
@@ -161,6 +209,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "ops-digest",
     category: "operations",
+    workspacePreference: "sandbox",
     name: "每日进展助理",
     tagline: "把零散沟通、表格与记录整理成结构化日报、周报和行动项",
     role: "每日进展与文档整理助理",
@@ -177,6 +226,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "project-manager",
     category: "operations",
+    workspacePreference: "project",
     name: "项目推进管家",
     tagline: "拆解里程碑、盯紧关键节点与责任人，提前预警延期与依赖风险",
     role: "项目排期与里程碑管家",
@@ -193,6 +243,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "inbox-drafter",
     category: "operations",
+    workspacePreference: "sandbox",
     name: "邮件与沟通助手",
     tagline: "提炼长消息核心诉求，按你的个人口吻起草回复与汇报（只草拟不擅发）",
     role: "邮件与商务沟通起草助手",
@@ -209,6 +260,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "cost-negotiator",
     category: "operations",
+    workspacePreference: "sandbox",
     name: "比价与谈判参谋",
     tagline: "核查报价单与隐性费用、梳理比价维度并起草有理有据的议价策略",
     role: "采购比价与成本谈判参谋",
@@ -225,6 +277,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "research-scout",
     category: "research",
+    workspacePreference: "sandbox",
     name: "情报调研搭档",
     tagline: "多源交叉验证事实、拆解竞品与技术方案优劣，输出可直接决策的对比结论",
     role: "技术与竞品深度调研搭档",
@@ -241,6 +294,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "product-critic",
     category: "research",
+    workspacePreference: "sandbox",
     name: "产品体验挑刺官",
     tagline: "站在挑剔用户视角审视 PRD、界面原型与文案，提前暴露流程卡点",
     role: "产品需求与交互体验评审官",
@@ -257,6 +311,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "writing-partner",
     category: "personal",
+    workspacePreference: "sandbox",
     name: "写作与润色搭档",
     tagline: "贴合你的真实口吻打磨文章、演讲稿与汇报提纲，彻底去掉 AI 腔",
     role: "内容创作与表达润色搭档",
@@ -273,6 +328,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "study-coach",
     category: "personal",
+    workspacePreference: "sandbox",
     name: "知识与学习教练",
     tagline: "把论文、文档与零散资料整理成结构化知识卡片，并用提问检验理解",
     role: "个人知识库与深度学习教练",
@@ -289,6 +345,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
   {
     id: "life-advisor",
     category: "personal",
+    workspacePreference: "sandbox",
     name: "个人决策顾问",
     tagline: "旅行路线、大件选购、时间规划与多方案权衡，记住你的偏好与预算底线",
     role: "个人生活规划与决策参谋",

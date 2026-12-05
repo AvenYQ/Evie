@@ -8,9 +8,13 @@ import {
 import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BoxIcon,
   CheckIcon,
   ChevronDownIcon,
   DicesIcon,
+  FolderLockIcon,
+  FolderOpenIcon,
+  FolderPlusIcon,
   LockIcon,
   MessageSquareIcon,
   PinIcon,
@@ -25,6 +29,10 @@ import {
 import { n, part, plural, useGT, useMessages } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
+import {
+  inferProjectTitleFromPath,
+  isScratchProject,
+} from "@t3tools/client-runtime/state/projects";
 import {
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
@@ -89,6 +97,8 @@ import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
 import { Textarea } from "../../../../apps/web/src/components/ui/textarea.tsx";
 import {
   Select,
+  SelectGroup,
+  SelectGroupLabel,
   SelectItem,
   SelectPopup,
   SelectTrigger,
@@ -103,7 +113,13 @@ import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
 import { formatRelativeTimeLabel } from "../../../../apps/web/src/timestampFormat.ts";
-import { ensureLocalApi } from "../../../../apps/web/src/localApi.ts";
+import { ensureLocalApi, readLocalApi } from "../../../../apps/web/src/localApi.ts";
+import {
+  claimPendingBotWorkspacePath,
+  isPrivateBotWorkspaceProject,
+  rememberBotPrivateWorkspace,
+  useSidebarProjectClaims,
+} from "../../../../apps/web/src/product/sidebarProjectClaims.ts";
 import { cn, randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
 import type { TasksWebProject } from "../ui/shared.ts";
@@ -123,6 +139,8 @@ import { useAutosave } from "./botAutosave.ts";
 import {
   BOT_BLUEPRINT_CATEGORIES,
   BOT_BLUEPRINTS,
+  resolveDefaultBlankBotProjectId,
+  resolveDefaultProjectIdForBlueprint,
   type BotBlueprint,
   type BotBlueprintCategory,
 } from "./botBlueprints.ts";
@@ -138,6 +156,17 @@ import {
 import { BOT_WORKBENCH_AUTO_OPEN_MIN_WIDTH, setBotWorkbenchDismissed } from "./botWorkbenchPref.ts";
 
 const NO_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+const CREATE_PRIVATE_WORKSPACE_VALUE = "__evie_create_private_workspace__";
+const PICK_LOCAL_FOLDER_VALUE = "__evie_pick_local_folder__";
+
+function normalizeWorkspacePath(value: string): string {
+  const slashes = value.trim().replaceAll("\\", "/").replace(/\/+$/g, "");
+  return slashes.length === 0 ? "/" : slashes;
+}
+
+function compactWorkspacePath(value: string): string {
+  return value.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+}
 
 const AUDITION_STATES: ReadonlyArray<{ readonly id: BotAvatarState; readonly label: string }> = [
   { id: "idle", label: "待机" },
@@ -231,11 +260,53 @@ function BotStudioForm({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const snapshots = useSidebarProjectSnapshots(false);
-  const projects = useMemo(
-    () => taskProjectsOf(snapshots).filter((project) => project.environmentId === environmentId),
-    [environmentId, snapshots],
-  );
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const configs = useServerConfigs();
+  const projectClaims = useSidebarProjectClaims();
+  const scratchWorkspaceRoot = configs.get(environmentId)?.scratchWorkspaceRoot;
+  const snapshots = useSidebarProjectSnapshots(false, { includePrivateBotWorkspaces: true });
+  const [createdWorkspaces, setCreatedWorkspaces] = useState<
+    ReadonlyArray<TasksWebProject & { readonly defaultModelSelection: ModelSelection | null }>
+  >([]);
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const botIsPrivateWorkspace = bot?.privateWorkspace === true;
+  const botProjectId = bot?.projectId;
+  const projects = useMemo(() => {
+    const base = taskProjectsOf(snapshots)
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => {
+        const scratch =
+          project.isScratch === true ||
+          isScratchProject(
+            {
+              workspaceRoot: project.workspaceRoot,
+              ...(project.isScratch ? { isScratch: true as const } : {}),
+            },
+            scratchWorkspaceRoot,
+          );
+        const privateBot =
+          !scratch &&
+          ((botIsPrivateWorkspace && botProjectId === project.id) ||
+            isPrivateBotWorkspaceProject(project, projectClaims, scratchWorkspaceRoot));
+        return {
+          ...project,
+          ...(scratch ? { isScratch: true } : {}),
+          ...(privateBot ? { isPrivateBotWorkspace: true } : {}),
+        };
+      });
+    if (createdWorkspaces.length === 0) return base;
+    const known = new Set(base.map((project) => project.id));
+    const extras = createdWorkspaces.filter((workspace) => !known.has(workspace.id));
+    return extras.length === 0 ? base : [...base, ...extras];
+  }, [
+    botIsPrivateWorkspace,
+    botProjectId,
+    createdWorkspaces,
+    environmentId,
+    projectClaims,
+    scratchWorkspaceRoot,
+    snapshots,
+  ]);
   const projectOptions = pickerProjects(projects);
   const source = useThreadShell(threadId ? scopeThreadRef(environmentId, threadId) : null);
   const navigate = useNavigate();
@@ -275,8 +346,13 @@ function BotStudioForm({
     bot?.agent.config.instructions ??
       "帮助我推进日常核心工作，主动沉淀关键规则与背景信息，汇报先给结论再列细节与待确认项。",
   );
-  const initialProject = bot?.projectId ?? source?.projectId ?? projectOptions[0]?.id ?? null;
-  const [projectId, setProjectId] = useState<ProjectId | null>(initialProject);
+  const [explicitProjectId, setExplicitProjectId] = useState<ProjectId | null>(
+    bot?.projectId ?? source?.projectId ?? null,
+  );
+  const [workspaceTouched, setWorkspaceTouched] = useState(
+    bot !== undefined || threadId !== undefined,
+  );
+  const projectId = explicitProjectId ?? resolveDefaultBlankBotProjectId(projectOptions);
   const selectedProject = projects.find((project) => project.id === projectId);
   const selectedProjectOption = selectedProject
     ? pickerProjectFor(projectOptions, selectedProject)
@@ -284,7 +360,7 @@ function BotStudioForm({
   const [selectedOverride, setSelection] = useState<ModelSelection | undefined>(
     bot?.agent.config.modelSelection ??
       source?.modelSelection ??
-      projectOptions[0]?.defaultModelSelection ??
+      projectOptions.find((project) => project.defaultModelSelection)?.defaultModelSelection ??
       undefined,
   );
   const [memoryMode, setMemoryMode] = useState<BotMemoryMode>(bot?.memoryMode ?? "evie");
@@ -301,8 +377,16 @@ function BotStudioForm({
   const [adoptRefusal, setAdoptRefusal] = useState<string | null>(null);
   const [removal, setRemoval] = useState<number | null>(null);
   const canWrite = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.save);
+  const canCreateWorkspace = useExperimentalFeatureRpcPermission(
+    environmentId,
+    BOTS_RPC_METHODS.createWorkspace,
+  );
+  const canPickLocalFolder =
+    canCreateWorkspace &&
+    environmentId === primaryEnvironmentId &&
+    typeof window !== "undefined" &&
+    window.desktopBridge !== undefined;
   const providersByEnvironment = useEnvironmentProviders();
-  const configs = useServerConfigs();
   const settings = usePrimarySettings();
   const serverProviders = providersByEnvironment.get(environmentId) ?? NO_SERVER_PROVIDERS;
   const providers = useMemo(
@@ -472,8 +556,123 @@ function BotStudioForm({
     saveAndOpen(draft);
   };
 
+  const registerCreatedWorkspace = (result: {
+    readonly projectId: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot: string;
+    readonly privateWorkspace: boolean;
+  }) => {
+    if (result.privateWorkspace) {
+      rememberBotPrivateWorkspace(environmentId, result.projectId);
+    }
+    const optimistic: TasksWebProject & { readonly defaultModelSelection: ModelSelection | null } =
+      {
+        environmentId,
+        id: result.projectId,
+        name: result.title,
+        workspaceRoot: result.workspaceRoot,
+        favicon: {
+          environmentId,
+          title: result.title,
+          workspaceRoot: result.workspaceRoot,
+        },
+        groupKey: `${environmentId}\0bot-workspace:${result.projectId}`,
+        pickId: result.projectId,
+        defaultModelSelection: null,
+        ...(result.privateWorkspace ? { isPrivateBotWorkspace: true } : {}),
+      };
+    setCreatedWorkspaces((current) => [
+      ...current.filter((item) => item.id !== result.projectId),
+      optimistic,
+    ]);
+    setExplicitProjectId(result.projectId);
+    setWorkspaceTouched(true);
+  };
+
+  const handleCreatePrivateWorkspace = async () => {
+    if (!editable || !canCreateWorkspace || creatingWorkspace) return;
+    setCreatingWorkspace(true);
+    setError(null);
+    try {
+      const workspaceName = effectiveName || gt`Bot workspace`;
+      const created = await client.createWorkspace({ name: workspaceName });
+      registerCreatedWorkspace(created);
+      toastManager.add({
+        type: "success",
+        title: gt`Created private workspace`,
+        description: compactWorkspacePath(created.workspaceRoot),
+      });
+    } catch (cause) {
+      setError(cause);
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't create private workspace`,
+        description: errorToastDescription(
+          cause,
+          undefined,
+          gt`Couldn't create private workspace: ${{ reason: errorReason(cause, gt) }}. Try again.`,
+        ),
+      });
+    } finally {
+      setCreatingWorkspace(false);
+    }
+  };
+
+  const handlePickLocalFolder = async () => {
+    if (!editable || !canPickLocalFolder || creatingWorkspace) return;
+    const api = readLocalApi();
+    if (!api) return;
+    const pickedPath = await api.dialogs.pickFolder().catch(() => null);
+    if (!pickedPath) return;
+    const normalizedPicked = normalizeWorkspacePath(pickedPath);
+    const existing = projects.find(
+      (project) => normalizeWorkspacePath(project.workspaceRoot) === normalizedPicked,
+    );
+    if (existing) {
+      setExplicitProjectId(existing.id);
+      setWorkspaceTouched(true);
+      return;
+    }
+    setCreatingWorkspace(true);
+    setError(null);
+    const releasePending = claimPendingBotWorkspacePath(environmentId, pickedPath);
+    try {
+      const folderName =
+        inferProjectTitleFromPath(pickedPath) || effectiveName || gt`Bot workspace`;
+      const created = await client.createWorkspace({
+        name: folderName,
+        workspaceRoot: pickedPath,
+      });
+      registerCreatedWorkspace(created);
+      toastManager.add({
+        type: "success",
+        title: created.privateWorkspace
+          ? gt`Bound private local folder`
+          : gt`Selected project folder`,
+        description: compactWorkspacePath(created.workspaceRoot),
+      });
+    } catch (cause) {
+      setError(cause);
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't bind local folder`,
+        description: errorToastDescription(
+          cause,
+          undefined,
+          gt`Couldn't bind local folder: ${{ reason: errorReason(cause, gt) }}. Try again.`,
+        ),
+      });
+    } finally {
+      releasePending();
+      setCreatingWorkspace(false);
+    }
+  };
+
   const createFromBlueprint = (blueprint: BotBlueprint) => {
-    if (!editable || selection === undefined || projectId === null) return;
+    const targetProjectId = workspaceTouched
+      ? projectId
+      : (resolveDefaultProjectIdForBlueprint(blueprint, projectOptions) ?? projectId);
+    if (!editable || selection === undefined || targetProjectId === null) return;
     const blueprintAppearance: BotAppearance = {
       ...defaultBotAppearance(id),
       color: hexToLegacyColor(blueprint.color),
@@ -483,8 +682,8 @@ function BotStudioForm({
     };
     saveAndOpen({
       id,
-      projectId,
-      allowedProjectIds: [projectId],
+      projectId: targetProjectId,
+      allowedProjectIds: [targetProjectId],
       name: blueprint.name,
       memoryMode,
       appearance: blueprintAppearance,
@@ -505,6 +704,10 @@ function BotStudioForm({
     setAvatarEngine(blueprint.engine);
     setAvatarIcon(blueprint.icon);
     setAvatarColor(blueprint.color);
+    if (!workspaceTouched) {
+      const smartDefault = resolveDefaultProjectIdForBlueprint(blueprint, projectOptions);
+      if (smartDefault !== null) setExplicitProjectId(smartDefault);
+    }
     if (scrollToCustomizer) {
       customizerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -1037,36 +1240,26 @@ function BotStudioForm({
                 </Select>
               </div>
 
-              <div className="flex flex-col gap-1.5 p-3.5">
-                <span className="text-[11px] font-medium text-muted-foreground">
-                  {gt`Workspace`}
-                </span>
-                <Select
-                  value={selectedProjectOption?.id ?? projectId ?? ""}
-                  disabled={!editable || projects.length === 0}
-                  onValueChange={(value) => {
-                    const next = projectOptions.find((project) => project.id === value);
-                    if (next && next !== selectedProjectOption) setProjectId(next.id);
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label={gt`Project`} className="w-full">
-                    <SelectValue>
-                      {selectedProject ? (
-                        <ProjectLabel project={selectedProject} />
-                      ) : (
-                        gt`Choose a project`
-                      )}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {projectOptions.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        <ProjectLabel project={project} />
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
+              <BotWorkspaceField
+                projectOptions={projectOptions}
+                selectedProject={selectedProject}
+                selectedProjectOption={selectedProjectOption}
+                projectId={projectId}
+                editable={editable}
+                creatingWorkspace={creatingWorkspace}
+                canCreateWorkspace={canCreateWorkspace}
+                canPickLocalFolder={canPickLocalFolder}
+                onSelectProject={(nextId) => {
+                  setExplicitProjectId(nextId);
+                  setWorkspaceTouched(true);
+                }}
+                onCreatePrivateWorkspace={() => {
+                  void handleCreatePrivateWorkspace();
+                }}
+                onPickLocalFolder={() => {
+                  void handlePickLocalFolder();
+                }}
+              />
             </section>
 
             {/* Optional Sidebar Group Selector + Quiet Footer Actions */}
@@ -1227,7 +1420,182 @@ function BotError({ error }: { readonly error: unknown }) {
   );
 }
 
-function ProjectLabel({ project }: { readonly project: TasksWebProject }) {
+export function BotWorkspaceField({
+  projectOptions,
+  selectedProject,
+  selectedProjectOption,
+  projectId,
+  editable,
+  creatingWorkspace,
+  canCreateWorkspace,
+  canPickLocalFolder,
+  onSelectProject,
+  onCreatePrivateWorkspace,
+  onPickLocalFolder,
+}: {
+  readonly projectOptions: ReadonlyArray<TasksWebProject>;
+  readonly selectedProject: TasksWebProject | undefined;
+  readonly selectedProjectOption: TasksWebProject | undefined;
+  readonly projectId: ProjectId | null;
+  readonly editable: boolean;
+  readonly creatingWorkspace: boolean;
+  readonly canCreateWorkspace: boolean;
+  readonly canPickLocalFolder: boolean;
+  readonly onSelectProject: (projectId: ProjectId) => void;
+  readonly onCreatePrivateWorkspace: () => void;
+  readonly onPickLocalFolder: () => void;
+}) {
+  const gt = useGT();
+  const scratchOptions = projectOptions.filter((project) => project.isScratch === true);
+  const privateWorkspaceOptions = projectOptions.filter(
+    (project) => project.isScratch !== true && project.isPrivateBotWorkspace === true,
+  );
+  const regularProjectOptions = projectOptions.filter(
+    (project) => project.isScratch !== true && project.isPrivateBotWorkspace !== true,
+  );
+
+  return (
+    <div className="flex flex-col gap-1.5 p-3.5" data-testid="bot-workspace-field">
+      <span className="text-[11px] font-medium text-muted-foreground">{gt`Workspace`}</span>
+      <Select
+        value={selectedProjectOption?.id ?? projectId ?? ""}
+        disabled={
+          !editable || creatingWorkspace || (projectOptions.length === 0 && !canCreateWorkspace)
+        }
+        onValueChange={(value) => {
+          if (value === CREATE_PRIVATE_WORKSPACE_VALUE) {
+            onCreatePrivateWorkspace();
+            return;
+          }
+          if (value === PICK_LOCAL_FOLDER_VALUE) {
+            onPickLocalFolder();
+            return;
+          }
+          const next = projectOptions.find((project) => project.id === value);
+          if (next && next !== selectedProjectOption) {
+            onSelectProject(next.id);
+          }
+        }}
+      >
+        <SelectTrigger
+          size="sm"
+          aria-label={gt`Workspace`}
+          data-testid="bot-workspace-select"
+          className="w-full"
+        >
+          <SelectValue>
+            {creatingWorkspace ? (
+              <span className="truncate text-muted-foreground">{gt`Creating workspace…`}</span>
+            ) : selectedProject ? (
+              <ProjectLabel project={selectedProject} compact />
+            ) : (
+              gt`Choose a workspace`
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup
+          align="start"
+          alignItemWithTrigger={false}
+          matchTriggerWidth={false}
+          className="min-w-64"
+        >
+          {scratchOptions.map((project) => (
+            <SelectItem key={project.id} value={project.id}>
+              <ProjectLabel project={project} />
+            </SelectItem>
+          ))}
+          {privateWorkspaceOptions.length > 0 ? (
+            <SelectGroup>
+              <SelectGroupLabel>{gt`Private workspaces`}</SelectGroupLabel>
+              {privateWorkspaceOptions.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  <ProjectLabel project={project} />
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          ) : null}
+          {regularProjectOptions.length > 0 ? (
+            <SelectGroup>
+              <SelectGroupLabel>{gt`Projects`}</SelectGroupLabel>
+              {regularProjectOptions.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  <ProjectLabel project={project} />
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          ) : null}
+          {canCreateWorkspace ? (
+            <>
+              {projectOptions.length > 0 ? (
+                <div role="separator" className="my-1 h-px bg-border/60" />
+              ) : null}
+              <SelectItem
+                value={CREATE_PRIVATE_WORKSPACE_VALUE}
+                data-testid="bot-workspace-create-private"
+              >
+                <span className="flex min-w-0 items-center gap-2 text-foreground">
+                  <FolderPlusIcon aria-hidden className="size-4 shrink-0 text-primary" />
+                  <span className="truncate font-medium">{gt`New private workspace`}</span>
+                </span>
+              </SelectItem>
+              {canPickLocalFolder ? (
+                <SelectItem value={PICK_LOCAL_FOLDER_VALUE} data-testid="bot-workspace-pick-folder">
+                  <span className="flex min-w-0 items-center gap-2 text-foreground">
+                    <FolderOpenIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{gt`Choose local folder…`}</span>
+                  </span>
+                </SelectItem>
+              ) : null}
+            </>
+          ) : null}
+        </SelectPopup>
+      </Select>
+      {selectedProject?.isPrivateBotWorkspace ? (
+        <Tooltip>
+          <TooltipTrigger render={<span className="truncate text-[11px] text-muted-foreground" />}>
+            {gt`Private · hidden from sidebar`} ·{" "}
+            {compactWorkspacePath(selectedProject.workspaceRoot)}
+          </TooltipTrigger>
+          <TooltipPopup>{selectedProject.workspaceRoot}</TooltipPopup>
+        </Tooltip>
+      ) : selectedProject?.isScratch ? (
+        <span className="truncate text-[11px] text-muted-foreground">
+          {gt`Runs in a shared sandbox without binding a project`}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ProjectLabel({
+  project,
+  compact = false,
+}: {
+  readonly project: TasksWebProject;
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  if (project.isScratch) {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <BoxIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">
+          {compact ? gt`General sandbox` : gt`General sandbox (no project)`}
+        </span>
+      </span>
+    );
+  }
+  if (project.isPrivateBotWorkspace) {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <FolderLockIcon aria-hidden className="size-4 shrink-0 text-primary" />
+        <span className="truncate">{project.name}</span>
+        <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[10px] font-medium text-primary">
+          {gt({ context: "bot private workspace" })`Private`}
+        </span>
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 items-center gap-2">
       <ProjectFavicon project={project.favicon} className="size-4 shrink-0" />

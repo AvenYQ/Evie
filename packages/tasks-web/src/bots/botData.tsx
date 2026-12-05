@@ -12,6 +12,7 @@ import { resolveThreadLastVisitedAt } from "../../../../apps/web/src/components/
 import { useUiStateStore } from "../../../../apps/web/src/uiStateStore.ts";
 import { holdClientNotice } from "../../../../apps/web/src/sidebarNotifications/clientNotices.ts";
 import { allSidebarThreadsClaimKey } from "../../../../apps/web/src/product/sidebarThreadClaims.ts";
+import { syncBotPrivateWorkspaces } from "../../../../apps/web/src/product/sidebarProjectClaims.ts";
 import { writeLocalStorageValue } from "../../../../apps/web/src/hooks/useLocalStorage.ts";
 import {
   readTasksWebAccess,
@@ -187,7 +188,17 @@ async function refresh(environmentId: EnvironmentId, store: BotListStore) {
   }
   store.fetching = true;
   try {
-    const bots = await readTasksWebClient(environmentId).bots.list({});
+    const botsClient = readTasksWebClient(environmentId).bots;
+    const bots = await botsClient.list({});
+    const extraPrivateIds =
+      typeof botsClient.privateWorkspaces === "function"
+        ? await botsClient.privateWorkspaces({}).catch(() => [] as ReadonlyArray<string>)
+        : [];
+    const privateWorkspaceIds = [
+      ...extraPrivateIds,
+      ...bots.filter((bot) => bot.privateWorkspace === true).map((bot) => bot.projectId),
+    ];
+    syncBotPrivateWorkspaces(environmentId, privateWorkspaceIds);
     rememberBotChats(environmentId, bots);
     releaseNotice(store);
     publish(store, { bots, loaded: true, failed: false, unsupported: false });
