@@ -44,7 +44,19 @@ function hasWebGl2(): boolean {
   }
   try {
     const probe = document.createElement("canvas");
-    cachedWebGl2Support = probe.getContext("webgl2") !== null;
+    const gl = probe.getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+    if (!gl) {
+      cachedWebGl2Support = false;
+      return false;
+    }
+    const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = String(
+      (debugInfo
+        ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)
+        : gl.getParameter(gl.RENDERER)) ?? "",
+    );
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    cachedWebGl2Support = !/swiftshader|llvmpipe|softpipe|software/i.test(renderer);
   } catch {
     cachedWebGl2Support = false;
   }
