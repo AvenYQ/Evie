@@ -162,6 +162,64 @@ const normalizeServerSettings = (
 export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
+  readonly liveResponseStreaming?: boolean;
+}
+
+function downgradeProjectLiveResponseStreaming(
+  overrides: ServerSettings["projectSettingsOverrides"],
+): ServerSettings["projectSettingsOverrides"] {
+  if (!Object.values(overrides).some((entry) => entry.responseStreamingMode === "live")) {
+    return overrides;
+  }
+  return Object.fromEntries(
+    Object.entries(overrides).map(([projectId, entry]) => [
+      projectId,
+      entry.responseStreamingMode === "live"
+        ? { ...entry, responseStreamingMode: "paragraph" as const }
+        : entry,
+    ]),
+  ) as ServerSettings["projectSettingsOverrides"];
+}
+
+/**
+ * A client without `liveResponseStreaming` sees a project's `"live"` override as `"paragraph"`
+ * and sends the whole entry back when editing another project setting; keep `"live"` unless
+ * the client explicitly changed it to `"turn"` or cleared it.
+ */
+export function withEchoedDowngradedLiveStreaming(
+  current: ServerSettings,
+  patch: ServerSettingsPatch,
+  client?: SettingsClient,
+): ServerSettingsPatch {
+  if (
+    client === undefined ||
+    client.liveResponseStreaming ||
+    patch.projectSettingsOverrides === undefined
+  ) {
+    return patch;
+  }
+  let changed = false;
+  const nextOverrides: Record<string, ProjectSettingsOverrides | null> = {};
+  for (const [projectId, entry] of Object.entries(patch.projectSettingsOverrides)) {
+    if (
+      entry !== null &&
+      entry.responseStreamingMode === "paragraph" &&
+      current.projectSettingsOverrides[projectId as ProjectId]?.responseStreamingMode === "live"
+    ) {
+      changed = true;
+      nextOverrides[projectId] = { ...entry, responseStreamingMode: "live" };
+    } else {
+      nextOverrides[projectId] = entry;
+    }
+  }
+  return changed
+    ? {
+        ...patch,
+        projectSettingsOverrides: nextOverrides as NonNullable<
+          ServerSettingsPatch["projectSettingsOverrides"]
+        >,
+      }
+    : patch;
 }
 
 export function redactServerSettingsForClient(
@@ -190,6 +248,16 @@ export function redactServerSettingsForClient(
             ([, source]) => source.kind === "cliproxy",
           ),
         ),
+    // Older / upstream T3 Code clients decode only "turn" | "paragraph" and reject "live".
+    ...(client.liveResponseStreaming
+      ? {}
+      : {
+          responseStreamingMode:
+            shaped.responseStreamingMode === "live" ? "paragraph" : shaped.responseStreamingMode,
+          projectSettingsOverrides: downgradeProjectLiveResponseStreaming(
+            shaped.projectSettingsOverrides,
+          ),
+        }),
   });
 }
 
@@ -333,11 +401,13 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      client?: SettingsClient,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      client?: SettingsClient,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -400,15 +470,23 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch) =>
+    updateSettings: (patch, client) =>
       updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        Effect.succeed(
+          applyServerSettingsPatch(
+            currentSettings,
+            withEchoedDowngradedLiveStreaming(currentSettings, patch, client),
+          ),
+        ),
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
+    updateProviderInstance: (mutation, patch = {}, client) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
+          const patched = applyServerSettingsPatch(
+            currentSettings,
+            withEchoedDowngradedLiveStreaming(currentSettings, patch, client),
+          );
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
@@ -1446,8 +1524,12 @@ const make = Effect.gen(function* () {
   };
 
   const updateAndPersistSettings = (
-    patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    rawPatch: ServerSettingsPatch,
+    update: (
+      current: ServerSettings,
+      patch: ServerSettingsPatch,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    client?: SettingsClient,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1459,11 +1541,12 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
+        const patch = withEchoedDowngradedLiveStreaming(current, rawPatch, client);
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
-          withEchoedSecretReferences(current, yield* update(current)),
+          withEchoedSecretReferences(current, yield* update(current, patch)),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
@@ -1683,20 +1766,26 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    updateSettings: (patch, client) =>
+      updateAndPersistSettings(
+        patch,
+        (current, effectivePatch) =>
+          ensureSecretProviderWritesAllowed(effectivePatch, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, effectivePatch)),
+          ),
+        client,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateProviderInstance: (mutation, patch = {}, client) =>
+      updateAndPersistSettings(
+        patch,
+        (current, effectivePatch) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(effectivePatch, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const patched = applyServerSettingsPatch(current, effectivePatch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        client,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
