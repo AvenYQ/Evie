@@ -86,12 +86,17 @@ export function BrowserSurfaceSlot(props: {
     // Sidebar width changes move the slot without changing its size or column offset.
     observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
     const stopObserving = observeResize(observed, update);
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && !target.contains(element)) return;
+      update();
+    };
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       stopObserving();
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", onScroll, true);
       if (updateRef.current === update) updateRef.current = null;
       lease.release();
     };

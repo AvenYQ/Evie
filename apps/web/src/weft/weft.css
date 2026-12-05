@@ -52,6 +52,37 @@
   transition-timing-function: var(--weft-ease-drawer);
 }
 
+/* AppRouteModal (Settings / Usage) hosts full-height scrollers over a full-viewport backdrop.
+   On macOS Electron (Skia Graphite / Metal), stacking a full-screen backdrop-filter blur pass
+   under a masked overflow scroller toggles CoreAnimation overlay promotion and flashes the
+   whole window during scroll. Keep a clean translucent scrim and opaque, unmasked scrollers. */
+[data-slot="dialog-backdrop"]:has(~ * [data-app-modal]) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: color-mix(in srgb, var(--background) 74%, transparent);
+  transition-property: opacity;
+}
+html.dark [data-slot="dialog-backdrop"]:has(~ * [data-app-modal]) {
+  background: color-mix(in srgb, var(--background) 78%, transparent);
+}
+[data-app-modal] {
+  isolation: isolate;
+}
+[data-app-modal] [data-settings-page-scroll] {
+  background-color: var(--background);
+  -webkit-mask-image: none;
+  mask-image: none;
+  overscroll-behavior-y: contain;
+  contain: layout paint;
+}
+[data-app-modal] [data-slot="scroll-area-viewport"] {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+[data-app-modal] nav [data-slot="scroll-area-viewport"] {
+  overscroll-behavior-y: contain;
+}
+
 [data-weft-motion] {
   --weft-hover-tick: color-mix(in srgb, var(--weft-tick-color) 50%, transparent);
   --weft-hover-capsule: var(

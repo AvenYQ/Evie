@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import alertDialogSrc from "../components/ui/alert-dialog.tsx?raw";
+import appRouteModalSrc from "../components/AppRouteModal.tsx?raw";
 import appSidebarLayoutSrc from "../components/AppSidebarLayout.tsx?raw";
 import commandSrc from "../components/ui/command.tsx?raw";
 import composerBannerSrc from "../components/chat/ComposerBanner.tsx?raw";
@@ -9,7 +10,9 @@ import composerPrimaryActionsSrc from "../components/chat/ComposerPrimaryActions
 import composerStashBadgeSrc from "../components/chat/ComposerStashBadge.tsx?raw";
 import composerSurfaceSrc from "../components/chat/ComposerSurface.tsx?raw";
 import dialogSrc from "../components/ui/dialog.tsx?raw";
+import scrollAreaSrc from "../components/ui/scroll-area.tsx?raw";
 import sheetSrc from "../components/ui/sheet.tsx?raw";
+import settingsLayoutSrc from "../components/settings/settingsLayout.tsx?raw";
 import sidebarProjectFolderHeaderSrc from "../components/sidebar/SidebarProjectFolderHeader.tsx?raw";
 import sidebarThreadRowSrc from "../components/sidebar/SidebarThreadRow.tsx?raw";
 import threadDetailsCardSrc from "../components/chat/ThreadDetailsCard.tsx?raw";
@@ -108,7 +111,22 @@ const CONTRACTS: ReadonlyArray<{
   {
     file: "components/ui/dialog.tsx",
     source: dialogSrc,
-    tokens: ['data-slot="dialog-popup"'],
+    tokens: ['data-slot="dialog-popup"', 'data-slot="dialog-backdrop"'],
+  },
+  {
+    file: "components/AppRouteModal.tsx",
+    source: appRouteModalSrc,
+    tokens: ["data-app-modal"],
+  },
+  {
+    file: "components/settings/settingsLayout.tsx",
+    source: settingsLayoutSrc,
+    tokens: ["data-settings-page-scroll"],
+  },
+  {
+    file: "components/ui/scroll-area.tsx",
+    source: scrollAreaSrc,
+    tokens: ['data-slot="scroll-area-viewport"'],
   },
   {
     file: "components/ui/alert-dialog.tsx",

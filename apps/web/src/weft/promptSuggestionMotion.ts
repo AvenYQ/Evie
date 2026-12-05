@@ -444,6 +444,7 @@ class PromptSuggestionSurfaceController {
   private disposed = false;
   private reducedMotion = false;
   private windowHidden = false;
+  private inertHidden = false;
   private appliedStyle: PromptSuggestionStyle | null = null;
 
   private pointerInCard = false;
@@ -511,12 +512,14 @@ class PromptSuggestionSurfaceController {
       this.mutationObserver = null;
     }
 
+    this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   }
 
   handleThemeChange(): void {
     if (this.disposed) return;
     this.syncStyleAttribute(resolvePromptSuggestionStyle());
+    this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   }
 
@@ -539,6 +542,7 @@ class PromptSuggestionSurfaceController {
       if (textEl) textEl.style.removeProperty("--weft-suggestion-breath");
       return;
     }
+    this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   }
 
@@ -546,6 +550,20 @@ class PromptSuggestionSurfaceController {
     this.windowHidden = hidden;
     if (hidden) {
       this.stopLoop();
+    } else {
+      this.checkWorkAndWake();
+    }
+  }
+
+  // Pause background canvas repaints while an ancestor is inert (e.g. under Settings/Usage modal).
+  syncInertState(): void {
+    const nextInert = this.surface.closest("[inert]") !== null;
+    if (this.inertHidden === nextInert) return;
+    this.inertHidden = nextInert;
+    if (nextInert) {
+      this.stopLoop();
+      this.clearCanvas();
+      this.clearRimWave();
     } else {
       this.checkWorkAndWake();
     }
@@ -714,7 +732,7 @@ class PromptSuggestionSurfaceController {
   }
 
   private hasActiveWork(): boolean {
-    if (this.disposed || this.reducedMotion || this.windowHidden) return false;
+    if (this.disposed || this.reducedMotion || this.windowHidden || this.inertHidden) return false;
     if (this.acceptGlide !== null || this.rimWave !== null || this.trailMotes.length > 0) {
       return true;
     }
@@ -732,7 +750,15 @@ class PromptSuggestionSurfaceController {
   }
 
   private ensureLoopRunning(): void {
-    if (this.disposed || this.reducedMotion || this.windowHidden || this.rafId !== null) return;
+    if (
+      this.disposed ||
+      this.reducedMotion ||
+      this.windowHidden ||
+      this.inertHidden ||
+      this.rafId !== null
+    ) {
+      return;
+    }
     this.rafId = raf(this.onFrame);
   }
 
@@ -773,6 +799,7 @@ class PromptSuggestionSurfaceController {
       this.pointerSmoothY = this.pointerY;
     }
     this.pointerInCard = true;
+    this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   };
 
@@ -793,6 +820,7 @@ class PromptSuggestionSurfaceController {
 
   private readonly onFocusChange = (): void => {
     this.lastCaretMoveAt = performance.now();
+    this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   };
 
@@ -808,6 +836,7 @@ class PromptSuggestionSurfaceController {
     if (this.acceptGlide && performance.now() - this.acceptGlide.startTime > 40) {
       this.finishAcceptGlide();
     }
+    this.inertHidden = this.surface.closest("[inert]") !== null;
     this.checkWorkAndWake();
   };
 
@@ -1995,10 +2024,27 @@ class PromptSuggestionMotionManager {
     });
 
     if (typeof MutationObserver === "function" && document.body) {
-      this.domObserver = new MutationObserver(() => {
-        if (!this.disposed) this.scan();
+      this.domObserver = new MutationObserver((records) => {
+        if (this.disposed) return;
+        let hasChildList = false;
+        let hasInertChange = false;
+        for (const record of records) {
+          if (record.type === "childList") hasChildList = true;
+          else if (record.type === "attributes" && record.attributeName === "inert") {
+            hasInertChange = true;
+          }
+        }
+        if (hasChildList) this.scan();
+        if (hasChildList || hasInertChange) {
+          for (const ctrl of this.controllers.values()) ctrl.syncInertState();
+        }
       });
-      this.domObserver.observe(document.body, { childList: true, subtree: true });
+      this.domObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["inert"],
+      });
     } else {
       this.domObserver = null;
     }
