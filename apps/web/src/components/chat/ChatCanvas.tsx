@@ -55,12 +55,15 @@ export function ChatCanvas({
   composerOverlayElement,
   detailsCardTopInset = 0,
   rightPanelOpen,
+  hideDetailsCard = false,
   children,
   ...props
 }: Omit<ComponentProps<"div">, "className" | "style" | "ref"> & {
   store: ChatCanvasStore;
   /** Beside the canvas, so it decides which remembered width the first layout uses. */
   rightPanelOpen: boolean;
+  /** Suppresses inline ThreadDetailsCard placement and right-side space reservation (e.g. Bot chats). */
+  hideDetailsCard?: boolean;
   /** The thread whose details card sits on the canvas; other threads' measurements are stale. */
   threadRef: ScopedThreadRef | null;
   /** The thread's mini player while it renders on this canvas. */
@@ -153,7 +156,7 @@ export function ChatCanvas({
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
   const detailsCardInlineOpen = useRightPanelStore((state) =>
-    threadRef === null
+    hideDetailsCard || threadRef === null
       ? false
       : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );

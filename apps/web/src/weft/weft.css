@@ -1070,6 +1070,11 @@ html
   display: none;
 }
 
+/* Bot chats use the on-demand Bot Cockpit instead of the engineering ThreadDetailsCard. */
+[data-chat-column]:has([data-bot-chat-header="true"]) [data-thread-details-panel="inline"] {
+  display: none;
+}
+
 /* Hide the host composer while inspecting an in-place Bot-to-Bot conversation overlay. */
 [data-chat-canvas]:has([data-bot-conversation-overlay="true"]) [data-chat-composer-overlay="true"] {
   display: none;

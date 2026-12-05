@@ -380,4 +380,88 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       document.documentElement.classList.remove("dark");
     }
   });
+
+  it("resolves task_agent_run whispers to the minister Bot name instead of raw task title and hides inline ThreadDetailsCard on Bot chats", async () => {
+    const envId = EnvironmentId.make("local");
+    const runThreadId = ThreadId.make("thread-run-stage2");
+    const xuWithRun: Bot = {
+      ...makeBot(
+        "agent-xu-run",
+        "历局·徐光启",
+        "数据审计",
+        "thread-xu-run",
+        "owl",
+        "#22d3ee",
+        "openbot-glass",
+      ),
+      latestTaskRun: {
+        threadId: runThreadId,
+        status: "completed",
+        completedAt: "2026-12-06T00:10:00.000Z",
+      },
+    };
+    const taskHandoffNotification = {
+      id: TurnItemId.make("notif-task-run-1"),
+      threadId: ThreadId.make("thread-zhang"),
+      runId: null,
+      type: "notification" as const,
+      outcome: "completed" as const,
+      summary: 'Task "[Evie文本审计-阶段2]18组盲法消融独立重复实验与盲化打包" completed',
+      source: {
+        kind: "task_agent_run" as const,
+        tasks: [
+          {
+            id: "task-stage-2",
+            title: "[Evie文本审计-阶段2]18组盲法消融独立重复实验与盲化打包",
+            status: "Needs Review",
+          },
+        ],
+        childThreadId: runThreadId,
+      },
+      startedAt: IsoDateTime.make("2026-12-06T00:10:00.000Z"),
+      updatedAt: IsoDateTime.make("2026-12-06T00:10:00.000Z"),
+      completedAt: IsoDateTime.make("2026-12-06T00:10:00.000Z"),
+    } as unknown as Parameters<typeof BotMentionNotificationCard>[0]["notification"];
+
+    await using screen = await render(
+      <TooltipProvider>
+        <div data-chat-column="">
+          <BotHeaderPill
+            bot={xuWithRun}
+            avatarState="idle"
+            inspectorOpen={false}
+            activeConversation={null}
+            workbenchLabel="Bot 设定与工作台"
+            onToggleInspector={() => {}}
+            onCloseConversation={() => {}}
+          />
+          <aside data-thread-details-panel="inline">MacBook</aside>
+          <BotMentionNotificationCard
+            environmentId={envId}
+            notification={taskHandoffNotification}
+            createdAt="2026-12-06T00:10:00.000Z"
+            timestampFormat="24-hour"
+            onOpenThread={() => {}}
+            renderMarkdown={(text) => <span>{text}</span>}
+            botsOverride={[xuWithRun]}
+          />
+        </div>
+      </TooltipProvider>,
+      { locale: "zh", router: `/${envId}/thread-zhang` },
+    );
+
+    const whisper = screen.getByTestId("bot-task-handoff-whisper");
+    await expect.element(whisper).toBeVisible();
+    expect(whisper.element().textContent ?? "").toContain("历局·徐光启");
+    expect(whisper.element().textContent ?? "").not.toContain("18组盲法消融独立重复实验与盲化打包");
+    const whisperButton = whisper.element().querySelector("button");
+    expect(whisperButton?.getAttribute("data-task-title")).toBe(
+      "[Evie文本审计-阶段2]18组盲法消融独立重复实验与盲化打包",
+    );
+
+    const inlineDetails = screen.container.querySelector<HTMLElement>(
+      '[data-thread-details-panel="inline"]',
+    );
+    expect(inlineDetails ? getComputedStyle(inlineDetails).display : "").toBe("none");
+  });
 });
