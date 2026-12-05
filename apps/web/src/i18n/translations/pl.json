@@ -10923,16 +10923,6 @@
   "cf29d70fe35f9529": "Przywróć też repozytoria",
   "95021203628e2378": "Przywróć też pliki",
   "c1c9ebabaa960f8c": "Przywróć i zachowaj zmiany",
-  "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
-  "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
-  "3c3c80c2618f768d": [
-    "Wymagane zatwierdzenie od ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Proces dostawcy zniknął. Przerwij albo uruchom ponownie wątek podrzędny, aby odpowiedzieć.",
   "410ca2b79a82f31f": [
     "Nie udało się wczytać wyjścia: ",
     {
@@ -13074,6 +13064,7 @@
   "a2a54b44fa627376": "Twoja nowsza wersja robocza jest bez zmian. Przywróć nieudany prompt, gdy ten kompozytor będzie pusty.",
   "027e2932ddfe5c89": "Przywróć prompt",
   "9dfc8e8321893f3b": "Wróć do oryginalnej wersji roboczej i wyślij albo wyczyść jej bieżący prompt przed przywróceniem.",
+  "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
   "5fe5dba1cc9d4f85": "Odpowiedź zmieniła się podczas przygotowywania załączników. Przejrzyj ją i wyślij ponownie.",
   "04cc8c241c47c990": "Poczekaj, aż załączniki się prześlą, albo usuń nieudane przesyłania.",
   "cf08e690c050c0af": "Nie udało się przesłać odpowiedzi użytkownika.",

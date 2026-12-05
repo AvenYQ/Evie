@@ -9934,16 +9934,6 @@
   "cf29d70fe35f9529": "Återställ även repon",
   "95021203628e2378": "Återställ även filer",
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
-  "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
-  "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
-  "3c3c80c2618f768d": [
-    "Godkännande behövs från ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
   "410ca2b79a82f31f": [
     "Kunde inte läsa in utdata: ",
     {
@@ -11997,6 +11987,7 @@
   "a2a54b44fa627376": "Ditt nyare utkast är oförändrat. Återställ den misslyckade prompten när inmatningsfältet är tomt.",
   "027e2932ddfe5c89": "Återställ prompt",
   "9dfc8e8321893f3b": "Gå tillbaka till det ursprungliga utkastet och skicka eller rensa dess aktuella prompt innan du återställer.",
+  "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
   "5fe5dba1cc9d4f85": "Svaret ändrades medan bilagorna förbereddes. Granska det och skicka igen.",
   "04cc8c241c47c990": "Vänta tills bilagorna har laddats upp eller ta bort misslyckade uppladdningar.",
   "cf08e690c050c0af": "Det gick inte att skicka användarinmatningen.",

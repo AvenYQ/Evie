@@ -10040,16 +10040,6 @@
   "cf29d70fe35f9529": "Annuler aussi les dépôts",
   "95021203628e2378": "Annuler aussi les fichiers",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
-  "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
-  "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
-  "3c3c80c2618f768d": [
-    "Approbation requise par ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
     {
@@ -12113,6 +12103,7 @@
   "a2a54b44fa627376": "Votre brouillon plus récent n’a pas changé. Restaurez le prompt en échec quand cette zone de saisie sera vide.",
   "027e2932ddfe5c89": "Restaurer le prompt",
   "9dfc8e8321893f3b": "Revenez au brouillon d’origine et envoyez ou effacez son prompt actuel avant de restaurer.",
+  "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "5fe5dba1cc9d4f85": "La réponse a changé pendant la préparation des pièces jointes. Relisez-la et renvoyez-la.",
   "04cc8c241c47c990": "Attendez la fin de l’envoi des pièces jointes, ou retirez les envois en échec.",
   "cf08e690c050c0af": "Échec de l’envoi de la réponse.",

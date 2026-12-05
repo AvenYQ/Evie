@@ -10018,16 +10018,6 @@
   "cf29d70fe35f9529": "Reverter repositórios também",
   "95021203628e2378": "Reverter arquivos também",
   "c1c9ebabaa960f8c": "Reverter e manter as alterações",
-  "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
-  "a78c8455ab1af621": "Falha ao enviar a decisão de aprovação.",
-  "3c3c80c2618f768d": [
-    "Aprovação necessária de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
   "410ca2b79a82f31f": [
     "Não foi possível carregar a saída: ",
     {
@@ -12077,6 +12067,7 @@
   "a2a54b44fa627376": "Seu rascunho mais recente não mudou. Restaure o prompt que falhou quando este editor de mensagens estiver vazio.",
   "027e2932ddfe5c89": "Restaurar prompt",
   "9dfc8e8321893f3b": "Volte ao rascunho original e envie ou limpe o prompt atual antes de restaurar.",
+  "a78c8455ab1af621": "Falha ao enviar a decisão de aprovação.",
   "5fe5dba1cc9d4f85": "A resposta mudou enquanto os anexos eram preparados. Revise e envie novamente.",
   "04cc8c241c47c990": "Aguarde o término do upload dos anexos ou remova os uploads com falha.",
   "cf08e690c050c0af": "Falha ao enviar a resposta.",
