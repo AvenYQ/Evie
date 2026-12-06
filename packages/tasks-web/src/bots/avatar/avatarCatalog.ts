@@ -6,7 +6,7 @@ import {
   type OpenBotAvatarDef,
   type OpenBotStateInput,
 } from "../../../vendor/avatarEngines.mjs";
-import { resolveOpenBotHoverPose, resolveOpenBotTaskPose } from "./openBotPoses.ts";
+import { resolveOpenBotTaskPose } from "./openBotPoses.ts";
 import { EVIE_ORIGINAL_SHAPES } from "./evieOriginalShapes.ts";
 
 export type BotAvatarState = "idle" | "thinking" | "working" | "waiting" | "done" | "blocked";
@@ -262,10 +262,10 @@ export function resolveBotAvatarConfig(
 
 export function openBotStateForState(
   state: BotAvatarState,
-  options?: { readonly size?: number; readonly hovered?: boolean },
+  options?: { readonly size?: number },
 ): OpenBotStateInput {
   if (state === "idle") {
-    return options?.hovered ? resolveOpenBotHoverPose(options.size) : "idle";
+    return "idle";
   }
   return resolveOpenBotTaskPose(state, options?.size);
 }

@@ -8,7 +8,6 @@ import {
   mountAvatar,
   mountCanvas,
   paintCanvas,
-  trackPointer,
   type GrokAvatarController,
   type OpenBotMaterial,
   type OpenBotMountedAvatar,
@@ -23,9 +22,54 @@ import {
   type BotAvatarState,
 } from "./avatarCatalog.ts";
 
+export type AvatarProximityPhase = "idle" | "active" | "settling";
+
+export interface AvatarProximityRadii {
+  readonly innerRadius: number;
+  readonly engageRadius: number;
+  readonly releaseRadius: number;
+  readonly gazeSpan: number;
+}
+
+export interface AvatarProximitySample {
+  readonly openBotLookAt: {
+    readonly x: number;
+    readonly y: number;
+    readonly attention: number;
+  };
+  readonly grokGaze: readonly [number, number];
+  readonly distance: number;
+  readonly weight: number;
+}
+
+const MAX_PROXIMITY_GAZE = 0.78;
+const MAX_CONCURRENT_PROXIMITY_WAKES = 3;
+const PROXIMITY_SETTLE_MS = 540;
+const RECT_CACHE_TTL_MS = 180;
+const FRESH_POINTER_MOUNT_WINDOW_MS = 120;
+
 let cachedWebGl2Support: boolean | null = null;
 let pointerTrackerStarted = false;
 let lastPointerPoint: { readonly x: number; readonly y: number } | null = null;
+let lastPointerMoveAt = -Infinity;
+let proximityEvaluationScheduled = false;
+let proximityRafId: number | null = null;
+
+interface InteractiveAvatarEntry {
+  readonly getElement: () => HTMLElement | null;
+  size: number;
+  needsWake: boolean;
+  onSample: (sample: AvatarProximitySample | null) => void;
+  listener: (() => void) | null;
+  phase: AvatarProximityPhase;
+  sample: AvatarProximitySample | null;
+  rect: DOMRect | null;
+  rectTime: number;
+  settleTimer: number | null;
+}
+
+const INTERACTIVE_AVATARS_BY_ID = new Map<string, InteractiveAvatarEntry>();
+
 const GROK_STATIC_SVG_PLACEHOLDER_ID = "__EVIE_GK_PREVIEW__";
 const GROK_STATIC_SVG_CACHE = new Map<string, string>();
 const MAX_GROK_STATIC_SVG_CACHE = 160;
@@ -56,6 +100,293 @@ const OPENBOT_BAKE_QUEUE: Array<OpenBotBakeJob> = [];
 const OPENBOT_QUEUED_KEYS = new Set<string>();
 let openBotBakeScheduled = false;
 
+function normalizeSignedZero(value: number): number {
+  return Object.is(value, -0) ? 0 : value;
+}
+
+export function computeAvatarProximityRadii(size: number): AvatarProximityRadii {
+  const safeSize = Math.max(16, Number.isFinite(size) ? size : 32);
+  const engageRadius = Math.min(240, Math.max(108, Math.round(safeSize * 3.4)));
+  const releaseRadius = engageRadius + 18;
+  const innerRadius = Math.round(engageRadius * 0.36);
+  const gazeSpan = Math.max(68, Math.round(engageRadius * 0.78));
+  return { innerRadius, engageRadius, releaseRadius, gazeSpan };
+}
+
+export function computeAvatarProximitySample(
+  rect: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  },
+  size: number,
+  pointer: { readonly x: number; readonly y: number },
+  wasEngaged = false,
+): AvatarProximitySample | null {
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const { innerRadius, engageRadius, releaseRadius, gazeSpan } = computeAvatarProximityRadii(size);
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  const dx = pointer.x - cx;
+  const dy = pointer.y - cy;
+  const distance = Math.hypot(dx, dy);
+  const cutoff = wasEngaged ? releaseRadius : engageRadius;
+  if (!Number.isFinite(distance) || distance >= cutoff) return null;
+
+  const span = Math.max(1, releaseRadius - innerRadius);
+  const linear = Math.max(0, Math.min(1, (releaseRadius - distance) / span));
+  const weight = linear * linear * (3 - 2 * linear);
+  if (weight <= 0.001) return null;
+
+  const nx = dx / gazeSpan;
+  const ny = dy / gazeSpan;
+  const mag = Math.hypot(nx, ny);
+  const dirScale = mag > 1e-6 ? (Math.tanh(mag) / mag) * MAX_PROXIMITY_GAZE : 0;
+  const gx = normalizeSignedZero(nx * dirScale);
+  const gy = normalizeSignedZero(ny * dirScale);
+
+  return {
+    openBotLookAt: {
+      x: gx,
+      y: gy,
+      attention: weight,
+    },
+    grokGaze: [normalizeSignedZero(gx * weight), normalizeSignedZero(-gy * weight)],
+    distance,
+    weight,
+  };
+}
+
+function clearEntrySettleTimer(entry: InteractiveAvatarEntry) {
+  if (entry.settleTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(entry.settleTimer);
+  }
+  entry.settleTimer = null;
+}
+
+function samplesMeaningfullyDiffer(
+  prev: AvatarProximitySample | null,
+  next: AvatarProximitySample | null,
+): boolean {
+  if (prev === next) return false;
+  if (prev === null || next === null) return true;
+  return (
+    Math.abs(prev.openBotLookAt.x - next.openBotLookAt.x) > 0.004 ||
+    Math.abs(prev.openBotLookAt.y - next.openBotLookAt.y) > 0.004 ||
+    Math.abs(prev.weight - next.weight) > 0.008
+  );
+}
+
+function applyProximitySample(
+  entry: InteractiveAvatarEntry,
+  nextSample: AvatarProximitySample | null,
+) {
+  if (nextSample !== null) {
+    clearEntrySettleTimer(entry);
+    const changed = samplesMeaningfullyDiffer(entry.sample, nextSample);
+    const phaseChanged = entry.phase !== "active";
+    entry.sample = nextSample;
+    entry.phase = "active";
+    if (changed || phaseChanged) {
+      entry.onSample(nextSample);
+    }
+    if (phaseChanged) {
+      entry.listener?.();
+    }
+    return;
+  }
+
+  const hadSample = entry.sample !== null;
+  entry.sample = null;
+  if (entry.phase !== "active") {
+    if (hadSample) entry.onSample(null);
+    return;
+  }
+
+  entry.onSample(null);
+  if (entry.needsWake && typeof window !== "undefined") {
+    clearEntrySettleTimer(entry);
+    entry.phase = "settling";
+    entry.settleTimer = window.setTimeout(() => {
+      entry.settleTimer = null;
+      if (entry.phase === "settling") {
+        entry.phase = "idle";
+        entry.listener?.();
+      }
+    }, PROXIMITY_SETTLE_MS);
+    entry.listener?.();
+    return;
+  }
+
+  entry.phase = "idle";
+  entry.listener?.();
+}
+
+function evaluateProximityFrame() {
+  proximityEvaluationScheduled = false;
+  proximityRafId = null;
+  if (INTERACTIVE_AVATARS_BY_ID.size === 0) return;
+
+  const pointer = lastPointerPoint;
+  if (!pointer) {
+    for (const entry of INTERACTIVE_AVATARS_BY_ID.values()) {
+      applyProximitySample(entry, null);
+    }
+    return;
+  }
+
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const wakeCandidates: Array<{
+    readonly entry: InteractiveAvatarEntry;
+    readonly sample: AvatarProximitySample;
+  }> = [];
+  const immediateAssignments: Array<{
+    readonly entry: InteractiveAvatarEntry;
+    readonly sample: AvatarProximitySample | null;
+  }> = [];
+
+  for (const entry of INTERACTIVE_AVATARS_BY_ID.values()) {
+    const element = entry.getElement();
+    if (!element || !element.isConnected) {
+      immediateAssignments.push({ entry, sample: null });
+      continue;
+    }
+    if (entry.rect === null || now - entry.rectTime > RECT_CACHE_TTL_MS) {
+      entry.rect = element.getBoundingClientRect();
+      entry.rectTime = now;
+    }
+    const sample = computeAvatarProximitySample(
+      entry.rect,
+      entry.size,
+      pointer,
+      entry.phase === "active",
+    );
+    if (sample === null) {
+      immediateAssignments.push({ entry, sample: null });
+    } else if (entry.needsWake) {
+      wakeCandidates.push({ entry, sample });
+    } else {
+      immediateAssignments.push({ entry, sample });
+    }
+  }
+
+  for (const { entry, sample } of immediateAssignments) {
+    applyProximitySample(entry, sample);
+  }
+
+  if (wakeCandidates.length <= MAX_CONCURRENT_PROXIMITY_WAKES) {
+    for (const { entry, sample } of wakeCandidates) {
+      applyProximitySample(entry, sample);
+    }
+    return;
+  }
+
+  wakeCandidates.sort((left, right) => left.sample.distance - right.sample.distance);
+  for (let index = 0; index < wakeCandidates.length; index++) {
+    const candidate = wakeCandidates[index]!;
+    applyProximitySample(
+      candidate.entry,
+      index < MAX_CONCURRENT_PROXIMITY_WAKES ? candidate.sample : null,
+    );
+  }
+}
+
+function scheduleProximityEvaluation() {
+  if (proximityEvaluationScheduled || typeof window === "undefined") return;
+  if (INTERACTIVE_AVATARS_BY_ID.size === 0) return;
+  proximityEvaluationScheduled = true;
+  if (typeof window.requestAnimationFrame === "function") {
+    proximityRafId = window.requestAnimationFrame(evaluateProximityFrame);
+  } else {
+    proximityRafId = window.setTimeout(evaluateProximityFrame, 16);
+  }
+}
+
+function invalidateCachedAvatarRects() {
+  for (const entry of INTERACTIVE_AVATARS_BY_ID.values()) {
+    entry.rect = null;
+    entry.rectTime = 0;
+  }
+}
+
+function ensurePointerTracker() {
+  if (pointerTrackerStarted || typeof window === "undefined") return;
+  pointerTrackerStarted = true;
+  try {
+    window.addEventListener(
+      "pointermove",
+      (event) => {
+        lastPointerPoint = { x: event.clientX, y: event.clientY };
+        lastPointerMoveAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+        scheduleProximityEvaluation();
+      },
+      { passive: true },
+    );
+    window.addEventListener(
+      "pointerout",
+      (event) => {
+        if (!event.relatedTarget) {
+          lastPointerPoint = null;
+          scheduleProximityEvaluation();
+        }
+      },
+      { passive: true },
+    );
+    window.addEventListener(
+      "blur",
+      () => {
+        lastPointerPoint = null;
+        scheduleProximityEvaluation();
+      },
+      { passive: true },
+    );
+    window.addEventListener(
+      "scroll",
+      () => {
+        invalidateCachedAvatarRects();
+        if (lastPointerPoint !== null) scheduleProximityEvaluation();
+      },
+      { capture: true, passive: true },
+    );
+    window.addEventListener(
+      "resize",
+      () => {
+        invalidateCachedAvatarRects();
+        if (lastPointerPoint !== null) scheduleProximityEvaluation();
+      },
+      { passive: true },
+    );
+  } catch {
+    // Ignore listener errors in restricted environments.
+  }
+}
+
+export function resetBotAvatarProximityForTests() {
+  lastPointerPoint = null;
+  lastPointerMoveAt = -Infinity;
+  if (proximityRafId !== null && typeof window !== "undefined") {
+    if (typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(proximityRafId);
+    } else {
+      window.clearTimeout(proximityRafId);
+    }
+  }
+  proximityRafId = null;
+  proximityEvaluationScheduled = false;
+  for (const entry of INTERACTIVE_AVATARS_BY_ID.values()) {
+    clearEntrySettleTimer(entry);
+    entry.rect = null;
+    entry.rectTime = 0;
+    entry.sample = null;
+    if (entry.phase !== "idle") {
+      entry.phase = "idle";
+      entry.onSample(null);
+      entry.listener?.();
+    }
+  }
+}
+
 function renderCachedGrokPreviewSvg(
   shape: string,
   color: string,
@@ -85,67 +416,6 @@ function renderCachedGrokPreviewSvg(
     }
   }
   return template.replaceAll(GROK_STATIC_SVG_PLACEHOLDER_ID, targetId);
-}
-
-function ensurePointerTracker() {
-  if (pointerTrackerStarted || typeof window === "undefined") return;
-  pointerTrackerStarted = true;
-  try {
-    trackPointer();
-  } catch {
-    // Headless or restricted DOM environments may not support global pointer listeners.
-  }
-  try {
-    window.addEventListener(
-      "pointermove",
-      (event) => {
-        lastPointerPoint = { x: event.clientX, y: event.clientY };
-      },
-      { passive: true },
-    );
-    window.addEventListener(
-      "pointerout",
-      (event) => {
-        if (!event.relatedTarget) lastPointerPoint = null;
-      },
-      { passive: true },
-    );
-    window.addEventListener(
-      "blur",
-      () => {
-        lastPointerPoint = null;
-      },
-      { passive: true },
-    );
-  } catch {
-    // Ignore listener errors in restricted environments.
-  }
-}
-
-function computeGrokGazeVector(
-  host: HTMLElement,
-  pointer: { readonly x: number; readonly y: number },
-): readonly [number, number] | null {
-  const rect = host.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  const radius = Math.max(rect.width, 24) * 3.5;
-  const clampUnit = (value: number) => Math.max(-1, Math.min(1, value));
-  return [
-    clampUnit((pointer.x - (rect.left + rect.width / 2)) / radius),
-    clampUnit(-(pointer.y - (rect.top + rect.height / 2)) / radius),
-  ];
-}
-
-function seedGrokPointerGaze(controller: GrokAvatarController, host: HTMLElement) {
-  if (!lastPointerPoint) return;
-  const vector = computeGrokGazeVector(host, lastPointerPoint);
-  if (!vector) return;
-  try {
-    // Upstream grok-bot-avatar-engine `gaze` accepts an `[x, y]` tuple in [-1, 1].
-    controller.gaze(vector as unknown as { readonly x: number; readonly y: number });
-  } catch {
-    // Ignore gaze seeding failures during controller teardown.
-  }
 }
 
 function hasWebGl2(): boolean {
@@ -314,17 +584,123 @@ function useOpenBotStaticSprite(
   return useSyncExternalStore(subscribe, read, () => undefined);
 }
 
+function subscribeInteractiveAvatar(
+  id: string,
+  listener: () => void,
+  getElement: () => HTMLElement | null,
+  size: number,
+  needsWake: boolean,
+  onSample: (sample: AvatarProximitySample | null) => void,
+): () => void {
+  ensurePointerTracker();
+  const existing = INTERACTIVE_AVATARS_BY_ID.get(id);
+  const entry: InteractiveAvatarEntry = existing ?? {
+    getElement,
+    size,
+    needsWake,
+    onSample,
+    listener,
+    phase: "idle",
+    sample: null,
+    rect: null,
+    rectTime: 0,
+    settleTimer: null,
+  };
+  entry.size = size;
+  entry.needsWake = needsWake;
+  entry.onSample = onSample;
+  entry.listener = listener;
+  entry.rect = null;
+  entry.rectTime = 0;
+  INTERACTIVE_AVATARS_BY_ID.set(id, entry);
+
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (lastPointerPoint !== null && now - lastPointerMoveAt <= FRESH_POINTER_MOUNT_WINDOW_MS) {
+    scheduleProximityEvaluation();
+  }
+
+  return () => {
+    const active = INTERACTIVE_AVATARS_BY_ID.get(id);
+    if (!active) return;
+    active.listener = null;
+    clearEntrySettleTimer(active);
+    INTERACTIVE_AVATARS_BY_ID.delete(id);
+  };
+}
+
+function syncInteractiveAvatarOptions(
+  id: string,
+  size: number,
+  needsWake: boolean,
+  onSample: (sample: AvatarProximitySample | null) => void,
+) {
+  const entry = INTERACTIVE_AVATARS_BY_ID.get(id);
+  if (!entry) return;
+  entry.size = size;
+  entry.needsWake = needsWake;
+  entry.onSample = onSample;
+  if (!needsWake && entry.phase === "settling") {
+    clearEntrySettleTimer(entry);
+    entry.phase = "idle";
+    entry.listener?.();
+  }
+}
+
+function readInteractiveAvatarPhase(id: string): AvatarProximityPhase {
+  return INTERACTIVE_AVATARS_BY_ID.get(id)?.phase ?? "idle";
+}
+
+function useAvatarProximity(
+  id: string,
+  enabled: boolean,
+  size: number,
+  needsWake: boolean,
+  getElement: () => HTMLElement | null,
+  onSample: (sample: AvatarProximitySample | null) => void,
+): AvatarProximityPhase {
+  const latestOptionsRef = useRef({ getElement, size, needsWake, onSample });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates imperative store registration metadata without re-subscribing the external store
+  useEffect(() => {
+    latestOptionsRef.current = { getElement, size, needsWake, onSample };
+    if (enabled) {
+      syncInteractiveAvatarOptions(id, size, needsWake, onSample);
+    }
+  }, [id, enabled, getElement, size, needsWake, onSample]);
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!enabled) return NOOP_UNSUBSCRIBE;
+      const opts = latestOptionsRef.current;
+      return subscribeInteractiveAvatar(
+        id,
+        listener,
+        opts.getElement,
+        opts.size,
+        opts.needsWake,
+        opts.onSample,
+      );
+    },
+    [id, enabled],
+  );
+
+  const read = useCallback(
+    (): AvatarProximityPhase => (enabled ? readInteractiveAvatarPhase(id) : "idle"),
+    [id, enabled],
+  );
+
+  return useSyncExternalStore(subscribe, read, (): AvatarProximityPhase => "idle");
+}
+
 export interface BotAvatarProps {
   readonly botId: string;
   readonly appearance: BotAppearance | null | undefined;
   readonly size?: number;
   readonly state?: BotAvatarState;
-  /** Live animated engine. When false, renders a cached static 3D sprite and wakes on hover or non-idle state. */
+  /** Always-on live engine. When false, idles as a cached 3D sprite and wakes quietly on pointer proximity or non-idle state. */
   readonly live?: boolean;
-  /** Enables pointer gaze tracking and playful click reaction on interactive stages. */
+  /** Enables calm, restrained proximity cursor interaction: eyes and gentle head tilt follow nearby pointer motion without jumping. */
   readonly interactive?: boolean;
-  /** Signals active pointer hover (from the avatar or its enclosing sidebar row) to trigger a lively greeting reaction. */
-  readonly hovered?: boolean;
   readonly className?: string;
 }
 
@@ -339,18 +715,52 @@ export function BotAvatar({
   state = "idle",
   live = false,
   interactive = false,
-  hovered = false,
   className,
 }: BotAvatarProps) {
   const reactId = useId();
   const safeId = reactId.replaceAll(/[^a-zA-Z0-9_-]/g, "");
+  const rootRef = useRef<HTMLSpanElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const grokControllerRef = useRef<GrokAvatarController | null>(null);
   const openBotMountedRef = useRef<OpenBotMountedAvatar | null>(null);
+  const latestProximitySampleRef = useRef<AvatarProximitySample | null>(null);
 
   const config = resolveBotAvatarConfig(botId, appearance);
   const reducedMotion = prefersReducedMotion();
-  const shouldAnimate = !reducedMotion && (live || hovered || state !== "idle");
+  const proximityEnabled = interactive && !reducedMotion;
+  const needsProximityWake = !live && state === "idle";
+
+  const getRootElement = useCallback(() => rootRef.current, []);
+  const handleProximitySample = useCallback((sample: AvatarProximitySample | null) => {
+    latestProximitySampleRef.current = sample;
+    if (grokControllerRef.current) {
+      try {
+        grokControllerRef.current.gaze(sample?.grokGaze ?? null);
+      } catch {
+        // Ignore gaze updates during controller teardown.
+      }
+    }
+    if (openBotMountedRef.current) {
+      try {
+        openBotMountedRef.current.update({
+          lookAt: sample?.openBotLookAt ?? null,
+        });
+      } catch {
+        // Ignore gaze updates during canvas teardown.
+      }
+    }
+  }, []);
+
+  const proximityPhase = useAvatarProximity(
+    safeId,
+    proximityEnabled,
+    size,
+    needsProximityWake,
+    getRootElement,
+    handleProximitySample,
+  );
+  const proximityAwake = proximityPhase !== "idle";
+  const shouldAnimate = !reducedMotion && (live || proximityAwake || state !== "idle");
   // Static small avatars (sidebar rows, compact rail items, task pills, peer badges) render
   // cached 3D static sprites (offscreen-baked OpenBot textures or cached Grok SVGs) so they keep
   // full fluffy/glass/3D material fidelity without running live WebGL2 loops while idle.
@@ -364,17 +774,16 @@ export function BotAvatar({
     size,
   );
   // Static mode repaints directly per state; animated engines mount into the latest state ref
-  // and blend subsequent state, hover, and pointer updates in place without tearing down canvases.
+  // and blend subsequent state and proximity gaze updates in place without tearing down canvases.
   const latestStateRef = useRef(state);
-  const latestHoveredRef = useRef(hovered);
-  const latestInteractiveRef = useRef(interactive);
-  const prevHoveredRef = useRef(hovered);
+  const latestProximityEnabledRef = useRef(proximityEnabled);
   const staticStateKey: BotAvatarState | "live" = shouldAnimate ? "live" : state;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures global pointer tracking is warm before hovering unpinned sidebar bots so gaze engages on frame 1
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest prop refs current before the imperative mount effect reads them
   useEffect(() => {
-    ensurePointerTracker();
-  }, []);
+    latestStateRef.current = state;
+    latestProximityEnabledRef.current = proximityEnabled;
+  }, [state, proximityEnabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative WebGL2/SVG avatar engines into the host DOM element and cleans up on unmount or appearance change
   useEffect(() => {
@@ -390,8 +799,7 @@ export function BotAvatar({
     grokControllerRef.current = null;
     openBotMountedRef.current = null;
     const mountState = staticStateKey === "live" ? latestStateRef.current : staticStateKey;
-    const mountHovered = latestHoveredRef.current;
-    const mountInteractive = latestInteractiveRef.current;
+    const mountSample = latestProximityEnabledRef.current ? latestProximitySampleRef.current : null;
 
     if (config.engine === "grok") {
       const shape = grokShapeFor(config.icon);
@@ -434,18 +842,11 @@ export function BotAvatar({
           fill: 0.76,
           maxFrameRate: 30,
           isPlaying: shouldAnimate,
-          isFollowingPointer: mountInteractive,
+          isFollowingPointer: false,
         });
         grokControllerRef.current = controller;
-        if (mountInteractive) {
-          seedGrokPointerGaze(controller, host);
-        }
-        if (mountHovered && mountState === "idle") {
-          try {
-            controller.poke("bounce");
-          } catch {
-            // Ignore poke errors if controller is not ready.
-          }
+        if (mountSample) {
+          controller.gaze(mountSample.grokGaze);
         }
         return () => {
           grokControllerRef.current = null;
@@ -462,7 +863,7 @@ export function BotAvatar({
     }
 
     const def = openBotDefFor(config.icon);
-    const obState = openBotStateForState(mountState, { size, hovered: mountHovered });
+    const obState = openBotStateForState(mountState, { size });
     const material = openBotMaterialFor(config.engine);
 
     if (!shouldAnimate) {
@@ -485,14 +886,14 @@ export function BotAvatar({
     }
 
     try {
-      if (mountInteractive) ensurePointerTracker();
       const mounted = mountAvatar(host, {
         definition: def,
         color: config.color,
         material,
         state: obState,
         mood: "neutral",
-        followPointer: mountInteractive,
+        followPointer: false,
+        lookAt: mountSample?.openBotLookAt ?? null,
         still: !shouldAnimate,
         label: "",
       });
@@ -520,64 +921,54 @@ export function BotAvatar({
     safeId,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blends live engine pose, hover reaction, and pointer tracking transitions smoothly in place without recreating WebGL2/SVG canvases
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blends live engine task-state transitions smoothly in place without recreating WebGL2/SVG canvases
   useEffect(() => {
-    const hoverJustEntered = hovered && !prevHoveredRef.current;
-    latestStateRef.current = state;
-    latestHoveredRef.current = hovered;
-    latestInteractiveRef.current = interactive;
-    prevHoveredRef.current = hovered;
     if (!shouldAnimate || useCachedStatic) return;
+    const activeSample = proximityEnabled ? latestProximitySampleRef.current : null;
     if (config.engine === "grok") {
       const controller = grokControllerRef.current;
       if (!controller) return;
       try {
-        controller.update({ isFollowingPointer: interactive });
         controller.setState(grokStateForState(state));
-        if (interactive && hostRef.current) {
-          seedGrokPointerGaze(controller, hostRef.current);
-        }
-        if (hoverJustEntered && state === "idle") {
-          controller.poke("bounce");
-        }
+        controller.gaze(activeSample?.grokGaze ?? null);
       } catch {
         // Ignore state sync errors during controller teardown.
       }
       return;
     }
     try {
-      if (interactive) ensurePointerTracker();
       openBotMountedRef.current?.update({
-        state: openBotStateForState(state, { size, hovered }),
-        followPointer: interactive,
+        state: openBotStateForState(state, { size }),
+        lookAt: activeSample?.openBotLookAt ?? null,
       });
     } catch {
       // Ignore state sync errors during canvas teardown.
     }
-  }, [config.engine, shouldAnimate, useCachedStatic, state, hovered, interactive, size]);
+  }, [config.engine, shouldAnimate, useCachedStatic, state, proximityEnabled, size]);
 
   const handleInteractiveClick = () => {
     if (!interactive) return;
     if (grokControllerRef.current) {
       try {
-        grokControllerRef.current.setExpression("happy", 1.1);
-        grokControllerRef.current.poke("bounce");
+        grokControllerRef.current.blink();
       } catch {
-        // Ignore expression errors if controller is mid-teardown.
+        // Ignore blink errors if controller is mid-teardown.
       }
     }
   };
 
   return (
     <span
+      ref={rootRef}
       data-evie-bot-avatar=""
       data-avatar-engine={config.engine}
       data-avatar-icon={config.icon}
       data-avatar-state={state}
       data-avatar-live={shouldAnimate ? "true" : "false"}
       data-avatar-interactive={interactive ? "true" : "false"}
+      data-avatar-proximity={proximityPhase}
       onClick={interactive ? handleInteractiveClick : undefined}
-      style={{ width: size, height: size }}
+      style={{ width: size, height: size, display: "inline-flex" }}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center select-none",
         interactive && "cursor-pointer",
@@ -657,7 +1048,7 @@ export function BotShapePreview({
     return (
       <span
         aria-hidden="true"
-        style={{ width: size, height: size }}
+        style={{ width: size, height: size, display: "inline-flex" }}
         className="inline-flex shrink-0 items-center justify-center [&>svg]:block [&>svg]:size-full"
         dangerouslySetInnerHTML={{ __html: grokMarkup }}
       />

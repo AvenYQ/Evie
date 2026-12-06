@@ -99,7 +99,7 @@ import { useTasksWebAccess, useTasksWebAccessRevision } from "../environmentApi.
 import { useSidebarComputerScope } from "../../../../apps/web/src/sidebarComputers/sidebarComputerSelection.ts";
 import { filterIdsToComputerScope } from "../../../../apps/web/src/sidebarComputers/sidebarComputers.logic.ts";
 import { useComputerName } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
-import { BotAvatar } from "./avatar/BotAvatar.tsx";
+import { BotAvatar, resetBotAvatarProximityForTests } from "./avatar/BotAvatar.tsx";
 import {
   botStatusToAvatarState,
   resolveBotAvatarConfig,
@@ -156,6 +156,7 @@ export {
   BOTS_ORDER_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
   botOrderKey,
+  resetBotAvatarProximityForTests,
   resetBotOrganizationCacheForTests,
 };
 
@@ -227,44 +228,6 @@ function avatarGlowAppearance(
     case "idle":
       return { color: botColor, pulse: false, activeOpacity: "opacity-0" };
   }
-}
-
-function useHoverWake(leaveDelayMs = 220) {
-  const [hovered, setHovered] = useState(false);
-  const leaveTimerRef = useRef<number | null>(null);
-
-  const clearLeaveTimer = () => {
-    if (leaveTimerRef.current !== null) {
-      window.clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending hover-settle timeout on unmount
-  useEffect(
-    () => () => {
-      if (leaveTimerRef.current !== null) {
-        window.clearTimeout(leaveTimerRef.current);
-        leaveTimerRef.current = null;
-      }
-    },
-    [],
-  );
-
-  const onPointerEnter = () => {
-    clearLeaveTimer();
-    setHovered(true);
-  };
-
-  const onPointerLeave = () => {
-    clearLeaveTimer();
-    leaveTimerRef.current = window.setTimeout(() => {
-      leaveTimerRef.current = null;
-      setHovered(false);
-    }, leaveDelayMs);
-  };
-
-  return { hovered, onPointerEnter, onPointerLeave };
 }
 
 function useBotLists() {
@@ -722,6 +685,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
                 }}
                 size={30}
                 live
+                interactive
               />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-medium text-sidebar-foreground">
@@ -973,7 +937,6 @@ function PinnedBotTile(props: {
   const resolved = resolveBotAvatarConfig(props.bot.agent.id, props.bot.appearance);
   const glow = avatarGlowAppearance(avatarState, resolved.color);
   const key = botOrderKey(props.environmentId, props.bot);
-  const { hovered, onPointerEnter, onPointerLeave } = useHoverWake();
 
   const surface = (
     <div
@@ -989,8 +952,6 @@ function PinnedBotTile(props: {
           : props.bot.agent.name
       }
       onClick={props.onOpen}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -998,11 +959,11 @@ function PinnedBotTile(props: {
         props.onOpen();
       }}
       className={cn(
-        "group/pinned-bot relative flex cursor-pointer flex-col items-center rounded-2xl text-center outline-none select-none transition-all duration-200 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/pinned-bot relative flex cursor-pointer flex-col items-center rounded-2xl text-center outline-none select-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         props.tileWidthClass,
         props.active
           ? "bg-sidebar-row-active/90 text-sidebar-foreground shadow-xs ring-1 ring-inset ring-sidebar-border/80"
-          : "bg-transparent text-sidebar-foreground hover:-translate-y-0.5 hover:bg-sidebar-row-hover/75",
+          : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover/75",
       )}
     >
       <div className="relative flex items-center justify-center">
@@ -1013,12 +974,12 @@ function PinnedBotTile(props: {
             background: `radial-gradient(circle, ${glow.color}36 0%, transparent 72%)`,
           }}
           className={cn(
-            "pointer-events-none absolute -inset-2 rounded-full opacity-55 transition-opacity duration-300 group-hover/pinned-bot:opacity-95",
-            (props.active || avatarState !== "idle") && "opacity-95",
+            "pointer-events-none absolute -inset-2 rounded-full opacity-35 transition-opacity duration-300 group-hover/pinned-bot:opacity-65",
+            (props.active || avatarState !== "idle") && "opacity-90",
             glow.pulse && "animate-pulse motion-reduce:animate-none",
           )}
         />
-        <div className="relative transition-transform duration-200 ease-out group-hover/pinned-bot:scale-[1.05]">
+        <div className="relative">
           <BotAvatar
             botId={props.bot.agent.id}
             appearance={props.bot.appearance}
@@ -1026,7 +987,6 @@ function PinnedBotTile(props: {
             state={avatarState}
             live
             interactive
-            hovered={hovered}
           />
           {dotClass ? (
             <span
@@ -1353,7 +1313,6 @@ function CompactBotRailItem(props: {
   const glow = avatarGlowAppearance(avatarState, resolved.color);
   const key = botOrderKey(props.environmentId, props.bot);
   const groupName = botGroupNameOf(props.organization, key);
-  const { hovered, onPointerEnter, onPointerLeave } = useHoverWake();
 
   const button = (
     <button
@@ -1368,14 +1327,12 @@ function CompactBotRailItem(props: {
           : props.bot.agent.name
       }
       onClick={props.onOpen}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
       className={cn(
-        "relative inline-flex cursor-pointer items-center justify-center outline-none transition-all duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
+        "group/compact-bot relative inline-flex cursor-pointer items-center justify-center outline-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
         props.pinned ? "size-12 rounded-2xl" : "size-10 rounded-xl",
         props.active
           ? "bg-sidebar-row-active shadow-xs ring-1 ring-inset ring-sidebar-border/80"
-          : "hover:scale-[1.06] hover:bg-sidebar-row-hover/85",
+          : "hover:bg-sidebar-row-hover/85",
       )}
     >
       <div
@@ -1388,9 +1345,9 @@ function CompactBotRailItem(props: {
           "pointer-events-none absolute inset-0 rounded-full transition-opacity duration-300",
           avatarState !== "idle"
             ? cn(glow.activeOpacity, glow.pulse && "animate-pulse motion-reduce:animate-none")
-            : hovered
-              ? "opacity-65"
-              : "opacity-0",
+            : props.active
+              ? "opacity-50"
+              : "opacity-0 group-hover/compact-bot:opacity-45",
         )}
       />
       <BotAvatar
@@ -1398,9 +1355,8 @@ function CompactBotRailItem(props: {
         appearance={props.bot.appearance}
         size={props.pinned ? 38 : 32}
         state={avatarState}
-        live={props.pinned || props.active || hovered}
-        interactive={props.pinned || hovered}
-        hovered={hovered}
+        live={props.pinned || props.active}
+        interactive
       />
       {dotClass ? (
         <span
@@ -1545,7 +1501,6 @@ export function BotRow({
   });
   const [renaming, setRenaming] = useState<string | null>(null);
   const renameDone = useRef(false);
-  const { hovered, onPointerEnter, onPointerLeave } = useHoverWake();
   const threadKey = scopedThreadKey(scopeThreadRef(environmentId, bot.threadId));
   const key = botOrderKey(environmentId, bot);
   const isPinned = activeOrganization.pinnedKeys.includes(key);
@@ -1614,8 +1569,6 @@ export function BotRow({
           ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
           : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
       )}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
       onClick={(event) => {
         if (isRowEvent(event)) onOpen();
       }}
@@ -1644,20 +1597,19 @@ export function BotRow({
             "pointer-events-none absolute -inset-1.5 rounded-full transition-opacity duration-300",
             avatarState !== "idle"
               ? cn(glow.activeOpacity, glow.pulse && "animate-pulse motion-reduce:animate-none")
-              : hovered || active
-                ? "opacity-65"
-                : "opacity-0",
+              : active
+                ? "opacity-50"
+                : "opacity-0 group-hover/sidebar-row:opacity-40",
           )}
         />
-        <div className="relative transition-transform duration-200 ease-out motion-reduce:transition-none group-hover/sidebar-row:-translate-y-[0.5px] group-hover/sidebar-row:scale-[1.1]">
+        <div className="relative">
           <BotAvatar
             botId={bot.agent.id}
             appearance={bot.appearance}
             size={26}
             state={avatarState}
-            live={active || hovered}
-            interactive={hovered}
-            hovered={hovered}
+            live={active}
+            interactive
           />
           {dotClass ? (
             <span
@@ -1980,6 +1932,7 @@ function BotHeaderPill({
             size={20}
             state={avatarState}
             live
+            interactive
           />
           <span className="truncate">{bot.agent.name}</span>
         </TooltipTrigger>

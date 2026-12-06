@@ -6,7 +6,7 @@
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { setSidebarCompactForTests } from "../adaptiveSidebar/adaptiveSidebar";
@@ -17,6 +17,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import {
   BOTS_ORGANIZATION_STORAGE_KEY,
   BotsSection,
+  resetBotAvatarProximityForTests,
   resetBotOrganizationCacheForTests,
 } from "@t3tools/tasks-web/bots";
 
@@ -333,35 +334,52 @@ describe("Evie Grok-Bot sidebar section", () => {
     await expect.element(screen.getByTestId("compact-bot-pinned-item")).toBeVisible();
     await expect.element(screen.getByTestId("compact-bot-item")).toBeVisible();
 
-    // Hovering an unpinned compact rail bot wakes live interactive gaze and settles back on leave.
+    // Moving the pointer near an unpinned compact rail bot wakes quiet proximity gaze, and moving far away settles back to static.
+    resetBotAvatarProximityForTests();
     const compactItem = screen.getByTestId("compact-bot-item");
-    const compactAvatar = compactItem
-      .element()
-      .querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    const compactEl = compactItem.element() as HTMLElement;
+    expect(compactEl.className).not.toContain("hover:scale-");
+    const compactAvatar = compactEl.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
     expect(compactAvatar.dataset.avatarLive).toBe("false");
-    expect(compactAvatar.dataset.avatarInteractive).toBe("false");
+    expect(compactAvatar.dataset.avatarInteractive).toBe("true");
+    expect(compactAvatar.dataset.avatarProximity).toBe("idle");
 
-    await userEvent.hover(compactItem);
+    const compactRect = compactAvatar.getBoundingClientRect();
+    window.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: compactRect.right + 36,
+        clientY: compactRect.top + compactRect.height / 2,
+        bubbles: true,
+      }),
+    );
     await vi.waitFor(() => {
+      expect(compactAvatar.dataset.avatarProximity).toBe("active");
       expect(compactAvatar.dataset.avatarLive).toBe("true");
-      expect(compactAvatar.dataset.avatarInteractive).toBe("true");
     });
 
-    await userEvent.hover(screen.getByTestId("compact-rail-expand"));
+    window.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: compactRect.right + 420,
+        clientY: compactRect.bottom + 320,
+        bubbles: true,
+      }),
+    );
     await vi.waitFor(() => {
+      expect(compactAvatar.dataset.avatarProximity).toBe("idle");
       expect(compactAvatar.dataset.avatarLive).toBe("false");
-      expect(compactAvatar.dataset.avatarInteractive).toBe("false");
     });
   });
 
-  it("wakes unpinned rows on hover, bakes cached 3D static sprites, shows status glow & spinner, and hides idle model icons", async () => {
+  it("wakes unpinned rows on pointer proximity without hover jumps, bakes 3D static sprites, shows status glow & spinner, and hides idle model icons", async () => {
     using stack = new DisposableStack();
     stack.defer(() => {
+      resetBotAvatarProximityForTests();
       window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
       setSidebarCompactForTests(false);
       window.localStorage.removeItem("evie:sidebar-compact");
       resetBotOrganizationCacheForTests();
     });
+    resetBotAvatarProximityForTests();
     await page.viewport(1280, 800);
     setSidebarCompactForTests(false);
 
@@ -448,19 +466,38 @@ describe("Evie Grok-Bot sidebar section", () => {
       expect(spriteImg?.getAttribute("src")).toMatch(/^data:image\/png/);
     });
     expect(idleAvatar.dataset.avatarLive).toBe("false");
-    expect(idleAvatar.dataset.avatarInteractive).toBe("false");
+    expect(idleAvatar.dataset.avatarInteractive).toBe("true");
+    expect(idleAvatar.dataset.avatarProximity).toBe("idle");
+    expect(idleAvatar.parentElement?.className ?? "").not.toContain("scale-");
 
-    // 3. Hovering an idle unpinned row wakes live interactive gaze, and leaving returns cleanly to cached static.
-    await userEvent.hover(idleRow);
+    // 3. Pointer approaching near the avatar (even outside the 26x26 box) wakes quiet proximity gaze,
+    // and moving far away gracefully settles back to the cached 3D static sprite.
+    const idleRect = idleAvatar.getBoundingClientRect();
+    window.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: idleRect.right + 44,
+        clientY: idleRect.top - 18,
+        bubbles: true,
+      }),
+    );
     await vi.waitFor(() => {
+      expect(idleAvatar.dataset.avatarProximity).toBe("active");
       expect(idleAvatar.dataset.avatarLive).toBe("true");
-      expect(idleAvatar.dataset.avatarInteractive).toBe("true");
     });
 
-    await userEvent.hover(screen.getByTestId("sidebar-bots-header"));
+    window.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: idleRect.right + 500,
+        clientY: idleRect.bottom + 360,
+        bubbles: true,
+      }),
+    );
     await vi.waitFor(() => {
+      expect(idleAvatar.dataset.avatarProximity).toBe("settling");
+    });
+    await vi.waitFor(() => {
+      expect(idleAvatar.dataset.avatarProximity).toBe("idle");
       expect(idleAvatar.dataset.avatarLive).toBe("false");
-      expect(idleAvatar.dataset.avatarInteractive).toBe("false");
       expect(idleAvatar.querySelector('[data-evie-static-sprite="true"] > img')).not.toBeNull();
     });
 

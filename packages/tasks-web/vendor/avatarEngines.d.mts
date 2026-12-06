@@ -73,6 +73,11 @@ export interface OpenBotMountOptions {
   readonly state?: OpenBotStateInput;
   readonly mood?: string;
   readonly followPointer?: boolean;
+  readonly lookAt?: {
+    readonly x: number;
+    readonly y: number;
+    readonly attention?: number;
+  } | null;
   readonly reducedMotion?: boolean | "system";
   readonly still?: boolean;
   readonly renderer?: "canvas" | "scene";
@@ -134,7 +139,7 @@ export interface GrokAvatarController {
   look(angle: number): void;
   restart(): void;
   poke(name: string, strength?: number): void;
-  gaze(point: { readonly x: number; readonly y: number } | null): void;
+  gaze(point: readonly [number, number] | null): void;
   destroy(): void;
 }
 

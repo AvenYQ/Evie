@@ -7,12 +7,8 @@ import {
   openBotDefFor,
   openBotStateForState,
 } from "./avatarCatalog.ts";
-import {
-  EVIE_OPENBOT_COMPACT_HOVER_POSE,
-  EVIE_OPENBOT_COMPACT_POSES,
-  EVIE_OPENBOT_HOVER_POSE,
-  EVIE_OPENBOT_POSES,
-} from "./openBotPoses.ts";
+import { computeAvatarProximityRadii, computeAvatarProximitySample } from "./BotAvatar.tsx";
+import { EVIE_OPENBOT_COMPACT_POSES, EVIE_OPENBOT_POSES } from "./openBotPoses.ts";
 
 function makePoseContext(t: number): OpenBotPoseContext {
   const base = {
@@ -154,16 +150,12 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
     expect(blockedPose.squintR).toBeGreaterThan(blockedPose.squintL ?? 0);
   });
 
-  it("amplifies compact 26px OpenBot poses and provides a gaze-compatible hover perk-up pose", () => {
+  it("amplifies compact 26px OpenBot task poses while keeping idle free of hover-jump overrides", () => {
     const nonIdleStates = ["thinking", "working", "waiting", "done", "blocked"] as const;
 
     for (const state of nonIdleStates) {
       const compactPose = openBotStateForState(state, { size: 26 });
       expect(compactPose).toBe(EVIE_OPENBOT_COMPACT_POSES[state]);
-      // Hovering a busy bot preserves its task state pose rather than overriding it with idle hover.
-      expect(openBotStateForState(state, { size: 26, hovered: true })).toBe(
-        EVIE_OPENBOT_COMPACT_POSES[state],
-      );
       const sample = EVIE_OPENBOT_COMPACT_POSES[state].pose(makePoseContext(0.35));
       expect(sample.ribbons).toBe(0);
       expect(sample.cage).toBe(0);
@@ -178,22 +170,73 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
       Math.abs(largeWorking.lift ?? 0) * 2,
     );
 
-    // Idle hover resolves to dedicated perk-up poses that keep eyes open so pointer gaze works.
-    expect(openBotStateForState("idle", { size: 74, hovered: true })).toBe(EVIE_OPENBOT_HOVER_POSE);
-    expect(openBotStateForState("idle", { size: 26, hovered: true })).toBe(
-      EVIE_OPENBOT_COMPACT_HOVER_POSE,
-    );
-    const earlyHover = EVIE_OPENBOT_COMPACT_HOVER_POSE.pose({
-      ...makePoseContext(0.18),
-      stateAge: 0.18,
-    });
-    const settledHover = EVIE_OPENBOT_COMPACT_HOVER_POSE.pose({
-      ...makePoseContext(1.2),
-      stateAge: 1.2,
-    });
-    expect(earlyHover.lift).toBeLessThan(settledHover.lift ?? 0);
-    expect(earlyHover.eyes).toEqual({ arc: 0, slit: 0 });
-    expect(earlyHover.ribbons).toBe(0);
-    expect(earlyHover.marks).toEqual([]);
+    // Idle always stays on calm organic "idle" (no elastic hop/jump pose on hover).
+    expect(openBotStateForState("idle")).toBe("idle");
+    expect(openBotStateForState("idle", { size: 26 })).toBe("idle");
+    expect(openBotStateForState("idle", { size: 74 })).toBe("idle");
+  });
+
+  it("computes restrained radial-smoothstep proximity gaze with hysteresis and zero pass-over jump", () => {
+    const compactRadii = computeAvatarProximityRadii(26);
+    const heroRadii = computeAvatarProximityRadii(74);
+    const studioRadii = computeAvatarProximityRadii(144);
+    expect(compactRadii.engageRadius).toBeGreaterThanOrEqual(100);
+    expect(heroRadii.engageRadius).toBeGreaterThan(compactRadii.engageRadius);
+    expect(studioRadii.engageRadius).toBeLessThanOrEqual(240);
+
+    const avatarRect = { left: 20, top: 100, width: 26, height: 26 };
+    const cx = 33;
+    const cy = 113;
+
+    // Far pointer stays completely disengaged.
+    expect(
+      computeAvatarProximitySample(avatarRect, 26, {
+        x: cx + compactRadii.engageRadius + 5,
+        y: cy,
+      }),
+    ).toBeNull();
+
+    // Pointer approaching from the right engages gently on the periphery and strengthens smoothly closer in.
+    const peripheral = computeAvatarProximitySample(avatarRect, 26, {
+      x: cx + compactRadii.engageRadius - 12,
+      y: cy,
+    })!;
+    const nearby = computeAvatarProximitySample(avatarRect, 26, {
+      x: cx + 42,
+      y: cy - 24,
+    })!;
+    expect(peripheral).not.toBeNull();
+    expect(nearby).not.toBeNull();
+    expect(nearby.weight).toBeGreaterThan(peripheral.weight);
+    expect(nearby.openBotLookAt.attention).toBeCloseTo(nearby.weight, 5);
+
+    // Gaze stays restrained (<= 0.78) and obeys OpenBot (y down+) vs Grok (y up+) vertical sign conventions.
+    expect(nearby.openBotLookAt.x).toBeGreaterThan(0);
+    expect(nearby.openBotLookAt.y).toBeLessThan(0);
+    expect(nearby.grokGaze[0]).toBeGreaterThan(0);
+    expect(nearby.grokGaze[1]).toBeGreaterThan(0);
+    expect(Math.abs(nearby.openBotLookAt.x)).toBeLessThanOrEqual(0.78);
+    expect(Math.abs(nearby.openBotLookAt.y)).toBeLessThanOrEqual(0.78);
+
+    // Passing directly over the center produces calm direct eye contact (0, 0) without abrupt jumps.
+    const centered = computeAvatarProximitySample(avatarRect, 26, { x: cx, y: cy })!;
+    expect(centered.openBotLookAt).toEqual({ x: 0, y: 0, attention: 1 });
+    expect(centered.grokGaze).toEqual([0, 0]);
+
+    // Hysteresis keeps an already-engaged avatar smoothly tapering between engageRadius and releaseRadius.
+    const hysteresisPoint = { x: cx + compactRadii.engageRadius + 6, y: cy };
+    expect(computeAvatarProximitySample(avatarRect, 26, hysteresisPoint, false)).toBeNull();
+    const tapering = computeAvatarProximitySample(avatarRect, 26, hysteresisPoint, true);
+    expect(tapering).not.toBeNull();
+    expect(tapering!.weight).toBeGreaterThan(0);
+    expect(tapering!.weight).toBeLessThan(0.15);
+    expect(
+      computeAvatarProximitySample(
+        avatarRect,
+        26,
+        { x: cx + compactRadii.releaseRadius + 1, y: cy },
+        true,
+      ),
+    ).toBeNull();
   });
 });

@@ -177,39 +177,6 @@ function buildOpenBotPoses(
   };
 }
 
-function buildOpenBotHoverPose(compactScale: number, suffix: string): OpenBotCustomState {
-  const c = compactScale;
-  return {
-    id: `evie-hover${suffix}`,
-    pose(ctx: OpenBotPoseContext): OpenBotPoseResult {
-      const { seed, t, stateAge, reducedMotion, live, sway, wave, base } = ctx;
-      const age = Number.isFinite(stateAge) ? Math.max(0, stateAge) : 1;
-      const popPhase = reducedMotion ? 1 : clamp(age / 0.36, 0, 1);
-      const popHop = popPhase < 1 ? Math.sin(Math.PI * popPhase) : 0;
-      const breath = 0.5 * (1 - Math.cos((TAU * t) / 2.8));
-      return {
-        ...base,
-        yaw: base.yaw + 0.06 * sway * wave(4.2),
-        pitch: base.pitch + 0.04 + 0.04 * popHop * live,
-        roll: (4.0 + 4.0 * c) * popHop * live + (1.8 + 1.4 * c) * wave(3.6, 0.5) * live,
-        lift: -((2.6 + 5.2 * c) * popHop + (0.8 + 1.8 * c) * breath) * live,
-        sy: 1 + (0.055 + 0.045 * c) * popHop * live + (0.016 + 0.014 * c) * breath * live,
-        sx: 1 - (0.038 + 0.03 * c) * popHop * live - (0.01 + 0.01 * c) * breath * live,
-        gazeX: 0,
-        gazeY: -0.08,
-        squintL: 0,
-        squintR: 0,
-        blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.85),
-        eyes: { arc: 0, slit: 0 },
-        ribbons: 0,
-        cage: 0,
-        sweep: 0,
-        marks: [],
-      };
-    },
-  };
-}
-
 /**
  * Pure character-driven OpenBot poses with zero ribbons, cages, or floating billboards.
  * Each state communicates real task status strictly through posture, rhythm, and eyes.
@@ -222,12 +189,6 @@ export const EVIE_OPENBOT_COMPACT_POSES: Readonly<
   Record<Exclude<BotAvatarState, "idle">, OpenBotCustomState>
 > = buildOpenBotPoses(compactScaleForSize(26), "-compact");
 
-export const EVIE_OPENBOT_HOVER_POSE: OpenBotCustomState = buildOpenBotHoverPose(0, "");
-export const EVIE_OPENBOT_COMPACT_HOVER_POSE: OpenBotCustomState = buildOpenBotHoverPose(
-  compactScaleForSize(26),
-  "-compact",
-);
-
 export function resolveOpenBotTaskPose(
   state: Exclude<BotAvatarState, "idle">,
   size?: number,
@@ -235,10 +196,4 @@ export function resolveOpenBotTaskPose(
   return compactScaleForSize(size) >= 0.4
     ? EVIE_OPENBOT_COMPACT_POSES[state]
     : EVIE_OPENBOT_POSES[state];
-}
-
-export function resolveOpenBotHoverPose(size?: number): OpenBotCustomState {
-  return compactScaleForSize(size) >= 0.4
-    ? EVIE_OPENBOT_COMPACT_HOVER_POSE
-    : EVIE_OPENBOT_HOVER_POSE;
 }
