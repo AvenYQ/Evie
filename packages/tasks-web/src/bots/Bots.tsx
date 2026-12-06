@@ -49,7 +49,6 @@ import { BOTS_RPC_METHODS, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Schema from "effect/Schema";
 import {
   useConnectedEnvironmentIds,
-  useEnvironmentProviders,
   usePrimaryEnvironmentId,
 } from "../../../../apps/web/src/state/environments.ts";
 import { useLocalStorage } from "../../../../apps/web/src/hooks/useLocalStorage.ts";
@@ -78,11 +77,6 @@ import {
   readSidebarSectionsOpen,
   setSidebarSectionOpen,
 } from "../../../../apps/web/src/sidebarSections/sectionOpenStore.ts";
-import { ProviderInstanceIcon } from "../../../../apps/web/src/components/chat/ProviderInstanceIcon.tsx";
-import {
-  deriveProviderInstanceEntries,
-  shouldShowInstanceBadge,
-} from "../../../../apps/web/src/providerInstances.ts";
 import type { ThreadStatusLabelKind } from "../../../../apps/web/src/sidebarThreadRow/ThreadStatusLabel.tsx";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { textDirection } from "../../../../apps/web/src/textDirection.ts";
@@ -106,7 +100,11 @@ import { useSidebarComputerScope } from "../../../../apps/web/src/sidebarCompute
 import { filterIdsToComputerScope } from "../../../../apps/web/src/sidebarComputers/sidebarComputers.logic.ts";
 import { useComputerName } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
-import { botStatusToAvatarState, resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
+import {
+  botStatusToAvatarState,
+  resolveBotAvatarConfig,
+  type BotAvatarState,
+} from "./avatar/avatarCatalog.ts";
 import { BOTS_ORDER_STORAGE_KEY, botOrderKey, orderBots } from "./botOrder.ts";
 import {
   BOTS_ORGANIZATION_STORAGE_KEY,
@@ -179,14 +177,24 @@ const BOT_STATUS_ICONS: Record<ThreadStatusLabelKind, typeof CircleDashedIcon> =
 
 function BotStatusIcon(props: { readonly kind: ThreadStatusLabelKind }) {
   const Icon = BOT_STATUS_ICONS[props.kind];
-  return <Icon aria-hidden className="size-3 shrink-0" />;
+  const spinning = props.kind === "working" || props.kind === "preparing";
+  return (
+    <Icon
+      aria-hidden
+      data-status-icon-spinning={spinning ? "true" : undefined}
+      className={cn(
+        "size-3 shrink-0",
+        spinning && "animate-[spin_2.2s_linear_infinite] motion-reduce:animate-none",
+      )}
+    />
+  );
 }
 
 function statusDotClassName(kind: string | null | undefined): string | null {
   switch (kind) {
     case "preparing":
     case "working":
-      return "bg-sky-500 animate-pulse";
+      return "bg-sky-500 animate-pulse motion-reduce:animate-none";
     case "waiting":
     case "approval":
     case "input":
@@ -200,6 +208,63 @@ function statusDotClassName(kind: string | null | undefined): string | null {
     default:
       return null;
   }
+}
+
+function avatarGlowAppearance(
+  avatarState: BotAvatarState,
+  botColor: string,
+): { readonly color: string; readonly pulse: boolean; readonly activeOpacity: string } {
+  switch (avatarState) {
+    case "working":
+    case "thinking":
+      return { color: "#38bdf8", pulse: true, activeOpacity: "opacity-90" };
+    case "waiting":
+      return { color: "#f59e0b", pulse: true, activeOpacity: "opacity-80" };
+    case "done":
+      return { color: "#10b981", pulse: false, activeOpacity: "opacity-75" };
+    case "blocked":
+      return { color: "#f43f5e", pulse: false, activeOpacity: "opacity-80" };
+    case "idle":
+      return { color: botColor, pulse: false, activeOpacity: "opacity-0" };
+  }
+}
+
+function useHoverWake(leaveDelayMs = 220) {
+  const [hovered, setHovered] = useState(false);
+  const leaveTimerRef = useRef<number | null>(null);
+
+  const clearLeaveTimer = () => {
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears any pending hover-settle timeout on unmount
+  useEffect(
+    () => () => {
+      if (leaveTimerRef.current !== null) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const onPointerEnter = () => {
+    clearLeaveTimer();
+    setHovered(true);
+  };
+
+  const onPointerLeave = () => {
+    clearLeaveTimer();
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      setHovered(false);
+    }, leaveDelayMs);
+  };
+
+  return { hovered, onPointerEnter, onPointerLeave };
 }
 
 function useBotLists() {
@@ -906,7 +971,9 @@ function PinnedBotTile(props: {
   const avatarState = botStatusToAvatarState(status.label?.kind);
   const dotClass = statusDotClassName(status.label?.kind);
   const resolved = resolveBotAvatarConfig(props.bot.agent.id, props.bot.appearance);
+  const glow = avatarGlowAppearance(avatarState, resolved.color);
   const key = botOrderKey(props.environmentId, props.bot);
+  const { hovered, onPointerEnter, onPointerLeave } = useHoverWake();
 
   const surface = (
     <div
@@ -922,6 +989,8 @@ function PinnedBotTile(props: {
           : props.bot.agent.name
       }
       onClick={props.onOpen}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -939,12 +1008,14 @@ function PinnedBotTile(props: {
       <div className="relative flex items-center justify-center">
         <div
           aria-hidden
+          data-evie-bot-glow={avatarState}
           style={{
-            background: `radial-gradient(circle, ${resolved.color}28 0%, transparent 72%)`,
+            background: `radial-gradient(circle, ${glow.color}36 0%, transparent 72%)`,
           }}
           className={cn(
             "pointer-events-none absolute -inset-2 rounded-full opacity-55 transition-opacity duration-300 group-hover/pinned-bot:opacity-95",
-            props.active && "opacity-95",
+            (props.active || avatarState !== "idle") && "opacity-95",
+            glow.pulse && "animate-pulse motion-reduce:animate-none",
           )}
         />
         <div className="relative transition-transform duration-200 ease-out group-hover/pinned-bot:scale-[1.05]">
@@ -955,6 +1026,7 @@ function PinnedBotTile(props: {
             state={avatarState}
             live
             interactive
+            hovered={hovered}
           />
           {dotClass ? (
             <span
@@ -1277,8 +1349,11 @@ function CompactBotRailItem(props: {
   const status = useBotStatus(props.environmentId, props.bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
   const dotClass = statusDotClassName(status.label?.kind);
+  const resolved = resolveBotAvatarConfig(props.bot.agent.id, props.bot.appearance);
+  const glow = avatarGlowAppearance(avatarState, resolved.color);
   const key = botOrderKey(props.environmentId, props.bot);
   const groupName = botGroupNameOf(props.organization, key);
+  const { hovered, onPointerEnter, onPointerLeave } = useHoverWake();
 
   const button = (
     <button
@@ -1293,6 +1368,8 @@ function CompactBotRailItem(props: {
           : props.bot.agent.name
       }
       onClick={props.onOpen}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       className={cn(
         "relative inline-flex cursor-pointer items-center justify-center outline-none transition-all duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
         props.pinned ? "size-12 rounded-2xl" : "size-10 rounded-xl",
@@ -1301,12 +1378,29 @@ function CompactBotRailItem(props: {
           : "hover:scale-[1.06] hover:bg-sidebar-row-hover/85",
       )}
     >
+      <div
+        aria-hidden
+        data-evie-bot-glow={avatarState}
+        style={{
+          background: `radial-gradient(circle, ${glow.color}40 0%, ${glow.color}16 48%, transparent 74%)`,
+        }}
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-full transition-opacity duration-300",
+          avatarState !== "idle"
+            ? cn(glow.activeOpacity, glow.pulse && "animate-pulse motion-reduce:animate-none")
+            : hovered
+              ? "opacity-65"
+              : "opacity-0",
+        )}
+      />
       <BotAvatar
         botId={props.bot.agent.id}
         appearance={props.bot.appearance}
         size={props.pinned ? 38 : 32}
         state={avatarState}
-        live={props.pinned || props.active}
+        live={props.pinned || props.active || hovered}
+        interactive={props.pinned || hovered}
+        hovered={hovered}
       />
       {dotClass ? (
         <span
@@ -1417,39 +1511,6 @@ function BotContextMenuPopup(props: {
   );
 }
 
-function BotProviderIcon(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
-  const providersByEnvironment = useEnvironmentProviders();
-  const instanceId = props.bot.agent.config.modelSelection?.instanceId;
-  const entry = useMemo(() => {
-    if (!instanceId) return null;
-    const entries = deriveProviderInstanceEntries(
-      providersByEnvironment.get(props.environmentId) ?? [],
-    );
-    const current = entries.find((candidate) => candidate.instanceId === instanceId) ?? null;
-    if (current === null) return null;
-    return {
-      current,
-      showBadge: shouldShowInstanceBadge(current, entries),
-    };
-  }, [instanceId, props.environmentId, providersByEnvironment]);
-
-  if (entry === null) return null;
-  return (
-    <span aria-hidden className="inline-flex shrink-0 items-center">
-      <ProviderInstanceIcon
-        driverKind={entry.current.driverKind}
-        displayName={entry.current.displayName}
-        accentColor={entry.current.accentColor}
-        acpRegistryAgentId={entry.current.acpRegistryAgentId}
-        acpRegistryIconUrl={entry.current.acpRegistryIconUrl}
-        showBadge={entry.showBadge}
-        size="compact"
-        iconClassName="size-3 opacity-55"
-      />
-    </span>
-  );
-}
-
 export function BotRow({
   environmentId,
   bot,
@@ -1473,6 +1534,9 @@ export function BotRow({
   const activeOrganization = organization ?? fallbackOrganization;
   const status = useBotStatus(environmentId, bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
+  const dotClass = statusDotClassName(status.label?.kind);
+  const resolved = resolveBotAvatarConfig(bot.agent.id, bot.appearance);
+  const glow = avatarGlowAppearance(avatarState, resolved.color);
   const detail = status.detail ? m(status.detail) : null;
   const compact = useSidebarCompact();
   const canRename = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && !compact;
@@ -1481,6 +1545,7 @@ export function BotRow({
   });
   const [renaming, setRenaming] = useState<string | null>(null);
   const renameDone = useRef(false);
+  const { hovered, onPointerEnter, onPointerLeave } = useHoverWake();
   const threadKey = scopedThreadKey(scopeThreadRef(environmentId, bot.threadId));
   const key = botOrderKey(environmentId, bot);
   const isPinned = activeOrganization.pinnedKeys.includes(key);
@@ -1531,9 +1596,7 @@ export function BotRow({
         <BotStatusIcon kind={status.label.kind} />
         {m(status.label.label)}
       </span>
-    ) : (
-      <BotProviderIcon environmentId={environmentId} bot={bot} />
-    );
+    ) : null;
 
   const rowSurface = (
     <div
@@ -1546,11 +1609,13 @@ export function BotRow({
       }
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group/sidebar-row relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none select-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/sidebar-row relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-x-clip rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none select-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         active
           ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
           : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
       )}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       onClick={(event) => {
         if (isRowEvent(event)) onOpen();
       }}
@@ -1568,13 +1633,44 @@ export function BotRow({
         onOpen();
       }}
     >
-      <BotAvatar
-        botId={bot.agent.id}
-        appearance={bot.appearance}
-        size={26}
-        state={avatarState}
-        live={active}
-      />
+      <div className="relative flex size-[26px] shrink-0 items-center justify-center">
+        <div
+          aria-hidden
+          data-evie-bot-glow={avatarState}
+          style={{
+            background: `radial-gradient(circle, ${glow.color}42 0%, ${glow.color}18 46%, transparent 74%)`,
+          }}
+          className={cn(
+            "pointer-events-none absolute -inset-1.5 rounded-full transition-opacity duration-300",
+            avatarState !== "idle"
+              ? cn(glow.activeOpacity, glow.pulse && "animate-pulse motion-reduce:animate-none")
+              : hovered || active
+                ? "opacity-65"
+                : "opacity-0",
+          )}
+        />
+        <div className="relative transition-transform duration-200 ease-out motion-reduce:transition-none group-hover/sidebar-row:-translate-y-[0.5px] group-hover/sidebar-row:scale-[1.1]">
+          <BotAvatar
+            botId={bot.agent.id}
+            appearance={bot.appearance}
+            size={26}
+            state={avatarState}
+            live={active || hovered}
+            interactive={hovered}
+            hovered={hovered}
+          />
+          {dotClass ? (
+            <span
+              aria-hidden
+              data-evie-bot-row-dot={status.label?.kind}
+              className={cn(
+                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-[1.5px] ring-sidebar",
+                dotClass,
+              )}
+            />
+          ) : null}
+        </div>
+      </div>
       <div className="flex h-6 min-w-0 flex-1 items-center gap-2">
         {renaming !== null ? (
           <input
@@ -1636,9 +1732,11 @@ export function BotRow({
           </span>
         )}
 
-        <span className="ml-auto inline-flex h-6 shrink-0 items-center justify-end gap-1 tabular-nums text-secondary-label">
-          {trailingStatus}
-        </span>
+        {trailingStatus !== null ? (
+          <span className="ml-auto inline-flex h-6 shrink-0 items-center justify-end gap-1 tabular-nums text-secondary-label">
+            {trailingStatus}
+          </span>
+        ) : null}
       </div>
     </div>
   );

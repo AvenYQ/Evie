@@ -5,18 +5,22 @@
  */
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
-import { describe, expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { setSidebarCompactForTests } from "../adaptiveSidebar/adaptiveSidebar";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { useQuietThreadShell } from "../state/entities";
+import { makeThreadFixture } from "../test-fixtures";
 import {
   BOTS_ORGANIZATION_STORAGE_KEY,
   BotsSection,
   resetBotOrganizationCacheForTests,
 } from "@t3tools/tasks-web/bots";
+
+vi.mock("../state/entities", { spy: true });
 
 function makeBot(input: {
   readonly id: string;
@@ -328,5 +332,147 @@ describe("Evie Grok-Bot sidebar section", () => {
     await expect.element(screen.getByTestId("compact-rail-expand")).toBeVisible();
     await expect.element(screen.getByTestId("compact-bot-pinned-item")).toBeVisible();
     await expect.element(screen.getByTestId("compact-bot-item")).toBeVisible();
+
+    // Hovering an unpinned compact rail bot wakes live interactive gaze and settles back on leave.
+    const compactItem = screen.getByTestId("compact-bot-item");
+    const compactAvatar = compactItem
+      .element()
+      .querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    expect(compactAvatar.dataset.avatarLive).toBe("false");
+    expect(compactAvatar.dataset.avatarInteractive).toBe("false");
+
+    await userEvent.hover(compactItem);
+    await vi.waitFor(() => {
+      expect(compactAvatar.dataset.avatarLive).toBe("true");
+      expect(compactAvatar.dataset.avatarInteractive).toBe("true");
+    });
+
+    await userEvent.hover(screen.getByTestId("compact-rail-expand"));
+    await vi.waitFor(() => {
+      expect(compactAvatar.dataset.avatarLive).toBe("false");
+      expect(compactAvatar.dataset.avatarInteractive).toBe("false");
+    });
+  });
+
+  it("wakes unpinned rows on hover, bakes cached 3D static sprites, shows status glow & spinner, and hides idle model icons", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      resetBotOrganizationCacheForTests();
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    const envId = EnvironmentId.make("local");
+    const idleFluffy = makeBot({
+      id: "bot:idle-fluffy",
+      name: "吏部尚书·蹇义",
+      threadId: "thread-bot-idle-fluffy",
+      projectId: "proj-alpha",
+      engine: "openbot-fluffy",
+      icon: "cloud",
+    });
+    const busyFluffy = makeBot({
+      id: "bot:busy-fluffy",
+      name: "翰林院·唐寅",
+      threadId: "thread-bot-busy-fluffy",
+      projectId: "proj-alpha",
+      engine: "openbot-fluffy",
+      icon: "cloud",
+    });
+
+    const workingThreadShell = makeThreadFixture({
+      id: busyFluffy.threadId,
+      environmentId: envId,
+      projectId: busyFluffy.projectId,
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        status: "running",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const useQuietThreadShellSpy = vi
+      .mocked(useQuietThreadShell)
+      .mockImplementation((ref) =>
+        ref?.threadId === busyFluffy.threadId ? workingThreadShell : null,
+      );
+    stack.defer(() => {
+      useQuietThreadShellSpy.mockRestore();
+    });
+
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({ pinnedKeys: [], groups: [] }),
+    );
+    resetBotOrganizationCacheForTests();
+
+    await using screen = await render(
+      <div style={{ width: 256 }}>
+        <SidebarProvider>
+          <TooltipProvider>
+            <BotsSection
+              lists={[{ environmentId: envId, bots: [idleFluffy, busyFluffy], loaded: true }]}
+            />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+      { router: "/" },
+    );
+
+    const rows = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-bot-row"]'),
+    );
+    expect(rows).toHaveLength(2);
+    const idleRow = rows.find((el) => el.dataset.botId === idleFluffy.agent.id)!;
+    const busyRow = rows.find((el) => el.dataset.botId === busyFluffy.agent.id)!;
+    const idleAvatar = idleRow.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    const busyAvatar = busyRow.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+
+    // 1. Idle unpinned row hides right-side provider/model icons completely.
+    expect(idleRow.querySelector('[data-testid="sidebar-row-status"]')).toBeNull();
+    expect(idleRow.querySelector("svg[data-provider-icon]")).toBeNull();
+    expect(idleRow.querySelectorAll("svg").length).toBeLessThanOrEqual(1);
+
+    // 2. Idle OpenBot row bakes a cached 3D static raster sprite instead of staying flat 2D SVG.
+    await vi.waitFor(() => {
+      const spriteImg = idleAvatar.querySelector<HTMLImageElement>(
+        '[data-evie-static-sprite="true"] > img',
+      );
+      expect(spriteImg).not.toBeNull();
+      expect(spriteImg?.getAttribute("src")).toMatch(/^data:image\/png/);
+    });
+    expect(idleAvatar.dataset.avatarLive).toBe("false");
+    expect(idleAvatar.dataset.avatarInteractive).toBe("false");
+
+    // 3. Hovering an idle unpinned row wakes live interactive gaze, and leaving returns cleanly to cached static.
+    await userEvent.hover(idleRow);
+    await vi.waitFor(() => {
+      expect(idleAvatar.dataset.avatarLive).toBe("true");
+      expect(idleAvatar.dataset.avatarInteractive).toBe("true");
+    });
+
+    await userEvent.hover(screen.getByTestId("sidebar-bots-header"));
+    await vi.waitFor(() => {
+      expect(idleAvatar.dataset.avatarLive).toBe("false");
+      expect(idleAvatar.dataset.avatarInteractive).toBe("false");
+      expect(idleAvatar.querySelector('[data-evie-static-sprite="true"] > img')).not.toBeNull();
+    });
+
+    // 4. Working unpinned row runs live avatar animation with sky status glow, pulsing dot, and spinning icon.
+    expect(busyAvatar.dataset.avatarLive).toBe("true");
+    expect(busyAvatar.dataset.avatarState).toBe("working");
+    const busyGlow = busyRow.querySelector<HTMLElement>("[data-evie-bot-glow]");
+    expect(busyGlow?.dataset.evieBotGlow).toBe("working");
+    expect(busyRow.querySelector('[data-evie-bot-row-dot="working"]')).not.toBeNull();
+    expect(busyRow.querySelector('[data-status-icon-spinning="true"]')).not.toBeNull();
+    expect(
+      busyRow.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
+    ).toBe("working");
   });
 });

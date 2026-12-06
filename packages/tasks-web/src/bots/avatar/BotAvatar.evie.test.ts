@@ -7,7 +7,12 @@ import {
   openBotDefFor,
   openBotStateForState,
 } from "./avatarCatalog.ts";
-import { EVIE_OPENBOT_POSES } from "./openBotPoses.ts";
+import {
+  EVIE_OPENBOT_COMPACT_HOVER_POSE,
+  EVIE_OPENBOT_COMPACT_POSES,
+  EVIE_OPENBOT_HOVER_POSE,
+  EVIE_OPENBOT_POSES,
+} from "./openBotPoses.ts";
 
 function makePoseContext(t: number): OpenBotPoseContext {
   const base = {
@@ -147,5 +152,48 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
     expect(blockedPose.pitch).toBeLessThan(0);
     expect(blockedPose.gazeY).toBeGreaterThan(0.2);
     expect(blockedPose.squintR).toBeGreaterThan(blockedPose.squintL ?? 0);
+  });
+
+  it("amplifies compact 26px OpenBot poses and provides a gaze-compatible hover perk-up pose", () => {
+    const nonIdleStates = ["thinking", "working", "waiting", "done", "blocked"] as const;
+
+    for (const state of nonIdleStates) {
+      const compactPose = openBotStateForState(state, { size: 26 });
+      expect(compactPose).toBe(EVIE_OPENBOT_COMPACT_POSES[state]);
+      // Hovering a busy bot preserves its task state pose rather than overriding it with idle hover.
+      expect(openBotStateForState(state, { size: 26, hovered: true })).toBe(
+        EVIE_OPENBOT_COMPACT_POSES[state],
+      );
+      const sample = EVIE_OPENBOT_COMPACT_POSES[state].pose(makePoseContext(0.35));
+      expect(sample.ribbons).toBe(0);
+      expect(sample.cage).toBe(0);
+      expect(sample.sweep).toBe(0);
+      expect(sample.marks).toEqual([]);
+    }
+
+    // Compact 26px working bounce and tilt are substantially more legible than large hero scale.
+    const largeWorking = EVIE_OPENBOT_POSES.working.pose(makePoseContext(0.145));
+    const compactWorking = EVIE_OPENBOT_COMPACT_POSES.working.pose(makePoseContext(0.145));
+    expect(Math.abs(compactWorking.lift ?? 0)).toBeGreaterThan(
+      Math.abs(largeWorking.lift ?? 0) * 2,
+    );
+
+    // Idle hover resolves to dedicated perk-up poses that keep eyes open so pointer gaze works.
+    expect(openBotStateForState("idle", { size: 74, hovered: true })).toBe(EVIE_OPENBOT_HOVER_POSE);
+    expect(openBotStateForState("idle", { size: 26, hovered: true })).toBe(
+      EVIE_OPENBOT_COMPACT_HOVER_POSE,
+    );
+    const earlyHover = EVIE_OPENBOT_COMPACT_HOVER_POSE.pose({
+      ...makePoseContext(0.18),
+      stateAge: 0.18,
+    });
+    const settledHover = EVIE_OPENBOT_COMPACT_HOVER_POSE.pose({
+      ...makePoseContext(1.2),
+      stateAge: 1.2,
+    });
+    expect(earlyHover.lift).toBeLessThan(settledHover.lift ?? 0);
+    expect(earlyHover.eyes).toEqual({ arc: 0, slit: 0 });
+    expect(earlyHover.ribbons).toBe(0);
+    expect(earlyHover.marks).toEqual([]);
   });
 });
