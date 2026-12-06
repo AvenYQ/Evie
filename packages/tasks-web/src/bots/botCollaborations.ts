@@ -74,7 +74,7 @@ function taskStatusToCollaborationStatus(
 ): BotCollaborationStatus {
   if (latestRun && latestRun.completedAt === null) return "live";
   const lower = status.trim().toLowerCase();
-  if (lower === "needs you" || lower === "needs review" || lower === "waiting") return "waiting";
+  if (lower === "needs you" || lower === "waiting") return "waiting";
   if (
     lower === "failed" ||
     lower === "blocked" ||
@@ -85,6 +85,7 @@ function taskStatusToCollaborationStatus(
     return "failed";
   }
   if (isTaskCompletedStatus(status) || latestRun?.status === "completed") return "done";
+  if (lower === "needs review") return "waiting";
   if (sameTaskStatus(status, "In Progress")) return "live";
   return "queued";
 }

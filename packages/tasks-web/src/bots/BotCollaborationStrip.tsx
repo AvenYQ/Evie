@@ -18,9 +18,8 @@ import {
 import { useBots } from "./botData.tsx";
 
 /**
- * Renders ONE quiet centered whisper when a receiver Bot is handling delegated work from another
- * Bot (live on any chat, or recent on an empty chat). Outgoing chats stay clean and rely on inline
- * timeline whispers ("已发消息给 ...").
+ * Renders ONE quiet centered whisper on a receiver Bot's chat: active incoming work on any chat,
+ * or accurate closed-loop status ("Replied to [Bot]") on an empty chat.
  */
 export function BotCollaborationStripView({
   items,
@@ -33,15 +32,29 @@ export function BotCollaborationStripView({
 }) {
   const gt = useGT();
   const incomingItems = items.filter((item) => item.direction === "incoming");
-  const visibleItems = isEmptyMainChat
-    ? incomingItems
-    : incomingItems.filter((item) => item.status === "live" || item.status === "waiting");
+  const activeIncoming = incomingItems.filter(
+    (item) => item.status === "live" || item.status === "waiting",
+  );
+  const visibleItems =
+    activeIncoming.length > 0 ? activeIncoming : isEmptyMainChat ? incomingItems : [];
   if (visibleItems.length === 0) return null;
 
   const primary = visibleItems[0]!;
-  const isLive = primary.status === "live" || primary.status === "waiting";
+  const isLive = primary.status === "live";
+  const isWaiting = primary.status === "waiting";
+  const isFailed = primary.status === "failed";
+  const isQueued = primary.status === "queued";
   const canOpen = primary.targetThreadId !== null;
   const remainingCount = visibleItems.length - 1;
+  const statusPrefix = isLive
+    ? gt`Handling task from`
+    : isWaiting
+      ? gt`Waiting on`
+      : isFailed
+        ? gt`Blocked on`
+        : isQueued
+          ? gt`Queued task from`
+          : gt`Replied to`;
 
   return (
     <div
@@ -51,21 +64,26 @@ export function BotCollaborationStripView({
       <button
         type="button"
         data-testid="bot-collaboration-open-live"
+        data-collaboration-status={primary.status}
         disabled={!canOpen}
         onClick={() => {
           if (canOpen) onOpenItem(primary);
         }}
         className={cn(
-          "inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/55 bg-card/55 px-3 py-1.5 text-xs text-muted-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+          "inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/55 bg-card/55 px-3 py-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+          isFailed ? "text-destructive/85" : "text-muted-foreground",
           canOpen
-            ? "cursor-pointer hover:border-border hover:bg-accent/55 hover:text-foreground"
+            ? isFailed
+              ? "cursor-pointer hover:border-border hover:bg-accent/55 hover:text-destructive"
+              : "cursor-pointer hover:border-border hover:bg-accent/55 hover:text-foreground"
             : "cursor-default",
         )}
       >
         {isLive ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
-        <span className="shrink-0">
-          {primary.direction === "incoming" ? gt`Handling task from` : gt`Collaborating with`}
-        </span>
+        {isWaiting ? (
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
+        ) : null}
+        <span className="shrink-0">{statusPrefix}</span>
         <span className="inline-flex min-w-0 items-center gap-1 font-medium text-foreground/90">
           {primary.peerBot ? (
             <BotAvatar

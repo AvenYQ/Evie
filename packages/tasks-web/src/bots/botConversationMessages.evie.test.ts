@@ -208,6 +208,7 @@ Finish as before: release the task in your final task_update, or end with a fenc
 
     for (const state of [fromSender, fromReceiver]) {
       expect(state.isResponderWorking).toBe(false);
+      expect(state.closureStatus).toBe("replied");
       expect(state.messages).toHaveLength(2);
       expect(state.messages[0]?.speaker.name).toBe("内阁首辅·张居正");
       expect(state.messages[0]?.speaker.accentColor).toBe("#4A86E8");
@@ -257,6 +258,261 @@ Finish as before: release the task in your final task_update, or end with a fenc
     expect(state.messages).toHaveLength(1);
     expect(state.messages[0]?.speaker.name).toBe("内阁首辅·张居正");
     expect(state.isResponderWorking).toBe(true);
+    expect(state.closureStatus).toBeNull();
+  });
+
+  it("extracts final task_update release output as the responder reply even when the run was interrupted upon release", () => {
+    const zhang = makeBot("agent-zhang", "内阁首辅·张居正", "#4A86E8");
+    const xu = makeBot("agent-xu", "历局·徐光启", "#4E9A74");
+
+    const turnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "item-1",
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("task-agent-message:run-1"),
+        text: "Assigned task:\n- title: Evie 正式发版\n\nDescription:\n跑门禁打包并发布 GitHub Release。\n\nMetadata:\n(none)",
+      }),
+      makeTurnItem({
+        id: "item-2",
+        ordinal: 2,
+        type: "dynamic_tool",
+        toolName: "t3-code.task_update",
+        input: {
+          id: "task-release",
+          status: "In Progress",
+          output: "正在执行前置净态核查。",
+        },
+      }),
+      makeTurnItem({
+        id: "item-3",
+        ordinal: 3,
+        type: "assistant_message",
+        messageId: MessageId.make("msg-pre-release"),
+        text: "线上回执已核验无误。接下来读取当前任务状态并写入最终发版回执。",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "item-4",
+        ordinal: 4,
+        type: "dynamic_tool",
+        toolName: "t3-code.task_update",
+        input: {
+          id: "task-release",
+          assigneeAgentRunId: null,
+          status: "To Verify",
+          output: "### 发版结果（已正式上线）\n- 新版本号：`0.1.14-nightly.20261206.5225`",
+        },
+      }),
+    ];
+
+    const projection = {
+      messages: [],
+      turnItems,
+      visibleTurnItems: turnItems.map((item) => ({ item, visibility: "local" as const })),
+      // TaskAgentService.releaseRun interrupts the provider turn immediately after task_update releases the task.
+      runs: [{ id: RunId.make("run-1"), ordinal: 1, status: "interrupted" }],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const state = buildBotDialogueState(projection, {
+      currentBot: xu,
+      peerBot: zhang,
+      peerName: zhang.agent.name,
+      direction: "incoming",
+    });
+
+    expect(state.isResponderWorking).toBe(false);
+    expect(state.endedWithoutReply).toBeNull();
+    expect(state.closureStatus).toBe("replied");
+    expect(state.messages).toHaveLength(2);
+    expect(state.messages[1]?.text).toBe(
+      "### 发版结果（已正式上线）\n- 新版本号：`0.1.14-nightly.20261206.5225`",
+    );
+  });
+
+  it("preserves both turns across task_update release with output and continuation release without output", () => {
+    const zhang = makeBot("agent-zhang", "内阁首辅·张居正", "#4A86E8");
+    const xu = makeBot("agent-xu", "历局·徐光启", "#4E9A74");
+
+    const turnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "r1-user",
+        ordinal: 1,
+        runId: RunId.make("run-1"),
+        type: "user_message",
+        messageId: MessageId.make("task-agent-message:run-1"),
+        text: "Assigned task:\n- title: 合流代码\n\nDescription:\n合入 evie/main 并推送。\n\nMetadata:\n(none)",
+      }),
+      makeTurnItem({
+        id: "r1-interim",
+        ordinal: 2,
+        runId: RunId.make("run-1"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-r1-interim"),
+        text: "正在准备写入任务回执...",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "r1-release",
+        ordinal: 3,
+        runId: RunId.make("run-1"),
+        type: "dynamic_tool",
+        toolName: "t3-code.task_update",
+        input: {
+          id: "task-merge",
+          assigneeAgentRunId: null,
+          output: "已完成变基与快进合入 `origin/evie/main`。",
+        },
+      }),
+      makeTurnItem({
+        id: "r2-user",
+        ordinal: 4,
+        runId: RunId.make("run-2"),
+        type: "user_message",
+        messageId: MessageId.make("task-agent-message:run-2"),
+        text: "Task-agent run continued:\nFinish as before: release the task.\n\n是否已经正式发版？",
+      }),
+      makeTurnItem({
+        id: "r2-reply",
+        ordinal: 5,
+        runId: RunId.make("run-2"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-r2-reply"),
+        text: "启禀陛下：尚未发版，仅完成了代码合入与推送。",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "r2-release",
+        ordinal: 6,
+        runId: RunId.make("run-2"),
+        type: "dynamic_tool",
+        toolName: "t3-code.task_update",
+        input: {
+          id: "task-merge",
+          assigneeAgentRunId: null,
+        },
+      }),
+    ];
+
+    const projection = {
+      messages: [],
+      turnItems,
+      visibleTurnItems: turnItems.map((item) => ({ item, visibility: "local" as const })),
+      runs: [
+        { id: RunId.make("run-1"), ordinal: 1, status: "interrupted" },
+        { id: RunId.make("run-2"), ordinal: 2, status: "interrupted" },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const state = buildBotDialogueState(projection, {
+      currentBot: xu,
+      peerBot: zhang,
+      peerName: zhang.agent.name,
+      direction: "incoming",
+    });
+
+    expect(state.isResponderWorking).toBe(false);
+    expect(state.closureStatus).toBe("replied");
+    expect(state.messages).toHaveLength(4);
+    expect(state.messages[1]?.text).toBe("已完成变基与快进合入 `origin/evie/main`。");
+    expect(state.messages[2]?.text).toBe("是否已经正式发版？");
+    expect(state.messages[3]?.text).toBe("启禀陛下：尚未发版，仅完成了代码合入与推送。");
+  });
+
+  it("handles zero-assistant-message task_update releases and blocked task_update releases cleanly", () => {
+    const zhang = makeBot("agent-zhang", "内阁首辅·张居正", "#4A86E8");
+    const xu = makeBot("agent-xu", "历局·徐光启", "#4E9A74");
+
+    const blockedItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "b-user",
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("task-agent-message:run-blocked"),
+        text: "Assigned task:\n- title: 发布构建\n\nDescription:\n执行发版。\n\nMetadata:\n(none)",
+      }),
+      makeTurnItem({
+        id: "b-release",
+        ordinal: 2,
+        type: "dynamic_tool",
+        toolName: "mcp_t3-code_tool_call",
+        input: {
+          name: "task_update",
+          arguments: {
+            id: "task-blocked",
+            assigneeAgentRunId: null,
+            status: "Blocked",
+            output: "缺少 GitHub Release 发布令牌，无法继续。",
+          },
+        },
+      }),
+    ];
+
+    const blockedState = buildBotDialogueState(
+      {
+        messages: [],
+        turnItems: blockedItems,
+        visibleTurnItems: blockedItems.map((item) => ({ item, visibility: "local" as const })),
+        runs: [{ id: RunId.make("run-1"), ordinal: 1, status: "interrupted" }],
+      } as unknown as OrchestrationV2ThreadProjection,
+      {
+        currentBot: xu,
+        peerBot: zhang,
+        peerName: zhang.agent.name,
+        direction: "incoming",
+      },
+    );
+
+    expect(blockedState.isResponderWorking).toBe(false);
+    expect(blockedState.endedWithoutReply).toBeNull();
+    expect(blockedState.closureStatus).toBe("blocked");
+    expect(blockedState.messages).toHaveLength(2);
+    expect(blockedState.messages[1]?.text).toBe("缺少 GitHub Release 发布令牌，无法继续。");
+  });
+
+  it("ignores in-progress task_update tool calls while the responder run is still live", () => {
+    const zhang = makeBot("agent-zhang", "内阁首辅·张居正", "#4A86E8");
+    const xu = makeBot("agent-xu", "历局·徐光启", "#4E9A74");
+
+    const liveItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "l-user",
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("task-agent-message:run-live"),
+        text: "Assigned task:\n- title: 门禁校验\n\nDescription:\n运行全套门禁。\n\nMetadata:\n(none)",
+      }),
+      makeTurnItem({
+        id: "l-progress",
+        ordinal: 2,
+        type: "dynamic_tool",
+        toolName: "t3-code.task_update",
+        input: {
+          id: "task-live",
+          status: "In Progress",
+          output: "[进行中] 正在运行 verify.sh...",
+        },
+      }),
+    ];
+
+    const liveState = buildBotDialogueState(
+      {
+        messages: [],
+        turnItems: liveItems,
+        visibleTurnItems: liveItems.map((item) => ({ item, visibility: "local" as const })),
+        runs: [{ id: RunId.make("run-1"), ordinal: 1, status: "running" }],
+      } as unknown as OrchestrationV2ThreadProjection,
+      {
+        currentBot: xu,
+        peerBot: zhang,
+        peerName: zhang.agent.name,
+        direction: "incoming",
+      },
+    );
+
+    expect(liveState.messages).toHaveLength(1);
+    expect(liveState.isResponderWorking).toBe(true);
+    expect(liveState.closureStatus).toBeNull();
   });
 
   it("formats Chinese timestamp dividers and detects 10-minute / day boundaries", () => {

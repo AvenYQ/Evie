@@ -228,8 +228,41 @@ export function BotDialogueStream({
           </DialogueBubbleRow>
         ) : null}
 
-        {dialogue.endedWithoutReply !== null ? (
-          <div className="py-2 text-center text-xs text-muted-foreground/75">
+        {dialogue.closureStatus === "replied" ? (
+          <div
+            data-testid="bot-dialogue-closure"
+            data-closure-status="replied"
+            className="flex items-center justify-center gap-1.5 py-2 text-xs text-muted-foreground/85"
+          >
+            <span className="shrink-0">{gt`Replied to`}</span>
+            <span className="inline-flex min-w-0 items-center gap-1 font-medium text-foreground/85">
+              {dialogue.initiator.bot ? (
+                <BotAvatar
+                  botId={dialogue.initiator.bot.agent.id}
+                  appearance={dialogue.initiator.bot.appearance}
+                  size={15}
+                  state="idle"
+                />
+              ) : (
+                <BotIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              )}
+              <span className="truncate">{dialogue.initiator.name}</span>
+            </span>
+          </div>
+        ) : dialogue.closureStatus === "blocked" || dialogue.closureStatus === "cancelled" ? (
+          <div
+            data-testid="bot-dialogue-closure"
+            data-closure-status={dialogue.closureStatus}
+            className="py-2 text-center text-xs text-muted-foreground/75"
+          >
+            {dialogue.closureStatus === "blocked" ? gt`blocked` : gt`Cancelled`}
+          </div>
+        ) : dialogue.endedWithoutReply !== null ? (
+          <div
+            data-testid="bot-dialogue-closure"
+            data-closure-status={dialogue.endedWithoutReply === "failed" ? "blocked" : "cancelled"}
+            className="py-2 text-center text-xs text-muted-foreground/75"
+          >
             {dialogue.endedWithoutReply === "failed" ? gt`blocked` : gt`Cancelled`}
           </div>
         ) : null}

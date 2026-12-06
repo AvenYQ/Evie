@@ -19,12 +19,15 @@ export interface BotDialogueMessage {
   readonly streaming: boolean;
 }
 
+export type BotDialogueClosureStatus = "replied" | "blocked" | "cancelled" | null;
+
 export interface BotDialogueState {
   readonly initiator: BotDialogueSpeaker;
   readonly responder: BotDialogueSpeaker;
   readonly messages: ReadonlyArray<BotDialogueMessage>;
   readonly isResponderWorking: boolean;
   readonly endedWithoutReply: "failed" | "interrupted" | "cancelled" | null;
+  readonly closureStatus: BotDialogueClosureStatus;
 }
 
 const TASK_SECTION_BOUNDARY_RE =
@@ -149,6 +152,76 @@ function isActiveRunStatus(status: string | undefined): boolean {
   return status === "running" || status === "queued" || status === "starting";
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isTaskUpdateToolName(toolName: string | null | undefined): boolean {
+  if (!toolName) return false;
+  return /(?:^|[.:/_\s-])task_update$/i.test(toolName.trim());
+}
+
+const RELEASE_TASK_STATUSES = new Set([
+  "done",
+  "completed",
+  "cancelled",
+  "canceled",
+  "blocked",
+  "needs review",
+  "to verify",
+  "needs you",
+]);
+
+interface TaskUpdateRelease {
+  readonly output: string | null;
+  readonly blocked: boolean;
+}
+
+function extractTaskUpdateInput(
+  item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+): Record<string, unknown> | null {
+  if (!isRecord(item.input)) return null;
+  if (isTaskUpdateToolName(item.toolName)) {
+    return isRecord(item.input.args) ? item.input.args : item.input;
+  }
+  if (
+    typeof item.input.name === "string" &&
+    isTaskUpdateToolName(item.input.name) &&
+    isRecord(item.input.arguments)
+  ) {
+    return item.input.arguments;
+  }
+  return null;
+}
+
+/**
+ * Extracts a task-agent's final deliverable from a completed `task_update` tool call that releases
+ * ownership (`assigneeAgentRunId: null`) or transitions the task to a terminal/handoff status.
+ * Because `TaskAgentService.releaseRun` immediately interrupts the turn once the task is released,
+ * this `output` is the real final reply sent back to the initiating Bot.
+ */
+function extractTaskUpdateRelease(
+  item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+): TaskUpdateRelease | null {
+  if (item.status !== "completed") return null;
+  const args = extractTaskUpdateInput(item);
+  if (args === null) return null;
+
+  const rawStatus = typeof args.status === "string" ? args.status.trim().toLowerCase() : "";
+  const releasedAssignment =
+    Object.prototype.hasOwnProperty.call(args, "assigneeAgentRunId") &&
+    args.assigneeAgentRunId === null;
+  const terminalStatus = rawStatus.length > 0 && RELEASE_TASK_STATUSES.has(rawStatus);
+  if (!releasedAssignment && !terminalStatus) return null;
+
+  const rawOutput = typeof args.output === "string" ? args.output : null;
+  const cleanedOutput = rawOutput !== null ? cleanResponderMessageText(rawOutput) : null;
+  return {
+    output: cleanedOutput,
+    blocked: rawStatus === "blocked",
+  };
+}
+
 /**
  * Projects a Bot collaboration thread into a two-person chat record (stripped initiator brief +
  * final responder answers only, no tool logs or reasoning).
@@ -181,31 +254,44 @@ export function buildBotDialogueState(
       : projection.turnItems;
   const orderedItems = [...rawItems].toSorted((a, b) => a.ordinal - b.ordinal);
 
-  const messages: BotDialogueMessage[] = [];
-  let pendingReply: {
+  interface PendingBotReply {
     readonly id: string;
     readonly text: string;
     readonly timestampMs: number | null;
     readonly runId: OrchestrationV2TurnItem["runId"];
     readonly streaming: boolean;
-  } | null = null;
+    readonly fromTaskRelease: boolean;
+  }
+
+  const messages: BotDialogueMessage[] = [];
+  const turnState: {
+    pendingReply: PendingBotReply | null;
+    releasedByTaskUpdate: boolean;
+    blockedByTaskUpdate: boolean;
+  } = {
+    pendingReply: null,
+    releasedByTaskUpdate: false,
+    blockedByTaskUpdate: false,
+  };
 
   const flushPendingReply = () => {
-    if (pendingReply === null) return;
+    if (turnState.pendingReply === null) return;
     messages.push({
-      id: pendingReply.id,
+      id: turnState.pendingReply.id,
       role: "responder",
       speaker: responder,
-      text: pendingReply.text,
-      timestampMs: pendingReply.timestampMs,
+      text: turnState.pendingReply.text,
+      timestampMs: turnState.pendingReply.timestampMs,
       streaming: false,
     });
-    pendingReply = null;
+    turnState.pendingReply = null;
   };
 
   for (const item of orderedItems) {
     if (item.type === "user_message") {
       flushPendingReply();
+      turnState.releasedByTaskUpdate = false;
+      turnState.blockedByTaskUpdate = false;
       const rawText = item.text || messageTextById.get(item.messageId) || "";
       const cleaned = cleanInitiatorMessageText(rawText, item.messageId);
       if (cleaned !== null) {
@@ -221,49 +307,83 @@ export function buildBotDialogueState(
       continue;
     }
 
+    if (item.type === "dynamic_tool") {
+      const release = extractTaskUpdateRelease(item);
+      if (release !== null) {
+        turnState.releasedByTaskUpdate = true;
+        turnState.blockedByTaskUpdate = release.blocked;
+        if (release.output !== null) {
+          turnState.pendingReply = {
+            id: item.id,
+            text: release.output,
+            timestampMs: itemTimestampMs(item),
+            runId: item.runId,
+            streaming: false,
+            fromTaskRelease: true,
+          };
+        } else if (turnState.pendingReply !== null) {
+          turnState.pendingReply = { ...turnState.pendingReply, fromTaskRelease: true };
+        }
+      }
+      continue;
+    }
+
     if (item.type === "assistant_message") {
+      // Do not let a truncated post-release narration overwrite an already-delivered task_update report.
+      if (
+        turnState.releasedByTaskUpdate &&
+        turnState.pendingReply !== null &&
+        turnState.pendingReply.fromTaskRelease &&
+        turnState.pendingReply.runId === item.runId
+      ) {
+        continue;
+      }
       const rawText = item.text || messageTextById.get(item.messageId) || "";
       const cleaned = cleanResponderMessageText(rawText);
       if (cleaned !== null) {
-        pendingReply = {
+        turnState.pendingReply = {
           id: item.id,
           text: cleaned,
           timestampMs: itemTimestampMs(item),
           runId: item.runId,
           streaming: item.streaming,
+          fromTaskRelease: false,
         };
       }
     }
   }
 
   let isResponderWorking = false;
-  if (pendingReply !== null) {
-    const replyRun = pendingReply.runId !== null ? runById.get(pendingReply.runId) : null;
+  if (turnState.pendingReply !== null) {
+    const replyRun =
+      turnState.pendingReply.runId !== null ? runById.get(turnState.pendingReply.runId) : null;
     const replyRunActive =
-      replyRun !== undefined && replyRun !== null
+      !turnState.pendingReply.fromTaskRelease &&
+      (replyRun !== undefined && replyRun !== null
         ? isActiveRunStatus(replyRun.status)
-        : isThreadRunning;
+        : isThreadRunning);
     if (!replyRunActive) {
       flushPendingReply();
-    } else if (pendingReply.streaming) {
+    } else if (turnState.pendingReply.streaming) {
       messages.push({
-        id: pendingReply.id,
+        id: turnState.pendingReply.id,
         role: "responder",
         speaker: responder,
-        text: pendingReply.text,
-        timestampMs: pendingReply.timestampMs,
+        text: turnState.pendingReply.text,
+        timestampMs: turnState.pendingReply.timestampMs,
         streaming: true,
       });
     } else {
       // Mid-run between tools after an interim status note: keep the chat clean with a typing indicator.
       isResponderWorking = true;
     }
-  } else if (isThreadRunning) {
+  } else if (isThreadRunning && !turnState.releasedByTaskUpdate) {
     isResponderWorking = true;
   }
 
   const endedWithoutReply: BotDialogueState["endedWithoutReply"] =
     !isResponderWorking &&
+    !turnState.releasedByTaskUpdate &&
     messages.at(-1)?.role === "initiator" &&
     latestRun !== null &&
     (latestRun.status === "failed" ||
@@ -272,12 +392,32 @@ export function buildBotDialogueState(
       ? latestRun.status
       : null;
 
+  const closureStatus: BotDialogueClosureStatus = isResponderWorking
+    ? null
+    : turnState.blockedByTaskUpdate
+      ? "blocked"
+      : endedWithoutReply !== null
+        ? endedWithoutReply === "failed"
+          ? "blocked"
+          : "cancelled"
+        : messages.at(-1)?.role === "responder"
+          ? !turnState.releasedByTaskUpdate && latestRun?.status === "failed"
+            ? "blocked"
+            : !turnState.releasedByTaskUpdate &&
+                (latestRun?.status === "cancelled" || latestRun?.status === "interrupted")
+              ? "cancelled"
+              : "replied"
+          : turnState.releasedByTaskUpdate
+            ? "replied"
+            : null;
+
   return {
     initiator,
     responder,
     messages,
     isResponderWorking,
     endedWithoutReply,
+    closureStatus,
   };
 }
 

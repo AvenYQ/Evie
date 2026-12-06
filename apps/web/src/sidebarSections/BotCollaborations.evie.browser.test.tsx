@@ -312,6 +312,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                         ],
                         isResponderWorking: false,
                         endedWithoutReply: null,
+                        closureStatus: "replied",
                       }}
                     />
                   </BotConversationOverlayView>
@@ -375,6 +376,10 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       expect(
         screen.container.querySelector('[data-testid="bot-dialogue-timestamp"]')?.textContent,
       ).toBe("12月6日周日 04:49");
+      const dialogueClosure = screen.getByTestId("bot-dialogue-closure");
+      await expect.element(dialogueClosure).toBeVisible();
+      expect(dialogueClosure.element().textContent ?? "").toContain("已回复");
+      expect(dialogueClosure.element().textContent ?? "").toContain("内阁首辅·张居正");
       const closeBtn = screen.getByTestId("bot-conversation-close");
       await expect.element(closeBtn).toBeVisible();
 
@@ -617,5 +622,105 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     expect(peerButtons).toHaveLength(2);
     await userEvent.click(peerButtons[1]!);
     expect(onOpenThread).toHaveBeenCalledWith("run-thread-lu");
+  });
+
+  it("shows closed-loop '已回复' banner when all incoming tasks are done and isolates active count when a live task exists", async () => {
+    const envId = EnvironmentId.make("local");
+    const zhang = makeBot(
+      "bot:zhang-closure",
+      "内阁首辅·张居正",
+      "统筹协调",
+      "thread-zhang-closure",
+      "official-hat",
+      "#8B6CE8",
+      "openbot-fluffy",
+    );
+    const doneItem1 = {
+      key: "task:done-1",
+      kind: "delegated_task" as const,
+      direction: "incoming" as const,
+      status: "done" as const,
+      peerBot: zhang,
+      peerName: zhang.agent.name,
+      title: "正式发版",
+      sentPreview: "执行发版",
+      replyPreview: "已正式发版上线",
+      targetThreadId: ThreadId.make("run-done-1"),
+      peerChatThreadId: zhang.threadId,
+      exchangeCount: 1,
+      updatedAt: "2026-12-06T01:33:00.000Z",
+    };
+    const doneItem2 = {
+      ...doneItem1,
+      key: "task:done-2",
+      targetThreadId: ThreadId.make("run-done-2"),
+      updatedAt: "2026-12-06T01:20:00.000Z",
+    };
+    const liveItem = {
+      ...doneItem1,
+      key: "task:live-1",
+      status: "live" as const,
+      targetThreadId: ThreadId.make("run-live-1"),
+      updatedAt: "2026-12-06T01:40:00.000Z",
+    };
+    const failedItem = {
+      ...doneItem1,
+      key: "task:failed-1",
+      status: "failed" as const,
+      targetThreadId: ThreadId.make("run-failed-1"),
+      updatedAt: "2026-12-06T01:35:00.000Z",
+    };
+
+    await using screen = await render(
+      <TooltipProvider>
+        <div className="flex flex-col gap-3 bg-background p-4 text-foreground">
+          <div data-testid="case-all-done">
+            <BotCollaborationStripView
+              items={[doneItem1, doneItem2]}
+              isEmptyMainChat
+              onOpenItem={() => {}}
+            />
+          </div>
+          <div data-testid="case-one-live-plus-done">
+            <BotCollaborationStripView
+              items={[liveItem, doneItem1, doneItem2]}
+              isEmptyMainChat
+              onOpenItem={() => {}}
+            />
+          </div>
+          <div data-testid="case-failed">
+            <BotCollaborationStripView items={[failedItem]} isEmptyMainChat onOpenItem={() => {}} />
+          </div>
+        </div>
+      </TooltipProvider>,
+      { locale: "zh", router: `/${envId}/thread-xu` },
+    );
+
+    const allDoneText = screen.getByTestId("case-all-done").element().textContent ?? "";
+    expect(allDoneText).toContain("已回复");
+    expect(allDoneText).toContain("内阁首辅·张居正");
+    expect(allDoneText).toContain("+1");
+    expect(allDoneText).not.toContain("正在处理来自");
+    expect(
+      screen
+        .getByTestId("case-all-done")
+        .element()
+        .querySelector('[data-collaboration-status="done"]'),
+    ).not.toBeNull();
+    expect(screen.getByTestId("case-all-done").element().querySelector(".bg-primary")).toBeNull();
+
+    const livePlusDoneText =
+      screen.getByTestId("case-one-live-plus-done").element().textContent ?? "";
+    expect(livePlusDoneText).toContain("正在处理来自");
+    expect(livePlusDoneText).toContain("内阁首辅·张居正");
+    expect(livePlusDoneText).not.toContain("+2");
+    expect(
+      screen.getByTestId("case-one-live-plus-done").element().querySelector(".bg-primary"),
+    ).not.toBeNull();
+
+    const failedText = screen.getByTestId("case-failed").element().textContent ?? "";
+    expect(failedText).toContain("执行受阻");
+    expect(failedText).toContain("内阁首辅·张居正");
+    expect(failedText).not.toContain("正在处理来自");
   });
 });

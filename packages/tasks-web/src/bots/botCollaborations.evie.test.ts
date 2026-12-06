@@ -218,4 +218,61 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
     expect(zhItems[0]?.peerName).toBe("子智能体");
     expect(zhItems[0]?.title).toBe("子智能体");
   });
+
+  it("marks completed runs handed back as Needs Review as done instead of waiting/live", () => {
+    const lead = makeBot("bot:lead", "内阁首辅·张居正", "thread-lead", "统筹协调");
+    const xu = makeBot("bot:xu", "历局·徐光启", "thread-xu", "研发主官");
+
+    const completedRun = (id: string, taskId: string, threadId: string) =>
+      ({
+        id: TaskAgentRunId.make(id),
+        taskId: TaskId.make(taskId),
+        agentId: xu.agent.id,
+        threadId: ThreadId.make(threadId),
+        status: "completed",
+        startedAt: IsoDateTime.make("2026-12-06T01:20:00.000Z"),
+        completedAt: IsoDateTime.make("2026-12-06T01:30:00.000Z"),
+      }) as unknown as TaskAgentRun;
+
+    const runReview = completedRun("run-review", "task-review", "thread-run-review");
+    const runNeedsYou = completedRun("run-needs-you", "task-needs-you", "thread-run-needs-you");
+
+    const items = buildBotCollaborations({
+      currentBot: xu,
+      bots: [lead, xu],
+      tasks: [
+        {
+          id: TaskId.make("task-review"),
+          title: "发版验收",
+          description: "执行发版并交卷",
+          output: "已正式发版上线",
+          status: "Needs Review",
+          tags: [`bot:${xu.agent.id}`],
+          audience: "agent",
+          sourceThreadId: lead.threadId,
+          updatedAt: "2026-12-06T01:30:00.000Z",
+          latestRun: runReview,
+        },
+        {
+          id: TaskId.make("task-needs-you"),
+          title: "待确认事项",
+          description: "请确认选项",
+          output: "需要确认部署目标",
+          status: "Needs You",
+          tags: [`bot:${xu.agent.id}`],
+          audience: "agent",
+          sourceThreadId: lead.threadId,
+          updatedAt: "2026-12-06T01:25:00.000Z",
+          latestRun: runNeedsYou,
+        },
+      ],
+      runs: [runReview, runNeedsYou],
+      projection: null,
+    });
+
+    const reviewItem = items.find((item) => item.targetThreadId === runReview.threadId);
+    const needsYouItem = items.find((item) => item.targetThreadId === runNeedsYou.threadId);
+    expect(reviewItem?.status).toBe("done");
+    expect(needsYouItem?.status).toBe("waiting");
+  });
 });
