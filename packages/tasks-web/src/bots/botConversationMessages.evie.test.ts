@@ -36,13 +36,17 @@ function makeBot(id: string, name: string, color: string): Bot {
   } as unknown as Bot;
 }
 
-function makeTurnItem(
-  overrides: Partial<OrchestrationV2TurnItem> & {
-    readonly id: string;
-    readonly ordinal: number;
-    readonly type: OrchestrationV2TurnItem["type"];
-  },
-): OrchestrationV2TurnItem {
+type TurnItemOverrides = OrchestrationV2TurnItem extends infer Item
+  ? Item extends OrchestrationV2TurnItem
+    ? Omit<Partial<Item>, "id"> & {
+        readonly id: string;
+        readonly ordinal: number;
+        readonly type: Item["type"];
+      }
+    : never
+  : never;
+
+function makeTurnItem(overrides: TurnItemOverrides): OrchestrationV2TurnItem {
   const now = DateTime.makeUnsafe("2026-12-06T04:49:00.000Z");
   return {
     threadId: ThreadId.make("run-thread-1"),

@@ -603,7 +603,7 @@ const make = Effect.gen(function* () {
         },
       });
     },
-    (effect) => effect.pipe(Effect.catchCause(() => Effect.void)),
+    (effect) => Effect.ignoreCause(effect),
   );
 
   // Persistent read-only resolver so read-only worker enforcement survives server restarts.
