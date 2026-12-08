@@ -1,4 +1,5 @@
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
+import { resolveSidebarRadarState } from "~/weft/sidebarRadar";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
@@ -884,6 +885,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
+  const weftRadarState = resolveSidebarRadarState(status, isUnread, props.isActive);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -1515,7 +1517,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       />
     ) : (
-      <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
+      <span
+        data-weft-row-status={topStatus.icon}
+        className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}
+      >
         <TopStatusIcon icon={topStatus.icon} className="size-4" />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
@@ -1742,6 +1747,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
+              data-weft-radar-state={weftRadarState}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
@@ -1849,6 +1855,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ) : inFolder && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     <span
+                      data-weft-row-status={topStatus.icon}
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
                         topStatus.className,
@@ -1984,6 +1991,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             tabIndex={0}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
+            data-weft-radar-state={weftRadarState}
             aria-label={accessibility.label}
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"

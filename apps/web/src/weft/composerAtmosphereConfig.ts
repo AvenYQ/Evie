@@ -21,6 +21,10 @@ export type ComposerWeatherMode =
 
 export type ComposerGlowPalette = "gemini" | "aurora" | "prism" | "neon" | "theme";
 
+export type SidebarRadarStyle = "hairline" | "mist" | "left-bar";
+
+export type SidebarRadarTint = "monochrome" | "follow";
+
 export interface ResolvedWeatherCity {
   readonly name: string;
   readonly latitude: number;
@@ -35,11 +39,18 @@ export interface ComposerAtmosphereConfig {
   readonly glowEnabled: boolean;
   readonly glowPalette: ComposerGlowPalette;
   readonly glowSpeed: number;
+  readonly glowThickness: number;
+  readonly glowContextHorizon: boolean;
   readonly glowPreview: boolean;
+  readonly sidebarRadarEnabled: boolean;
+  readonly sidebarRadarStyle: SidebarRadarStyle;
+  readonly sidebarRadarTint: SidebarRadarTint;
 }
 
 export const MIN_COMPOSER_GLOW_SPEED = 0.15;
 export const MAX_COMPOSER_GLOW_SPEED = 1.5;
+export const MIN_COMPOSER_GLOW_THICKNESS = 15;
+export const MAX_COMPOSER_GLOW_THICKNESS = 100;
 
 export const DEFAULT_COMPOSER_ATMOSPHERE_CONFIG: ComposerAtmosphereConfig = {
   weatherMode: "auto",
@@ -48,7 +59,12 @@ export const DEFAULT_COMPOSER_ATMOSPHERE_CONFIG: ComposerAtmosphereConfig = {
   glowEnabled: true,
   glowPalette: "gemini",
   glowSpeed: 0.35,
+  glowThickness: 45,
+  glowContextHorizon: true,
   glowPreview: false,
+  sidebarRadarEnabled: true,
+  sidebarRadarStyle: "hairline",
+  sidebarRadarTint: "monochrome",
 };
 
 const STORAGE_KEY = "weft:composer-atmosphere:v1";
@@ -77,12 +93,28 @@ const VALID_GLOW_PALETTES: ReadonlySet<string> = new Set<ComposerGlowPalette>([
   "theme",
 ]);
 
+const VALID_RADAR_STYLES: ReadonlySet<string> = new Set<SidebarRadarStyle>([
+  "hairline",
+  "mist",
+  "left-bar",
+]);
+
+const VALID_RADAR_TINTS: ReadonlySet<string> = new Set<SidebarRadarTint>(["monochrome", "follow"]);
+
 function clampSpeed(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.glowSpeed;
   }
   const rounded = Math.round(value * 20) / 20;
   return Math.max(MIN_COMPOSER_GLOW_SPEED, Math.min(MAX_COMPOSER_GLOW_SPEED, rounded));
+}
+
+function clampThickness(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.glowThickness;
+  }
+  const rounded = Math.round(value / 5) * 5;
+  return Math.max(MIN_COMPOSER_GLOW_THICKNESS, Math.min(MAX_COMPOSER_GLOW_THICKNESS, rounded));
 }
 
 function parseCity(value: unknown): ResolvedWeatherCity | null {
@@ -130,10 +162,29 @@ function parseStoredConfig(raw: string | null): ComposerAtmosphereConfig {
           ? (parsed.glowPalette as ComposerGlowPalette)
           : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.glowPalette,
       glowSpeed: clampSpeed(parsed.glowSpeed),
+      glowThickness: clampThickness(parsed.glowThickness),
+      glowContextHorizon:
+        typeof parsed.glowContextHorizon === "boolean"
+          ? parsed.glowContextHorizon
+          : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.glowContextHorizon,
       glowPreview:
         typeof parsed.glowPreview === "boolean"
           ? parsed.glowPreview
           : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.glowPreview,
+      sidebarRadarEnabled:
+        typeof parsed.sidebarRadarEnabled === "boolean"
+          ? parsed.sidebarRadarEnabled
+          : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.sidebarRadarEnabled,
+      sidebarRadarStyle:
+        typeof parsed.sidebarRadarStyle === "string" &&
+        VALID_RADAR_STYLES.has(parsed.sidebarRadarStyle)
+          ? (parsed.sidebarRadarStyle as SidebarRadarStyle)
+          : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.sidebarRadarStyle,
+      sidebarRadarTint:
+        typeof parsed.sidebarRadarTint === "string" &&
+        VALID_RADAR_TINTS.has(parsed.sidebarRadarTint)
+          ? (parsed.sidebarRadarTint as SidebarRadarTint)
+          : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.sidebarRadarTint,
     };
   } catch {
     return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG;
@@ -183,6 +234,10 @@ export function updateComposerAtmosphereConfig(
     ...current,
     ...patch,
     glowSpeed: patch.glowSpeed !== undefined ? clampSpeed(patch.glowSpeed) : current.glowSpeed,
+    glowThickness:
+      patch.glowThickness !== undefined
+        ? clampThickness(patch.glowThickness)
+        : current.glowThickness,
   };
   cachedConfig = next;
   if (typeof window !== "undefined") {

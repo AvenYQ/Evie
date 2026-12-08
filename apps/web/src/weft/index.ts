@@ -7,6 +7,7 @@ import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
 import { startComposerAtmosphere } from "./composerAtmosphere";
 import { startPlatenComposer } from "./platenComposer";
 import { startPromptSuggestionMotion } from "./promptSuggestionMotion";
+import { startSidebarRadar } from "./sidebarRadar";
 
 // Only a real page documents itself; tests and non-DOM importers load this module too.
 const pageRoot = typeof document === "undefined" ? null : document.documentElement;
@@ -20,6 +21,7 @@ if (pageRoot) {
   const stopComposerAtmosphere = startComposerAtmosphere();
   const stopPlatenComposer = startPlatenComposer();
   const stopPromptSuggestionMotion = startPromptSuggestionMotion();
+  const stopSidebarRadar = startSidebarRadar();
   const unsubscribeCaretSettings = subscribeClientSettings(() => {
     setCometCaretEnabled(getClientSettings().animatedCaretEnabled);
   });
@@ -30,5 +32,6 @@ if (pageRoot) {
     stopComposerAtmosphere();
     stopPlatenComposer();
     stopPromptSuggestionMotion();
+    stopSidebarRadar();
   });
 }

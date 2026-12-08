@@ -7,6 +7,7 @@ import {
 import { setLiveWeatherSnapshotForTests } from "./composerWeatherService";
 
 function createAtmosphereFixture(): {
+  readonly stack: HTMLDivElement;
   readonly shell: HTMLDivElement;
   readonly host: HTMLDivElement;
   readonly form: HTMLFormElement;
@@ -20,6 +21,10 @@ function createAtmosphereFixture(): {
   document.documentElement.dataset.weft = "";
   document.documentElement.removeAttribute("data-theme-id");
   document.documentElement.classList.remove("dark");
+
+  const stack = document.createElement("div");
+  stack.dataset.chatComposerStack = "true";
+  stack.dataset.weftThreadKey = "env:thread-1";
 
   const shell = document.createElement("div");
   shell.dataset.slot = "composer-shell";
@@ -57,7 +62,8 @@ function createAtmosphereFixture(): {
   form.appendChild(mainSurface);
   host.appendChild(form);
   shell.appendChild(host);
-  document.body.appendChild(shell);
+  stack.appendChild(shell);
+  document.body.appendChild(stack);
 
   let stopFn: (() => void) | null = startComposerAtmosphere(document);
   const stop = () => {
@@ -66,6 +72,7 @@ function createAtmosphereFixture(): {
   };
 
   return {
+    stack,
     shell,
     host,
     form,
@@ -74,7 +81,7 @@ function createAtmosphereFixture(): {
     stop,
     [Symbol.dispose]() {
       stop();
-      shell.remove();
+      stack.remove();
       delete document.documentElement.dataset.weft;
       document.documentElement.removeAttribute("data-theme-id");
       document.documentElement.classList.remove("dark");
@@ -207,6 +214,64 @@ describe("composerAtmosphere", () => {
     await vi.waitFor(() => {
       expect(fixture.mainSurface.dataset.weftGlowActive).toBe("true");
       expect(fixture.mainSurface.dataset.weftGlowPalette).toBe("aurora");
+    });
+  });
+
+  it("switches to the champagne approval arc, triggers a slow completion bloom on finish, and renders the idle context horizon", async () => {
+    using fixture = createAtmosphereFixture();
+    updateComposerAtmosphereConfig({
+      weatherMode: "off",
+      glowEnabled: true,
+      glowThickness: 45,
+      glowContextHorizon: true,
+      glowPreview: false,
+    });
+
+    const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]")!;
+
+    // 1. Live approval card switches glow state to approval and renders warm seam arc pixels.
+    const approvalCard = document.createElement("div");
+    approvalCard.dataset.weftChildApprovalCard = "live";
+    fixture.stack.insertBefore(approvalCard, fixture.shell);
+
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowState).toBe("approval");
+      expect(hasNonTransparentPixels(inner)).toBe(true);
+    });
+
+    // 2. Approving returns to working, and finishing on the same thread fires the completion bloom.
+    approvalCard.remove();
+    fixture.actionButton.dataset.composerAction = "stop";
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowState).toBe("working");
+    });
+
+    fixture.actionButton.dataset.composerAction = "send";
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowState).toBe("completing");
+      expect(hasNonTransparentPixels(inner)).toBe(true);
+    });
+
+    // Switching threads while running must NOT trigger a false completion bloom on the new idle thread.
+    fixture.actionButton.dataset.composerAction = "stop";
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowState).toBe("working");
+    });
+    fixture.stack.dataset.weftThreadKey = "env:thread-2";
+    fixture.actionButton.dataset.composerAction = "send";
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowState).toBe("idle");
+    });
+
+    // 3. Idle context horizon renders along the bottom edge and clears when toggled off.
+    fixture.stack.dataset.weftContextPercent = "78";
+    await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(inner)).toBe(true);
+    });
+
+    updateComposerAtmosphereConfig({ glowContextHorizon: false });
+    await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(inner)).toBe(false);
     });
   });
 });

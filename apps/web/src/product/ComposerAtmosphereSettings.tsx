@@ -17,9 +17,13 @@ import { SettingsRow, SettingsSection } from "../components/settings/settingsLay
 import { cn } from "../lib/utils";
 import {
   MAX_COMPOSER_GLOW_SPEED,
+  MAX_COMPOSER_GLOW_THICKNESS,
   MIN_COMPOSER_GLOW_SPEED,
+  MIN_COMPOSER_GLOW_THICKNESS,
   type ComposerGlowPalette,
   type ComposerWeatherMode,
+  type SidebarRadarStyle,
+  type SidebarRadarTint,
   updateComposerAtmosphereConfig,
   useComposerAtmosphereConfig,
 } from "../weft/composerAtmosphereConfig";
@@ -81,6 +85,17 @@ const GLOW_PALETTE_OPTIONS: ReadonlyArray<{
   },
 ];
 
+const SIDEBAR_RADAR_STYLE_OPTIONS: ReadonlyArray<readonly [SidebarRadarStyle, string | Msg]> = [
+  ["hairline", msg("Glide hairline")],
+  ["mist", msg("Whisper mist")],
+  ["left-bar", msg("Left filament")],
+];
+
+const SIDEBAR_RADAR_TINT_OPTIONS: ReadonlyArray<readonly [SidebarRadarTint, string | Msg]> = [
+  ["monochrome", msg("Monochrome")],
+  ["follow", msg("Soft palette tint")],
+];
+
 export function ComposerAtmosphereSettings() {
   const gt = useGT();
   const m = useMessages();
@@ -99,6 +114,14 @@ export function ComposerAtmosphereSettings() {
   const speedSliderStyle = {
     "--settings-slider-progress": `${speedRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - speedRatio}rem`,
+  } as CSSProperties;
+
+  const thicknessRatio =
+    (config.glowThickness - MIN_COMPOSER_GLOW_THICKNESS) /
+    (MAX_COMPOSER_GLOW_THICKNESS - MIN_COMPOSER_GLOW_THICKNESS);
+  const thicknessSliderStyle = {
+    "--settings-slider-progress": `${thicknessRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - thicknessRatio}rem`,
   } as CSSProperties;
 
   const handleCitySubmit = async () => {
@@ -319,6 +342,50 @@ export function ComposerAtmosphereSettings() {
 
           <SettingsRow
             devicePreference
+            title={gt`Glow thickness`}
+            description={gt`Adjust the visual weight of the orbiting light ribbon around the composer border.`}
+            control={
+              <div className="flex w-full items-center gap-3 sm:w-52">
+                <input
+                  type="range"
+                  className="settings-slider min-w-0 flex-1"
+                  min={MIN_COMPOSER_GLOW_THICKNESS}
+                  max={MAX_COMPOSER_GLOW_THICKNESS}
+                  step={5}
+                  value={config.glowThickness}
+                  style={thicknessSliderStyle}
+                  aria-label={gt`Glow thickness`}
+                  onChange={(event) => {
+                    const next = Number.parseFloat(event.currentTarget.value);
+                    if (Number.isFinite(next)) {
+                      updateComposerAtmosphereConfig({ glowThickness: next });
+                    }
+                  }}
+                />
+                <output className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground">
+                  {config.glowThickness}%
+                </output>
+              </div>
+            }
+          />
+
+          <SettingsRow
+            devicePreference
+            title={gt`Idle context horizon`}
+            description={gt`Show a whisper-thin hairline along the bottom bezel while idle that warms gently when context usage climbs above 65%.`}
+            control={
+              <Switch
+                checked={config.glowContextHorizon}
+                onCheckedChange={(checked) =>
+                  updateComposerAtmosphereConfig({ glowContextHorizon: Boolean(checked) })
+                }
+                aria-label={gt`Idle context horizon`}
+              />
+            }
+          />
+
+          <SettingsRow
+            devicePreference
             title={gt`Preview glow`}
             description={gt`Show the rotating border glow even while idle so you can inspect palettes and speed directly in chat.`}
             control={
@@ -339,6 +406,83 @@ export function ComposerAtmosphereSettings() {
                   </>
                 )}
               </Button>
+            }
+          />
+        </>
+      ) : null}
+
+      <SettingsRow
+        devicePreference
+        title={gt`Sidebar silent radar`}
+        description={gt`Keep the sidebar monochrome and borderless: a gliding hairline while running, a single warm amber bead when approval is needed, and a pearl dot for newly completed threads.`}
+        control={
+          <Switch
+            checked={config.sidebarRadarEnabled}
+            onCheckedChange={(checked) =>
+              updateComposerAtmosphereConfig({ sidebarRadarEnabled: Boolean(checked) })
+            }
+            aria-label={gt`Sidebar silent radar`}
+          />
+        }
+      />
+
+      {config.sidebarRadarEnabled ? (
+        <>
+          <SettingsRow
+            devicePreference
+            title={gt`Sidebar running style`}
+            description={gt`Choose how running threads subtly signal activity in the sidebar without colored boxes.`}
+            control={
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {SIDEBAR_RADAR_STYLE_OPTIONS.map(([id, label]) => {
+                  const selected = config.sidebarRadarStyle === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => updateComposerAtmosphereConfig({ sidebarRadarStyle: id })}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                        selected
+                          ? "border-primary/60 bg-primary/10 text-foreground shadow-2xs"
+                          : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:text-foreground",
+                      )}
+                    >
+                      {m(label)}
+                    </button>
+                  );
+                })}
+              </div>
+            }
+          />
+
+          <SettingsRow
+            devicePreference
+            title={gt`Sidebar filament tint`}
+            description={gt`Keep the running filament cool monochrome or softly echo the composer glow palette.`}
+            control={
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {SIDEBAR_RADAR_TINT_OPTIONS.map(([id, label]) => {
+                  const selected = config.sidebarRadarTint === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => updateComposerAtmosphereConfig({ sidebarRadarTint: id })}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                        selected
+                          ? "border-primary/60 bg-primary/10 text-foreground shadow-2xs"
+                          : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:text-foreground",
+                      )}
+                    >
+                      {m(label)}
+                    </button>
+                  );
+                })}
+              </div>
             }
           />
         </>

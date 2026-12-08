@@ -22,10 +22,13 @@ import {
 } from "./themeTokens";
 
 const SURFACE_SELECTOR = '[data-chat-composer-main-surface="true"]';
+const STACK_SELECTOR = '[data-chat-composer-stack="true"]';
 const EDITOR_SELECTOR =
   '.composer-tiptap[contenteditable="true"], [data-testid="composer-editor"][contenteditable="true"]';
 const RUNNING_ACTION_SELECTOR =
   'button[data-composer-action="stop"], button[data-composer-action="steer"], button[data-composer-action="queue"]';
+const APPROVAL_SELECTOR =
+  '[data-weft-approval-card="live"], [data-weft-child-approval-card="live"], [data-chat-composer-top-drawer="true"]';
 const FUSED_BANNER_SELECTOR =
   ':scope > [data-slot="composer-banner-attachment"] [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]';
 
@@ -34,6 +37,7 @@ const SKY_BASE_OFFSET = 13.5;
 const SNOW_BINS = 148;
 const AMBIENT_FRAME_MS = 1000 / 30;
 const GLOW_FRAME_MS = 1000 / 60;
+const COMPLETION_BLOOM_DURATION_S = 1.38;
 const WEATHER_REFRESH_INTERVAL_MS = 35 * 60 * 1000;
 
 interface SnowFlake {
@@ -342,6 +346,10 @@ class ComposerAtmosphereInstance {
   private isDark = false;
   private isCraft = false;
   private isRunning = false;
+  private isApproval = false;
+  private contextPercent: number | null = null;
+  private lastThreadKey: string | null = null;
+  private hasSyncedInitialState = false;
   private reducedMotion = false;
   private config: ComposerAtmosphereConfig;
   private atmosphere: EffectiveAtmosphereState;
@@ -350,6 +358,9 @@ class ComposerAtmosphereInstance {
 
   private glowPhase = 0.72;
   private glowOpacity = 0;
+  private approvalOpacity = 0;
+  private bloomProgress = 1;
+  private bloomStartPhase = 0.72;
   private fogClearEnergy = 0;
   private lightningFlash = 0;
   private nextLightningAt = 6;
@@ -483,19 +494,95 @@ class ComposerAtmosphereInstance {
     this.isDark = document.documentElement.classList.contains("dark");
     this.isCraft = appliedThemeId() === EVIE_CRAFT_THEME_ID;
 
-    const searchRoot = this.form ?? this.surface;
-    this.isRunning =
+    const stack = this.surface.closest<HTMLElement>(STACK_SELECTOR);
+    const searchRoot = stack ?? this.form ?? this.surface;
+    const actionRoot = this.form ?? this.surface;
+    const threadKey = stack?.dataset.weftThreadKey ?? null;
+
+    const rawContext =
+      stack?.dataset.weftContextPercent ?? this.surface.dataset.weftContextPercent ?? "";
+    const parsedContext = rawContext !== "" ? Number.parseFloat(rawContext) : Number.NaN;
+    this.contextPercent =
+      Number.isFinite(parsedContext) && parsedContext > 0
+        ? Math.min(100, Math.max(0, parsedContext))
+        : null;
+
+    const nextRunning =
       this.surface.dataset.chatComposerRunning === "true" ||
-      searchRoot.querySelector(RUNNING_ACTION_SELECTOR) !== null;
+      actionRoot.querySelector(RUNNING_ACTION_SELECTOR) !== null;
+    const nextApproval = searchRoot.querySelector(APPROVAL_SELECTOR) !== null;
+
+    if (this.hasSyncedInitialState && threadKey === this.lastThreadKey) {
+      if (nextRunning || nextApproval) {
+        // Starting a new turn or receiving an approval immediately cancels any lingering bloom.
+        this.bloomProgress = 1;
+      } else if (
+        this.isRunning &&
+        !this.isApproval &&
+        this.config.glowEnabled &&
+        !this.reducedMotion
+      ) {
+        this.bloomProgress = 0;
+        this.bloomStartPhase = this.glowPhase;
+      }
+    } else if (this.hasSyncedInitialState && threadKey !== this.lastThreadKey) {
+      // Switching to another thread must not fire a false completion bloom or carry lingering glow.
+      this.bloomProgress = 1;
+      this.glowOpacity = nextRunning && !nextApproval && this.config.glowEnabled ? 1 : 0;
+      this.approvalOpacity = nextApproval && this.config.glowEnabled ? 1 : 0;
+    }
+
+    this.isRunning = nextRunning;
+    this.isApproval = nextApproval;
+    this.lastThreadKey = threadKey;
+    this.hasSyncedInitialState = true;
 
     this.surface.dataset.weftAtmosphereScene = this.atmosphere.scene;
     const glowActive = this.isGlowTargetActive();
     this.surface.dataset.weftGlowActive = glowActive ? "true" : "false";
+    this.surface.dataset.weftGlowState = this.resolveGlowStateLabel();
     this.surface.dataset.weftGlowPalette = this.config.glowPalette;
   }
 
+  private resolveGlowStateLabel(): "working" | "approval" | "completing" | "idle" {
+    if (this.bloomProgress < 1) return "completing";
+    if (this.isApprovalGlowTargetActive()) return "approval";
+    if (this.isWorkingGlowTargetActive()) return "working";
+    return "idle";
+  }
+
+  private isWorkingGlowTargetActive(): boolean {
+    if (!this.config.glowEnabled || this.isApproval) return false;
+    return this.isRunning || this.config.glowPreview;
+  }
+
+  private isApprovalGlowTargetActive(): boolean {
+    return this.config.glowEnabled && this.isApproval;
+  }
+
   private isGlowTargetActive(): boolean {
-    return this.config.glowEnabled && (this.isRunning || this.config.glowPreview);
+    return this.isWorkingGlowTargetActive() || this.isApprovalGlowTargetActive();
+  }
+
+  private isHighContextPulsing(): boolean {
+    return (
+      this.config.glowEnabled &&
+      this.config.glowContextHorizon &&
+      !this.isGlowTargetActive() &&
+      this.contextPercent !== null &&
+      this.contextPercent >= 85 &&
+      !this.reducedMotion
+    );
+  }
+
+  private hasActiveGlowAnimation(): boolean {
+    return (
+      this.isGlowTargetActive() ||
+      this.glowOpacity > 0.004 ||
+      this.approvalOpacity > 0.004 ||
+      this.bloomProgress < 1 ||
+      this.isHighContextPulsing()
+    );
   }
 
   private syncRoofHost(): void {
@@ -679,9 +766,11 @@ class ComposerAtmosphereInstance {
 
   private needsContinuousLoop(): boolean {
     if (this.disposed || document.hidden) return false;
-    const glowRunning = this.isGlowTargetActive() || this.glowOpacity > 0.004;
+    const glowRunning = this.hasActiveGlowAnimation();
     if (this.reducedMotion) {
-      return glowRunning && this.glowOpacity !== (this.isGlowTargetActive() ? 1 : 0);
+      const targetWorking = this.isWorkingGlowTargetActive() ? 1 : 0;
+      const targetApproval = this.isApprovalGlowTargetActive() ? 1 : 0;
+      return this.glowOpacity !== targetWorking || this.approvalOpacity !== targetApproval;
     }
     if (glowRunning) return true;
     if (this.bursts.length > 0 || this.splashes.length > 0 || this.fogClearEnergy > 0.01)
@@ -724,8 +813,7 @@ class ComposerAtmosphereInstance {
     this.rafId = null;
     if (this.disposed || document.hidden) return;
 
-    const minInterval =
-      this.isGlowTargetActive() || this.glowOpacity > 0.004 ? GLOW_FRAME_MS : AMBIENT_FRAME_MS;
+    const minInterval = this.hasActiveGlowAnimation() ? GLOW_FRAME_MS : AMBIENT_FRAME_MS;
     const elapsed = now - this.lastTickAt;
     if (elapsed >= minInterval - 1) {
       const dt = Math.min(0.06, elapsed / 1000);
@@ -1432,7 +1520,7 @@ class ComposerAtmosphereInstance {
     }
   }
 
-  private renderInner(_nowSec: number, dt: number): void {
+  private renderInner(nowSec: number, dt: number): void {
     const ctx = this.iCtx;
     if (!ctx || this.cardW <= 0 || this.cardH <= 0) return;
 
@@ -1455,42 +1543,89 @@ class ComposerAtmosphereInstance {
       ctx.restore();
     }
 
-    // Smoothly fade the orbiting border glow in while running/previewing, and out when idle.
-    const targetGlow = this.isGlowTargetActive() ? 1 : 0;
+    // Smoothly crossfade working orbit glow and approval champagne breathing arc.
+    const targetWorking = this.isWorkingGlowTargetActive() ? 1 : 0;
+    const targetApproval = this.isApprovalGlowTargetActive() ? 1 : 0;
     if (dt > 0) {
-      const rate = targetGlow > this.glowOpacity ? 3.2 : 2.1;
-      this.glowOpacity += (targetGlow - this.glowOpacity) * Math.min(1, dt * rate);
-      if (Math.abs(targetGlow - this.glowOpacity) < 0.004) {
-        this.glowOpacity = targetGlow;
+      const workRate = targetWorking > this.glowOpacity ? 3.2 : 2.6;
+      this.glowOpacity += (targetWorking - this.glowOpacity) * Math.min(1, dt * workRate);
+      if (Math.abs(targetWorking - this.glowOpacity) < 0.004) {
+        this.glowOpacity = targetWorking;
       }
-    } else if (targetGlow === 1 && this.glowOpacity === 0) {
-      this.glowOpacity = 1;
+
+      const approvalRate = targetApproval > this.approvalOpacity ? 4.2 : 3.2;
+      this.approvalOpacity +=
+        (targetApproval - this.approvalOpacity) * Math.min(1, dt * approvalRate);
+      if (Math.abs(targetApproval - this.approvalOpacity) < 0.004) {
+        this.approvalOpacity = targetApproval;
+      }
+    } else {
+      if (targetWorking === 1 && this.glowOpacity === 0) this.glowOpacity = 1;
+      if (targetApproval === 1 && this.approvalOpacity === 0) this.approvalOpacity = 1;
     }
 
-    if (this.glowOpacity <= 0.004) return;
-
-    if (!this.reducedMotion && dt > 0) {
-      // At 0.25x speed -> ~12s per full clockwise orbit around the entire composer perimeter.
-      const lapsPerSec = this.config.glowSpeed * 0.32;
-      this.glowPhase = (this.glowPhase + dt * lapsPerSec) % 1;
+    if (this.bloomProgress < 1 && dt > 0) {
+      this.bloomProgress = Math.min(1, this.bloomProgress + dt / COMPLETION_BLOOM_DURATION_S);
+      if (this.bloomProgress >= 1) {
+        this.surface.dataset.weftGlowState = this.resolveGlowStateLabel();
+      }
     }
 
-    this.drawOrbitingGlowRibbon(ctx, this.glowOpacity);
+    if (this.glowOpacity > 0.004) {
+      if (!this.reducedMotion && dt > 0) {
+        // At 0.25x speed -> ~12s per full clockwise orbit around the entire composer perimeter.
+        const lapsPerSec = this.config.glowSpeed * 0.32;
+        this.glowPhase = (this.glowPhase + dt * lapsPerSec) % 1;
+      }
+      this.drawOrbitingGlowRibbon(ctx, this.glowOpacity);
+    }
+
+    if (this.approvalOpacity > 0.004) {
+      this.drawChampagneApprovalArc(ctx, this.approvalOpacity, nowSec);
+    }
+
+    if (this.bloomProgress < 1) {
+      this.drawCompletionBloom(ctx, this.bloomProgress);
+    }
+
+    if (
+      this.config.glowEnabled &&
+      this.config.glowContextHorizon &&
+      this.contextPercent !== null &&
+      this.contextPercent > 0
+    ) {
+      const idleStrength = Math.max(
+        0,
+        1 - this.glowOpacity - this.approvalOpacity - (this.bloomProgress < 1 ? 0.85 : 0),
+      );
+      if (idleStrength > 0.02) {
+        this.drawIdleContextHorizon(ctx, this.contextPercent, idleStrength, nowSec);
+      }
+    }
   }
 
-  private drawOrbitingGlowRibbon(ctx: CanvasRenderingContext2D, opacity: number): void {
+  private drawOrbitingGlowRibbon(
+    ctx: CanvasRenderingContext2D,
+    opacity: number,
+    overrideStops?: readonly Rgb[],
+    overridePhase?: number,
+    overrideArcSpan?: number,
+  ): void {
     const w = this.cardW;
     const h = this.cardH;
     if (w <= 4 || h <= 4) return;
     const r = Math.max(0, Math.min(this.cardRadius, w * 0.5, h * 0.5));
-    const stops = resolveGlowStops(this.config.glowPalette, this.isCraft, this.isDark);
-    const orbitAngle = this.glowPhase * Math.PI * 2;
+    const stops =
+      overrideStops ?? resolveGlowStops(this.config.glowPalette, this.isCraft, this.isDark);
+    const phase = overridePhase ?? this.glowPhase;
+    const orbitAngle = phase * Math.PI * 2;
     const aspectY = h / w;
     const fillSpan = Math.max(w, h) * 1.6;
+    const arcSpan = overrideArcSpan ?? 0.46;
+    const thicknessScale = 0.45 + (this.config.glowThickness / 100) * 1.25;
 
     const buildConicGradient = (alphaScale: number): CanvasGradient => {
       const grad = ctx.createConicGradient(orbitAngle, 0, 0);
-      const arcSpan = 0.46;
       const samples = 24;
       const first = stops[0]!;
       const last = stops[stops.length - 1]!;
@@ -1538,10 +1673,218 @@ class ComposerAtmosphereInstance {
       ctx.restore();
     };
 
-    // Pass 1: Silky wide inward glow wash; Pass 2: Focused inner halo; Pass 3: Crisp 2.4px border ribbon.
-    fillBorderRing(5.5, this.isDark ? 0.62 : 0.48, 8);
-    fillBorderRing(3.0, this.isDark ? 0.52 : 0.42, 3);
-    fillBorderRing(2.35, 0.96, 0);
+    // Pass 1: Silky wide inward glow wash; Pass 2: Focused inner halo; Pass 3: Crisp border ribbon.
+    fillBorderRing(5.4 * thicknessScale, this.isDark ? 0.62 : 0.48, 7.6 * thicknessScale);
+    fillBorderRing(2.95 * thicknessScale, this.isDark ? 0.52 : 0.42, 2.8 * thicknessScale);
+    fillBorderRing(2.3 * thicknessScale, 0.96, 0);
+  }
+
+  private drawChampagneApprovalArc(
+    ctx: CanvasRenderingContext2D,
+    opacity: number,
+    nowSec: number,
+  ): void {
+    const w = this.cardW;
+    const h = this.cardH;
+    if (w <= 24 || h <= 16) return;
+    const r = Math.max(0, Math.min(this.cardRadius, w * 0.5, h * 0.5));
+    const breath = this.reducedMotion ? 0.85 : 0.58 + 0.42 * Math.sin(nowSec * 2.4);
+    const a = opacity * breath;
+    if (a <= 0.01) return;
+
+    const span = Math.max(48, Math.min(w - r * 2.2, w * 0.56));
+    const x0 = w * 0.5 - span * 0.5;
+    const x1 = w * 0.5 + span * 0.5;
+    // When an attached approval drawer fuses above the composer surface, cradle the divider seam;
+    // when detached (subagent approval), glow cleanly along the top-center bezel.
+    let seamY = 1.5;
+    if (this.innerHost !== this.surface) {
+      const relativeTop =
+        this.surface.getBoundingClientRect().top - this.innerHost.getBoundingClientRect().top;
+      if (relativeTop > 8 && relativeTop < h - 12) {
+        seamY = relativeTop + 0.5;
+      }
+    }
+
+    const edgeR = this.isDark ? 238 : 223;
+    const edgeG = this.isDark ? 178 : 146;
+    const edgeB = this.isDark ? 82 : 32;
+    const coreR = this.isDark ? 255 : 245;
+    const coreG = this.isDark ? 232 : 192;
+    const coreB = this.isDark ? 186 : 102;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(0, 0, w, h, r);
+    ctx.clip();
+
+    const haloGrad = ctx.createLinearGradient(x0, seamY, x1, seamY);
+    haloGrad.addColorStop(0, `rgba(${edgeR}, ${edgeG}, ${edgeB}, 0)`);
+    haloGrad.addColorStop(
+      0.25,
+      `rgba(${edgeR}, ${edgeG}, ${edgeB}, ${(a * (this.isDark ? 0.44 : 0.3)).toFixed(3)})`,
+    );
+    haloGrad.addColorStop(
+      0.5,
+      `rgba(${coreR}, ${coreG}, ${coreB}, ${(a * (this.isDark ? 0.68 : 0.48)).toFixed(3)})`,
+    );
+    haloGrad.addColorStop(
+      0.75,
+      `rgba(${edgeR}, ${edgeG}, ${edgeB}, ${(a * (this.isDark ? 0.44 : 0.3)).toFixed(3)})`,
+    );
+    haloGrad.addColorStop(1, `rgba(${edgeR}, ${edgeG}, ${edgeB}, 0)`);
+    ctx.filter = "blur(5.5px)";
+    ctx.strokeStyle = haloGrad;
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x0, seamY + 0.4);
+    ctx.lineTo(x1, seamY + 0.4);
+    ctx.stroke();
+
+    ctx.filter = "none";
+    const coreGrad = ctx.createLinearGradient(x0 + span * 0.08, seamY, x1 - span * 0.08, seamY);
+    coreGrad.addColorStop(0, `rgba(${edgeR}, ${edgeG}, ${edgeB}, 0)`);
+    coreGrad.addColorStop(
+      0.3,
+      `rgba(${edgeR}, ${edgeG}, ${edgeB}, ${(a * (this.isDark ? 0.86 : 0.74)).toFixed(3)})`,
+    );
+    coreGrad.addColorStop(
+      0.5,
+      `rgba(${coreR}, ${coreG}, ${coreB}, ${(a * (this.isDark ? 0.98 : 0.9)).toFixed(3)})`,
+    );
+    coreGrad.addColorStop(
+      0.7,
+      `rgba(${edgeR}, ${edgeG}, ${edgeB}, ${(a * (this.isDark ? 0.86 : 0.74)).toFixed(3)})`,
+    );
+    coreGrad.addColorStop(1, `rgba(${edgeR}, ${edgeG}, ${edgeB}, 0)`);
+    ctx.strokeStyle = coreGrad;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(x0 + span * 0.08, seamY);
+    ctx.lineTo(x1 - span * 0.08, seamY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawCompletionBloom(ctx: CanvasRenderingContext2D, p: number): void {
+    const w = this.cardW;
+    const h = this.cardH;
+    if (w <= 24 || h <= 16) return;
+    const r = Math.max(0, Math.min(this.cardRadius, w * 0.5, h * 0.5));
+    const easeOut = 1 - Math.pow(1 - p, 3);
+
+    // Phase 1 (0..0.52): unhurried ribbon glide & convergence onto top-center crest in pearlescent mint.
+    if (p < 0.54) {
+      const sub = p / 0.54;
+      const easedSub = 1 - Math.pow(1 - sub, 2.4);
+      const targetPhase = 0.71;
+      let delta = targetPhase - this.bloomStartPhase;
+      if (delta < 0) delta += 1;
+      const phase = (this.bloomStartPhase + delta * easedSub) % 1;
+      const arcSpan = Math.max(0.1, 0.36 * (1 - easedSub * 0.68));
+      const fade = Math.sin(sub * Math.PI);
+      const pearlStops: readonly Rgb[] = [
+        { r: 120, g: 215, b: 196 },
+        { r: 240, g: 252, b: 249 },
+        { r: 132, g: 194, b: 242 },
+      ];
+      this.drawOrbitingGlowRibbon(ctx, fade * 0.82, pearlStops, phase, arcSpan);
+    }
+
+    // Phase 2 (0.22..1.0): slow, serene pearlescent halo crest breathing along top & perimeter then fading out.
+    if (p > 0.22) {
+      const rp = (p - 0.22) / 0.78;
+      const inset = Math.min(6, rp * 5.2);
+      const ringAlpha = Math.pow(1 - rp, 1.95) * (this.isDark ? 0.54 : 0.42);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(0, 0, w, h, r);
+      ctx.clip();
+
+      ctx.strokeStyle = `rgba(116, 214, 190, ${ringAlpha.toFixed(3)})`;
+      ctx.lineWidth = 2.1 * (1 - rp * 0.48);
+      ctx.filter = `blur(${(1.2 + rp * 4.2).toFixed(2)}px)`;
+      ctx.beginPath();
+      ctx.roundRect(
+        inset,
+        inset,
+        Math.max(4, w - inset * 2),
+        Math.max(4, h - inset * 2),
+        Math.max(2, r - inset),
+      );
+      ctx.stroke();
+
+      const crestAlpha = Math.pow(1 - rp, 1.65) * (this.isDark ? 0.72 : 0.56);
+      const crestW = Math.min(w - r * 1.6, 68 + easeOut * 168);
+      const x0 = w * 0.5 - crestW * 0.5;
+      const x1 = w * 0.5 + crestW * 0.5;
+      const crestGrad = ctx.createLinearGradient(x0, 1.5, x1, 1.5);
+      crestGrad.addColorStop(0, "rgba(116, 214, 190, 0)");
+      crestGrad.addColorStop(0.5, `rgba(176, 238, 222, ${crestAlpha.toFixed(3)})`);
+      crestGrad.addColorStop(1, "rgba(116, 214, 190, 0)");
+      ctx.filter = "blur(2.2px)";
+      ctx.strokeStyle = crestGrad;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x0, 1.5);
+      ctx.lineTo(x1, 1.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawIdleContextHorizon(
+    ctx: CanvasRenderingContext2D,
+    contextPercent: number,
+    idleStrength: number,
+    nowSec: number,
+  ): void {
+    const w = this.cardW;
+    const h = this.cardH;
+    if (w <= 48 || h <= 16) return;
+    const ratio = Math.min(1, Math.max(0.08, contextPercent / 100));
+    const span = Math.max(44, (w - 64) * ratio);
+    const x0 = (w - span) * 0.5;
+    const x1 = x0 + span;
+    const y = h - 1.25;
+
+    let color: Rgb;
+    let alpha: number;
+    if (contextPercent >= 85) {
+      color = { r: 235, g: 82, b: 104 };
+      const pulse = this.reducedMotion ? 0.72 : 0.52 + 0.24 * Math.sin(nowSec * 2.6);
+      alpha = pulse * idleStrength;
+    } else if (contextPercent >= 65) {
+      color = { r: 223, g: 146, b: 32 };
+      alpha = (this.isDark ? 0.52 : 0.44) * idleStrength;
+    } else {
+      color = this.isDark ? { r: 148, g: 163, b: 184 } : { r: 100, g: 116, b: 139 };
+      alpha = (this.isDark ? 0.14 : 0.11) * idleStrength;
+    }
+
+    ctx.save();
+    const grad = ctx.createLinearGradient(x0, y, x1, y);
+    grad.addColorStop(0, `rgba(${color.r}, ${color.g}, ${color.b}, 0)`);
+    grad.addColorStop(0.15, `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(3)})`);
+    grad.addColorStop(0.85, `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${color.r}, ${color.g}, ${color.b}, 0)`);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = contextPercent >= 65 ? 1.8 : 1.3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+    ctx.stroke();
+
+    if (contextPercent >= 65) {
+      ctx.filter = "blur(3.2px)";
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private spawnMeteor(): void {
@@ -1701,6 +2044,7 @@ class ComposerAtmosphereInstance {
     delete this.roofHost.dataset.weftAtmoJostle;
     delete this.surface.dataset.weftAtmosphereScene;
     delete this.surface.dataset.weftGlowActive;
+    delete this.surface.dataset.weftGlowState;
     delete this.surface.dataset.weftGlowPalette;
   }
 }
@@ -1785,7 +2129,14 @@ export function startComposerAtmosphere(root: ParentNode = document): () => void
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-composer-action", "data-chat-composer-running"],
+      attributeFilter: [
+        "data-composer-action",
+        "data-chat-composer-running",
+        "data-weft-approval-card",
+        "data-weft-child-approval-card",
+        "data-weft-context-percent",
+        "data-weft-thread-key",
+      ],
     });
   }
 

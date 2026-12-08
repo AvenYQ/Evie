@@ -1,0 +1,333 @@
+/* Weft: Scheme A Quiet Sidebar Silent Radar.
+   Renders onto a dedicated child `.weft-radar-layer` span so `[data-sidebar-row]::before`
+   (fresh-ink flash / unified row invariants) and `::after` (folder vertical guide lines)
+   remain 100% untouched. Strictly zero colored row borders, zero colored fills, zero rainbow pills. */
+
+:root {
+  --weft-radar-amber: #df9220;
+  --weft-radar-amber-halo: rgba(223, 146, 32, 0.28);
+  --weft-radar-pearl: #6c778c;
+  --weft-radar-pearl-halo: rgba(108, 119, 140, 0.24);
+  --weft-rail-c1: rgba(100, 116, 139, 0.45);
+  --weft-rail-c2: rgba(71, 85, 105, 0.58);
+  --weft-rail-mist: rgba(100, 116, 139, 0.045);
+  --weft-rail-mist-strong: rgba(100, 116, 139, 0.068);
+}
+
+html.dark {
+  --weft-radar-amber: #f2b441;
+  --weft-radar-amber-halo: rgba(242, 180, 65, 0.34);
+  --weft-radar-pearl: #c9d4e8;
+  --weft-radar-pearl-halo: rgba(201, 212, 232, 0.28);
+  --weft-rail-c1: rgba(203, 213, 225, 0.56);
+  --weft-rail-c2: rgba(148, 163, 184, 0.72);
+  --weft-rail-mist: rgba(203, 213, 225, 0.06);
+  --weft-rail-mist-strong: rgba(203, 213, 225, 0.11);
+}
+
+.weft-radar-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Keep row contents stacked cleanly above the subtle ambient radar layer. */
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row]:is([data-weft-radar-state], [data-weft-radar-dissolving="true"]) {
+  position: relative;
+}
+
+/* --- 1. Working state: 3 ultra-restrained borderless styles --- */
+
+/* Style A (Default): 1.5px gliding bottom silk filament + faint 11px mist */
+html[data-weft][data-weft-sidebar-radar="on"][data-weft-radar-style="hairline"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="working"]
+  > .weft-radar-layer::before {
+  content: "";
+  position: absolute;
+  left: -40%;
+  bottom: 1px;
+  width: 66%;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--weft-rail-c1),
+    var(--weft-rail-c2),
+    transparent
+  );
+  animation: weftRadarFilamentGlide 2.45s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+html[data-weft][data-weft-sidebar-radar="on"][data-weft-radar-style="hairline"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="working"]
+  > .weft-radar-layer::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 11px;
+  background: linear-gradient(0deg, var(--weft-rail-mist), transparent);
+}
+
+/* Style B: Whisper internal mist pulse (no border, ultra-low opacity) */
+html[data-weft][data-weft-sidebar-radar="on"][data-weft-radar-style="mist"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="working"]
+  > .weft-radar-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 140% at 15% 50%, var(--weft-rail-mist-strong), transparent 68%);
+  animation: weftRadarMistBreath 3.2s ease-in-out infinite;
+}
+
+/* Style C: Tapered 2px left silk hairline (zero background wash) */
+html[data-weft][data-weft-sidebar-radar="on"][data-weft-radar-style="left-bar"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="working"]
+  > .weft-radar-layer::before {
+  content: "";
+  position: absolute;
+  left: 1.5px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    var(--weft-rail-c1),
+    var(--weft-rail-c2),
+    transparent
+  );
+  background-size: 100% 220%;
+  animation: weftRadarLeftFilament 2.2s ease-in-out infinite;
+}
+
+/* Working right-slot cleanup: calm neutral label, hide noisy dashed spinner icon */
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="working"]
+  [data-weft-row-status="working"] {
+  color: var(--sidebar-muted-foreground, var(--muted-foreground));
+  font-weight: 400;
+}
+
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="working"]
+  [data-weft-row-status="working"]
+  > svg {
+  display: none;
+}
+
+/* --- 2. Approval / Input pending: 1 single 6px warm amber jewel bead, zero yellow box --- */
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="approval"]
+  [data-weft-row-status]:is(
+    [data-weft-row-status="approval"],
+    [data-weft-row-status="input"],
+    [data-weft-row-status="request"]
+  ) {
+  color: var(--sidebar-muted-foreground, var(--muted-foreground));
+  font-weight: 400;
+  gap: 6px;
+}
+
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="approval"]
+  [data-weft-row-status]:is(
+    [data-weft-row-status="approval"],
+    [data-weft-row-status="input"],
+    [data-weft-row-status="request"]
+  )
+  > svg {
+  display: none;
+}
+
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="approval"]
+  [data-weft-row-status]:is(
+    [data-weft-row-status="approval"],
+    [data-weft-row-status="input"],
+    [data-weft-row-status="request"]
+  )::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--weft-radar-amber);
+  box-shadow: 0 0 0 2.5px var(--weft-radar-amber-halo);
+  animation: weftRadarAmberBead 2.4s ease-in-out infinite;
+}
+
+/* --- 3. Unread background completion: crisp title bump + single 5.5px pearl dot --- */
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="unread"]
+  [data-thread-title] {
+  font-weight: 600;
+  color: var(--sidebar-foreground, var(--foreground));
+}
+
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="unread"]
+  [data-weft-row-status="done"] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+  gap: 0 !important;
+}
+
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="unread"]
+  [data-weft-row-status="done"]
+  > svg {
+  display: none;
+}
+
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-state="unread"]
+  [data-weft-row-status="done"]::after {
+  content: "";
+  display: inline-block;
+  width: 5.5px;
+  height: 5.5px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--weft-radar-pearl);
+  box-shadow: 0 0 0 2px var(--weft-radar-pearl-halo);
+  animation: weftRadarPearlPulse 3.8s ease-in-out infinite;
+}
+
+/* Dewdrop dissolve ripple when opening an unread completed thread */
+html[data-weft][data-weft-sidebar-radar="on"]
+  [data-app-sidebar]
+  [data-sidebar-row][data-weft-radar-dissolving="true"]
+  > .weft-radar-layer::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--weft-radar-pearl-halo) 0%, transparent 70%);
+  animation: weftRadarDewDissolve 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes weftRadarFilamentGlide {
+  0% {
+    transform: translateX(0%);
+    opacity: 0.16;
+  }
+  25% {
+    opacity: 0.92;
+  }
+  75% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translateX(225%);
+    opacity: 0.16;
+  }
+}
+
+@keyframes weftRadarMistBreath {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes weftRadarLeftFilament {
+  0%,
+  100% {
+    background-position: 0% 0%;
+    opacity: 0.5;
+  }
+  50% {
+    background-position: 0% 100%;
+    opacity: 1;
+  }
+}
+
+@keyframes weftRadarAmberBead {
+  0%,
+  100% {
+    opacity: 0.62;
+    box-shadow: 0 0 0 1.5px rgba(223, 146, 32, 0.14);
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    box-shadow:
+      0 0 0 3.5px var(--weft-radar-amber-halo),
+      0 0 10px 1px var(--weft-radar-amber-halo);
+    transform: scale(1.06);
+  }
+}
+
+@keyframes weftRadarPearlPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.98;
+  }
+}
+
+@keyframes weftRadarDewDissolve {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-weft][data-weft-sidebar-radar="on"]
+    [data-app-sidebar]
+    [data-sidebar-row]
+    > .weft-radar-layer::before,
+  html[data-weft][data-weft-sidebar-radar="on"]
+    [data-app-sidebar]
+    [data-sidebar-row]
+    > .weft-radar-layer::after,
+  html[data-weft][data-weft-sidebar-radar="on"]
+    [data-app-sidebar]
+    [data-sidebar-row]
+    [data-weft-row-status]::after {
+    animation: none !important;
+  }
+
+  html[data-weft][data-weft-sidebar-radar="on"][data-weft-radar-style="hairline"]
+    [data-app-sidebar]
+    [data-sidebar-row][data-weft-radar-state="working"]
+    > .weft-radar-layer::before {
+    left: 14%;
+    opacity: 0.72;
+  }
+}
