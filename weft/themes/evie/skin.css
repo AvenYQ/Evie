@@ -105,16 +105,24 @@
   box-shadow: 0 0 0 1px var(--evie-edge);
 }
 
-/* —— Composer: rounder card, a clean violet ring on focus —— */
+/* —— Composer: concentric double-bezel soft-halo shell (22px inner + 4px frosted ring = 26px outer) —— */
 [data-chat-composer-main-surface] {
-  border-radius: 20px !important;
+  border-radius: 22px !important;
   transition: box-shadow 0.2s ease;
 }
 
-[data-chat-composer-form]:focus-within [data-chat-composer-main-surface] {
+[data-chat-composer-form]:focus-within:not(
+    :has(
+      > [data-slot="composer-banner-attachment"]
+        [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
+    )
+  )
+  [data-chat-composer-main-surface] {
   box-shadow:
-    0 0 0 2px var(--focus),
-    0 10px 26px -18px var(--evie-lift) !important;
+    0 0 0 1.5px color-mix(in srgb, var(--focus) 58%, transparent),
+    0 0 0 5px var(--weft-bezel-channel, #f4f2f8),
+    0 0 0 6px var(--weft-bezel-outer-edge, rgb(35 18 62 / 7%)),
+    0 14px 32px -16px var(--evie-lift) !important;
 }
 
 /* —— Jelly buttons: a solid "thickness" underneath, tilt on hover, sink and squash on press —— */

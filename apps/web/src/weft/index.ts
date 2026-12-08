@@ -4,6 +4,7 @@ import "./weft.css";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { startWeftBootScene } from "./bootScene";
 import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
+import { startComposerAtmosphere } from "./composerAtmosphere";
 import { startPlatenComposer } from "./platenComposer";
 import { startPromptSuggestionMotion } from "./promptSuggestionMotion";
 
@@ -16,6 +17,7 @@ if (pageRoot) {
   const stopCometCaret = startCometCaret({
     enabled: getClientSettings().animatedCaretEnabled,
   });
+  const stopComposerAtmosphere = startComposerAtmosphere();
   const stopPlatenComposer = startPlatenComposer();
   const stopPromptSuggestionMotion = startPromptSuggestionMotion();
   const unsubscribeCaretSettings = subscribeClientSettings(() => {
@@ -25,6 +27,7 @@ if (pageRoot) {
     unsubscribeCaretSettings();
     stopBootScene();
     stopCometCaret();
+    stopComposerAtmosphere();
     stopPlatenComposer();
     stopPromptSuggestionMotion();
   });

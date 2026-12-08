@@ -1,0 +1,212 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+import { startComposerAtmosphere } from "./composerAtmosphere";
+import {
+  resetComposerAtmosphereConfigForTests,
+  updateComposerAtmosphereConfig,
+} from "./composerAtmosphereConfig";
+import { setLiveWeatherSnapshotForTests } from "./composerWeatherService";
+
+function createAtmosphereFixture(): {
+  readonly shell: HTMLDivElement;
+  readonly host: HTMLDivElement;
+  readonly form: HTMLFormElement;
+  readonly mainSurface: HTMLDivElement;
+  readonly actionButton: HTMLButtonElement;
+  readonly stop: () => void;
+  [Symbol.dispose](): void;
+} {
+  resetComposerAtmosphereConfigForTests();
+  setLiveWeatherSnapshotForTests(null);
+  document.documentElement.dataset.weft = "";
+  document.documentElement.removeAttribute("data-theme-id");
+  document.documentElement.classList.remove("dark");
+
+  const shell = document.createElement("div");
+  shell.dataset.slot = "composer-shell";
+  shell.style.width = "640px";
+  shell.style.paddingTop = "140px";
+
+  const host = document.createElement("div");
+  host.dataset.slot = "composer-host";
+
+  const form = document.createElement("form");
+  form.dataset.chatComposerForm = "true";
+
+  const mainSurface = document.createElement("div");
+  mainSurface.dataset.chatComposerMainSurface = "true";
+  mainSurface.style.position = "relative";
+  mainSurface.style.width = "640px";
+  mainSurface.style.height = "108px";
+
+  const surface = document.createElement("div");
+  surface.dataset.chatComposerSurface = "true";
+  surface.dataset.chatComposerMobileCollapsed = "false";
+  surface.style.padding = "12px 16px";
+
+  const editor = document.createElement("div");
+  editor.className = "composer-tiptap";
+  editor.contentEditable = "true";
+  editor.textContent = "Hello Evie";
+
+  const actionButton = document.createElement("button");
+  actionButton.type = "button";
+  actionButton.dataset.composerAction = "send";
+
+  surface.append(editor, actionButton);
+  mainSurface.appendChild(surface);
+  form.appendChild(mainSurface);
+  host.appendChild(form);
+  shell.appendChild(host);
+  document.body.appendChild(shell);
+
+  let stopFn: (() => void) | null = startComposerAtmosphere(document);
+  const stop = () => {
+    stopFn?.();
+    stopFn = null;
+  };
+
+  return {
+    shell,
+    host,
+    form,
+    mainSurface,
+    actionButton,
+    stop,
+    [Symbol.dispose]() {
+      stop();
+      shell.remove();
+      delete document.documentElement.dataset.weft;
+      document.documentElement.removeAttribute("data-theme-id");
+      document.documentElement.classList.remove("dark");
+      resetComposerAtmosphereConfigForTests();
+      setLiveWeatherSnapshotForTests(null);
+    },
+  };
+}
+
+function hasNonTransparentPixels(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || canvas.width === 0 || canvas.height === 0) return false;
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  for (let i = 3; i < data.length; i += 16) {
+    if ((data[i] ?? 0) > 0) return true;
+  }
+  return false;
+}
+
+describe("composerAtmosphere", () => {
+  it("applies the concentric double-bezel shell on default and evie themes, and yields to evie-craft", () => {
+    using fixture = createAtmosphereFixture();
+
+    const defaultStyle = window.getComputedStyle(fixture.mainSurface);
+    expect(defaultStyle.borderTopLeftRadius).toBe("22px");
+    expect(defaultStyle.boxShadow).not.toBe("none");
+
+    document.documentElement.setAttribute("data-theme-id", "evie");
+    expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).toBe("22px");
+
+    // Non-Evie / craft themes keep their own composer geometry without forcing the 22px bezel.
+    document.documentElement.setAttribute("data-theme-id", "evie-craft");
+    expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).not.toBe("22px");
+  });
+
+  it("mounts sky and inner frost canvases for snow mode and cleans up on dispose", async () => {
+    using fixture = createAtmosphereFixture();
+    updateComposerAtmosphereConfig({ weatherMode: "snow" });
+
+    const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]");
+    const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
+    expect(sky).not.toBeNull();
+    expect(inner).not.toBeNull();
+    expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("snow");
+
+    await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(sky!)).toBe(true);
+      expect(hasNonTransparentPixels(inner!)).toBe(true);
+    });
+
+    fixture.stop();
+    expect(fixture.mainSurface.querySelector("[data-weft-atmo-sky]")).toBeNull();
+    expect(fixture.mainSurface.querySelector("[data-weft-atmo-inner]")).toBeNull();
+    expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBeUndefined();
+  });
+
+  it("elevates both sky and inner canvases onto the fused form when an attached full-width banner appears", async () => {
+    using fixture = createAtmosphereFixture();
+    updateComposerAtmosphereConfig({ weatherMode: "snow" });
+
+    const sky = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]");
+    const inner = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
+    expect(sky?.parentElement).toBe(fixture.mainSurface);
+    expect(inner?.parentElement).toBe(fixture.mainSurface);
+
+    const attachment = document.createElement("div");
+    attachment.dataset.slot = "composer-banner-attachment";
+    const banner = document.createElement("div");
+    banner.dataset.composerBannerSurface = "attached";
+    banner.dataset.composerBannerWidth = "fill";
+    attachment.appendChild(banner);
+    fixture.form.insertBefore(attachment, fixture.mainSurface);
+
+    await vi.waitFor(() => {
+      expect(sky?.parentElement).toBe(fixture.form);
+      expect(inner?.parentElement).toBe(fixture.form);
+    });
+
+    attachment.remove();
+    await vi.waitFor(() => {
+      expect(sky?.parentElement).toBe(fixture.mainSurface);
+      expect(inner?.parentElement).toBe(fixture.mainSurface);
+    });
+  });
+
+  it("orbits the running border glow dynamically when active or previewed and supports palette switches", async () => {
+    using fixture = createAtmosphereFixture();
+    updateComposerAtmosphereConfig({
+      weatherMode: "off",
+      glowEnabled: true,
+      glowPalette: "gemini",
+      glowSpeed: 1.2,
+      glowPreview: false,
+    });
+
+    expect(fixture.mainSurface.dataset.weftGlowActive).toBe("false");
+
+    // Switching action button to stop activates the rotating border glow.
+    fixture.actionButton.dataset.composerAction = "stop";
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowActive).toBe("true");
+    });
+
+    const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]")!;
+    await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(inner)).toBe(true);
+    });
+
+    // Verify pixel changes across rAF ticks to prove the light wave orbits rather than staying fixed.
+    const ctx = inner.getContext("2d")!;
+    const frameA = new Uint8ClampedArray(ctx.getImageData(0, 0, inner.width, inner.height).data);
+    await vi.waitFor(() => {
+      const frameB = ctx.getImageData(0, 0, inner.width, inner.height).data;
+      let diffCount = 0;
+      for (let i = 0; i < frameA.length; i += 16) {
+        if (Math.abs((frameA[i] ?? 0) - (frameB[i] ?? 0)) > 8) {
+          diffCount += 1;
+        }
+      }
+      expect(diffCount).toBeGreaterThan(20);
+    });
+
+    // Idle disables the glow unless glowPreview is turned on.
+    fixture.actionButton.dataset.composerAction = "send";
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowActive).toBe("false");
+    });
+
+    updateComposerAtmosphereConfig({ glowPreview: true, glowPalette: "aurora" });
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftGlowActive).toBe("true");
+      expect(fixture.mainSurface.dataset.weftGlowPalette).toBe("aurora");
+    });
+  });
+});
