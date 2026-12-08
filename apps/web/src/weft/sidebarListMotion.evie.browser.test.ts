@@ -37,6 +37,16 @@ function thread(id: string, parent: string) {
   return li;
 }
 
+function showMoreRow(parent: string) {
+  const li = document.createElement("li");
+  li.style.height = "40px";
+  const btn = document.createElement("button");
+  btn.dataset.sidebarRow = `${parent}:more`;
+  btn.dataset.sidebarParent = parent;
+  li.append(btn);
+  return li;
+}
+
 function mount() {
   const list = document.createElement("ul");
   list.style.cssText = "position: relative; margin: 0; padding: 0; width: 260px;";
@@ -186,5 +196,93 @@ describe("shelf headers and show-more cascades in weft list motion", () => {
     for (const row of revealed) {
       expect(row.querySelector("button")!.dataset.weftFresh).toBeUndefined();
     }
+  });
+});
+
+describe("folder guide retraction during collapse", () => {
+  it("keeps the guide visible while rows sweep up and finishes hiding it once the top row text clears", () => {
+    using harness = mount();
+    const { list, motion } = harness;
+    const folder = projectFolder("folder:a");
+    const folderBtn = folder.querySelector("button")!;
+    const rows = [thread("a0", "folder:a"), thread("a1", "folder:a"), thread("a2", "folder:a")];
+    const below = projectFolder("folder:b");
+    list.append(folder, ...rows, below);
+    motion.update(false);
+
+    folderBtn.setAttribute("aria-expanded", "false");
+    for (const row of rows) row.remove();
+    motion.update(true);
+
+    const curtain = list.querySelector<HTMLElement>("[data-weft-curtain]")!;
+    const guide = curtain.querySelector<HTMLElement>('[data-weft-guide-curtain="folder:a"]')!;
+    expect(guide).not.toBeNull();
+
+    const animations = list.getAnimations({ subtree: true });
+    for (const animation of animations) animation.pause();
+
+    // Mid-sweep (30ms): rows are still present so the guide stays opaque.
+    for (const animation of animations) animation.currentTime = 30;
+    expect(Number(getComputedStyle(guide).opacity)).toBeCloseTo(1, 2);
+
+    // Tail (105ms, ~8px remaining above Row 0's text under 240ms collapse): content has retracted,
+    // so the guide must no longer linger as an opaque stub.
+    for (const animation of animations) animation.currentTime = 105;
+    expect(Number(getComputedStyle(guide).opacity)).toBe(0);
+    expect(getComputedStyle(guide).clipPath).toBe("inset(0px 0px 120px)");
+
+    for (const animation of animations) animation.finish();
+  });
+
+  it("retracts the guide with the top row even when a trailing show-more button extends the curtain", () => {
+    using harness = mount();
+    const { list, motion } = harness;
+    const folder = projectFolder("folder:a");
+    const folderBtn = folder.querySelector("button")!;
+    const threads = Array.from({ length: 6 }, (_, index) => thread(`a${index}`, "folder:a"));
+    const more = showMoreRow("folder:a");
+    const below = projectFolder("folder:b");
+    list.append(folder, ...threads, more, below);
+    motion.update(false);
+
+    folderBtn.setAttribute("aria-expanded", "false");
+    for (const row of threads) row.remove();
+    more.remove();
+    motion.update(true);
+
+    const curtain = list.querySelector<HTMLElement>("[data-weft-curtain]")!;
+    const guide = curtain.querySelector<HTMLElement>('[data-weft-guide-curtain="folder:a"]')!;
+    expect(guide.style.height).toBe("240px");
+
+    const animations = list.getAnimations({ subtree: true });
+    for (const animation of animations) animation.pause();
+
+    // At 60ms, Row 0 is still visible so the guide remains opaque.
+    for (const animation of animations) animation.currentTime = 60;
+    expect(Number(getComputedStyle(guide).opacity)).toBeCloseTo(1, 2);
+
+    // At 140ms (~8px remaining under 240ms collapse), the guide must already be hidden.
+    for (const animation of animations) animation.currentTime = 140;
+    expect(Number(getComputedStyle(guide).opacity)).toBe(0);
+    expect(getComputedStyle(guide).clipPath).toBe("inset(0px 0px 240px)");
+
+    for (const animation of animations) animation.finish();
+  });
+
+  it("does not spawn a curtain guide when only a show-more row is removed", () => {
+    using harness = mount();
+    const { list, motion } = harness;
+    const folder = projectFolder("folder:a");
+    const row = thread("a0", "folder:a");
+    const more = showMoreRow("folder:a");
+    list.append(folder, row, more);
+    motion.update(false);
+
+    more.remove();
+    motion.update(true);
+
+    const curtain = list.querySelector<HTMLElement>("[data-weft-curtain]");
+    expect(curtain).not.toBeNull();
+    expect(curtain!.querySelector("[data-weft-guide-curtain]")).toBeNull();
   });
 });

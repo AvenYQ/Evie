@@ -26,6 +26,48 @@ const FRESH_INK_DURATION = 560;
 const STOCK_TIMING = { duration: DURATION_HOVER, easing: EASE_STOCK } as const;
 const MAX_FADED_ROWS_PER_UPDATE = 40;
 const VIEWPORT_MARGIN = 120;
+// Match EASE_DRAWER (`cubic-bezier(0.32, 0.72, 0, 1)`) so a collapsing folder's guide
+// finishes retracting with its topmost row's text instead of lingering in the empty top inset.
+const DRAWER_P1X = 0.32;
+const DRAWER_P1Y = 0.72;
+const GUIDE_FADE_START_RATIO = 0.85;
+const GUIDE_FADE_END_RATIO = 0.3;
+const GUIDE_MIN_FADE_MS = 16;
+
+function drawerProgressAtTime(ms: number, duration: number): number {
+  const x = duration <= 0 ? 1 : Math.min(1, Math.max(0, ms / duration));
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 20; i++) {
+    const u = (lo + hi) * 0.5;
+    const inv = 1 - u;
+    const sampleX = 3 * inv * inv * u * DRAWER_P1X + u * u * u;
+    if (sampleX < x) lo = u;
+    else hi = u;
+  }
+  const u = (lo + hi) * 0.5;
+  const inv = 1 - u;
+  return 3 * inv * inv * u * DRAWER_P1Y + 3 * inv * u * u + u * u * u;
+}
+
+function drawerTimeAtProgress(targetProgress: number, duration: number): number {
+  if (targetProgress <= 0) return 0;
+  if (targetProgress >= 1) return duration;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 20; i++) {
+    const u = (lo + hi) * 0.5;
+    const inv = 1 - u;
+    const sampleY = 3 * inv * inv * u * DRAWER_P1Y + 3 * inv * u * u + u * u * u;
+    if (sampleY < targetProgress) lo = u;
+    else hi = u;
+  }
+  const u = (lo + hi) * 0.5;
+  const inv = 1 - u;
+  return (3 * inv * inv * u * DRAWER_P1X + u * u * u) * duration;
+}
 
 const rowTravel = (height: number) => Math.min(height, 40);
 
@@ -268,7 +310,7 @@ export function createWeftSidebarListMotion(
 
     const guideGroups = new Map<
       string,
-      { first: RemovedRow; last: RemovedRow; firstClone: HTMLElement }
+      { first: RemovedRow; last: RemovedRow; firstClone: HTMLElement; firstEndMs: number }
     >();
     visibleItems.forEach((item, index) => {
       const { node, position, visualTop, opacity } = item;
@@ -290,18 +332,23 @@ export function createWeftSidebarListMotion(
         pointerEvents: "none",
       });
       curtain.append(clone);
-      if (position.parentFolder !== null) {
-        const existing = guideGroups.get(position.parentFolder);
-        if (existing === undefined) {
-          guideGroups.set(position.parentFolder, { first: item, last: item, firstClone: clone });
-        } else if (clone.querySelector("[data-thread-title]") !== null) {
-          existing.last = item;
-        }
-      }
       const rev = visibleItems.length - 1 - index;
       const shouldStagger = isFolderClose || visibleItems.length > 1;
       const delay = shouldStagger ? Math.min(rev * CLOSE_ROW_STAGGER, CLOSE_ROW_MAX_DELAY) : 0;
       const duration = shouldStagger ? CLOSE_ROW_DURATION : 180;
+      if (position.parentFolder !== null && clone.querySelector("[data-thread-title]") !== null) {
+        const existing = guideGroups.get(position.parentFolder);
+        if (existing === undefined) {
+          guideGroups.set(position.parentFolder, {
+            first: item,
+            last: item,
+            firstClone: clone,
+            firstEndMs: delay + duration,
+          });
+        } else {
+          existing.last = item;
+        }
+      }
       clone.animate(
         [
           { opacity, transform: "translate3d(0px, 0px, 0px) scale(1)" },
@@ -312,11 +359,14 @@ export function createWeftSidebarListMotion(
     });
 
     parent.append(curtain);
-    for (const [folderKey, { first, last, firstClone }] of guideGroups) {
+    for (const [folderKey, { first, last, firstClone, firstEndMs }] of guideGroups) {
       const guideTop = first.visualTop - topAnchor;
       const guideBottom = last.visualTop + last.position.height - topAnchor;
       const guideHeight = Math.max(0, guideBottom - guideTop);
-      if (guideHeight <= 0) continue;
+      const visibleGuideTop = Math.max(0, guideTop);
+      const visibleGuideBottom = Math.min(totalH, guideBottom);
+      const visibleGuideHeight = visibleGuideBottom - visibleGuideTop;
+      if (guideHeight <= 0 || visibleGuideHeight <= 0) continue;
       const row = firstClone.querySelector<HTMLElement>("[data-sidebar-row]");
       const guideToken = row
         ? parseFloat(getComputedStyle(row).getPropertyValue("--weft-guide-x"))
@@ -328,8 +378,51 @@ export function createWeftSidebarListMotion(
         top: `${guideTop}px`,
         left: `${guideLeft}px`,
         height: `${guideHeight}px`,
+        opacity: String(first.opacity),
       });
       curtain.append(guide);
+
+      const rowHeight = first.position.height;
+      const endRemain = Math.min(
+        visibleGuideHeight * GUIDE_FADE_END_RATIO,
+        rowHeight * GUIDE_FADE_END_RATIO,
+      );
+      const startRemain = Math.min(visibleGuideHeight, rowHeight * GUIDE_FADE_START_RATIO);
+      const clipEndMs = drawerTimeAtProgress(
+        1 - (visibleGuideTop + endRemain) / totalH,
+        CLOSE_DURATION,
+      );
+      const clipStartMs = drawerTimeAtProgress(
+        1 - (visibleGuideTop + startRemain) / totalH,
+        CLOSE_DURATION,
+      );
+      const endMs = Math.max(1, Math.min(clipEndMs, firstEndMs));
+      const startMs = Math.max(0, Math.min(clipStartMs, Math.max(0, endMs - GUIDE_MIN_FADE_MS)));
+      const curtainBottomAtStart = totalH * (1 - drawerProgressAtTime(startMs, CLOSE_DURATION));
+      const startClipBottom = Math.max(
+        0,
+        guideBottom - Math.min(guideBottom, curtainBottomAtStart),
+      );
+      guide.animate(
+        [
+          {
+            opacity: first.opacity,
+            transform: "translateY(0px)",
+            clipPath: `inset(0px 0px ${startClipBottom}px 0px)`,
+          },
+          {
+            opacity: 0,
+            transform: "translateY(-6px)",
+            clipPath: `inset(0px 0px ${guideHeight}px 0px)`,
+          },
+        ],
+        {
+          delay: startMs,
+          duration: Math.max(1, endMs - startMs),
+          easing: CLOSE_EASING,
+          fill: "forwards",
+        },
+      );
     }
     const clipAnim = curtain.animate(
       [{ clipPath: "inset(0px 0px 0px 0px)" }, { clipPath: `inset(0px 0px ${totalH}px 0px)` }],
