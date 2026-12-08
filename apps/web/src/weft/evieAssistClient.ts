@@ -1,0 +1,209 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  EVIE_ASSIST_RPC_METHODS,
+  EvieAssistRpcGroup,
+  type EvieEnhancePromptInput,
+  type EvieEnhancePromptResult,
+  type EvieTranslateInput,
+  type EvieTranslateResult,
+  needsTranslationForLocale,
+} from "@t3tools/shared/evieAssistContracts";
+import { useSyncExternalStore } from "react";
+
+import { requestExperimentalFeatureRpc } from "../product/FeatureRpc";
+
+const CACHE_STORAGE_KEY = "evie.assist.translation-cache.v1";
+const MAX_CACHE_ENTRIES = 300;
+const MAX_CACHE_SERIALIZED_CHARS = 160_000;
+
+export interface EvieAssistTransport {
+  readonly enhancePrompt: (
+    environmentId: EnvironmentId,
+    input: EvieEnhancePromptInput,
+  ) => Promise<EvieEnhancePromptResult>;
+  readonly translate: (
+    environmentId: EnvironmentId,
+    input: EvieTranslateInput,
+  ) => Promise<EvieTranslateResult>;
+}
+
+const defaultTransport: EvieAssistTransport = {
+  enhancePrompt: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.enhancePrompt](input),
+      { method: EVIE_ASSIST_RPC_METHODS.enhancePrompt, input },
+    ),
+  translate: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.translate](input),
+      { method: EVIE_ASSIST_RPC_METHODS.translate, input },
+    ),
+};
+
+let activeTransport: EvieAssistTransport = defaultTransport;
+
+/** Test-only transport seam for deterministic browser tests without a live LLM. */
+export function setEvieAssistTransportForTest(transport: EvieAssistTransport | null): void {
+  activeTransport = transport ?? defaultTransport;
+}
+
+function fnv1aHash(text: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return `${text.length.toString(36)}:${hash.toString(36)}`;
+}
+
+function cacheKeyFor(input: Pick<EvieTranslateInput, "kind" | "targetLocale" | "text">): string {
+  return `${input.kind}:${input.targetLocale.toLowerCase()}:${fnv1aHash(input.text.trim())}`;
+}
+
+let cacheMap: Map<string, string> | null = null;
+const inFlightTranslations = new Map<string, Promise<string>>();
+const cacheListeners = new Set<() => void>();
+
+function emitCacheChange(): void {
+  for (const listener of cacheListeners) listener();
+}
+
+function loadCacheMap(): Map<string, string> {
+  if (cacheMap) return cacheMap;
+  const map = new Map<string, string>();
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(CACHE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const entry of parsed) {
+            if (
+              Array.isArray(entry) &&
+              entry.length === 2 &&
+              typeof entry[0] === "string" &&
+              typeof entry[1] === "string"
+            ) {
+              map.set(entry[0], entry[1]);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed storage entries.
+    }
+  }
+  cacheMap = map;
+  return map;
+}
+
+function persistCacheMap(map: Map<string, string>): void {
+  while (map.size > MAX_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  if (typeof window === "undefined") return;
+  try {
+    let entries = [...map.entries()];
+    let serialized = JSON.stringify(entries);
+    while (serialized.length > MAX_CACHE_SERIALIZED_CHARS && entries.length > 1) {
+      const drop = Math.max(1, Math.floor(entries.length / 4));
+      const dropped = entries.slice(0, drop);
+      for (const [key] of dropped) map.delete(key);
+      entries = entries.slice(drop);
+      serialized = JSON.stringify(entries);
+    }
+    window.localStorage.setItem(CACHE_STORAGE_KEY, serialized);
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+export function getCachedEvieTranslation(
+  input: Pick<EvieTranslateInput, "kind" | "targetLocale" | "text">,
+): string | null {
+  const trimmed = input.text.trim();
+  if (!trimmed) return null;
+  const map = loadCacheMap();
+  const key = cacheKeyFor({ ...input, text: trimmed });
+  const hit = map.get(key);
+  if (hit === undefined) return null;
+  map.delete(key);
+  map.set(key, hit);
+  return hit;
+}
+
+export function getEvieTranslationCacheCount(): number {
+  return loadCacheMap().size;
+}
+
+export function clearEvieTranslationCache(): void {
+  const map = loadCacheMap();
+  map.clear();
+  inFlightTranslations.clear();
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(CACHE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  emitCacheChange();
+}
+
+function subscribeEvieTranslationCache(listener: () => void): () => void {
+  cacheListeners.add(listener);
+  return () => {
+    cacheListeners.delete(listener);
+  };
+}
+
+export function useEvieTranslationCacheCount(): number {
+  return useSyncExternalStore(subscribeEvieTranslationCache, getEvieTranslationCacheCount, () => 0);
+}
+
+export async function requestPromptEnhancement(
+  environmentId: EnvironmentId,
+  input: EvieEnhancePromptInput,
+): Promise<EvieEnhancePromptResult> {
+  return activeTransport.enhancePrompt(environmentId, input);
+}
+
+export async function requestEvieTranslation(
+  environmentId: EnvironmentId,
+  input: EvieTranslateInput,
+): Promise<string> {
+  const trimmed = input.text.trim();
+  if (!needsTranslationForLocale(trimmed, input.targetLocale)) {
+    return trimmed;
+  }
+
+  const key = cacheKeyFor({ ...input, text: trimmed });
+  const cached = getCachedEvieTranslation({ ...input, text: trimmed });
+  if (cached !== null) return cached;
+
+  const existing = inFlightTranslations.get(key);
+  if (existing) return existing;
+
+  const promise = activeTransport
+    .translate(environmentId, { ...input, text: trimmed })
+    .then((result) => {
+      const translated = result.translated.trim() || trimmed;
+      const map = loadCacheMap();
+      map.set(key, translated);
+      persistCacheMap(map);
+      emitCacheChange();
+      return translated;
+    })
+    .finally(() => {
+      inFlightTranslations.delete(key);
+    });
+
+  inFlightTranslations.set(key, promise);
+  return promise;
+}

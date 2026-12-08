@@ -90,6 +90,10 @@ import {
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
+import {
+  EvieTranslatedInlineLabel,
+  EvieTranslatedThinkingEntry,
+} from "../../weft/EvieTranslatedContent";
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
@@ -277,9 +281,9 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   return (
     <WorkLogDetails followLive={entries.some(isStreaming)}>
       {entries.map((entry) => (
-        <ChatMarkdown
+        <EvieTranslatedThinkingEntry
           key={entry.id}
-          className="text-foreground"
+          environmentId={ctx.activeThreadEnvironmentId}
           text={entry.detail ?? ""}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
@@ -289,7 +293,6 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
           headingLevelOffset={MESSAGE_HEADING_LEVEL}
           onUseArtifactTemplate={ctx.onUseArtifactTemplate}
           onImageExpand={ctx.onImageExpand}
-          lineBreaks
         />
       ))}
     </WorkLogDetails>
@@ -688,21 +691,34 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               )}
             >
               {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
+                <EvieTranslatedInlineLabel
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  kind="thinking"
                   text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
+                  isStreaming={workEntry.toolLifecycleStatus === "inProgress"}
+                  render={(displayText) => (
+                    <ChatMarkdown
+                      inline
+                      text={displayText}
+                      cwd={ctx.markdownCwd}
+                      parseRawHtml={false}
+                      extensions={
+                        workEntry.toolLifecycleStatus === "inProgress"
+                          ? thoughtPreviewMarkdown(gt`Thinking`)
+                          : thoughtPreviewMarkdown(gt`Thought`)
+                      }
+                    />
+                  )}
                 />
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (
-                previewText
+                <EvieTranslatedInlineLabel
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  kind="step"
+                  text={previewText}
+                  render={(displayText) => displayText}
+                />
               )}
             </span>
             {answerPreview ? (

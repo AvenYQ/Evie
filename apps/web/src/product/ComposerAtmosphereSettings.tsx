@@ -27,6 +27,7 @@ import {
   updateComposerAtmosphereConfig,
   useComposerAtmosphereConfig,
 } from "../weft/composerAtmosphereConfig";
+import { ComposerAtmospherePreview } from "../weft/ComposerAtmospherePreview";
 import {
   detectCityByIp,
   geocodeWeatherCity,
@@ -160,6 +161,10 @@ export function ComposerAtmosphereSettings() {
 
   return (
     <SettingsSection title={gt`Composer atmosphere & glow`}>
+      {config.glowEnabled || config.sidebarRadarEnabled ? (
+        <ComposerAtmospherePreview config={config} />
+      ) : null}
+
       <SettingsRow
         devicePreference
         title={gt`Window-sill weather`}

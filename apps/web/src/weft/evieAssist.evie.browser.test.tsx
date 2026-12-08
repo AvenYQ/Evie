@@ -1,0 +1,276 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { useRef, useState } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import "./evie-assist.css";
+
+import { render } from "../../test/render";
+import { EvieAssistSettings } from "../product/EvieAssistSettings";
+import { ComposerAtmospherePreview } from "./ComposerAtmospherePreview";
+import {
+  ComposerPromptEnhancerBanner,
+  ComposerPromptEnhancerButton,
+  useComposerPromptEnhancer,
+} from "./ComposerPromptEnhancer";
+import { EvieTranslatedInlineLabel, EvieTranslatedThinkingEntry } from "./EvieTranslatedContent";
+import { DEFAULT_COMPOSER_ATMOSPHERE_CONFIG } from "./composerAtmosphereConfig";
+import {
+  clearEvieTranslationCache,
+  type EvieAssistTransport,
+  getEvieTranslationCacheCount,
+  setEvieAssistTransportForTest,
+} from "./evieAssistClient";
+import { resetEvieAssistConfig, updateEvieAssistConfig } from "./evieAssistConfig";
+
+const envId = EnvironmentId.make("env-evie-assist-test");
+const projectId = ProjectId.make("project-evie-assist-test");
+const threadId = ThreadId.make("thread-evie-assist-test");
+
+function createAssistScope(transport?: EvieAssistTransport): Disposable {
+  clearEvieTranslationCache();
+  resetEvieAssistConfig();
+  setEvieAssistTransportForTest(transport ?? null);
+  return {
+    [Symbol.dispose]() {
+      setEvieAssistTransportForTest(null);
+      clearEvieTranslationCache();
+      resetEvieAssistConfig();
+    },
+  };
+}
+
+function PromptEnhancerHarness({ initialDraft }: { readonly initialDraft: string }) {
+  const [draft, setDraft] = useState(initialDraft);
+  const draftRef = useRef(draft);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const replacePrompt = (start: number, end: number, replacement: string) => {
+    const next = `${draftRef.current.slice(0, start)}${replacement}${draftRef.current.slice(end)}`;
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  const controller = useComposerPromptEnhancer({
+    environmentId: envId,
+    projectId,
+    threadId,
+    sessionKey: "harness:1",
+    prompt: draft,
+    promptRef: draftRef,
+    formRef,
+    disabled: false,
+    onReplacePrompt: replacePrompt,
+  });
+
+  return (
+    <form ref={formRef} data-chat-composer-form="true" className="w-[520px] p-4">
+      <div
+        data-chat-composer-main-surface="true"
+        className="rounded-xl border border-border bg-card p-3"
+      >
+        <textarea
+          aria-label="Draft prompt"
+          value={draft}
+          onChange={(event) => {
+            draftRef.current = event.currentTarget.value;
+            setDraft(event.currentTarget.value);
+          }}
+          className="w-full bg-transparent text-sm outline-none"
+        />
+        <ComposerPromptEnhancerBanner controller={controller} />
+        <div className="mt-2 flex justify-end">
+          <ComposerPromptEnhancerButton controller={controller} />
+        </div>
+      </div>
+    </form>
+  );
+}
+
+describe("Evie assist browser suite", () => {
+  it("enhances prompts in place via button or Option+Shift+E and restores original losslessly", async () => {
+    const enhanceMock = vi.fn(async () => ({
+      enhanced:
+        "Refactor `sidebarRadar.ts` to keep the sidebar borderless and run Chromium verification.",
+      contextTags: ["AGENTS.md", "git", "history"],
+    }));
+    using _scope = createAssistScope({
+      enhancePrompt: enhanceMock,
+      translate: vi.fn(async () => ({ translated: "" })),
+    });
+
+    await using _screen = await render(<PromptEnhancerHarness initialDraft="fix sidebar glow" />);
+
+    const textarea = page.getByLabelText("Draft prompt");
+    const button = page.getByRole("button", { name: "Enhance prompt" });
+    await expect.element(button).toBeVisible();
+
+    await userEvent.click(button);
+
+    await expect
+      .element(textarea)
+      .toHaveValue(
+        "Refactor `sidebarRadar.ts` to keep the sidebar borderless and run Chromium verification.",
+      );
+    await expect.element(page.getByText("Prompt enhanced")).toBeVisible();
+    await expect.element(page.getByText("AGENTS.md · Git changes · Recent turns")).toBeVisible();
+    expect(enhanceMock).toHaveBeenCalledTimes(1);
+
+    // Reverse path: restore exact original draft.
+    await userEvent.click(page.getByRole("button", { name: "Restore original" }));
+    await expect.element(textarea).toHaveValue("fix sidebar glow");
+    await expect.element(page.getByText("Prompt enhanced")).not.toBeInTheDocument();
+
+    // Keyboard shortcut Option+Shift+E (Alt+Shift+E with KeyE code).
+    const textareaEl = textarea.element() as HTMLTextAreaElement;
+    textareaEl.focus();
+    textareaEl.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "´",
+        code: "KeyE",
+        altKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await expect
+      .element(textarea)
+      .toHaveValue(
+        "Refactor `sidebarRadar.ts` to keep the sidebar borderless and run Chromium verification.",
+      );
+    expect(enhanceMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("translates thinking traces in bilingual and translated-only modes with local cache and step hover original", async () => {
+    const translateMock = vi.fn(async (_env, input) => ({
+      translated:
+        input.kind === "step"
+          ? "正在检查 `ComposerAtmosphere.ts` 中的接缝坐标"
+          : "正在检查 `ComposerAtmosphere.ts` 中的审批弧光坐标，确保与抽屉接缝对齐。",
+    }));
+    using _scope = createAssistScope({
+      enhancePrompt: vi.fn(async () => ({ enhanced: "", contextTags: [] })),
+      translate: translateMock,
+    });
+
+    // Disabled by default -> 0 RPC calls.
+    {
+      await using _off = await render(
+        <EvieTranslatedThinkingEntry
+          environmentId={envId}
+          text="Inspecting `ComposerAtmosphere.ts` seam coordinates to align the approval arc."
+          cwd={undefined}
+          threadRef={undefined}
+          skills={undefined}
+          isStreaming={false}
+          streamingId="think-1"
+          headingLevelOffset={2}
+          onUseArtifactTemplate={undefined}
+          onImageExpand={undefined}
+        />,
+      );
+      await expect.element(page.getByText(/Inspecting/)).toBeVisible();
+      expect(translateMock).toHaveBeenCalledTimes(0);
+    }
+
+    // Enabled in bilingual mode.
+    updateEvieAssistConfig({
+      thinkingTranslationEnabled: true,
+      stepSummaryTranslationEnabled: true,
+      translationDisplayMode: "bilingual",
+      translationTargetLocale: "zh",
+    });
+
+    {
+      await using _bilingual = await render(
+        <div className="space-y-3 p-4">
+          <EvieTranslatedThinkingEntry
+            environmentId={envId}
+            text="Inspecting `ComposerAtmosphere.ts` seam coordinates to align the approval arc."
+            cwd={undefined}
+            threadRef={undefined}
+            skills={undefined}
+            isStreaming={false}
+            streamingId="think-2"
+            headingLevelOffset={2}
+            onUseArtifactTemplate={undefined}
+            onImageExpand={undefined}
+          />
+          <EvieTranslatedInlineLabel
+            environmentId={envId}
+            kind="step"
+            text="Checking seam coordinates in ComposerAtmosphere.ts"
+            render={(displayText) => <span>{displayText}</span>}
+          />
+        </div>,
+      );
+      await expect.element(page.getByText(/审批弧光坐标/)).toBeVisible();
+      await expect.element(page.getByText(/Inspecting/)).toBeVisible();
+      await expect
+        .element(page.getByText(/正在检查 `ComposerAtmosphere.ts` 中的接缝坐标/))
+        .toBeVisible();
+
+      const inlineEl = document.querySelector('[data-weft-inline-translated="step"]');
+      expect(inlineEl?.getAttribute("data-weft-original-text")).toBe(
+        "Checking seam coordinates in ComposerAtmosphere.ts",
+      );
+      expect(translateMock).toHaveBeenCalledTimes(2);
+      expect(getEvieTranslationCacheCount()).toBe(2);
+    }
+
+    // Translated-only mode uses cached translation (still 2 calls) and supports Show original toggle.
+    updateEvieAssistConfig({ translationDisplayMode: "translated-only" });
+    {
+      await using _only = await render(
+        <EvieTranslatedThinkingEntry
+          environmentId={envId}
+          text="Inspecting `ComposerAtmosphere.ts` seam coordinates to align the approval arc."
+          cwd={undefined}
+          threadRef={undefined}
+          skills={undefined}
+          isStreaming={false}
+          streamingId="think-3"
+          headingLevelOffset={2}
+          onUseArtifactTemplate={undefined}
+          onImageExpand={undefined}
+        />,
+      );
+      await expect.element(page.getByText(/审批弧光坐标/)).toBeVisible();
+      expect(translateMock).toHaveBeenCalledTimes(2);
+
+      await userEvent.click(page.getByRole("button", { name: "Show original" }));
+      await expect.element(page.getByText(/Inspecting/)).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "Show translation" }));
+      await expect.element(page.getByText(/审批弧光坐标/)).toBeVisible();
+    }
+  });
+
+  it("renders interactive live atmosphere studio preview and Evie Assist settings with cache clearing", async () => {
+    using _scope = createAssistScope();
+    updateEvieAssistConfig({ thinkingTranslationEnabled: true });
+    await using _screen = await render(
+      <div className="space-y-6 p-4">
+        <ComposerAtmospherePreview config={DEFAULT_COMPOSER_ATMOSPHERE_CONFIG} />
+        <EvieAssistSettings />
+      </div>,
+    );
+
+    await expect.element(page.getByText("Live interactive preview")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Approval" }));
+    await expect.element(page.getByText("Allow running verification script?")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Complete" }));
+    await expect
+      .element(page.getByText("1.38s pearlescent bloom settles softly to idle…"))
+      .toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Audit auth middleware" }));
+    await expect.element(page.getByRole("button", { name: "Reset unread" })).toBeVisible();
+
+    await expect.element(page.getByText("Prompt enhancement")).toBeVisible();
+    await expect.element(page.getByText("Thinking & title translation")).toBeVisible();
+  });
+});

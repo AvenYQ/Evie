@@ -719,6 +719,10 @@
       "types": "./src/evieEnv.ts",
       "import": "./src/evieEnv.ts"
     },
+    "./evieAssistContracts": {
+      "types": "./src/evieAssistContracts.ts",
+      "import": "./src/evieAssistContracts.ts"
+    },
     "./productFlags": {
       "types": "./src/productFlags.ts",
       "import": "./src/productFlags.ts"

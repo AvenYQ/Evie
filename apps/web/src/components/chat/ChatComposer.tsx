@@ -165,6 +165,11 @@ import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
+import {
+  ComposerPromptEnhancerBanner,
+  ComposerPromptEnhancerButton,
+  useComposerPromptEnhancer,
+} from "../../weft/ComposerPromptEnhancer";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -3871,6 +3876,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ],
   );
 
+  const promptEnhancer = useComposerPromptEnhancer({
+    environmentId,
+    projectId: activeProjectId,
+    threadId: activeThreadId,
+    sessionKey: composerSessionKey,
+    prompt,
+    promptRef,
+    formRef: composerFormRef,
+    disabled:
+      !canOperateThread ||
+      primaryActionEnvironmentUnavailable ||
+      isChoiceOnlyPendingQuestion ||
+      activePendingIsResponding ||
+      speechInput.freezesEditor ||
+      isLiteralPendingAnswer,
+    onReplacePrompt: applyPromptReplacementStable,
+  });
+
   // Built outside the form's JSX so typing, which rebuilds that JSX, leaves them cached.
   const composerAttachmentMediaRow =
     !isComposerCollapsedMobile &&
@@ -4365,6 +4388,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError ?? composerSubmissionError}
             />
 
+            <ComposerPromptEnhancerBanner controller={promptEnhancer} />
+
             {speechInput.preview ? (
               // column-reverse pins the scroll to the bottom; the single inner div keeps the text in normal order.
               <div
@@ -4456,6 +4481,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
+                    {!dictationTakesFooter ? (
+                      <ComposerPromptEnhancerButton controller={promptEnhancer} />
+                    ) : null}
                     {speechInput.available ? (
                       <>
                         <ComposerSpeechRecordingPill

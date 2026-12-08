@@ -1,3 +1,4 @@
+import "./evie-assist.css";
 import "./evie-streaming-reveal.css";
 import "./sidebar-compact.css";
 import "./weft.css";

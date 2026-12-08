@@ -1,0 +1,111 @@
+/* ============================================================================
+ * Evie Assist — Prompt Enhancer silk sheen & Bilingual Thinking typography
+ * ============================================================================ */
+
+@keyframes weft-assist-sheen {
+  0% {
+    transform: translateX(-120%) skewX(-14deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(220%) skewX(-14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes weft-assist-bar-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+[data-chat-composer-form="true"][data-weft-enhancing="true"]
+  [data-chat-composer-main-surface="true"],
+[data-chat-composer-form="true"][data-weft-enhanced-flash="true"]
+  [data-chat-composer-main-surface="true"] {
+  position: relative;
+}
+
+[data-chat-composer-form="true"][data-weft-enhancing="true"]
+  [data-chat-composer-main-surface="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--primary) 7%, transparent) 46%,
+    rgba(255, 255, 255, 0.22) 50%,
+    color-mix(in srgb, var(--primary) 7%, transparent) 54%,
+    transparent 100%
+  );
+  animation: weft-assist-sheen 1.55s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+
+.dark
+  [data-chat-composer-form="true"][data-weft-enhancing="true"]
+  [data-chat-composer-main-surface="true"]::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--primary) 12%, transparent) 45%,
+    rgba(255, 255, 255, 0.14) 50%,
+    color-mix(in srgb, var(--primary) 12%, transparent) 55%,
+    transparent 100%
+  );
+}
+
+[data-chat-composer-form="true"][data-weft-enhanced-flash="true"]
+  [data-chat-composer-main-surface="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(16, 185, 129, 0.08) 44%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(16, 185, 129, 0.08) 56%,
+    transparent 100%
+  );
+  animation: weft-assist-sheen 640ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+[data-weft-prompt-enhance-banner] {
+  animation: weft-assist-bar-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-weft-thinking-translation-box="true"] {
+  border-left: 1.5px solid color-mix(in srgb, var(--primary) 34%, var(--border));
+  padding-left: 0.75rem;
+}
+
+.dark [data-weft-thinking-translation-box="true"] {
+  border-left-color: color-mix(in srgb, var(--primary) 46%, var(--border));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-composer-form="true"][data-weft-enhancing="true"]
+    [data-chat-composer-main-surface="true"]::after,
+  [data-chat-composer-form="true"][data-weft-enhanced-flash="true"]
+    [data-chat-composer-main-surface="true"]::after,
+  [data-weft-prompt-enhance-banner] {
+    animation: none !important;
+  }
+}

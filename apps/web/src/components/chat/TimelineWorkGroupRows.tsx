@@ -67,6 +67,7 @@ import {
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { EvieTranslatedInlineLabel } from "../../weft/EvieTranslatedContent";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -690,12 +691,20 @@ export function LiveWorkEntryTimelineRow({
           }
           label={
             <span className="line-clamp-4">
-              <ChatMarkdown
-                inline
+              <EvieTranslatedInlineLabel
+                environmentId={ctx.activeThreadEnvironmentId}
+                kind="thinking"
                 text={thoughtLine}
-                cwd={ctx.markdownCwd}
-                parseRawHtml={false}
-                extensions={thoughtPreviewMarkdown(gt`Thought`)}
+                isStreaming={row.active}
+                render={(displayText) => (
+                  <ChatMarkdown
+                    inline
+                    text={displayText}
+                    cwd={ctx.markdownCwd}
+                    parseRawHtml={false}
+                    extensions={thoughtPreviewMarkdown(gt`Thought`)}
+                  />
+                )}
               />
             </span>
           }
@@ -711,21 +720,35 @@ export function LiveWorkEntryTimelineRow({
               gt`Thought`
             )
           ) : row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
+            <EvieTranslatedInlineLabel
+              environmentId={ctx.activeThreadEnvironmentId}
+              kind="thinking"
               text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extensions={
-                row.active
-                  ? thoughtPreviewMarkdown(gt`Thinking`)
-                  : thoughtPreviewMarkdown(gt`Thought`)
-              }
+              isStreaming={row.active}
+              render={(displayText) => (
+                <ChatMarkdown
+                  inline
+                  text={displayText}
+                  cwd={ctx.markdownCwd}
+                  parseRawHtml={false}
+                  extensions={
+                    row.active
+                      ? thoughtPreviewMarkdown(gt`Thinking`)
+                      : thoughtPreviewMarkdown(gt`Thought`)
+                  }
+                />
+              )}
             />
           ) : threadLabel ? (
             <ThreadReadLabel label={threadLabel} linked={false} />
           ) : (
-            label
+            <EvieTranslatedInlineLabel
+              environmentId={ctx.activeThreadEnvironmentId}
+              kind="step"
+              text={label}
+              isStreaming={row.active}
+              render={(displayText) => displayText}
+            />
           )
         }
         iconName={workEntryIconName(row.entry)}
@@ -744,15 +767,22 @@ export function WorkGroupToggleTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
   return (
-    <WorkGroupHeader
-      label={row.summary}
-      iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
-      toolIcon={row.toolIcon}
-      failed={row.hasFailure}
-      expanded={row.expanded}
-      createdAt={row.createdAt}
-      timestampFormat={ctx.timestampFormat}
-      onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+    <EvieTranslatedInlineLabel
+      environmentId={ctx.activeThreadEnvironmentId}
+      kind="step"
+      text={row.summary}
+      render={(displayText) => (
+        <WorkGroupHeader
+          label={displayText}
+          iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
+          toolIcon={row.toolIcon}
+          failed={row.hasFailure}
+          expanded={row.expanded}
+          createdAt={row.createdAt}
+          timestampFormat={ctx.timestampFormat}
+          onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+        />
+      )}
     />
   );
 }
