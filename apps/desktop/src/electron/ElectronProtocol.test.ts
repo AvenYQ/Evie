@@ -57,6 +57,24 @@ describe("ElectronProtocol", () => {
       const script = yield* request("/app.js?v=1");
       assert.equal(yield* Effect.promise(() => script.text()), "export default 1;");
       assert.include(script.headers.get("content-type") ?? "", "javascript");
+      assert.equal(script.headers.get("accept-ranges"), "bytes");
+
+      yield* fileSystem.writeFileString(`${directory}/clip.webm`, "0123456789");
+      const partial = yield* request("/clip.webm", { headers: { range: "bytes=2-5" } });
+      assert.equal(partial.status, 206);
+      assert.equal(partial.headers.get("content-range"), "bytes 2-5/10");
+      assert.equal(partial.headers.get("content-length"), "4");
+      assert.equal(partial.headers.get("content-type"), "video/webm");
+      assert.equal(yield* Effect.promise(() => partial.text()), "2345");
+
+      const openEnded = yield* request("/clip.webm", { headers: { range: "bytes=6-" } });
+      assert.equal(openEnded.status, 206);
+      assert.equal(openEnded.headers.get("content-range"), "bytes 6-9/10");
+      assert.equal(yield* Effect.promise(() => openEnded.text()), "6789");
+
+      const badRange = yield* request("/clip.webm", { headers: { range: "bytes=99-120" } });
+      assert.equal(badRange.status, 416);
+      assert.equal(badRange.headers.get("content-range"), "bytes */10");
 
       assert.equal((yield* request("/missing.js")).status, 404);
       assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);

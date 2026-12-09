@@ -435,14 +435,15 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 148px;
-        height: 148px;
+        width: 204px;
+        height: 204px;
       }
 
       #boot-shell-logo {
-        width: 124px;
-        height: 124px;
+        width: 180px;
+        height: 180px;
         object-fit: contain;
+        background: transparent;
       }
 
       #boot-shell-progress {
@@ -696,12 +697,37 @@
     <div id="root">
       <div id="boot-shell">
         <div id="boot-shell-card">
-          <img id="boot-shell-logo" src="/src/weft/evie-mark.svg" alt="Evie" />
+          <img id="boot-shell-logo" alt="Evie" />
           <p id="boot-shell-progress" role="status" aria-live="polite"></p>
         </div>
       </div>
     </div>
     <script>
+      (() => {
+        const logo = document.getElementById("boot-shell-logo");
+        if (!logo) return;
+        const now = new Date();
+        const day = now.getDay();
+        const isWeekend = day === 0 || day === 6;
+        const roll = Math.random();
+        let sceneId;
+        if (roll < (isWeekend ? 0.22 : 0.12)) {
+          sceneId = "surprise";
+        } else {
+          const hour = now.getHours();
+          if (hour >= 5 && hour < 10) sceneId = "morning";
+          else if (hour >= 10 && hour < 12) sceneId = "work";
+          else if (hour >= 12 && hour < 14) sceneId = "lunch";
+          else if (hour >= 14 && hour < 19) sceneId = "afternoon";
+          else sceneId = "night";
+        }
+        document.documentElement.dataset.weftBootScene = sceneId;
+        logo.onerror = () => {
+          logo.onerror = null;
+          logo.src = "/src/weft/evie-mark.svg";
+        };
+        logo.src = `/evie/boot/${sceneId}-first.webp`;
+      })();
       const migrationLabel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
       if (readMigrationProgress && migrationLabel) {

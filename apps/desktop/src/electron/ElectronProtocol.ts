@@ -246,9 +246,61 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   }
   const contents = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
   if (contents === null) return new Response(null, { status: 404 });
+  const total = contents.byteLength;
+  const contentType = Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
+  const rangeHeader = request.headers.get("range");
+  if (rangeHeader && rangeHeader.startsWith("bytes=") && !rangeHeader.includes(",")) {
+    const spec = rangeHeader.slice("bytes=".length).trim();
+    const dashIndex = spec.indexOf("-");
+    if (dashIndex !== -1) {
+      const startPart = spec.slice(0, dashIndex).trim();
+      const endPart = spec.slice(dashIndex + 1).trim();
+      let start: number;
+      let end: number;
+      if (startPart === "") {
+        const suffix = Number.parseInt(endPart, 10);
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          return new Response(null, {
+            status: 416,
+            headers: { "content-range": `bytes */${total}` },
+          });
+        }
+        start = Math.max(0, total - suffix);
+        end = total - 1;
+      } else {
+        start = Number.parseInt(startPart, 10);
+        end = endPart === "" ? total - 1 : Number.parseInt(endPart, 10);
+      }
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        start >= total ||
+        end < start
+      ) {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": `bytes */${total}` },
+        });
+      }
+      const clampedEnd = Math.min(end, total - 1);
+      const slice = new Uint8Array(contents).subarray(start, clampedEnd + 1);
+      return new Response(request.method === "HEAD" ? null : slice, {
+        status: 206,
+        headers: {
+          "accept-ranges": "bytes",
+          "content-length": String(slice.byteLength),
+          "content-range": `bytes ${start}-${clampedEnd}/${total}`,
+          "content-type": contentType,
+        },
+      });
+    }
+  }
   return new Response(request.method === "HEAD" ? null : new Uint8Array(contents), {
     headers: {
-      "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
+      "accept-ranges": "bytes",
+      "content-length": String(total),
+      "content-type": contentType,
     },
   });
 });

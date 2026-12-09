@@ -2,84 +2,90 @@ import { useMessages } from "gt-react";
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { useComposerDraftStore, type ComposerThreadTarget } from "../composerDraftStore";
 import { HiddenThreadContext } from "../components/chat/backgroundThread";
-import { EvieToolMark } from "./EvieToolMark";
+import { resolveEmptyGreetingDuck, type BootDuckMediaSpec } from "./bootDuckCatalog";
 import { lastGreetingKey, pickEvieGreeting } from "./evieGreeting";
 import { useIsEvieTheme } from "./useIsEvieTheme";
-import { useEvieDress } from "./evieEasterEggs";
 import "./evie-empty-greeting.css";
 
-const POKE_HOP: Keyframe[] = [
-  { transform: "translateY(0) scale(1, 1)", offset: 0, easing: "ease-in-out" },
-  {
-    transform: "translateY(4px) scale(1.07, 0.91)",
-    offset: 0.18,
-    easing: "cubic-bezier(.2,.8,.3,1)",
-  },
-  {
-    transform: "translateY(-18px) scale(0.96, 1.05)",
-    offset: 0.52,
-    easing: "cubic-bezier(.5,0,.8,.4)",
-  },
-  { transform: "translateY(2px) scale(1.04, 0.95)", offset: 0.82, easing: "ease-out" },
-  { transform: "translateY(0) scale(1, 1)", offset: 1 },
-];
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
-function observeGreeting(element: HTMLDivElement | null) {
-  if (!element) return;
-  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const duck = element.querySelector('[data-part="duck"]');
-  let visible = false;
-  let entered = false;
-  let timer: number | undefined;
-  let animations: Animation[] = [];
-  function stop() {
-    window.clearInterval(timer);
-    for (const animation of animations) animation.cancel();
-    animations = [];
-  }
-  function update() {
-    stop();
-    if (!visible || document.hidden) return;
-    if (!entered && !motion.matches) {
-      animations.push(
-        element!.animate(
-          [
-            { opacity: 0, transform: "scale(.94) rotate(-1deg)" },
-            { opacity: 1, transform: "none" },
-          ],
-          { duration: 450, easing: "cubic-bezier(.3,1.7,.5,1)" },
-        ),
-      );
+function SinglePassDuckVideo({
+  scene,
+  onSettled,
+}: {
+  readonly scene: BootDuckMediaSpec;
+  readonly onSettled: () => void;
+}) {
+  const [videoLive, setVideoLive] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const settledRef = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives imperative HTMLVideoElement playback and safety timer until one pass finishes
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video === null) return;
+    const finish = () => {
+      if (settledRef.current) return;
+      settledRef.current = true;
+      onSettled();
+    };
+    const safetyTimer = window.setTimeout(finish, scene.durationMs + 900);
+    try {
+      video.currentTime = 0;
+    } catch {}
+    try {
+      const promise = video.play();
+      if (promise && typeof promise.catch === "function") {
+        promise.catch(finish);
+      }
+    } catch {
+      finish();
     }
-    entered = true;
-    if (motion.matches || !duck) return;
-    timer = window.setInterval(() => {
-      animations = [
-        duck.animate(
-          [
-            { transform: "translateY(0) rotate(0deg)" },
-            { transform: "translateY(-2px) rotate(-3deg)", offset: 0.35 },
-            { transform: "translateY(0) rotate(2deg)", offset: 0.7 },
-            { transform: "translateY(0) rotate(0deg)" },
-          ],
-          { duration: 680, easing: "ease-in-out" },
-        ),
-      ];
-    }, 7500);
-  }
-  const observer = new IntersectionObserver(([entry]) => {
-    visible = entry?.isIntersecting ?? false;
-    update();
-  });
-  observer.observe(element);
-  motion.addEventListener("change", update);
-  document.addEventListener("visibilitychange", update);
-  return () => {
-    stop();
-    observer.disconnect();
-    motion.removeEventListener("change", update);
-    document.removeEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(safetyTimer);
+      try {
+        video.pause();
+      } catch {}
+    };
+  }, [onSettled, scene.durationMs]);
+
+  const handleDone = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    onSettled();
   };
+
+  return (
+    <>
+      <img
+        data-evie-empty-poster=""
+        data-hidden={videoLive || undefined}
+        src={scene.firstFrameUrl}
+        alt=""
+        aria-hidden="true"
+      />
+      <video
+        ref={videoRef}
+        data-evie-empty-video=""
+        data-live={videoLive || undefined}
+        src={scene.videoUrl}
+        poster={scene.firstFrameUrl}
+        muted
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+        onPlaying={() => setVideoLive(true)}
+        onEnded={handleDone}
+        onError={handleDone}
+      />
+    </>
+  );
 }
 
 export function EvieEmptyGreeting({
@@ -102,36 +108,56 @@ function Greeting({
 }) {
   const m = useMessages();
   const [greeting] = useState(pickEvieGreeting);
-  const dress = useEvieDress();
-  const mascotRef = useRef<HTMLSpanElement | null>(null);
+  const [duckInit] = useState(() => resolveEmptyGreetingDuck());
+  const { scene } = duckInit;
+
+  // Play at most once on mount (unless we just landed from the launch animation or reduced-motion
+  // is on), then settle permanently on the transparent final frame — never loop.
+  const [playing, setPlaying] = useState(() => duckInit.playOnMount && !prefersReducedMotion());
+  const [playRun, setPlayRun] = useState(0);
+
   const typing = useComposerDraftStore(
     (store) => target !== null && !!store.getComposerDraft(target)?.prompt.length,
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remember only greetings committed to the screen
   useEffect(() => {
     try {
       localStorage.setItem(lastGreetingKey, greeting.line);
     } catch {}
   }, [greeting]);
-  function handlePoke() {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const duck = mascotRef.current?.querySelector('[data-part="duck"]');
-    duck?.animate(POKE_HOP, { duration: 540, easing: "linear" });
+
+  function handleSettled() {
+    setPlaying(false);
   }
+
+  function handleReplayClick() {
+    if (prefersReducedMotion()) return;
+    setPlaying(true);
+    setPlayRun((run) => run + 1);
+  }
+
   return (
     <div
       data-evie-greeting=""
       data-typing={typing || undefined}
       className="flex min-w-0 max-w-full flex-col items-center gap-2 px-4"
     >
-      <div ref={observeGreeting} className="flex max-w-full items-center justify-center gap-3">
+      <div className="flex max-w-full items-center justify-center gap-3">
         <span
-          ref={mascotRef}
           data-evie-mascot=""
-          onClick={handlePoke}
+          data-evie-scene={scene.id}
+          data-evie-state={playing ? "playing" : "settled"}
+          onClick={handleReplayClick}
           className="inline-flex shrink-0 cursor-pointer select-none"
         >
-          <EvieToolMark variant="full" className="size-15 shrink-0" dress={dress} />
+          <span data-evie-empty-duck="" className="relative block size-20 shrink-0">
+            {playing ? (
+              <SinglePassDuckVideo key={playRun} scene={scene} onSettled={handleSettled} />
+            ) : (
+              <img data-evie-empty-still="" src={scene.lastFrameUrl} alt="" aria-hidden="true" />
+            )}
+          </span>
         </span>
         <h1 className="min-w-0 text-left leading-snug font-semibold tracking-tight text-balance">
           {m(greeting.line)}
@@ -147,7 +173,7 @@ export function ThemedEmptyPlaceholder({
   children,
 }: {
   target: ComposerThreadTarget | null;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return useIsEvieTheme() && target !== null ? <EvieEmptyGreeting target={target} /> : children;
 }

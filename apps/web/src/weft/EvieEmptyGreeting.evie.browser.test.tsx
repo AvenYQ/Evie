@@ -19,6 +19,11 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
+import {
+  __resetBootDuckHandoffForTests,
+  markBootSceneSettled,
+  recordActiveBootScene,
+} from "./bootDuckCatalog";
 import { EvieEmptyGreeting, ThemedEmptyPlaceholder } from "./EvieEmptyGreeting";
 
 vi.mock("./useIsEvieTheme", () => ({ useIsEvieTheme: () => true }));
@@ -37,8 +42,25 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-describe("EvieEmptyGreeting layout and draft centering", () => {
-  it("renders the duck to the left of the heading and keeps it on the left when narrow text wraps", async () => {
+function stubEmptyDuckMedia() {
+  __resetBootDuckHandoffForTests();
+  const playSpy = vi
+    .spyOn(HTMLMediaElement.prototype, "play")
+    .mockImplementation(() => Promise.resolve());
+  const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  return {
+    playSpy,
+    pauseSpy,
+    [Symbol.dispose]() {
+      __resetBootDuckHandoffForTests();
+      vi.restoreAllMocks();
+    },
+  };
+}
+
+describe("EvieEmptyGreeting layout, single-pass motion, and draft centering", () => {
+  it("renders the pure transparent duck to the left of the heading and keeps it on the left when narrow text wraps", async () => {
+    using _media = stubEmptyDuckMedia();
     const container = document.createElement("div");
     container.style.width = "720px";
     await using screen = await render(<EvieEmptyGreeting target={null} />, {
@@ -46,33 +68,79 @@ describe("EvieEmptyGreeting layout and draft centering", () => {
       router: false,
     });
 
-    const mark = screen.container.querySelector<SVGSVGElement>("svg[data-evie-tool-mark]")!;
+    const duck = screen.container.querySelector<HTMLElement>("[data-evie-empty-duck]")!;
     const heading = screen.container.querySelector<HTMLHeadingElement>("h1")!;
-    const markRect = mark.getBoundingClientRect();
+    const duckRect = duck.getBoundingClientRect();
     const headingRect = heading.getBoundingClientRect();
     const headingStyle = getComputedStyle(heading);
 
-    expect(mark.dataset.evieVariant).toBe("full");
-    expect(Math.round(markRect.width)).toBe(60);
-    expect(Math.round(markRect.height)).toBe(60);
-    expect(markRect.right).toBeLessThanOrEqual(headingRect.left);
-    expect(Math.abs(headingRect.left - markRect.right - 12)).toBeLessThan(4);
+    expect(Math.round(duckRect.width)).toBe(80);
+    expect(Math.round(duckRect.height)).toBe(80);
+    expect(duckRect.right).toBeLessThanOrEqual(headingRect.left);
+    expect(Math.abs(headingRect.left - duckRect.right - 12)).toBeLessThan(4);
     expect(parseFloat(headingStyle.fontSize)).toBe(22);
     expect(Number(headingStyle.fontWeight)).toBe(600);
     expect(
-      Math.abs(markRect.top + markRect.height / 2 - (headingRect.top + headingRect.height / 2)),
+      Math.abs(duckRect.top + duckRect.height / 2 - (headingRect.top + headingRect.height / 2)),
     ).toBeLessThan(6);
 
-    // Narrow viewport: heading wraps while the full-body duck remains 60px to its left.
+    // Narrow viewport: heading wraps while the full-body duck remains 80px to its left.
     container.style.width = "240px";
-    const narrowMark = mark.getBoundingClientRect();
+    const narrowDuck = duck.getBoundingClientRect();
     const narrowHeading = heading.getBoundingClientRect();
-    expect(Math.round(narrowMark.width)).toBe(60);
-    expect(narrowMark.right).toBeLessThanOrEqual(narrowHeading.left);
+    expect(Math.round(narrowDuck.width)).toBe(80);
+    expect(narrowDuck.right).toBeLessThanOrEqual(narrowHeading.left);
     expect(narrowHeading.height).toBeGreaterThan(parseFloat(headingStyle.lineHeight) * 1.4);
   });
 
+  it("plays once without looping, settles still on the final frame, and replays once when clicked", async () => {
+    using _media = stubEmptyDuckMedia();
+    await using screen = await render(<EvieEmptyGreeting target={null} />, { router: false });
+    const mascot = screen.container.querySelector<HTMLElement>("[data-evie-mascot]")!;
+    expect(mascot.dataset.evieState).toBe("playing");
+
+    const video = mascot.querySelector<HTMLVideoElement>("[data-evie-empty-video]")!;
+    expect(video).not.toBeNull();
+    expect(video.loop).toBe(false);
+    expect(video.muted).toBe(true);
+
+    // Once the single action finishes, the video unmounts and the duck freezes still on its last frame.
+    video.dispatchEvent(new Event("ended"));
+    await vi.waitFor(() => {
+      expect(mascot.dataset.evieState).toBe("settled");
+    });
+    expect(mascot.querySelector("[data-evie-empty-video]")).toBeNull();
+    expect(mascot.querySelector("[data-evie-empty-still]")).not.toBeNull();
+
+    // Clicking replays once and freezes still again when done.
+    mascot.click();
+    await vi.waitFor(() => {
+      expect(mascot.dataset.evieState).toBe("playing");
+    });
+    const replayedVideo = mascot.querySelector<HTMLVideoElement>("[data-evie-empty-video]")!;
+    expect(replayedVideo).not.toBeNull();
+    replayedVideo.dispatchEvent(new Event("ended"));
+    await vi.waitFor(() => {
+      expect(mascot.dataset.evieState).toBe("settled");
+    });
+    expect(mascot.querySelector("[data-evie-empty-still]")).not.toBeNull();
+  });
+
+  it("stays settled still when landing immediately from the launch animation", async () => {
+    using _media = stubEmptyDuckMedia();
+    recordActiveBootScene("morning");
+    markBootSceneSettled("morning");
+
+    await using screen = await render(<EvieEmptyGreeting target={null} />, { router: false });
+    const mascot = screen.container.querySelector<HTMLElement>("[data-evie-mascot]")!;
+    expect(mascot.dataset.evieScene).toBe("morning");
+    expect(mascot.dataset.evieState).toBe("settled");
+    expect(mascot.querySelector("[data-evie-empty-video]")).toBeNull();
+    expect(mascot.querySelector("[data-evie-empty-still]")).not.toBeNull();
+  });
+
   it("uses the same horizontal centered greeting in ThemedEmptyPlaceholder for empty non-draft threads", async () => {
+    using _media = stubEmptyDuckMedia();
     const draftId = DraftId.make("non-draft-empty-target");
     const container = document.createElement("div");
     container.style.width = "720px";
@@ -83,22 +151,15 @@ describe("EvieEmptyGreeting layout and draft centering", () => {
       { container, router: false },
     );
 
-    const mark = screen.container.querySelector<SVGSVGElement>("svg[data-evie-tool-mark]")!;
+    const duck = screen.container.querySelector<HTMLElement>("[data-evie-empty-duck]")!;
     const heading = screen.container.querySelector<HTMLHeadingElement>("h1")!;
-    expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(
+    expect(duck.getBoundingClientRect().right).toBeLessThanOrEqual(
       heading.getBoundingClientRect().left,
     );
   });
 
-  it("hops when the full-body plush duck is clicked", async () => {
-    await using screen = await render(<EvieEmptyGreeting target={null} />, { router: false });
-    const mascot = screen.container.querySelector<HTMLElement>("[data-evie-mascot]")!;
-    const duck = mascot.querySelector<SVGGElement>('[data-part="duck"]')!;
-    mascot.click();
-    expect(duck.getAnimations().length).toBeGreaterThan(0);
-  });
-
   it("centers the Evie greeting + composer + meta stack vertically and prevents short-window top clipping", async () => {
+    using _media = stubEmptyDuckMedia();
     using _environment = installFakeEnvironment([]);
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,

@@ -32,18 +32,28 @@
 [data-weft-boot-mark] {
   position: absolute;
   overflow: visible;
+  background: transparent;
 }
-[data-weft-boot-mark] > svg {
+[data-weft-boot-poster],
+[data-weft-boot-video] {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
-  overflow: visible;
+  object-fit: contain;
+  background: transparent;
 }
-[data-weft-boot] [data-evie-part] {
-  transform-box: view-box;
+[data-weft-boot-video] {
+  opacity: 0;
 }
-[data-weft-boot] [data-evie-part="duck"] {
-  transform-origin: 50% 94%;
+[data-weft-boot-video][data-weft-boot-playing="true"] {
+  opacity: 1;
+}
+/* Hide the transparent frame-0 poster once the alpha video starts painting so frames never ghost. */
+[data-weft-boot-mark]:has([data-weft-boot-video][data-weft-boot-playing="true"])
+  [data-weft-boot-poster] {
+  opacity: 0;
 }
 
 /* Dialog & Sheet motion unified onto Weft's drawer easing without editing official UI files. */

@@ -29,7 +29,7 @@ const CONTRACTS: ReadonlyArray<{
   {
     file: "index.html",
     source: indexHtmlSrc,
-    tokens: ['id="root"', 'id="boot-shell"', 'id="boot-shell-logo" src="/src/weft/evie-mark.svg"'],
+    tokens: ['id="root"', 'id="boot-shell"', 'id="boot-shell-logo"', "weftBootScene"],
   },
   {
     file: "lib/bootError.ts",
