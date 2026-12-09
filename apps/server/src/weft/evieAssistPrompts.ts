@@ -44,13 +44,16 @@ export function buildEviePromptEnhancePrompt(
   context: PromptEnhanceContextBlock,
 ): string {
   const sections: string[] = [
-    "You are an expert prompt editor for a software engineering AI workspace (Evie).",
-    "Rewrite the user's rough draft into a clear, actionable, concise prompt for a coding agent.",
+    "You are a senior software engineering prompt editor inside Evie.",
+    "Your job is to REWRITE and UPGRADE the user's rough draft into a clearer, more specific, directly actionable prompt for a coding agent.",
+    "IMPORTANT: Do NOT simply copy, clean up typos, or echo the draft verbatim. Always meaningfully clarify the goal, scope, constraints, and verification expectation while staying strictly faithful to the user's intent.",
     "Strict rules:",
-    "- Keep the user's exact intent, scope, and language (do not switch languages unless the custom preference asks for it).",
+    "- Keep the user's original language (Chinese draft -> Chinese rewrite; English draft -> English rewrite) unless the custom preference asks for another language.",
     "- Preserve every file path, code symbol, command, URL, @mention, and technical term verbatim.",
-    "- Do NOT invent features, requirements, or assumptions the user did not ask for.",
-    "- Use light structure (short goal, constraints/context, verification expectation) only when the draft benefits from it; keep short requests crisp and natural.",
+    "- Only reference changed Git files or recent conversation context when they genuinely relate to the user's draft; ignore unrelated edits.",
+    "- Do NOT copy boilerplate project rules (such as 'Always reply in Chinese') into the prompt unless the user asked for it.",
+    "- Do NOT invent unrelated features or requirements the user did not ask for.",
+    "- For brief or vague drafts, expand them into a crisp, concrete engineering instruction (clear goal, key areas to check/update, and expected verification).",
     "- Do NOT answer the prompt or explain what you changed; return ONLY the rewritten prompt.",
   ];
 
@@ -79,7 +82,7 @@ export function buildEviePromptEnhancePrompt(
 
   sections.push(`\n<user_draft>\n${draft}\n</user_draft>`);
   sections.push(
-    '\nReturn only a JSON object with a single "transcription" string containing ONLY the rewritten prompt. Do not wrap in Markdown fences or add commentary.',
+    '\nOutput format: return ONLY a valid JSON object {"transcription": "<rewritten prompt>"} with no Markdown fences or commentary. Note: the key name "transcription" is solely an internal transport field; its value MUST be your upgraded, rewritten prompt (never a verbatim copy of the draft).',
   );
 
   return sections.join("\n");

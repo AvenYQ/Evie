@@ -145,6 +145,30 @@ describe("Evie assist browser suite", () => {
     expect(enhanceMock).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a visible unchanged status banner when the enhancer returns identical text instead of failing silently", async () => {
+    const unchangedMock = vi.fn(async () => ({
+      enhanced: "fix sidebar glow",
+      contextTags: ["AGENTS.md"],
+    }));
+    using _scope = createAssistScope({
+      enhancePrompt: unchangedMock,
+      translate: vi.fn(async () => ({ translated: "" })),
+    });
+
+    await using _screen = await render(<PromptEnhancerHarness initialDraft="fix sidebar glow" />);
+
+    await userEvent.click(page.getByRole("button", { name: "Enhance prompt" }));
+    expect(unchangedMock).toHaveBeenCalledTimes(1);
+    await expect
+      .element(page.getByText("Prompt is already clear. No rewrite was needed."))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Dismiss" }));
+    await expect
+      .element(page.getByText("Prompt is already clear. No rewrite was needed."))
+      .not.toBeInTheDocument();
+  });
+
   it("translates thinking traces in bilingual and translated-only modes with local cache and step hover original", async () => {
     const translateMock = vi.fn(async (_env, input) => ({
       translated:

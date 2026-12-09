@@ -62,6 +62,22 @@ export interface FormattedPromptSuggestionContext {
 }
 
 /**
+ * Returns the thread's latest executed run (ignoring queued runs cancelled before they started).
+ */
+function latestExecutedRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): OrchestrationV2Run | undefined {
+  let latest: OrchestrationV2Run | undefined;
+  for (const run of runs) {
+    if (run.status === "cancelled" && run.startedAt === null) continue;
+    if (latest === undefined || run.ordinal > latest.ordinal) {
+      latest = run;
+    }
+  }
+  return latest;
+}
+
+/**
  * True while `targetRunId` is still the thread's latest executed run.
  * Mirrors the web client's `offeredPromptSuggestion` semantics: queued runs cancelled before they
  * started (e.g. promoted to steer) do not supersede an executed run.
@@ -438,7 +454,11 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
       );
 
       const handleCompletedRun = Effect.fn("PromptSuggestionWorker.handleCompletedRun")(
-        function* (threadId: ThreadId, run: OrchestrationV2Run) {
+        function* (
+          threadId: ThreadId,
+          run: OrchestrationV2Run,
+          options?: { readonly isBackfill?: boolean },
+        ) {
           const initialSettings = yield* serverSettings.getSettings.pipe(
             Effect.orElseSucceed(() => null),
           );
@@ -463,15 +483,15 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
           }
 
           const driver = yield* resolveRunDriver(run, projection.providerThreads);
-          if (driver === CLAUDE_DRIVER) {
-            // Claude Agent SDK emits native prompt suggestions directly.
+          if (driver === CLAUDE_DRIVER && options?.isBackfill !== true) {
+            // Claude Agent SDK emits native prompt suggestions directly on live turns.
             return;
           }
 
           let activeSettings = initialSettings;
           let activeProjection = projection;
 
-          if (driver === CODEX_DRIVER) {
+          if (driver === CODEX_DRIVER && options?.isBackfill !== true) {
             const nativeOutcome = yield* providerSessions
               .awaitNativePromptSuggestion({ threadId, runId: run.id })
               .pipe(Effect.timeoutOption(codexNativeGracePeriod));
@@ -558,7 +578,7 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
             onlyIfMissing: true,
           });
         },
-        (effect, threadId, run) =>
+        (effect, threadId, run, _options?: { readonly isBackfill?: boolean }) =>
           effect.pipe(
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
@@ -566,6 +586,50 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
                 Effect.logDebug("orchestration-v2.prompt-suggestion-fallback-failed", {
                   threadId,
                   runId: run.id,
+                  cause,
+                }),
+            ),
+          ),
+      );
+
+      const handleThreadDemand = Effect.fn("PromptSuggestionWorker.handleThreadDemand")(
+        function* (threadId: ThreadId) {
+          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          if (settings === null || !settings.promptSuggestionsEnabled) {
+            return;
+          }
+          const projection = yield* projections
+            .getThreadRecords(threadId, ["runs", "providerThreads"])
+            .pipe(Effect.orElseSucceed(() => null));
+          if (projection === null) {
+            return;
+          }
+          const latestRun = latestExecutedRun(projection.runs);
+          if (latestRun === undefined || latestRun.status !== "completed") {
+            return;
+          }
+          const driver = yield* resolveRunDriver(latestRun, projection.providerThreads);
+          if (driver === CLAUDE_DRIVER && latestRun.completedAt !== null) {
+            const ageMs =
+              DateTime.toEpochMillis(yield* DateTime.now) -
+              DateTime.toEpochMillis(latestRun.completedAt);
+            // Leave a brief window for a live Claude SDK native suggestion to arrive first.
+            if (ageMs < 8_000) {
+              return;
+            }
+          }
+          if (!recordCompletedRun(latestRun.id)) {
+            return;
+          }
+          yield* handleCompletedRun(threadId, latestRun, { isBackfill: true });
+        },
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logDebug("orchestration-v2.prompt-suggestion-backfill-failed", {
+                  threadId,
                   cause,
                 }),
             ),
@@ -595,6 +659,14 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
           return Effect.void;
         }),
       );
+
+      if (providerSessions.streamPromptSuggestionDemands !== undefined) {
+        yield* forkParked(
+          Stream.runForEach(providerSessions.streamPromptSuggestionDemands, (threadId) =>
+            handleThreadDemand(threadId).pipe(FiberMap.run(workers, threadId), Effect.asVoid),
+          ),
+        );
+      }
     }),
   );
 

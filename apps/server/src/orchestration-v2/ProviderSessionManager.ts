@@ -352,6 +352,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
   }) => Effect.Effect<"published" | "unavailable">;
+  /** Emits thread IDs whose composer subscribed while no suggestion was cached (e.g. after restart). */
+  readonly streamPromptSuggestionDemands?: Stream.Stream<ThreadId>;
 }
 
 export class ProviderSessionManagerV2 extends Context.Service<
@@ -547,6 +549,7 @@ export const layerWithOptions = (
       const promptSuggestionStore = yield* SubscriptionRef.make<
         ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
       >(new Map());
+      const promptSuggestionDemands = yield* Queue.sliding<ThreadId>(64);
       const nativePromptSuggestionOutcomes = yield* SubscriptionRef.make<
         ReadonlyMap<string, "published" | "unavailable">
       >(new Map());
@@ -4071,20 +4074,29 @@ export const layerWithOptions = (
           }),
         // Stored suggestions can outlive a deleted thread, so check the thread before serving one.
         subscribePromptSuggestion: (threadId) =>
-          SubscriptionRef.changes(promptSuggestionStore).pipe(
-            Stream.map((suggestions) => suggestions.get(threadId) ?? null),
-            Stream.changes,
-            Stream.mapEffect((suggestion) =>
-              suggestion === null
-                ? Effect.succeed(null)
-                : projectionStore.getThread(threadId).pipe(
-                    Effect.map((thread) => (thread.deletedAt === null ? suggestion : null)),
-                    Effect.orElseSucceed(() => null),
-                  ),
-            ),
-            Stream.changes,
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(promptSuggestionStore);
+              if (!current.has(threadId)) {
+                yield* Queue.offer(promptSuggestionDemands, threadId);
+              }
+              return SubscriptionRef.changes(promptSuggestionStore).pipe(
+                Stream.map((suggestions) => suggestions.get(threadId) ?? null),
+                Stream.changes,
+                Stream.mapEffect((suggestion) =>
+                  suggestion === null
+                    ? Effect.succeed(null)
+                    : projectionStore.getThread(threadId).pipe(
+                        Effect.map((thread) => (thread.deletedAt === null ? suggestion : null)),
+                        Effect.orElseSucceed(() => null),
+                      ),
+                ),
+                Stream.changes,
+              );
+            }),
           ),
         publishPromptSuggestion: (input) => storePromptSuggestion(input),
+        streamPromptSuggestionDemands: Stream.fromQueue(promptSuggestionDemands),
         awaitNativePromptSuggestion: ({ threadId, runId }) => {
           const key = nativePromptSuggestionKey(threadId, runId);
           return SubscriptionRef.changes(nativePromptSuggestionOutcomes).pipe(

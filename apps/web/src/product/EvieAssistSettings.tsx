@@ -66,12 +66,60 @@ const DISPLAY_MODE_OPTIONS: ReadonlyArray<readonly [EvieTranslationDisplayMode, 
 ];
 
 interface AssistDedicatedModelRowProps {
+  readonly purpose: "enhance" | "translate";
   readonly title: string;
   readonly description: string;
   readonly switchAriaLabel: string;
   readonly pickerAriaLabel: string;
   readonly selection: ModelSelection | null;
   readonly onChange: (next: ModelSelection | null) => void;
+}
+
+function pickInitialDedicatedSelection(
+  providers: ReadonlyArray<ServerProvider>,
+  purpose: "enhance" | "translate",
+  fallback: ModelSelection,
+): ModelSelection {
+  const rankFor = (slug: string): number | null => {
+    const lower = slug
+      .trim()
+      .toLowerCase()
+      .replace(/^models\//, "");
+    if (
+      /(?:tts|image|omni|live|embedding|robotics|lyria|nano-banana|gemini-2\.5|gemini-2\.0|gemini-1\.)/.test(
+        lower,
+      )
+    ) {
+      return null;
+    }
+    if (purpose === "translate") {
+      if (lower === "gemini-3.5-flash-lite") return 0;
+      if (lower === "gemini-flash-lite-latest") return 1;
+      if (lower.includes("flash-lite")) return 2;
+      if (lower === "gemini-3.5-flash") return 3;
+      if (lower.includes("flash")) return 4;
+      return null;
+    }
+    if (lower === "gemini-3.8-flash") return 0;
+    if (lower === "gemini-3.6-flash") return 1;
+    if (lower === "gemini-3.5-flash") return 2;
+    if (lower === "gemini-flash-latest") return 3;
+    if (lower === "gemini-3.5-flash-lite") return 4;
+    if (lower.includes("flash")) return 5;
+    return null;
+  };
+  let best: { readonly rank: number; readonly selection: ModelSelection } | null = null;
+  for (const provider of providers) {
+    if (!provider.enabled || provider.status === "error") continue;
+    for (const model of provider.models) {
+      const rank = rankFor(model.slug);
+      if (rank === null) continue;
+      if (best === null || rank < best.rank) {
+        best = { rank, selection: createModelSelection(provider.instanceId, model.slug) };
+      }
+    }
+  }
+  return best?.selection ?? fallback;
 }
 
 function ScopedAssistDedicatedModelRow(
@@ -180,7 +228,11 @@ function ScopedAssistDedicatedModelRow(
               onCheckedChange={(checked) =>
                 props.onChange(
                   checked
-                    ? createModelSelection(resolved.instanceId, resolved.model, resolved.options)
+                    ? pickInitialDedicatedSelection(
+                        textGenerationProviders,
+                        props.purpose,
+                        createModelSelection(resolved.instanceId, resolved.model, resolved.options),
+                      )
                     : null,
                 )
               }
@@ -344,6 +396,7 @@ export function EvieAssistSettings(props?: { readonly environmentId?: Environmen
         {config.promptEnhancerEnabled ? (
           <>
             <AssistDedicatedModelRow
+              purpose="enhance"
               title={gt`Enhancer model`}
               description={gt`When off, Auto prioritizes configured direct Text Generators (such as Gemini Flash) over slower CLI agents. Toggle on to pin a specific model.`}
               switchAriaLabel={gt`Use a dedicated enhancer model`}
@@ -513,6 +566,7 @@ export function EvieAssistSettings(props?: { readonly environmentId?: Environmen
         {anyTranslationEnabled || cacheCount > 0 ? (
           <>
             <AssistDedicatedModelRow
+              purpose="translate"
               title={gt`Translation model`}
               description={gt`When off, Auto prioritizes direct Text Generators (preferring ultra-fast Gemini Flash-Lite) over slower CLI agents. Toggle on to pin a dedicated translation model.`}
               switchAriaLabel={gt`Use a dedicated translation model`}

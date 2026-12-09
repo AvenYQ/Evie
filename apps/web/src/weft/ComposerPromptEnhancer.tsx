@@ -15,7 +15,7 @@ const keepFocus = (event: PointerEvent) => event.preventDefault();
 export interface ComposerPromptEnhancerController {
   readonly enabled: boolean;
   readonly shortcutLabel: string | null;
-  readonly status: "idle" | "enhancing" | "enhanced" | "error";
+  readonly status: "idle" | "enhancing" | "enhanced" | "unchanged" | "error";
   readonly canEnhance: boolean;
   readonly contextTags: ReadonlyArray<string>;
   readonly errorMessage: string | null;
@@ -47,7 +47,9 @@ export function useComposerPromptEnhancer(input: {
 }): ComposerPromptEnhancerController {
   const gt = useGT();
   const config = useEvieAssistConfig();
-  const [status, setStatus] = useState<"idle" | "enhancing" | "enhanced" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "enhancing" | "enhanced" | "unchanged" | "error">(
+    "idle",
+  );
   const [originalDraft, setOriginalDraft] = useState<string | null>(null);
   const [enhancedDraft, setEnhancedDraft] = useState<string | null>(null);
   const [contextTags, setContextTags] = useState<ReadonlyArray<string>>([]);
@@ -102,7 +104,10 @@ export function useComposerPromptEnhancer(input: {
     if (enhancedDraft !== null) setEnhancedDraft(null);
     if (contextTags.length > 0) setContextTags([]);
     if (errorMessage !== null) setErrorMessage(null);
-  } else if (status === "enhanced" && input.prompt.trim().length === 0) {
+  } else if (
+    (status === "enhanced" || status === "unchanged") &&
+    input.prompt.trim().length === 0
+  ) {
     setStatus("idle");
     setOriginalDraft(null);
     setEnhancedDraft(null);
@@ -186,7 +191,8 @@ export function useComposerPromptEnhancer(input: {
         }
         const rewritten = result.enhanced.trim();
         if (!rewritten || rewritten === currentDraft.trim()) {
-          setStatus("idle");
+          setContextTags(result.contextTags);
+          setStatus("unchanged");
           return;
         }
         input.onReplacePrompt(0, latestDraft.length, rewritten);
@@ -318,7 +324,13 @@ export function ComposerPromptEnhancerBanner({
 }) {
   const gt = useGT();
   if (!controller.enabled) return null;
-  if (controller.status !== "enhanced" && controller.status !== "error") return null;
+  if (
+    controller.status !== "enhanced" &&
+    controller.status !== "unchanged" &&
+    controller.status !== "error"
+  ) {
+    return null;
+  }
 
   const formatContextTag = (tag: string): string => {
     if (tag === "git") return gt`Git changes`;
@@ -348,6 +360,37 @@ export function ComposerPromptEnhancerBanner({
           onPointerDown={keepFocus}
           onClick={controller.dismiss}
           className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-destructive/10"
+        >
+          <XIcon className="size-3" />
+        </button>
+      </div>
+    );
+  }
+
+  if (controller.status === "unchanged") {
+    return (
+      <div
+        data-weft-prompt-enhance-banner="unchanged"
+        role="status"
+        className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground sm:mx-4"
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {gt`Prompt is already clear. No rewrite was needed.`}
+        </span>
+        <button
+          type="button"
+          onPointerDown={keepFocus}
+          onClick={controller.enhanceOrCancel}
+          className="shrink-0 cursor-pointer font-medium text-foreground/85 underline underline-offset-2 hover:text-foreground"
+        >
+          {gt`Retry`}
+        </button>
+        <button
+          type="button"
+          aria-label={gt`Dismiss`}
+          onPointerDown={keepFocus}
+          onClick={controller.dismiss}
+          className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <XIcon className="size-3" />
         </button>

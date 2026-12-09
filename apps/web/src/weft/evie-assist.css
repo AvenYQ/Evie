@@ -30,58 +30,59 @@
   }
 }
 
-[data-chat-composer-form="true"][data-weft-enhancing="true"]
-  [data-chat-composer-main-surface="true"],
+[data-chat-composer-form="true"][data-weft-enhancing="true"] [data-chat-composer-surface="true"],
 [data-chat-composer-form="true"][data-weft-enhanced-flash="true"]
-  [data-chat-composer-main-surface="true"] {
+  [data-chat-composer-surface="true"] {
   position: relative;
+  overflow: hidden;
 }
 
 [data-chat-composer-form="true"][data-weft-enhancing="true"]
-  [data-chat-composer-main-surface="true"]::after {
+  [data-chat-composer-surface="true"]::after {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 6;
   border-radius: inherit;
   pointer-events: none;
-  overflow: hidden;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    color-mix(in srgb, var(--primary) 7%, transparent) 46%,
-    rgba(255, 255, 255, 0.22) 50%,
-    color-mix(in srgb, var(--primary) 7%, transparent) 54%,
+    color-mix(in srgb, var(--primary) 9%, transparent) 46%,
+    rgba(255, 255, 255, 0.28) 50%,
+    color-mix(in srgb, var(--primary) 9%, transparent) 54%,
     transparent 100%
   );
-  animation: weft-assist-sheen 1.55s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+  animation: weft-assist-sheen 1.45s cubic-bezier(0.32, 0.72, 0, 1) infinite;
 }
 
 .dark
   [data-chat-composer-form="true"][data-weft-enhancing="true"]
-  [data-chat-composer-main-surface="true"]::after {
+  [data-chat-composer-surface="true"]::after {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    color-mix(in srgb, var(--primary) 12%, transparent) 45%,
-    rgba(255, 255, 255, 0.14) 50%,
-    color-mix(in srgb, var(--primary) 12%, transparent) 55%,
+    color-mix(in srgb, var(--primary) 14%, transparent) 45%,
+    rgba(255, 255, 255, 0.16) 50%,
+    color-mix(in srgb, var(--primary) 14%, transparent) 55%,
     transparent 100%
   );
 }
 
 [data-chat-composer-form="true"][data-weft-enhanced-flash="true"]
-  [data-chat-composer-main-surface="true"]::after {
+  [data-chat-composer-surface="true"]::after {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 6;
   border-radius: inherit;
   pointer-events: none;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(16, 185, 129, 0.08) 44%,
-    rgba(255, 255, 255, 0.28) 50%,
-    rgba(16, 185, 129, 0.08) 56%,
+    rgba(16, 185, 129, 0.1) 44%,
+    rgba(255, 255, 255, 0.3) 50%,
+    rgba(16, 185, 129, 0.1) 56%,
     transparent 100%
   );
   animation: weft-assist-sheen 640ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
@@ -102,9 +103,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-chat-composer-form="true"][data-weft-enhancing="true"]
-    [data-chat-composer-main-surface="true"]::after,
+    [data-chat-composer-surface="true"]::after,
   [data-chat-composer-form="true"][data-weft-enhanced-flash="true"]
-    [data-chat-composer-main-surface="true"]::after,
+    [data-chat-composer-surface="true"]::after,
   [data-weft-prompt-enhance-banner] {
     animation: none !important;
   }
