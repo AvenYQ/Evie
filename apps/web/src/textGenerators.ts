@@ -30,7 +30,7 @@ import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
 
 export interface TextGeneratorPreset {
-  readonly id: "openai" | "openrouter" | "anthropic" | "custom";
+  readonly id: "openai" | "openrouter" | "anthropic" | "gemini" | "custom";
   readonly label: string;
   readonly kind: TextGeneratorKind;
   /** Empty for a custom server, whose URL the user enters. */
@@ -50,6 +50,12 @@ export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
     label: "Anthropic",
     kind: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
+  },
+  {
+    id: "gemini",
+    label: msg("Gemini"),
+    kind: "openaiCompatible",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
   },
   {
     id: "custom",
@@ -90,6 +96,7 @@ export function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "b
     return ProviderDriverKind.make("openrouter");
   }
   if (host === "api.openai.com") return ProviderDriverKind.make("openai");
+  if (host === "generativelanguage.googleapis.com") return ProviderDriverKind.make("gemini");
   if (url?.port === "11434" || host.includes("ollama")) return ProviderDriverKind.make("ollama");
   return ProviderDriverKind.make("openaiCompatible");
 }

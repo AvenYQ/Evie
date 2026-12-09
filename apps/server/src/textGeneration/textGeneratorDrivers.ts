@@ -147,12 +147,56 @@ const OpenAIModelList = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
 });
 
+function shouldUseLowReasoningEffortForGoogleFlash(baseUrl: string, model: string): boolean {
+  let hostname = "";
+  try {
+    hostname = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (hostname !== "generativelanguage.googleapis.com") return false;
+  const normalized = model
+    .trim()
+    .toLowerCase()
+    .replace(/^models\//, "");
+  if (!normalized.startsWith("gemini-") || !normalized.includes("flash")) return false;
+  if (
+    normalized.includes("flash-lite") ||
+    normalized.includes("flash_lite") ||
+    normalized.includes("tts") ||
+    normalized.includes("image") ||
+    normalized.includes("live") ||
+    normalized.includes("omni")
+  ) {
+    return false;
+  }
+  // Gemini 3.x Flash and gemini-flash-latest default to deep reasoning (3-11s on short tasks);
+  // sending reasoning_effort="low" cuts latency 4-7x while keeping high rewrite quality.
+  return /^gemini-(?:3(?:\.\d+)?-)?flash(?:$|[-_])/.test(normalized);
+}
+
+export function buildOpenAICompatibleChatBody(
+  connection: Pick<TextGeneratorConnection, "baseUrl">,
+  model: string,
+  prompt: string,
+): {
+  readonly model: string;
+  readonly messages: ReadonlyArray<{ readonly role: "user"; readonly content: string }>;
+  readonly reasoning_effort?: "low";
+} {
+  const body = { model, messages: [{ role: "user" as const, content: prompt }] };
+  if (shouldUseLowReasoningEffortForGoogleFlash(connection.baseUrl, model)) {
+    return { ...body, reasoning_effort: "low" };
+  }
+  return body;
+}
+
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
   generate: (connection, model, prompt) => {
     const { label } = connection;
     let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
+      HttpClientRequest.bodyJsonUnsafe(buildOpenAICompatibleChatBody(connection, model, prompt)),
     );
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
     return sendJson(label, request, ChatCompletion).pipe(

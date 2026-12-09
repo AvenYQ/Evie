@@ -1,7 +1,9 @@
-import { type ModelSelection, type ServerProvider } from "@t3tools/contracts";
+import { type EnvironmentId, type ModelSelection, type ServerProvider } from "@t3tools/contracts";
+import type { EvieAssistBenchmarkResult } from "@t3tools/shared/evieAssistContracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-import { Trash2Icon } from "lucide-react";
+import { GaugeIcon, Trash2Icon } from "lucide-react";
+import { useState } from "react";
 
 import { ProviderModelPicker } from "../components/chat/ProviderModelPicker";
 import { TraitsPicker } from "../components/chat/TraitsPicker";
@@ -14,6 +16,7 @@ import {
 import { useScopedModelDisabledReason } from "../components/settings/useScopedModelAvailability";
 import { useScopedSettings } from "../components/settings/useScopedSettings";
 import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
 import {
   Select,
   SelectItem,
@@ -30,11 +33,16 @@ import {
 } from "../modelSelection";
 import { useEnvironmentProviders } from "../state/environments";
 import { useTextGenerationTargets } from "../textGenerators";
-import { clearEvieTranslationCache, useEvieTranslationCacheCount } from "../weft/evieAssistClient";
+import {
+  clearEvieTranslationCache,
+  requestEvieAssistBenchmark,
+  useEvieTranslationCacheCount,
+} from "../weft/evieAssistClient";
 import {
   type EvieTranslationDisplayMode,
   type EvieTranslationTargetLocale,
   MAX_CUSTOM_REWRITE_PREFERENCE_CHARS,
+  resolveEffectiveTranslationLocale,
   updateEvieAssistConfig,
   useEvieAssistConfig,
 } from "../weft/evieAssistConfig";
@@ -129,7 +137,7 @@ function ScopedAssistDedicatedModelRow(
       control={
         connectedCount === 0 ? (
           <span className="text-xs text-muted-foreground">
-            {gt`Auto (prefers fast models such as Flash / Haiku / Mini)`}
+            {gt`Auto (prefers direct Text Generators such as Gemini Flash / Flash-Lite)`}
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
@@ -198,18 +206,101 @@ function AssistDedicatedModelRow(props: AssistDedicatedModelRowProps) {
       description={props.description}
       control={
         <span className="text-xs text-muted-foreground">
-          {gt`Auto (prefers fast models such as Flash / Haiku / Mini)`}
+          {gt`Auto (prefers direct Text Generators such as Gemini Flash / Flash-Lite)`}
         </span>
       }
     />
   );
 }
 
-export function EvieAssistSettings() {
+function shortModelName(model: string): string {
+  return model.replace(/^models\//, "");
+}
+
+function AssistLatencyBenchmarkRow({
+  environmentId,
+  enhanceModelSelection,
+  translateModelSelection,
+  targetLocale,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly enhanceModelSelection: ModelSelection | null;
+  readonly translateModelSelection: ModelSelection | null;
+  readonly targetLocale: string;
+}) {
+  const gt = useGT();
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<EvieAssistBenchmarkResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const runProbe = async () => {
+    if (!environmentId || running) return;
+    setRunning(true);
+    setErrorMessage(null);
+    try {
+      const measured = await requestEvieAssistBenchmark(environmentId, {
+        enhanceModelSelection,
+        translateModelSelection,
+        targetLocale,
+      });
+      setResult(measured);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : gt`Latency check failed.`);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      devicePreference
+      title={gt`Assist model latency`}
+      description={
+        errorMessage ? (
+          <span role="alert" className="text-destructive">
+            {errorMessage}
+          </span>
+        ) : result ? (
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+            <span>
+              {result.enhance.ok
+                ? gt`Enhance: ${{ model: shortModelName(result.enhance.model) }} · ${{ ms: result.enhance.durationMs }} ms`
+                : gt`Enhance failed (${{ model: shortModelName(result.enhance.model) }}): ${{ error: result.enhance.error ?? "" }}`}
+            </span>
+            <span>
+              {result.translate.ok
+                ? gt`Translate: ${{ model: shortModelName(result.translate.model) }} · ${{ ms: result.translate.durationMs }} ms`
+                : gt`Translate failed (${{ model: shortModelName(result.translate.model) }}): ${{ error: result.translate.error ?? "" }}`}
+            </span>
+          </span>
+        ) : (
+          gt`Run a quick live probe against your active enhancer and translation models to verify routing and response speed.`
+        )
+      }
+      control={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!environmentId || running}
+          aria-busy={running}
+          onClick={() => void runProbe()}
+        >
+          {running ? <Spinner /> : <GaugeIcon className="size-3.5" aria-hidden="true" />}
+          <span>{running ? gt`Testing…` : gt`Test speed`}</span>
+        </Button>
+      }
+    />
+  );
+}
+
+export function EvieAssistSettings(props?: { readonly environmentId?: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
+  const scope = useOptionalSettingsScope();
   const config = useEvieAssistConfig();
   const cacheCount = useEvieTranslationCacheCount();
+  const activeEnvironmentId = props?.environmentId ?? scope?.environment?.environmentId ?? null;
+  const effectiveTargetLocale = resolveEffectiveTranslationLocale(config.translationTargetLocale);
 
   const shortcutText = isMacPlatform(typeof navigator !== "undefined" ? navigator.platform : "")
     ? "Option+Shift+E"
@@ -254,13 +345,20 @@ export function EvieAssistSettings() {
           <>
             <AssistDedicatedModelRow
               title={gt`Enhancer model`}
-              description={gt`Automatically prefers a fast model (Flash / Haiku / Mini) when off. Toggle on to pin a specific provider or Text Generator model (such as Gemini Flash).`}
+              description={gt`When off, Auto prioritizes configured direct Text Generators (such as Gemini Flash) over slower CLI agents. Toggle on to pin a specific model.`}
               switchAriaLabel={gt`Use a dedicated enhancer model`}
               pickerAriaLabel={gt`Enhancer model`}
               selection={config.promptEnhancerModelSelection}
               onChange={(promptEnhancerModelSelection) =>
                 updateEvieAssistConfig({ promptEnhancerModelSelection })
               }
+            />
+
+            <AssistLatencyBenchmarkRow
+              environmentId={activeEnvironmentId}
+              enhanceModelSelection={config.promptEnhancerModelSelection}
+              translateModelSelection={config.translationModelSelection}
+              targetLocale={effectiveTargetLocale}
             />
 
             <SettingsRow
@@ -416,7 +514,7 @@ export function EvieAssistSettings() {
           <>
             <AssistDedicatedModelRow
               title={gt`Translation model`}
-              description={gt`Automatically prefers an ultra-fast model (Flash-Lite / Flash / Haiku / Mini) when off. Toggle on to pin a dedicated translation model.`}
+              description={gt`When off, Auto prioritizes direct Text Generators (preferring ultra-fast Gemini Flash-Lite) over slower CLI agents. Toggle on to pin a dedicated translation model.`}
               switchAriaLabel={gt`Use a dedicated translation model`}
               pickerAriaLabel={gt`Translation model`}
               selection={config.translationModelSelection}

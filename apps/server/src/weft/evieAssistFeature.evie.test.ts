@@ -39,8 +39,11 @@ import {
 } from "../product/RpcContribution.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { buildOpenAICompatibleChatBody } from "../textGeneration/textGeneratorDrivers.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   EVIE_ASSIST_SERVER_FEATURE,
+  benchmarkAssistModels,
   enhancePrompt,
   pickFastAssistModelSelection,
   translateText,
@@ -172,6 +175,191 @@ describe("Evie assist contracts & server feature", () => {
       }),
     ).toEqual(pinned);
   });
+
+  it("prioritizes direct HTTP Text Generators over CLI agents, filters deprecated/non-text Google models, and sets reasoning_effort=low only on non-lite Google Gemini Flash", () => {
+    const googleUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+    expect(
+      buildOpenAICompatibleChatBody({ baseUrl: googleUrl }, "models/gemini-3.8-flash", "hi"),
+    ).toEqual({
+      model: "models/gemini-3.8-flash",
+      messages: [{ role: "user", content: "hi" }],
+      reasoning_effort: "low",
+    });
+    expect(
+      buildOpenAICompatibleChatBody({ baseUrl: googleUrl }, "gemini-flash-latest", "hi"),
+    ).toHaveProperty("reasoning_effort", "low");
+    // Flash-Lite rejects reasoning_effort="none" and runs fastest (~500ms) with default params.
+    expect(
+      buildOpenAICompatibleChatBody({ baseUrl: googleUrl }, "models/gemini-3.5-flash-lite", "hi"),
+    ).not.toHaveProperty("reasoning_effort");
+    expect(
+      buildOpenAICompatibleChatBody({ baseUrl: googleUrl }, "models/gemini-3-flash-image", "hi"),
+    ).not.toHaveProperty("reasoning_effort");
+    expect(
+      buildOpenAICompatibleChatBody(
+        { baseUrl: "https://openrouter.ai/api/v1" },
+        "google/gemini-3.8-flash",
+        "hi",
+      ),
+    ).not.toHaveProperty("reasoning_effort");
+
+    const googleId = ProviderInstanceId.make("gemini");
+    const openrouterId = ProviderInstanceId.make("openrouter");
+    const codexId = ProviderInstanceId.make("codex");
+    const googleConfig = {
+      kind: "openaiCompatible" as const,
+      baseUrl: googleUrl,
+      apiKey: "redacted",
+      enabled: true,
+    };
+    const catalog = [
+      {
+        id: googleId,
+        config: googleConfig,
+        models: [
+          { id: "models/gemini-2.5-flash" },
+          { id: "models/gemini-2.5-flash-lite" },
+          { id: "models/gemini-3.5-flash-preview-tts" },
+          { id: "models/gemini-3.5-flash-image" },
+          { id: "models/gemini-3.5-flash-lite" },
+          { id: "models/gemini-3.8-flash" },
+        ],
+      },
+    ];
+    const settingsWithSlowBaseline = {
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+      textGenerators: { [googleId]: googleConfig },
+      textGenerationModelSelection: { instanceId: codexId, model: "gpt-6-luna" },
+      projectSettingsOverrides: {},
+    } as never;
+
+    expect(
+      pickFastAssistModelSelection({
+        settings: settingsWithSlowBaseline,
+        providers: [],
+        textGeneratorCatalog: catalog,
+        projectId: null,
+        purpose: "translate",
+        explicitSelection: null,
+      }),
+    ).toEqual({ instanceId: googleId, model: "models/gemini-3.5-flash-lite" });
+
+    expect(
+      pickFastAssistModelSelection({
+        settings: settingsWithSlowBaseline,
+        providers: [],
+        textGeneratorCatalog: catalog,
+        projectId: null,
+        purpose: "enhance",
+        explicitSelection: null,
+      }),
+    ).toEqual({ instanceId: googleId, model: "models/gemini-3.8-flash" });
+
+    // Even when general text generation uses Google Flash-Lite (for 500ms titles),
+    // prompt enhancement still pairs with Google 3.8-Flash from the same generator.
+    const settingsWithGoogleLiteBaseline = {
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+      textGenerators: { [googleId]: googleConfig },
+      textGenerationModelSelection: { instanceId: googleId, model: "models/gemini-3.5-flash-lite" },
+      projectSettingsOverrides: {},
+    } as never;
+    expect(
+      pickFastAssistModelSelection({
+        settings: settingsWithGoogleLiteBaseline,
+        providers: [],
+        textGeneratorCatalog: catalog,
+        projectId: null,
+        purpose: "enhance",
+        explicitSelection: null,
+      }),
+    ).toEqual({ instanceId: googleId, model: "models/gemini-3.8-flash" });
+
+    // Non-Google fast Text Generators respect the user's chosen model verbatim.
+    const openrouterSettings = {
+      providerInstances: {},
+      textGenerators: {
+        [openrouterId]: {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://openrouter.ai/api/v1",
+          apiKey: "redacted",
+          enabled: true,
+        },
+      },
+      textGenerationModelSelection: { instanceId: openrouterId, model: "openai/gpt-5-mini" },
+      projectSettingsOverrides: {},
+    } as never;
+    expect(
+      pickFastAssistModelSelection({
+        settings: openrouterSettings,
+        providers: [],
+        textGeneratorCatalog: catalog,
+        projectId: null,
+        purpose: "translate",
+        explicitSelection: null,
+      }),
+    ).toEqual({ instanceId: openrouterId, model: "openai/gpt-5-mini" });
+  });
+
+  it.live("benchmarks resolved direct Text Generator models via RPC", () =>
+    Effect.gen(function* () {
+      const googleId = ProviderInstanceId.make("gemini");
+      const seenSelections = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
+      const mockTextGen: ProviderTextGeneration = {
+        generateCommitMessage: () => Effect.die("unused"),
+        generatePrContent: () => Effect.die("unused"),
+        generateBranchName: () => Effect.die("unused"),
+        generateThreadTitle: () => Effect.die("unused"),
+        generateReviewGuide: () => Effect.die("unused"),
+        generatePromptSuggestion: () => Effect.die("unused"),
+        generateTranscriptionPostProcessing: (input) =>
+          Ref.update(seenSelections, (list) => [...list, input.modelSelection]).pipe(
+            Effect.as({ transcription: "OK" }),
+          ),
+      };
+      const env = Layer.mergeAll(
+        NodeServices.layer,
+        ServerSettings.layerTest({
+          providerInstances: { [instanceId]: { driver } },
+          textGenerators: {
+            [googleId]: {
+              kind: "openaiCompatible",
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+              apiKey: "redacted",
+              enabled: true,
+            },
+          },
+          textGenerationModelSelection: modelSelection,
+        }).pipe(Layer.orDie),
+        Layer.succeed(TextGeneration.TextGeneration, mockTextGen),
+        Layer.mock(TextGenerators.TextGenerators)({
+          listModels: () =>
+            Effect.succeed({
+              models: [
+                { id: "models/gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+                { id: "models/gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite" },
+                { id: "models/gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+              ],
+            }),
+        }),
+      );
+
+      const bench = yield* benchmarkAssistModels({ targetLocale: "zh" }).pipe(Effect.provide(env));
+      expect(bench.translate.ok).toBe(true);
+      expect(bench.translate.model).toBe("models/gemini-3.5-flash-lite");
+      expect(bench.translate.durationMs).toBeGreaterThanOrEqual(1);
+      expect(bench.enhance.ok).toBe(true);
+      expect(bench.enhance.model).toBe("models/gemini-3.8-flash");
+      expect(bench.enhance.durationMs).toBeGreaterThanOrEqual(1);
+      expect(yield* Ref.get(seenSelections)).toEqual([
+        { instanceId: googleId, model: "models/gemini-3.5-flash-lite" },
+        { instanceId: googleId, model: "models/gemini-3.8-flash" },
+      ]);
+    }),
+  );
 
   it.live("enhances prompts with AGENTS.md, git status, and recent turns context", () =>
     Effect.gen(function* () {
@@ -323,6 +511,12 @@ describe("Evie assist contracts & server feature", () => {
 
         const viaReadRpc = yield* readOnlyClient[EVIE_ASSIST_RPC_METHODS.translate](uniqueInput);
         expect(viaReadRpc.translated).toBe(first.translated);
+
+        const viaBenchmarkRpc = yield* readOnlyClient[EVIE_ASSIST_RPC_METHODS.benchmark]({
+          targetLocale: "zh",
+        });
+        expect(viaBenchmarkRpc.translate.ok).toBe(true);
+        expect(viaBenchmarkRpc.enhance.ok).toBe(true);
 
         const forbiddenEnhance = yield* readOnlyClient[EVIE_ASSIST_RPC_METHODS.enhancePrompt]({
           draft: "rewrite this",

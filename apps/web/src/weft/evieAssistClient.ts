@@ -1,6 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   EVIE_ASSIST_RPC_METHODS,
+  type EvieAssistBenchmarkInput,
+  type EvieAssistBenchmarkResult,
   EvieAssistRpcGroup,
   type EvieEnhancePromptInput,
   type EvieEnhancePromptResult,
@@ -25,6 +27,10 @@ export interface EvieAssistTransport {
     environmentId: EnvironmentId,
     input: EvieTranslateInput,
   ) => Promise<EvieTranslateResult>;
+  readonly benchmark?: (
+    environmentId: EnvironmentId,
+    input: EvieAssistBenchmarkInput,
+  ) => Promise<EvieAssistBenchmarkResult>;
 }
 
 const defaultTransport: EvieAssistTransport = {
@@ -41,6 +47,13 @@ const defaultTransport: EvieAssistTransport = {
       EvieAssistRpcGroup,
       (client) => client[EVIE_ASSIST_RPC_METHODS.translate](input),
       { method: EVIE_ASSIST_RPC_METHODS.translate, input },
+    ),
+  benchmark: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.benchmark](input),
+      { method: EVIE_ASSIST_RPC_METHODS.benchmark, input },
     ),
 };
 
@@ -172,6 +185,17 @@ export async function requestPromptEnhancement(
   input: EvieEnhancePromptInput,
 ): Promise<EvieEnhancePromptResult> {
   return activeTransport.enhancePrompt(environmentId, input);
+}
+
+export async function requestEvieAssistBenchmark(
+  environmentId: EnvironmentId,
+  input: EvieAssistBenchmarkInput,
+): Promise<EvieAssistBenchmarkResult> {
+  const runner = activeTransport.benchmark ?? defaultTransport.benchmark;
+  if (!runner) {
+    throw new Error("Benchmark transport is unavailable.");
+  }
+  return runner(environmentId, input);
 }
 
 export async function requestEvieTranslation(

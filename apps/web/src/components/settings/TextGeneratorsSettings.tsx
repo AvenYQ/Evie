@@ -313,7 +313,7 @@ function TextGeneratorWizard({
   const showBaseUrl =
     existing === null
       ? preset.id === "custom"
-      : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
+      : !["openai", "anthropic", "openrouter", "gemini"].includes(textGeneratorBrand(existing));
   const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
@@ -379,7 +379,7 @@ function TextGeneratorWizard({
                     <div
                       role="radiogroup"
                       aria-label={gt`Service`}
-                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-5"
                     >
                       {TEXT_GENERATOR_PRESETS.map((candidate) => {
                         const selected = candidate.id === preset.id;
@@ -405,11 +405,11 @@ function TextGeneratorWizard({
                             ) : (
                               <ProviderInstanceIcon
                                 driverKind={textGeneratorBrand(candidate)}
-                                displayName={candidate.label}
+                                displayName={messages(candidate.label)}
                                 badgeContent="none"
                               />
                             )}
-                            {candidate.id === "custom" ? gt`Custom` : candidate.label}
+                            {candidate.id === "custom" ? gt`Custom` : messages(candidate.label)}
                           </button>
                         );
                       })}

@@ -8,6 +8,7 @@ import "./evie-assist.css";
 
 import { render } from "../../test/render";
 import { EvieAssistSettings } from "../product/EvieAssistSettings";
+import { TEXT_GENERATOR_PRESETS, textGeneratorBrand } from "../textGenerators";
 import { ComposerAtmospherePreview } from "./ComposerAtmospherePreview";
 import {
   ComposerPromptEnhancerBanner,
@@ -248,13 +249,45 @@ describe("Evie assist browser suite", () => {
     }
   });
 
-  it("renders interactive live atmosphere studio preview and Evie Assist settings with cache clearing", async () => {
-    using _scope = createAssistScope();
+  it("renders interactive live atmosphere studio preview, Gemini preset recognition, and Evie Assist latency probe", async () => {
+    const benchmarkMock = vi.fn(async () => ({
+      enhance: {
+        instanceId: "gemini",
+        model: "models/gemini-3.8-flash",
+        durationMs: 1580,
+        ok: true,
+      },
+      translate: {
+        instanceId: "gemini",
+        model: "models/gemini-3.5-flash-lite",
+        durationMs: 510,
+        ok: true,
+      },
+    }));
+    using _scope = createAssistScope({
+      enhancePrompt: vi.fn(async () => ({ enhanced: "", contextTags: [] })),
+      translate: vi.fn(async () => ({ translated: "" })),
+      benchmark: benchmarkMock,
+    });
+    expect(
+      TEXT_GENERATOR_PRESETS.some(
+        (preset) =>
+          preset.id === "gemini" &&
+          preset.baseUrl === "https://generativelanguage.googleapis.com/v1beta/openai",
+      ),
+    ).toBe(true);
+    expect(
+      textGeneratorBrand({
+        kind: "openaiCompatible",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      }),
+    ).toBe("gemini");
+
     updateEvieAssistConfig({ thinkingTranslationEnabled: true });
     await using _screen = await render(
       <div className="space-y-6 p-4">
         <ComposerAtmospherePreview config={DEFAULT_COMPOSER_ATMOSPHERE_CONFIG} />
-        <EvieAssistSettings />
+        <EvieAssistSettings environmentId={envId} />
       </div>,
     );
 
@@ -272,5 +305,10 @@ describe("Evie assist browser suite", () => {
 
     await expect.element(page.getByText("Prompt enhancement")).toBeVisible();
     await expect.element(page.getByText("Thinking & title translation")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Test speed" }));
+    expect(benchmarkMock).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByText(/gemini-3\.8-flash · 1580 ms/)).toBeVisible();
+    await expect.element(page.getByText(/gemini-3\.5-flash-lite · 510 ms/)).toBeVisible();
   });
 });

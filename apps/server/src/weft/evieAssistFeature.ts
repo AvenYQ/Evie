@@ -8,15 +8,21 @@ import {
   isProviderTextGenerationCapable,
   type ModelSelection,
   type ProjectId,
+  type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
   TextGenerationError,
+  type TextGeneratorConfig,
+  type TextGeneratorModel,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
   EVIE_ASSIST_RPC_METHODS,
   EVIE_ASSIST_RPC_NAMESPACE,
+  type EvieAssistBenchmarkInput,
+  type EvieAssistBenchmarkProbe,
+  type EvieAssistBenchmarkResult,
   EvieAssistError,
   EvieAssistRpcGroup,
   type EvieEnhancePromptInput,
@@ -43,6 +49,7 @@ import { defineExperimentalServerFeature } from "../product/ServerProduct.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   buildEviePromptEnhancePrompt,
   buildEvieTranslationPrompt,
@@ -134,39 +141,117 @@ const serverTranslationCache = new BoundedTranslationCache();
 
 type AssistModelPurpose = "enhance" | "translate";
 
+export interface AssistTextGeneratorCatalogEntry {
+  readonly id: ProviderInstanceId;
+  readonly config: Pick<TextGeneratorConfig, "baseUrl" | "enabled" | "kind">;
+  readonly models: ReadonlyArray<Pick<TextGeneratorModel, "id">>;
+}
+
 const FAST_MODEL_SLUG_RE = /flash|haiku|mini|nano/i;
+const NON_TEXT_OR_DEPRECATED_MODEL_RE =
+  /(?:^|\/|-|_)(?:tts|image|imagen|veo|omni|live|embedding|robotics|lyria|nano-banana|audio|realtime|whisper|transcribe|moderation|rerank|aqa|computer-use|deep-research|customtools)(?:$|[-_/.])|(?:^|\/)gemini-(?:1(?:\.\d+)?|2(?:\.\d+)?)(?:$|[-_])/i;
+
+function normalizeModelSlug(slug: string): string {
+  return slug
+    .trim()
+    .toLowerCase()
+    .replace(/^models\//, "");
+}
+
+function isGoogleGeminiEndpoint(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === "generativelanguage.googleapis.com";
+  } catch {
+    return false;
+  }
+}
+
+function isExcludedAutoAssistModel(slug: string): boolean {
+  return NON_TEXT_OR_DEPRECATED_MODEL_RE.test(normalizeModelSlug(slug));
+}
+
+function isFlashLiteSlug(slug: string): boolean {
+  const normalized = normalizeModelSlug(slug);
+  return normalized.includes("flash-lite") || normalized.includes("flash_lite");
+}
 
 function fastModelRank(slug: string, purpose: AssistModelPurpose): number | null {
-  const lower = slug.toLowerCase();
-  const isFlashLite = lower.includes("flash-lite") || lower.includes("flash_lite");
-  const isFlash = lower.includes("flash") && !isFlashLite;
-  const isHaiku = lower.includes("haiku");
-  const isMini = lower.includes("mini");
-  const isNano = lower.includes("nano");
+  const normalized = normalizeModelSlug(slug);
+  if (isExcludedAutoAssistModel(normalized)) return null;
+  const isFlashLite = isFlashLiteSlug(normalized);
+  const isFlash = normalized.includes("flash") && !isFlashLite;
+  const isHaiku = normalized.includes("haiku");
+  const isMini = normalized.includes("mini");
+  const isNano = normalized.includes("nano");
 
   if (purpose === "translate") {
-    if (isFlashLite) return 0;
-    if (isFlash) return 1;
-    if (isNano) return 2;
-    if (isHaiku) return 3;
-    if (isMini) return 4;
+    if (normalized === "gemini-3.5-flash-lite") return 0;
+    if (normalized === "gemini-flash-lite-latest") return 1;
+    if (normalized.startsWith("gemini-3.5-flash-lite")) return 2;
+    if (normalized.startsWith("gemini-3.1-flash-lite")) return 3;
+    if (isFlashLite) return 4;
+    if (normalized === "gemini-3.5-flash") return 5;
+    if (normalized === "gemini-3.6-flash") return 6;
+    if (normalized === "gemini-flash-latest") return 7;
+    if (isFlash) return 8;
+    if (isNano) return 9;
+    if (isHaiku) return 10;
+    if (isMini) return 11;
     return null;
   }
-  if (isFlash) return 0;
-  if (isFlashLite) return 1;
-  if (isHaiku) return 2;
-  if (isMini) return 3;
-  if (isNano) return 4;
+
+  // Prompt enhancement benefits from a slightly stronger Flash tier (~1.6s with low reasoning)
+  // while still falling back gracefully to Flash-Lite (~0.6s), Haiku, Mini, or Nano.
+  if (normalized === "gemini-3.8-flash") return 0;
+  if (normalized.startsWith("gemini-3.8-flash")) return 1;
+  if (normalized === "gemini-3.7-flash") return 2;
+  if (normalized.startsWith("gemini-3.7-flash")) return 3;
+  if (normalized === "gemini-3.6-flash") return 4;
+  if (normalized.startsWith("gemini-3.6-flash")) return 5;
+  if (normalized === "gemini-3.5-flash") return 6;
+  if (normalized.startsWith("gemini-3.5-flash")) return 7;
+  if (normalized === "gemini-flash-latest") return 8;
+  if (normalized === "gemini-3.5-flash-lite") return 9;
+  if (normalized === "gemini-flash-lite-latest") return 10;
+  if (isFlash) return 11;
+  if (isFlashLite) return 12;
+  if (isHaiku) return 13;
+  if (isMini) return 14;
+  if (isNano) return 15;
   return null;
 }
 
+function pickBestFromTextGenerators(
+  catalog: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined,
+  purpose: AssistModelPurpose,
+): ModelSelection | null {
+  if (!catalog || catalog.length === 0) return null;
+  let best: { readonly rank: number; readonly selection: ModelSelection } | null = null;
+  for (const generator of catalog) {
+    if (!generator.config.enabled) continue;
+    for (const model of generator.models) {
+      const rank = fastModelRank(model.id, purpose);
+      if (rank === null) continue;
+      if (best === null || rank < best.rank) {
+        best = {
+          rank,
+          selection: { instanceId: generator.id, model: model.id },
+        };
+      }
+    }
+  }
+  return best?.selection ?? null;
+}
+
 /**
- * Picks a fast, economical model (preferring Flash-Lite / Flash / Haiku / Mini)
- * when the user leaves Evie Assist on automatic model selection.
+ * Picks a fast, economical model when the user leaves Evie Assist on automatic selection.
+ * Prioritizes direct HTTP Text Generators (zero CLI cold start, e.g. Google AI Studio Flash /
+ * Flash-Lite) before falling back to fast CLI providers.
  */
 export function pickFastAssistModelSelection(input: {
   readonly settings: ServerSettingsValue;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly textGeneratorCatalog?: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined;
   readonly projectId: ProjectId | null | undefined;
   readonly purpose: AssistModelPurpose;
   readonly explicitSelection: ModelSelection | null | undefined;
@@ -181,11 +266,46 @@ export function pickFastAssistModelSelection(input: {
     scoped.textGenerationModelSelection ??
     resolveSpeechPostProcessingModelSelection(input.settings, input.providers);
 
-  // Respect the user's configured text generation model if it is already a fast model.
-  if (FAST_MODEL_SLUG_RE.test(baseline.model)) {
+  const textGenerators = input.settings.textGenerators ?? {};
+  const baselineGenerator = Object.hasOwn(textGenerators, baseline.instanceId)
+    ? textGenerators[baseline.instanceId]
+    : undefined;
+  const baselineIsFastUsable =
+    FAST_MODEL_SLUG_RE.test(baseline.model) && !isExcludedAutoAssistModel(baseline.model);
+
+  // If the user already pointed general text generation at a fast direct Text Generator:
+  // - For non-Google endpoints (e.g. OpenAI / Anthropic / OpenRouter), respect their chosen model.
+  // - For Google AI Studio, keep Flash-Lite for translation, and allow purpose-specific Flash
+  //   pairing (e.g. 3.8-flash for prompt enhancement) from that same generator when available.
+  if (baselineGenerator?.enabled && baselineIsFastUsable) {
+    if (!isGoogleGeminiEndpoint(baselineGenerator.baseUrl)) {
+      return baseline;
+    }
+    if (input.purpose === "translate" && isFlashLiteSlug(baseline.model)) {
+      return baseline;
+    }
+    const googleCatalog = input.textGeneratorCatalog?.filter(
+      (entry) => entry.id === baseline.instanceId,
+    );
+    const pairedGoogle = pickBestFromTextGenerators(googleCatalog, input.purpose);
+    if (pairedGoogle !== null) {
+      return pairedGoogle;
+    }
     return baseline;
   }
 
+  // Priority 1: Enabled direct HTTP Text Generators (sub-second, zero CLI startup overhead).
+  const bestTextGenerator = pickBestFromTextGenerators(input.textGeneratorCatalog, input.purpose);
+  if (bestTextGenerator !== null) {
+    return bestTextGenerator;
+  }
+
+  // Priority 2: Respect a fast CLI baseline when no direct HTTP Text Generator is configured.
+  if (baselineIsFastUsable) {
+    return baseline;
+  }
+
+  // Priority 3: Fast models on available CLI providers.
   const providers = input.providers;
   if (providers && providers.length > 0) {
     let best: { readonly rank: number; readonly selection: ModelSelection } | null = null;
@@ -225,6 +345,34 @@ export function pickFastAssistModelSelection(input: {
   return baseline;
 }
 
+const loadEnabledTextGeneratorCatalog = Effect.fn("EvieAssist.loadTextGeneratorCatalog")(function* (
+  settings: ServerSettingsValue,
+) {
+  const textGeneratorsOpt = yield* Effect.serviceOption(TextGenerators.TextGenerators);
+  if (Option.isNone(textGeneratorsOpt)) return undefined;
+  const entries = (
+    Object.entries(settings.textGenerators ?? {}) as Array<
+      [ProviderInstanceId, TextGeneratorConfig]
+    >
+  ).filter(([, config]) => config.enabled);
+  if (entries.length === 0) return undefined;
+
+  const catalog = yield* Effect.forEach(
+    entries,
+    ([id, config]) =>
+      textGeneratorsOpt.value.listModels({ id }).pipe(
+        Effect.map((result): AssistTextGeneratorCatalogEntry => ({
+          id,
+          config,
+          models: result.models,
+        })),
+        Effect.orElseSucceed((): AssistTextGeneratorCatalogEntry | null => null),
+      ),
+    { concurrency: 4 },
+  );
+  return catalog.filter((entry): entry is AssistTextGeneratorCatalogEntry => entry !== null);
+});
+
 const resolveAssistModelSelection = Effect.fn("EvieAssist.resolveModelSelection")(
   function* (input: {
     readonly projectId: ProjectId | null | undefined;
@@ -236,12 +384,16 @@ const resolveAssistModelSelection = Effect.fn("EvieAssist.resolveModelSelection"
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => toAssistError(cause, "Could not read server model settings.")),
     );
+    const textGeneratorCatalog = input.explicitSelection
+      ? undefined
+      : yield* loadEnabledTextGeneratorCatalog(settings);
     const providers = Option.isSome(providerRegistryOpt)
       ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
     return pickFastAssistModelSelection({
       settings,
       providers,
+      textGeneratorCatalog,
       projectId: input.projectId,
       purpose: input.purpose,
       explicitSelection: input.explicitSelection,
@@ -499,6 +651,85 @@ export const translateText = Effect.fn("EvieAssist.translateText")(function* (
   );
 });
 
+const runBenchmarkProbe = Effect.fn("EvieAssist.runBenchmarkProbe")(function* (input: {
+  readonly projectId: ProjectId | null | undefined;
+  readonly purpose: AssistModelPurpose;
+  readonly explicitSelection: ModelSelection | null | undefined;
+  readonly prompt: string;
+}) {
+  const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+  const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const modelSelection = yield* resolveAssistModelSelection({
+    projectId: input.projectId,
+    purpose: input.purpose,
+    explicitSelection: input.explicitSelection,
+  });
+  if (Option.isNone(textGenOpt) || Option.isNone(fsOpt)) {
+    return {
+      instanceId: modelSelection.instanceId,
+      model: modelSelection.model,
+      durationMs: 0,
+      ok: false,
+      error: "Text generation is not available in this server runtime.",
+    } satisfies EvieAssistBenchmarkProbe;
+  }
+  const startedAt = performance.now();
+  const outcome = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const cwd = yield* fsOpt.value.makeTempDirectoryScoped({ prefix: "evie-assist-bench-" });
+      return yield* textGenOpt.value.generateTranscriptionPostProcessing({
+        cwd,
+        prompt: input.prompt,
+        modelSelection,
+      });
+    }),
+  ).pipe(
+    Effect.mapError((cause) => toAssistError(cause, "Benchmark probe failed.")),
+    Effect.result,
+  );
+  const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
+  if (outcome._tag === "Success") {
+    return {
+      instanceId: modelSelection.instanceId,
+      model: modelSelection.model,
+      durationMs,
+      ok: true,
+    } satisfies EvieAssistBenchmarkProbe;
+  }
+  return {
+    instanceId: modelSelection.instanceId,
+    model: modelSelection.model,
+    durationMs,
+    ok: false,
+    error: outcome.failure.message,
+  } satisfies EvieAssistBenchmarkProbe;
+});
+
+export const benchmarkAssistModels = Effect.fn("EvieAssist.benchmark")(function* (
+  input: EvieAssistBenchmarkInput,
+) {
+  const targetLocale = input.targetLocale?.trim() || "zh";
+  const translate = yield* runBenchmarkProbe({
+    projectId: input.projectId,
+    purpose: "translate",
+    explicitSelection: input.translateModelSelection,
+    prompt: buildEvieTranslationPrompt({
+      kind: "step",
+      text: "Checking composer glow alignment in SidebarThreadRow.tsx.",
+      targetLocale,
+    }),
+  });
+  const enhance = yield* runBenchmarkProbe({
+    projectId: input.projectId,
+    purpose: "enhance",
+    explicitSelection: input.enhanceModelSelection,
+    prompt: buildEviePromptEnhancePrompt("帮我优化一下侧边栏样式别太吵", {
+      targetLocale,
+    }),
+  });
+  return { enhance, translate } satisfies EvieAssistBenchmarkResult;
+});
+
 const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
   id: "evie-assist-rpc-v1",
   ownerId: EVIE_ASSIST_FEATURE_ID,
@@ -508,11 +739,13 @@ const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
   requiredScopes: {
     [EVIE_ASSIST_RPC_METHODS.enhancePrompt]: AuthOrchestrationOperateScope,
     [EVIE_ASSIST_RPC_METHODS.translate]: AuthOrchestrationReadScope,
+    [EVIE_ASSIST_RPC_METHODS.benchmark]: AuthOrchestrationReadScope,
   },
   handlers: () =>
     EvieAssistRpcGroup.toLayer({
       [EVIE_ASSIST_RPC_METHODS.enhancePrompt]: (payload) => enhancePrompt(payload),
       [EVIE_ASSIST_RPC_METHODS.translate]: (payload) => translateText(payload),
+      [EVIE_ASSIST_RPC_METHODS.benchmark]: (payload) => benchmarkAssistModels(payload),
     }),
 });
 

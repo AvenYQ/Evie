@@ -8,6 +8,7 @@ export const EVIE_ASSIST_RPC_NAMESPACE = "evie.assist" as const;
 export const EVIE_ASSIST_RPC_METHODS = {
   enhancePrompt: `${EVIE_ASSIST_RPC_NAMESPACE}.enhancePrompt`,
   translate: `${EVIE_ASSIST_RPC_NAMESPACE}.translate`,
+  benchmark: `${EVIE_ASSIST_RPC_NAMESPACE}.benchmark`,
 } as const;
 
 export class EvieAssistError extends Schema.TaggedError<
@@ -56,6 +57,29 @@ export const EvieTranslateResult = Schema.Struct({
 });
 export type EvieTranslateResult = typeof EvieTranslateResult.Type;
 
+export const EvieAssistBenchmarkProbe = Schema.Struct({
+  instanceId: Schema.String,
+  model: Schema.String,
+  durationMs: Schema.Number,
+  ok: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+});
+export type EvieAssistBenchmarkProbe = typeof EvieAssistBenchmarkProbe.Type;
+
+export const EvieAssistBenchmarkInput = Schema.Struct({
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+  enhanceModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  translateModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  targetLocale: Schema.optional(Schema.String),
+});
+export type EvieAssistBenchmarkInput = typeof EvieAssistBenchmarkInput.Type;
+
+export const EvieAssistBenchmarkResult = Schema.Struct({
+  enhance: EvieAssistBenchmarkProbe,
+  translate: EvieAssistBenchmarkProbe,
+});
+export type EvieAssistBenchmarkResult = typeof EvieAssistBenchmarkResult.Type;
+
 export const EvieAssistRpcGroup = RpcGroup.make(
   Rpc.make(EVIE_ASSIST_RPC_METHODS.enhancePrompt, {
     payload: EvieEnhancePromptInput,
@@ -65,6 +89,11 @@ export const EvieAssistRpcGroup = RpcGroup.make(
   Rpc.make(EVIE_ASSIST_RPC_METHODS.translate, {
     payload: EvieTranslateInput,
     success: EvieTranslateResult,
+    error: EvieAssistError,
+  }),
+  Rpc.make(EVIE_ASSIST_RPC_METHODS.benchmark, {
+    payload: EvieAssistBenchmarkInput,
+    success: EvieAssistBenchmarkResult,
     error: EvieAssistError,
   }),
 );
