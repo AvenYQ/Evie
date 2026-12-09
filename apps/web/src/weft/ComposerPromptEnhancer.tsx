@@ -1,9 +1,7 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { RotateCcwIcon, Wand2Icon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 
-import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
 import { isMacPlatform } from "../lib/utils";
@@ -15,6 +13,8 @@ import {
 } from "./evieAssistConfig";
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
+const UNCHANGED_HINT_TTL_MS = 2_400;
+const ERROR_HINT_TTL_MS = 5_000;
 
 export interface ComposerPromptEnhancerController {
   readonly enabled: boolean;
@@ -62,37 +62,9 @@ export function useComposerPromptEnhancer(input: {
 
   const requestGenRef = useRef(0);
   const activeSessionRef = useRef(input.sessionKey);
-  const flashTimerRef = useRef<number | null>(null);
-
-  const clearFlash = () => {
-    if (flashTimerRef.current !== null) {
-      window.clearTimeout(flashTimerRef.current);
-      flashTimerRef.current = null;
-    }
-    input.formRef.current?.removeAttribute("data-weft-enhanced-flash");
-  };
-
-  const setFormEnhancing = (active: boolean) => {
-    const form = input.formRef.current;
-    if (!form) return;
-    if (active) form.setAttribute("data-weft-enhancing", "true");
-    else form.removeAttribute("data-weft-enhancing");
-  };
-
-  const triggerEnhancedFlash = () => {
-    clearFlash();
-    const form = input.formRef.current;
-    if (!form) return;
-    form.setAttribute("data-weft-enhanced-flash", "true");
-    flashTimerRef.current = window.setTimeout(() => {
-      form.removeAttribute("data-weft-enhanced-flash");
-      flashTimerRef.current = null;
-    }, 660);
-  };
 
   const dismiss = () => {
     requestGenRef.current += 1;
-    setFormEnhancing(false);
     setStatus("idle");
     setOriginalDraft(null);
     setEnhancedDraft(null);
@@ -109,7 +81,7 @@ export function useComposerPromptEnhancer(input: {
     if (contextTags.length > 0) setContextTags([]);
     if (errorMessage !== null) setErrorMessage(null);
   } else if (
-    (status === "enhanced" || status === "unchanged") &&
+    (status === "enhanced" || status === "unchanged" || status === "error") &&
     input.prompt.trim().length === 0
   ) {
     setStatus("idle");
@@ -119,22 +91,18 @@ export function useComposerPromptEnhancer(input: {
     setErrorMessage(null);
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes composer DOM sheen attributes with enhancement status and cleans up on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses transient unchanged/error hints in the bottom-right corner
   useEffect(() => {
-    const form = input.formRef.current;
-    if (form) {
-      if (status === "enhancing") form.setAttribute("data-weft-enhancing", "true");
-      else form.removeAttribute("data-weft-enhancing");
-    }
+    if (status !== "unchanged" && status !== "error") return;
+    const ttl = status === "error" ? ERROR_HINT_TTL_MS : UNCHANGED_HINT_TTL_MS;
+    const timer = window.setTimeout(() => {
+      setStatus((current) => (current === status ? "idle" : current));
+      if (status === "error") setErrorMessage(null);
+    }, ttl);
     return () => {
-      if (flashTimerRef.current !== null) {
-        window.clearTimeout(flashTimerRef.current);
-        flashTimerRef.current = null;
-      }
-      form?.removeAttribute("data-weft-enhanced-flash");
-      form?.removeAttribute("data-weft-enhancing");
+      window.clearTimeout(timer);
     };
-  }, [input.formRef, status]);
+  }, [status]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks active session key for in-flight enhancement staleness checks
   useEffect(() => {
@@ -151,7 +119,6 @@ export function useComposerPromptEnhancer(input: {
     if (!config.promptEnhancerEnabled || input.disabled) return;
     if (status === "enhancing") {
       requestGenRef.current += 1;
-      setFormEnhancing(false);
       setStatus("idle");
       return;
     }
@@ -163,7 +130,6 @@ export function useComposerPromptEnhancer(input: {
     const capturedSessionKey = input.sessionKey;
     setStatus("enhancing");
     setErrorMessage(null);
-    setFormEnhancing(true);
 
     const baseOriginal =
       status === "enhanced" && originalDraft !== null && currentDraft === enhancedDraft
@@ -191,7 +157,6 @@ export function useComposerPromptEnhancer(input: {
         if (requestGenRef.current !== gen || activeSessionRef.current !== capturedSessionKey) {
           return;
         }
-        setFormEnhancing(false);
         const latestDraft = input.promptRef.current;
         if (latestDraft !== currentDraft) {
           setStatus("idle");
@@ -208,13 +173,11 @@ export function useComposerPromptEnhancer(input: {
         setEnhancedDraft(rewritten);
         setContextTags(result.contextTags);
         setStatus("enhanced");
-        triggerEnhancedFlash();
       })
       .catch((error) => {
         if (requestGenRef.current !== gen || activeSessionRef.current !== capturedSessionKey) {
           return;
         }
-        setFormEnhancing(false);
         setErrorMessage(extractErrorMessage(error, gt`Prompt enhancement failed.`));
         setStatus("error");
       });
@@ -297,151 +260,107 @@ export function ComposerPromptEnhancerButton({
     ? `${baseLabel} (${controller.shortcutLabel})`
     : baseLabel;
 
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          data-weft-prompt-enhance-button="true"
-          data-weft-prompt-enhance-state={controller.status}
-          aria-label={baseLabel}
-          aria-busy={isEnhancing || undefined}
-          disabled={!controller.canEnhance}
-          onPointerDown={keepFocus}
-          onClick={controller.enhanceOrCancel}
-          className="shrink-0"
-        />
-      }
-      label={tooltipLabel}
-    >
-      {isEnhancing ? (
-        <Spinner size="sm" aria-hidden="true" />
-      ) : (
-        <Wand2Icon className="size-4" aria-hidden="true" />
-      )}
-    </SharedTooltipTrigger>
-  );
-}
-
-export function ComposerPromptEnhancerBanner({
-  controller,
-}: {
-  readonly controller: ComposerPromptEnhancerController;
-}) {
-  const gt = useGT();
-  if (!controller.enabled) return null;
-  if (
-    controller.status !== "enhanced" &&
-    controller.status !== "unchanged" &&
-    controller.status !== "error"
-  ) {
-    return null;
-  }
-
   const formatContextTag = (tag: string): string => {
     if (tag === "git") return gt`Git changes`;
     if (tag === "history") return gt`Recent turns`;
     return tag;
   };
 
-  if (controller.status === "error") {
-    return (
-      <div
-        data-weft-prompt-enhance-banner="error"
-        role="status"
-        className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive sm:mx-4"
-      >
-        <span className="min-w-0 flex-1 truncate">{controller.errorMessage}</span>
-        <button
-          type="button"
-          onPointerDown={keepFocus}
-          onClick={controller.enhanceOrCancel}
-          className="shrink-0 cursor-pointer font-medium underline underline-offset-2 hover:opacity-80"
-        >
-          {gt`Retry`}
-        </button>
-        <button
-          type="button"
-          aria-label={gt`Dismiss`}
-          onPointerDown={keepFocus}
-          onClick={controller.dismiss}
-          className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-destructive/10"
-        >
-          <XIcon className="size-3" />
-        </button>
-      </div>
-    );
-  }
-
-  if (controller.status === "unchanged") {
-    return (
-      <div
-        data-weft-prompt-enhance-banner="unchanged"
-        role="status"
-        className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground sm:mx-4"
-      >
-        <span className="min-w-0 flex-1 truncate">
-          {gt`Prompt is already clear. No rewrite was needed.`}
-        </span>
-        <button
-          type="button"
-          onPointerDown={keepFocus}
-          onClick={controller.enhanceOrCancel}
-          className="shrink-0 cursor-pointer font-medium text-foreground/85 underline underline-offset-2 hover:text-foreground"
-        >
-          {gt`Retry`}
-        </button>
-        <button
-          type="button"
-          aria-label={gt`Dismiss`}
-          onPointerDown={keepFocus}
-          onClick={controller.dismiss}
-          className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <XIcon className="size-3" />
-        </button>
-      </div>
-    );
-  }
+  const restoreTooltip =
+    controller.contextTags.length > 0
+      ? `${gt`Restore original`} · ${controller.contextTags.map(formatContextTag).join(" · ")}`
+      : gt`Restore original`;
 
   return (
     <div
-      data-weft-prompt-enhance-banner="enhanced"
-      role="status"
-      className="mx-3 mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground sm:mx-4"
+      data-weft-prompt-enhance-controls="true"
+      className="inline-flex shrink-0 items-center gap-1"
     >
-      <span className="inline-flex items-center gap-1.5 font-medium text-foreground/90">
-        <Wand2Icon className="size-3 text-primary" aria-hidden="true" />
-        <span>{gt`Prompt enhanced`}</span>
-      </span>
-      {controller.contextTags.length > 0 ? (
-        <span className="min-w-0 truncate text-2xs text-muted-foreground/85">
-          {controller.contextTags.map(formatContextTag).join(" · ")}
-        </span>
-      ) : null}
-      <div className="ml-auto flex items-center gap-1">
-        <button
-          type="button"
-          data-weft-prompt-enhance-restore="true"
-          onPointerDown={keepFocus}
-          onClick={controller.restoreOriginal}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-medium text-foreground/85 transition-colors hover:bg-accent hover:text-foreground"
+      {controller.status === "error" ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              data-weft-prompt-enhance-pill="error"
+              onPointerDown={keepFocus}
+              onClick={controller.enhanceOrCancel}
+              className="inline-flex h-6.5 max-w-44 shrink-0 cursor-pointer items-center truncate rounded-full border border-destructive/30 bg-destructive/8 px-2.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/15"
+            />
+          }
+          label={controller.errorMessage ?? gt`Prompt enhancement failed.`}
         >
-          <RotateCcwIcon className="size-3" aria-hidden="true" />
-          <span>{gt`Restore original`}</span>
-        </button>
+          <span className="truncate">{controller.errorMessage ?? gt`Retry`}</span>
+        </SharedTooltipTrigger>
+      ) : null}
+
+      {controller.status === "unchanged" ? (
         <button
           type="button"
-          aria-label={gt`Dismiss`}
+          data-weft-prompt-enhance-pill="unchanged"
           onPointerDown={keepFocus}
           onClick={controller.dismiss}
-          className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="inline-flex h-6.5 shrink-0 cursor-pointer items-center rounded-full border border-border/60 bg-secondary/60 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
         >
-          <XIcon className="size-3" />
+          {gt`No change`}
         </button>
-      </div>
+      ) : null}
+
+      {controller.status === "enhanced" ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              data-weft-prompt-enhance-restore="true"
+              data-weft-prompt-enhance-pill="enhanced"
+              onPointerDown={keepFocus}
+              onClick={controller.restoreOriginal}
+              className="inline-flex h-6.5 shrink-0 cursor-pointer items-center rounded-full border border-border/70 bg-secondary/75 px-2.5 text-xs font-medium whitespace-nowrap text-foreground/90 transition-colors hover:bg-secondary hover:text-foreground"
+            />
+          }
+          label={restoreTooltip}
+        >
+          {gt`Restore original`}
+        </SharedTooltipTrigger>
+      ) : null}
+
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            data-weft-prompt-enhance-button="true"
+            data-weft-prompt-enhance-state={controller.status}
+            aria-label={baseLabel}
+            aria-busy={isEnhancing || undefined}
+            disabled={!controller.canEnhance}
+            onPointerDown={keepFocus}
+            onClick={controller.enhanceOrCancel}
+            className={
+              isEnhancing
+                ? "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-primary transition-colors"
+                : "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border/60 hover:bg-secondary/75 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            }
+          />
+        }
+        label={tooltipLabel}
+      >
+        {isEnhancing ? (
+          <Spinner size="sm" aria-hidden="true" />
+        ) : (
+          <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="size-3.5"
+            aria-hidden="true"
+          >
+            <path d="M7.5 1.75L9 5.5L12.75 7L9 8.5L7.5 12.25L6 8.5L2.25 7L6 5.5L7.5 1.75Z" />
+            <path d="M12.5 10.5L13.1 12L14.5 12.6L13.1 13.2L12.5 14.6L11.9 13.2L10.5 12.6L11.9 12L12.5 10.5Z" />
+          </svg>
+        )}
+      </SharedTooltipTrigger>
     </div>
   );
 }

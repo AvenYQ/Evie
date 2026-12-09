@@ -183,15 +183,30 @@ describe("Evie assist contracts & server feature", () => {
     ).toEqual({
       model: "models/gemini-3.8-flash",
       messages: [{ role: "user", content: "hi" }],
+      temperature: 0.25,
+      max_tokens: 2048,
       reasoning_effort: "low",
     });
     expect(
       buildOpenAICompatibleChatBody({ baseUrl: googleUrl }, "gemini-flash-latest", "hi"),
-    ).toHaveProperty("reasoning_effort", "low");
-    // Flash-Lite rejects reasoning_effort="none" and runs fastest (~500ms) with default params.
-    expect(
-      buildOpenAICompatibleChatBody({ baseUrl: googleUrl }, "models/gemini-3.5-flash-lite", "hi"),
-    ).not.toHaveProperty("reasoning_effort");
+    ).toMatchObject({
+      temperature: 0.25,
+      max_tokens: 2048,
+      reasoning_effort: "low",
+    });
+    // Flash-Lite rejects reasoning_effort="none" and runs fastest (~500ms) with low temperature & bounded tokens.
+    const flashLiteBody = buildOpenAICompatibleChatBody(
+      { baseUrl: googleUrl },
+      "models/gemini-3.5-flash-lite",
+      "hi",
+    );
+    expect(flashLiteBody).toEqual({
+      model: "models/gemini-3.5-flash-lite",
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 0.25,
+      max_tokens: 2048,
+    });
+    expect(flashLiteBody).not.toHaveProperty("reasoning_effort");
     expect(
       buildOpenAICompatibleChatBody({ baseUrl: googleUrl }, "models/gemini-3-flash-image", "hi"),
     ).not.toHaveProperty("reasoning_effort");

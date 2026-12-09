@@ -10,11 +10,7 @@ import { render } from "../../test/render";
 import { EvieAssistSettings } from "../product/EvieAssistSettings";
 import { TEXT_GENERATOR_PRESETS, textGeneratorBrand } from "../textGenerators";
 import { ComposerAtmospherePreview } from "./ComposerAtmospherePreview";
-import {
-  ComposerPromptEnhancerBanner,
-  ComposerPromptEnhancerButton,
-  useComposerPromptEnhancer,
-} from "./ComposerPromptEnhancer";
+import { ComposerPromptEnhancerButton, useComposerPromptEnhancer } from "./ComposerPromptEnhancer";
 import { EvieTranslatedInlineLabel, EvieTranslatedThinkingEntry } from "./EvieTranslatedContent";
 import { DEFAULT_COMPOSER_ATMOSPHERE_CONFIG } from "./composerAtmosphereConfig";
 import {
@@ -85,7 +81,6 @@ function PromptEnhancerHarness({ initialDraft }: { readonly initialDraft: string
           }}
           className="w-full bg-transparent text-sm outline-none"
         />
-        <ComposerPromptEnhancerBanner controller={controller} />
         <div className="mt-2 flex justify-end">
           <ComposerPromptEnhancerButton controller={controller} />
         </div>
@@ -119,14 +114,16 @@ describe("Evie assist browser suite", () => {
       .toHaveValue(
         "Refactor `sidebarRadar.ts` to keep the sidebar borderless and run Chromium verification.",
       );
-    await expect.element(page.getByText("Prompt enhanced")).toBeVisible();
-    await expect.element(page.getByText("AGENTS.md · Git changes · Recent turns")).toBeVisible();
+    // All enhancer controls stay inline in the bottom-right corner — no full-width banner row.
+    expect(document.querySelector("[data-weft-prompt-enhance-banner]")).toBeNull();
+    const restoreBtn = page.getByRole("button", { name: "Restore original" });
+    await expect.element(restoreBtn).toBeVisible();
     expect(enhanceMock).toHaveBeenCalledTimes(1);
 
     // Reverse path: restore exact original draft.
-    await userEvent.click(page.getByRole("button", { name: "Restore original" }));
+    await userEvent.click(restoreBtn);
     await expect.element(textarea).toHaveValue("fix sidebar glow");
-    await expect.element(page.getByText("Prompt enhanced")).not.toBeInTheDocument();
+    await expect.element(restoreBtn).not.toBeInTheDocument();
 
     // Keyboard shortcut Option+Shift+E (Alt+Shift+E with KeyE code).
     const textareaEl = textarea.element() as HTMLTextAreaElement;
@@ -150,7 +147,7 @@ describe("Evie assist browser suite", () => {
     expect(enhanceMock).toHaveBeenCalledTimes(2);
   });
 
-  it("shows a visible unchanged status banner when the enhancer returns identical text instead of failing silently", async () => {
+  it("shows a compact inline unchanged pill beside the enhance button instead of failing silently", async () => {
     const unchangedMock = vi.fn(async () => ({
       enhanced: "fix sidebar glow",
       contextTags: ["AGENTS.md"],
@@ -164,14 +161,10 @@ describe("Evie assist browser suite", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Enhance prompt" }));
     expect(unchangedMock).toHaveBeenCalledTimes(1);
-    await expect
-      .element(page.getByText("Prompt is already clear. No rewrite was needed."))
-      .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Dismiss" }));
-    await expect
-      .element(page.getByText("Prompt is already clear. No rewrite was needed."))
-      .not.toBeInTheDocument();
+    const unchangedPill = page.getByRole("button", { name: "No change" });
+    await expect.element(unchangedPill).toBeVisible();
+    await userEvent.click(unchangedPill);
+    await expect.element(unchangedPill).not.toBeInTheDocument();
   });
 
   it("translates thinking traces in bilingual and translated-only modes with local cache and step hover original", async () => {

@@ -166,7 +166,6 @@ import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmiss
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
 import {
-  ComposerPromptEnhancerBanner,
   ComposerPromptEnhancerButton,
   useComposerPromptEnhancer,
 } from "../../weft/ComposerPromptEnhancer";
@@ -4387,8 +4386,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError ?? composerSubmissionError}
             />
-
-            <ComposerPromptEnhancerBanner controller={promptEnhancer} />
 
             {speechInput.preview ? (
               // column-reverse pins the scroll to the bottom; the single inner div keeps the text in normal order.

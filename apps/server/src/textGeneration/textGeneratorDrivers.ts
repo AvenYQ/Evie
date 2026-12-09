@@ -147,32 +147,41 @@ const OpenAIModelList = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
 });
 
-function shouldUseLowReasoningEffortForGoogleFlash(baseUrl: string, model: string): boolean {
+function isGoogleFlashTextModel(
+  baseUrl: string,
+  model: string,
+): {
+  readonly isGoogleFlash: boolean;
+  readonly needsLowReasoning: boolean;
+} {
   let hostname = "";
   try {
     hostname = new URL(baseUrl).hostname.toLowerCase();
   } catch {
-    return false;
+    return { isGoogleFlash: false, needsLowReasoning: false };
   }
-  if (hostname !== "generativelanguage.googleapis.com") return false;
+  if (hostname !== "generativelanguage.googleapis.com") {
+    return { isGoogleFlash: false, needsLowReasoning: false };
+  }
   const normalized = model
     .trim()
     .toLowerCase()
     .replace(/^models\//, "");
-  if (!normalized.startsWith("gemini-") || !normalized.includes("flash")) return false;
   if (
-    normalized.includes("flash-lite") ||
-    normalized.includes("flash_lite") ||
+    !normalized.startsWith("gemini-") ||
+    !normalized.includes("flash") ||
     normalized.includes("tts") ||
     normalized.includes("image") ||
     normalized.includes("live") ||
     normalized.includes("omni")
   ) {
-    return false;
+    return { isGoogleFlash: false, needsLowReasoning: false };
   }
+  const isLite = normalized.includes("flash-lite") || normalized.includes("flash_lite");
   // Gemini 3.x Flash and gemini-flash-latest default to deep reasoning (3-11s on short tasks);
   // sending reasoning_effort="low" cuts latency 4-7x while keeping high rewrite quality.
-  return /^gemini-(?:3(?:\.\d+)?-)?flash(?:$|[-_])/.test(normalized);
+  const needsLowReasoning = !isLite && /^gemini-(?:3(?:\.\d+)?-)?flash(?:$|[-_])/.test(normalized);
+  return { isGoogleFlash: true, needsLowReasoning };
 }
 
 export function buildOpenAICompatibleChatBody(
@@ -182,13 +191,21 @@ export function buildOpenAICompatibleChatBody(
 ): {
   readonly model: string;
   readonly messages: ReadonlyArray<{ readonly role: "user"; readonly content: string }>;
+  readonly temperature?: number;
+  readonly max_tokens?: number;
   readonly reasoning_effort?: "low";
 } {
   const body = { model, messages: [{ role: "user" as const, content: prompt }] };
-  if (shouldUseLowReasoningEffortForGoogleFlash(connection.baseUrl, model)) {
-    return { ...body, reasoning_effort: "low" };
+  const google = isGoogleFlashTextModel(connection.baseUrl, model);
+  if (!google.isGoogleFlash) {
+    return body;
   }
-  return body;
+  return {
+    ...body,
+    temperature: 0.25,
+    max_tokens: 2048,
+    ...(google.needsLowReasoning ? { reasoning_effort: "low" as const } : {}),
+  };
 }
 
 const openAICompatible: TextGeneratorDriver = {

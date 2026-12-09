@@ -14,7 +14,11 @@ import { useSyncExternalStore } from "react";
 
 import { requestExperimentalFeatureRpc } from "../product/FeatureRpc";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readEnvironmentProviders } from "../state/environments";
+import {
+  readEnvironment,
+  readEnvironmentProviders,
+  readPrimaryEnvironmentId,
+} from "../state/environments";
 import { serverEnvironment } from "../state/server";
 import { isAssistModelSelectionAvailableInEnvironment } from "./evieAssistConfig";
 
@@ -201,6 +205,39 @@ function sanitizeAssistModelSelectionForEnvironment(
     : null;
 }
 
+function hasEnabledTextGenerator(environmentId: EnvironmentId): boolean {
+  const serverSettings = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+  if (!serverSettings) return false;
+  return Object.values(serverSettings.textGenerators).some((config) => config.enabled);
+}
+
+/**
+ * When a linked remote environment (e.g. a secondary Mac) has no direct HTTP Text Generator
+ * configured and no dedicated override pinned, borrow the primary environment's fast direct
+ * Text Generator (such as Google AI Studio Flash) instead of paying a 5-7s remote CLI cold start.
+ */
+function resolveFastAssistExecutionEnvironment(
+  environmentId: EnvironmentId,
+  pinnedSelection: ModelSelection | null | undefined,
+): { readonly targetEnvironmentId: EnvironmentId; readonly borrowedPrimary: boolean } {
+  if (pinnedSelection) {
+    return { targetEnvironmentId: environmentId, borrowedPrimary: false };
+  }
+  const targetSettings = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+  if (!targetSettings || hasEnabledTextGenerator(environmentId)) {
+    return { targetEnvironmentId: environmentId, borrowedPrimary: false };
+  }
+  const primaryId = readPrimaryEnvironmentId();
+  if (!primaryId || primaryId === environmentId) {
+    return { targetEnvironmentId: environmentId, borrowedPrimary: false };
+  }
+  const primaryEnv = readEnvironment(primaryId);
+  if (primaryEnv?.connection.phase !== "connected" || !hasEnabledTextGenerator(primaryId)) {
+    return { targetEnvironmentId: environmentId, borrowedPrimary: false };
+  }
+  return { targetEnvironmentId: primaryId, borrowedPrimary: true };
+}
+
 export async function requestPromptEnhancement(
   environmentId: EnvironmentId,
   input: EvieEnhancePromptInput,
@@ -209,11 +246,17 @@ export async function requestPromptEnhancement(
     environmentId,
     input.modelSelection,
   );
-  const { modelSelection: _ignored, ...rest } = input;
-  const payload: EvieEnhancePromptInput = sanitizedSelection
-    ? { ...rest, modelSelection: sanitizedSelection }
-    : rest;
-  return activeTransport.enhancePrompt(environmentId, payload);
+  const { targetEnvironmentId, borrowedPrimary } = resolveFastAssistExecutionEnvironment(
+    environmentId,
+    sanitizedSelection,
+  );
+  const { modelSelection: _ignored, projectId, threadId, ...rest } = input;
+  const payload: EvieEnhancePromptInput = {
+    ...rest,
+    ...(borrowedPrimary ? {} : { projectId, threadId }),
+    ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
+  };
+  return activeTransport.enhancePrompt(targetEnvironmentId, payload);
 }
 
 export async function requestEvieAssistBenchmark(
@@ -256,13 +299,20 @@ export async function requestEvieTranslation(
     environmentId,
     input.modelSelection,
   );
-  const { modelSelection: _ignored, ...rest } = input;
-  const payload: EvieTranslateInput = sanitizedSelection
-    ? { ...rest, text: trimmed, modelSelection: sanitizedSelection }
-    : { ...rest, text: trimmed };
+  const { targetEnvironmentId, borrowedPrimary } = resolveFastAssistExecutionEnvironment(
+    environmentId,
+    sanitizedSelection,
+  );
+  const { modelSelection: _ignored, projectId, ...rest } = input;
+  const payload: EvieTranslateInput = {
+    ...rest,
+    text: trimmed,
+    ...(borrowedPrimary ? {} : { projectId }),
+    ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
+  };
 
   const promise = activeTransport
-    .translate(environmentId, payload)
+    .translate(targetEnvironmentId, payload)
     .then((result) => {
       const translated = result.translated.trim() || trimmed;
       const map = loadCacheMap();

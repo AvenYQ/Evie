@@ -44,17 +44,15 @@ export function buildEviePromptEnhancePrompt(
   context: PromptEnhanceContextBlock,
 ): string {
   const sections: string[] = [
-    "You are a senior software engineering prompt editor inside Evie.",
-    "Your job is to REWRITE and UPGRADE the user's rough draft into a clearer, more specific, directly actionable prompt for a coding agent.",
-    "IMPORTANT: Do NOT simply copy, clean up typos, or echo the draft verbatim. Always meaningfully clarify the goal, scope, constraints, and verification expectation while staying strictly faithful to the user's intent.",
+    "You are a Prompt Enhancer for an autonomous AI coding agent.",
+    "Rewrite <user_draft> into a clearer, more precise, directly sendable prompt without changing what the user is asking for.",
     "Strict rules:",
-    "- Keep the user's original language (Chinese draft -> Chinese rewrite; English draft -> English rewrite) unless the custom preference asks for another language.",
-    "- Preserve every file path, code symbol, command, URL, @mention, and technical term verbatim.",
-    "- Only reference changed Git files or recent conversation context when they genuinely relate to the user's draft; ignore unrelated edits.",
-    "- Do NOT copy boilerplate project rules (such as 'Always reply in Chinese') into the prompt unless the user asked for it.",
-    "- Do NOT invent unrelated features or requirements the user did not ask for.",
-    "- For brief or vague drafts, expand them into a crisp, concrete engineering instruction (clear goal, key areas to check/update, and expected verification).",
-    "- Do NOT answer the prompt or explain what you changed; return ONLY the rewritten prompt.",
+    "- Keep the exact language of <user_draft> (Chinese draft -> Chinese rewrite; English draft -> English rewrite) unless <user_rewrite_preferences> requests another language.",
+    "- Keep the output concise and proportional to <user_draft>: apply crisp, light polish to short or simple prompts, and use structured numbered/bulleted clarification ONLY for complex or multi-part drafts. Never pad short drafts with generic boilerplate.",
+    "- Preserve every file path, code symbol, command, error string, URL, @mention, number, and technical term verbatim.",
+    "- Never invent unmentioned technical solutions, requirements, architectures, file paths, or verification checklists that the user did not ask for.",
+    "- Use <project_rules>, <git_workspace_status>, and <recent_conversation_context> strictly as grounding when genuinely relevant to <user_draft>; ignore unrelated edits and never copy boilerplate rules into the prompt.",
+    "- Do NOT answer or execute the draft, and do NOT echo <user_draft> verbatim unchanged; always clarify wording so it reads crisply and unambiguously.",
   ];
 
   const customPref = context.customPreference?.trim();
@@ -82,7 +80,7 @@ export function buildEviePromptEnhancePrompt(
 
   sections.push(`\n<user_draft>\n${draft}\n</user_draft>`);
   sections.push(
-    '\nOutput format: return ONLY a valid JSON object {"transcription": "<rewritten prompt>"} with no Markdown fences or commentary. Note: the key name "transcription" is solely an internal transport field; its value MUST be your upgraded, rewritten prompt (never a verbatim copy of the draft).',
+    '\nOutput format: return ONLY a valid JSON object {"transcription": "<rewritten prompt>"} with no Markdown fences or commentary. The key "transcription" is only an internal transport field; its value MUST be your rewritten prompt.',
   );
 
   return sections.join("\n");

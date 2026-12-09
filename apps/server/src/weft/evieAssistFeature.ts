@@ -59,9 +59,10 @@ import {
 
 const EVIE_ASSIST_FEATURE_ID = "evie.assist" as const;
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"] as const;
-const MAX_RULE_CHARS = 3_500;
-const MAX_GIT_FILES = 25;
-const MAX_RECENT_TURNS_CHARS = 2_400;
+const MAX_RULE_CHARS = 2_000;
+const MAX_GIT_FILES = 15;
+const MAX_RECENT_TURNS_CHARS = 1_400;
+const CONTEXT_GATHER_TIMEOUT = "400 millis" as const;
 const MAX_TRANSLATE_INPUT_CHARS = 12_000;
 const MAX_DRAFT_INPUT_CHARS = 12_000;
 const MAX_SERVER_TRANSLATION_CACHE_ENTRIES = 256;
@@ -630,20 +631,41 @@ const runTextGenerationPrompt = Effect.fn("EvieAssist.runTextGenerationPrompt")(
   readonly projectId: ProjectId | null | undefined;
   readonly purpose: AssistModelPurpose;
   readonly explicitSelection: ModelSelection | null | undefined;
+  readonly preResolvedSelection?: ModelSelection | undefined;
 }) {
   const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   if (Option.isNone(textGenOpt) || Option.isNone(fsOpt)) {
     return yield* new EvieAssistError({
       message: "Text generation is not available in this server runtime.",
       code: "unavailable",
     });
   }
-  const modelSelection = yield* resolveAssistModelSelection({
-    projectId: input.projectId,
-    purpose: input.purpose,
-    explicitSelection: input.explicitSelection,
-  });
+  const modelSelection =
+    input.preResolvedSelection ??
+    (yield* resolveAssistModelSelection({
+      projectId: input.projectId,
+      purpose: input.purpose,
+      explicitSelection: input.explicitSelection,
+    }));
+  const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+  const isDirectTextGenerator =
+    settings !== null &&
+    Object.hasOwn(settings.textGenerators ?? {}, modelSelection.instanceId) &&
+    settings.textGenerators[modelSelection.instanceId]?.enabled === true;
+
+  if (isDirectTextGenerator) {
+    // Direct HTTP text generators never inspect cwd, so skip temp-dir allocation on disk.
+    return yield* textGenOpt.value
+      .generateTranscriptionPostProcessing({
+        cwd: ".",
+        prompt: input.prompt,
+        modelSelection,
+      })
+      .pipe(Effect.mapError((cause) => toAssistError(cause, "Text generation request failed.")));
+  }
+
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const cwd = yield* fsOpt.value.makeTempDirectoryScoped({ prefix: "evie-assist-" });
@@ -668,24 +690,41 @@ export const enhancePrompt = Effect.fn("EvieAssist.enhancePrompt")(function* (
   }
 
   const workspaceRoot = yield* resolveWorkspaceRoot(input.projectId, input.workspaceRoot);
+
+  // Gather optional context and resolve the target model concurrently with a tight ceiling so
+  // large Git repos never stall interactive prompt enhancement.
+  const [projectRules, gitSummary, recentTurns, preResolvedSelection] = yield* Effect.all(
+    [
+      input.includeProjectRules !== false && workspaceRoot
+        ? readProjectRulesContext(workspaceRoot).pipe(
+            Effect.timeoutOption(CONTEXT_GATHER_TIMEOUT),
+            Effect.map(Option.getOrUndefined),
+          )
+        : Effect.undefined,
+      input.includeGitStatus !== false && workspaceRoot
+        ? readGitStatusContext(workspaceRoot).pipe(
+            Effect.timeoutOption(CONTEXT_GATHER_TIMEOUT),
+            Effect.map(Option.getOrUndefined),
+          )
+        : Effect.undefined,
+      input.includeRecentTurns !== false && input.threadId
+        ? readRecentTurnsContext(input.threadId).pipe(
+            Effect.timeoutOption(CONTEXT_GATHER_TIMEOUT),
+            Effect.map(Option.getOrUndefined),
+          )
+        : Effect.undefined,
+      resolveAssistModelSelection({
+        projectId: input.projectId,
+        purpose: "enhance",
+        explicitSelection: input.modelSelection,
+      }),
+    ],
+    { concurrency: "unbounded" },
+  );
+
   const contextTags: string[] = [];
-
-  const projectRules =
-    input.includeProjectRules !== false && workspaceRoot
-      ? yield* readProjectRulesContext(workspaceRoot)
-      : undefined;
   if (projectRules) contextTags.push(projectRules.fileName);
-
-  const gitSummary =
-    input.includeGitStatus !== false && workspaceRoot
-      ? yield* readGitStatusContext(workspaceRoot)
-      : undefined;
   if (gitSummary) contextTags.push("git");
-
-  const recentTurns =
-    input.includeRecentTurns !== false && input.threadId
-      ? yield* readRecentTurnsContext(input.threadId)
-      : undefined;
   if (recentTurns) contextTags.push("history");
 
   const prompt = buildEviePromptEnhancePrompt(draft, {
@@ -701,6 +740,7 @@ export const enhancePrompt = Effect.fn("EvieAssist.enhancePrompt")(function* (
     projectId: input.projectId,
     purpose: "enhance",
     explicitSelection: input.modelSelection,
+    preResolvedSelection,
   });
   const enhanced = sanitizeEvieGeneratedText(generated.transcription, "enhance");
   return {
