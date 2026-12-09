@@ -102,103 +102,116 @@ OFFICIAL="$(git describe --tags --abbrev=0 --match 'v*-nightly.*' HEAD 2>/dev/nu
 NOTES="$(printf '基于官方 T3 Code %s。\n\nEvie 提交：%s（在 Mac mini 本地打包发布）' "$OFFICIAL" "$(git rev-parse --short HEAD)")"
 
 # 检查是否已存在同名已公开 Release（防止误改历史版本）或可复用的草稿 Release。
-EXISTING_PUBLISHED="$(gh api "repos/$RELEASE_REPO/releases/tags/$TAG" --jq '.id // empty' 2>/dev/null || true)"
-if [[ -n "$EXISTING_PUBLISHED" ]]; then
-  echo "✗ Release $TAG 已公开存在（id=$EXISTING_PUBLISHED），请勿覆盖已发布版本。" >&2
+# 注意：gh api 返回 404 时仍可能把错误 JSON 输出到 stdout，必须同时检查退出码与数字 id。
+if EXISTING_PUBLISHED="$(gh api "repos/${RELEASE_REPO}/releases/tags/${TAG}" --jq '.id' 2>/dev/null)" \
+  && [[ "${EXISTING_PUBLISHED}" =~ ^[0-9]+$ ]]; then
+  echo "✗ Release ${TAG} 已公开存在（id=${EXISTING_PUBLISHED}），请勿覆盖已发布版本。" >&2
   exit 1
 fi
 
-RELEASE_ID="$(gh api "repos/$RELEASE_REPO/releases?per_page=20" \
-  --jq ".[] | select(.draft == true and .tag_name == \"$TAG\") | .id" | head -n 1 || true)"
+RELEASE_ID=""
+if RAW_DRAFT_ID="$(gh api "repos/${RELEASE_REPO}/releases?per_page=20" \
+  --jq "[.[] | select(.draft == true and .tag_name == \"${TAG}\")][0].id // empty" 2>/dev/null)" \
+  && [[ "${RAW_DRAFT_ID}" =~ ^[0-9]+$ ]]; then
+  RELEASE_ID="${RAW_DRAFT_ID}"
+fi
 
-if [[ -z "$RELEASE_ID" ]]; then
-  gh release create "$TAG" -R "$RELEASE_REPO" --draft --target "$HEAD_SHA" --title "Evie $VERSION" --notes "$NOTES" >/dev/null
-  RELEASE_ID="$(gh api "repos/$RELEASE_REPO/releases?per_page=20" \
-    --jq ".[] | select(.draft == true and .tag_name == \"$TAG\") | .id" | head -n 1)"
-  [[ -n "$RELEASE_ID" ]] || { echo "✗ 创建草稿 Release $TAG 失败" >&2; exit 1; }
-  echo "==> 已创建草稿 Release $TAG (id=$RELEASE_ID)"
+if [[ -z "${RELEASE_ID}" ]]; then
+  gh release create "${TAG}" -R "${RELEASE_REPO}" --draft --target "${HEAD_SHA}" --title "Evie ${VERSION}" --notes "${NOTES}" >/dev/null
+  RAW_DRAFT_ID="$(gh api "repos/${RELEASE_REPO}/releases?per_page=20" \
+    --jq "[.[] | select(.draft == true and .tag_name == \"${TAG}\")][0].id // empty" 2>/dev/null || true)"
+  if [[ "${RAW_DRAFT_ID}" =~ ^[0-9]+$ ]]; then
+    RELEASE_ID="${RAW_DRAFT_ID}"
+  fi
+  [[ -n "${RELEASE_ID}" ]] || { echo "✗ 创建草稿 Release ${TAG} 失败" >&2; exit 1; }
+  echo "==> 已创建草稿 Release ${TAG} (id=${RELEASE_ID})"
 else
-  echo "==> 复用已有草稿 Release $TAG (id=$RELEASE_ID)"
+  echo "==> 复用已有草稿 Release ${TAG} (id=${RELEASE_ID})"
 fi
 
 GH_TOKEN_VALUE="$(gh auth token)"
-[[ -n "$GH_TOKEN_VALUE" ]] || { echo "✗ 未检测到有效的 gh 登录凭据" >&2; exit 1; }
+[[ -n "${GH_TOKEN_VALUE}" ]] || { echo "✗ 未检测到有效的 gh 登录凭据" >&2; exit 1; }
 
 upload_release_asset() {
   local file_path="$1"
   local asset_name
-  asset_name="$(basename "$file_path")"
+  asset_name="$(basename "${file_path}")"
   local expected_size
-  expected_size="$(file_size_bytes "$file_path")"
+  expected_size="$(file_size_bytes "${file_path}")"
   local mime
-  mime="$(content_type_for "$asset_name")"
+  mime="$(content_type_for "${asset_name}")"
 
-  local existing_ok
-  existing_ok="$(gh api "repos/$RELEASE_REPO/releases/$RELEASE_ID/assets" \
-    --jq ".[] | select(.name == \"$asset_name\" and .state == \"uploaded\" and .size == $expected_size) | .id" \
-    | head -n 1 || true)"
-  if [[ -n "$existing_ok" ]]; then
-    echo "  ✓ 跳过已完整上传产物：$asset_name ($expected_size bytes)"
+  local existing_ok=""
+  if existing_ok="$(gh api "repos/${RELEASE_REPO}/releases/${RELEASE_ID}/assets" \
+    --jq "[.[] | select(.name == \"${asset_name}\" and .state == \"uploaded\" and .size == ${expected_size})][0].id // empty" 2>/dev/null)" \
+    && [[ "${existing_ok}" =~ ^[0-9]+$ ]]; then
+    echo "  ✓ 跳过已完整上传产物：${asset_name} (${expected_size} bytes)"
     return 0
   fi
 
   local attempt=1
   local max_attempts=3
-  while [[ "$attempt" -le "$max_attempts" ]]; do
+  while [[ "${attempt}" -le "${max_attempts}" ]]; do
     # 清理残余的 starter 或大小不匹配的同名产物，避免 GitHub 返回 422 already_exists。
-    local stale_ids
-    stale_ids="$(gh api "repos/$RELEASE_REPO/releases/$RELEASE_ID/assets" \
-      --jq ".[] | select(.name == \"$asset_name\") | .id" || true)"
-    for aid in $stale_ids; do
-      gh api -X DELETE "repos/$RELEASE_REPO/releases/assets/$aid" >/dev/null || true
-    done
+    local stale_ids=""
+    if stale_ids="$(gh api "repos/${RELEASE_REPO}/releases/${RELEASE_ID}/assets" \
+      --jq ".[] | select(.name == \"${asset_name}\") | .id" 2>/dev/null)"; then
+      for aid in ${stale_ids}; do
+        if [[ "${aid}" =~ ^[0-9]+$ ]]; then
+          gh api -X DELETE "repos/${RELEASE_REPO}/releases/assets/${aid}" >/dev/null || true
+        fi
+      done
+    fi
 
     local resp_file
     resp_file="$(mktemp -t evie-upload-resp.XXXXXX)"
-    echo "  -> 上传 $asset_name ($expected_size bytes，第 $attempt/$max_attempts 次，HTTP/1.1)..."
+    echo "  -> 上传 ${asset_name} (${expected_size} bytes，第 ${attempt}/${max_attempts} 次，HTTP/1.1)..."
     # 通过 stdin 传 Authorization header，避免 token 出现在进程命令行参数中。
     if curl --http1.1 --fail-with-body --silent --show-error \
       --connect-timeout 30 --speed-time 60 --speed-limit 10240 \
       -K - \
-      -X POST "https://uploads.github.com/repos/$RELEASE_REPO/releases/$RELEASE_ID/assets?name=$asset_name" \
-      -H "Content-Type: $mime" \
-      --data-binary "@$file_path" \
-      -o "$resp_file" \
+      -X POST "https://uploads.github.com/repos/${RELEASE_REPO}/releases/${RELEASE_ID}/assets?name=${asset_name}" \
+      -H "Content-Type: ${mime}" \
+      --data-binary "@${file_path}" \
+      -o "${resp_file}" \
       -w "  ✓ HTTP %{http_code} · %{size_upload} bytes · %{time_total}s (avg %{speed_upload} B/s)\n" \
-      <<< "header = \"Authorization: Bearer $GH_TOKEN_VALUE\""; then
-      rm -f "$resp_file"
+      <<< "header = \"Authorization: Bearer ${GH_TOKEN_VALUE}\""; then
+      rm -f "${resp_file}"
       return 0
     fi
-    echo "  ⚠ 上传 $asset_name 第 $attempt 次失败：$(head -c 240 "$resp_file" 2>/dev/null || true)" >&2
-    rm -f "$resp_file"
-    if [[ "$attempt" -lt "$max_attempts" ]]; then
+    echo "  ⚠ 上传 ${asset_name} 第 ${attempt} 次失败：$(head -c 240 "${resp_file}" 2>/dev/null || true)" >&2
+    rm -f "${resp_file}"
+    if [[ "${attempt}" -lt "${max_attempts}" ]]; then
       local delay=$((attempt * 5))
       echo "  … 等待 ${delay}s 后重试" >&2
-      sleep "$delay"
+      sleep "${delay}"
     fi
     attempt=$((attempt + 1))
   done
-  echo "✗ 上传 $asset_name 连续 $max_attempts 次失败；草稿 Release $TAG 已保留，可稍后执行 weft/publish.sh --resume-upload 续传。" >&2
+  echo "✗ 上传 ${asset_name} 连续 ${max_attempts} 次失败；草稿 Release ${TAG} 已保留，可稍后执行 weft/publish.sh --resume-upload 续传。" >&2
   return 1
 }
 
 # 小文件优先，大 zip 最后，任一步失败都不会公开残缺版本。
-upload_release_asset "$FEED"
-upload_release_asset "$ZIP.blockmap"
-upload_release_asset "$ZIP"
+upload_release_asset "${FEED}"
+upload_release_asset "${ZIP}.blockmap"
+upload_release_asset "${ZIP}"
 
 # 6. 公开前逐一核验远端 3 个资产均为 uploaded 且字节数与本地完全一致（不依赖外部 jq）。
-for required_file in "$FEED" "$ZIP.blockmap" "$ZIP"; do
-  req_name="$(basename "$required_file")"
-  req_size="$(file_size_bytes "$required_file")"
-  verified_id="$(gh api "repos/$RELEASE_REPO/releases/$RELEASE_ID/assets" \
-    --jq ".[] | select(.name == \"$req_name\" and .state == \"uploaded\" and .size == $req_size) | .id" \
-    | head -n 1 || true)"
-  if [[ -z "$verified_id" ]]; then
-    echo "✗ 发布前校验失败：远端缺失或大小不匹配 $req_name (期望 $req_size bytes)，草稿未公开。" >&2
+for required_file in "${FEED}" "${ZIP}.blockmap" "${ZIP}"; do
+  req_name="$(basename "${required_file}")"
+  req_size="$(file_size_bytes "${required_file}")"
+  verified_id=""
+  if raw_verified="$(gh api "repos/${RELEASE_REPO}/releases/${RELEASE_ID}/assets" \
+    --jq "[.[] | select(.name == \"${req_name}\" and .state == \"uploaded\" and .size == ${req_size})][0].id // empty" 2>/dev/null)" \
+    && [[ "${raw_verified}" =~ ^[0-9]+$ ]]; then
+    verified_id="${raw_verified}"
+  fi
+  if [[ -z "${verified_id}" ]]; then
+    echo "✗ 发布前校验失败：远端缺失或大小不匹配 ${req_name} (期望 ${req_size} bytes)，草稿未公开。" >&2
     exit 1
   fi
 done
 
-gh api -X PATCH "repos/$RELEASE_REPO/releases/$RELEASE_ID" -f draft=false >/dev/null
-echo "✓ 已发布 Evie $VERSION (https://github.com/$RELEASE_REPO/releases/tag/$TAG)"
+gh api -X PATCH "repos/${RELEASE_REPO}/releases/${RELEASE_ID}" -F draft=false -f make_latest=true >/dev/null
+echo "✓ 已发布 Evie ${VERSION} (https://github.com/${RELEASE_REPO}/releases/tag/${TAG})"
