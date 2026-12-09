@@ -36,6 +36,7 @@ function makeRangeServer(input: {
   readonly archive: Buffer;
   readonly blockmapGzip: Buffer | null;
   readonly corruptOffset?: number;
+  readonly failFromOffset?: number;
 }): {
   readonly fetchFn: FastFetchFn;
   readonly rangeBytesRequested: () => number;
@@ -65,6 +66,13 @@ function makeRangeServer(input: {
       if (!match) return new Response("bad range", { status: 416 });
       const start = Number(match[1]);
       const end = Math.min(Number(match[2]), input.archive.length - 1);
+      if (
+        !(start === 0 && end === 0) &&
+        input.failFromOffset !== undefined &&
+        start >= input.failFromOffset
+      ) {
+        return new Response("simulated drop", { status: 503 });
+      }
       const slice = Buffer.from(input.archive.subarray(start, end + 1));
       if (
         input.corruptOffset !== undefined &&
@@ -196,7 +204,7 @@ describe("macFastDownload (.blockmap differential + concurrent Range)", () => {
     expect(await NodeFSP.readFile(destZip)).toEqual(archive);
     expect(okResult?.blockmapBytes).not.toBeNull();
 
-    // Tampered chunk fails sha512 verification and cleans up .fastpart.
+    // Tampered chunk fails sha512 verification and discards the corrupted partial cache.
     const badServer = makeRangeServer({
       zipUrl,
       cdnUrl,
@@ -217,6 +225,60 @@ describe("macFastDownload (.blockmap differential + concurrent Range)", () => {
         minParallelBytes: 64 * 1024,
       }),
     ).rejects.toThrow("sha512 mismatch");
-    await expect(NodeFSP.stat(`${badDest}.fastpart`)).rejects.toMatchObject({ code: "ENOENT" });
+    const partialEntries = await NodeFSP.readdir(NodePath.join(baseDir, "partial")).catch(() => []);
+    expect(partialEntries).toEqual([]);
+  });
+
+  it("resumes completed chunks across restarts without re-downloading finished ranges", async () => {
+    const chunkBytes = 64 * 1024;
+    const archive = NodeCrypto.randomBytes(256 * 1024); // 4 chunks
+    const sha512 = NodeCrypto.createHash("sha512").update(archive).digest("base64");
+    const blockmapGzip = buildBlockmapGzip(archive, 32 * 1024);
+    const zipUrl = "https://github.com/AvenYQ/Evie/releases/download/v3/Evie.zip";
+    const cdnUrl = "https://release-assets.githubusercontent.com/assets/Evie-v3.zip";
+    const baseDir = NodePath.join(root, "resume-base");
+    const destZip = NodePath.join(root, "resumed.zip");
+
+    // Attempt 1: chunks 0 & 1 succeed, chunks 2 & 3 fail with 503 (simulated network drop).
+    const flakyServer = makeRangeServer({
+      zipUrl,
+      cdnUrl,
+      archive,
+      blockmapGzip,
+      failFromOffset: 2 * chunkBytes,
+    });
+    await expect(
+      downloadMacZipFast({
+        url: new URL(zipUrl),
+        destPath: destZip,
+        baseDir,
+        sha512,
+        fetchFn: flakyServer.fetchFn,
+        concurrency: 1,
+        chunkBytes,
+        minParallelBytes: chunkBytes,
+      }),
+    ).rejects.toThrow("Expected HTTP 206");
+    expect(flakyServer.rangeBytesRequested()).toBe(2 * chunkBytes);
+
+    // Attempt 2 (after restart): resumes cleanly and only fetches the remaining 2 chunks.
+    const healthyServer = makeRangeServer({ zipUrl, cdnUrl, archive, blockmapGzip });
+    const result = await downloadMacZipFast({
+      url: new URL(zipUrl),
+      destPath: destZip,
+      baseDir,
+      sha512,
+      fetchFn: healthyServer.fetchFn,
+      concurrency: 2,
+      chunkBytes,
+      minParallelBytes: chunkBytes,
+    });
+    expect(result).not.toBeNull();
+    expect(result!.resumedBytes).toBe(2 * chunkBytes);
+    expect(result!.downloadedBytes).toBe(2 * chunkBytes);
+    expect(healthyServer.rangeBytesRequested()).toBe(2 * chunkBytes);
+    expect(await NodeFSP.readFile(destZip)).toEqual(archive);
+    const partialAfter = await NodeFSP.readdir(NodePath.join(baseDir, "partial")).catch(() => []);
+    expect(partialAfter).toEqual([]);
   });
 });

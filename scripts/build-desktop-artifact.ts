@@ -1002,6 +1002,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
   "!**/*.map",
   "!**/*.d.cts",
+  "!**/*.d.mts",
+  "!**/*.d.ts",
   "!apps/desktop/resources/browser-secret",
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
@@ -2880,8 +2882,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
+            // Unpacking compressed CJK fonts (*.zst) and Office WASM engines keeps ~84 MB of
+            // immutable binaries outside the monolithic app.asar deflate stream for high blockmap reuse.
             ...(platform === "mac"
-              ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]
+              ? [
+                  "apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb,zst}",
+                  "apps/server/dist/client/assets/{docx,pptx,xlsx}_*_bg-*.wasm",
+                ]
               : []),
           ],
         }),

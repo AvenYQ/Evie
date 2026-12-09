@@ -53,8 +53,18 @@ interface FastDownloadResult {
   readonly strategy: "delta" | "parallel";
   readonly totalBytes: number;
   readonly reusedBytes: number;
+  readonly resumedBytes: number;
   readonly downloadedBytes: number;
   readonly blockmapBytes: Buffer | null;
+}
+
+interface PersistedResumeState {
+  readonly sha512: string;
+  readonly totalBytes: number;
+  readonly strategy: "delta" | "parallel";
+  readonly baseFingerprint: string | null;
+  readonly copiesDone: boolean;
+  readonly completedRanges: ReadonlyArray<readonly [number, number]>;
 }
 
 export type FastFetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -493,15 +503,18 @@ async function executeParallelRangeDownloads(input: {
   readonly spans: ReadonlyArray<DifferentialDownloadSpan>;
   readonly destHandle: NodeFSP.FileHandle;
   readonly totalDownloadBytes: number;
+  readonly initialTransferredBytes?: number;
   readonly concurrency: number;
   readonly fetchFn: FastFetchFn;
+  readonly onChunkComplete?: ((span: DifferentialDownloadSpan) => Promise<void>) | undefined;
   readonly onProgress?: ((progress: FastDownloadProgress) => void) | undefined;
-}): Promise<void> {
+}): Promise<number> {
   const queue = [...input.spans];
   let cursor = 0;
-  let transferred = 0;
+  let downloadedNow = 0;
+  let transferred = input.initialTransferredBytes ?? 0;
   let lastEmitAt = 0;
-  let lastTransferred = 0;
+  let lastTransferred = transferred;
   const startedAt = Date.now();
 
   const emitProgress = (force = false) => {
@@ -516,15 +529,16 @@ async function executeParallelRangeDownloads(input: {
       input.totalDownloadBytes > 0 ? (transferred / input.totalDownloadBytes) * 100 : 100;
     input.onProgress({
       // Cap at 99.5 until full sha512 verification finishes.
-      percent: force ? Math.min(99.5, rawPercent) : Math.min(99.5, rawPercent),
+      percent: Math.min(99.5, rawPercent),
       transferred,
       total: input.totalDownloadBytes,
-      bytesPerSecond: Math.round(transferred / elapsedSec),
+      bytesPerSecond: Math.round(downloadedNow / elapsedSec),
       delta,
     });
   };
 
   emitProgress(true);
+  if (queue.length === 0) return 0;
 
   const workerCount = Math.max(1, Math.min(input.concurrency, queue.length));
   const workers = Array.from({ length: workerCount }, async () => {
@@ -542,6 +556,10 @@ async function executeParallelRangeDownloads(input: {
         fetchFn: input.fetchFn,
       });
       await input.destHandle.write(chunk, 0, chunk.length, span.targetOffset);
+      if (input.onChunkComplete) {
+        await input.onChunkComplete(span);
+      }
+      downloadedNow += chunk.length;
       transferred += chunk.length;
       emitProgress(false);
     }
@@ -549,13 +567,84 @@ async function executeParallelRangeDownloads(input: {
 
   await Promise.all(workers);
   emitProgress(true);
+  return downloadedNow;
+}
+
+function partialReleaseKey(sha512: string): string {
+  return NodeCrypto.createHash("sha256").update(sha512).digest("hex").slice(0, 24);
+}
+
+async function readResumeState(statePath: string): Promise<PersistedResumeState | null> {
+  try {
+    const raw = await NodeFSP.readFile(statePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<PersistedResumeState>;
+    if (
+      !parsed ||
+      typeof parsed.sha512 !== "string" ||
+      typeof parsed.totalBytes !== "number" ||
+      (parsed.strategy !== "delta" && parsed.strategy !== "parallel") ||
+      (parsed.baseFingerprint !== null && typeof parsed.baseFingerprint !== "string") ||
+      typeof parsed.copiesDone !== "boolean" ||
+      !Array.isArray(parsed.completedRanges)
+    ) {
+      return null;
+    }
+    const completedRanges: Array<readonly [number, number]> = [];
+    for (const entry of parsed.completedRanges) {
+      if (
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === "number" &&
+        typeof entry[1] === "number" &&
+        Number.isInteger(entry[0]) &&
+        Number.isInteger(entry[1]) &&
+        entry[0] >= 0 &&
+        entry[1] > 0
+      ) {
+        completedRanges.push([entry[0], entry[1]]);
+      }
+    }
+    return {
+      sha512: parsed.sha512,
+      totalBytes: parsed.totalBytes,
+      strategy: parsed.strategy,
+      baseFingerprint: parsed.baseFingerprint,
+      copiesDone: parsed.copiesDone,
+      completedRanges,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeResumeStateAtomic(
+  statePath: string,
+  state: PersistedResumeState,
+): Promise<void> {
+  const tmpPath = `${statePath}.tmp`;
+  await NodeFSP.writeFile(tmpPath, JSON.stringify(state));
+  await NodeFSP.rename(tmpPath, statePath);
+}
+
+async function pruneStalePartials(partialRoot: string, activeKey: string): Promise<void> {
+  try {
+    const entries = await NodeFSP.readdir(partialRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory() && entry.name !== activeKey) {
+        await NodeFSP.rm(NodePath.join(partialRoot, entry.name), {
+          recursive: true,
+          force: true,
+        }).catch(() => undefined);
+      }
+    }
+  } catch {
+    // No partial directory yet.
+  }
 }
 
 /**
- * Downloads a macOS update zip using `.blockmap` differential block reuse (when a valid previous
- * archive exists in `baseDir`) + 6-way concurrent HTTP Range streams, with cryptographic sha512
- * verification before moving into `destPath`. Returns `null` when fast download is not applicable
- * so the caller can fall back cleanly to `electron-updater`'s standard `httpExecutor.download`.
+ * Fast macOS zip downloader (`.blockmap` reuse + 6-way Range + persistent resume + sha512 verify).
+ * Returns `null` when unavailable so caller falls back cleanly to `electron-updater`.
  */
 export async function downloadMacZipFast(input: {
   readonly url: URL;
@@ -589,6 +678,7 @@ export async function downloadMacZipFast(input: {
 
   // Attempt Tier 1: .blockmap differential reuse from previously installed zip.
   let deltaPlan: DifferentialPlan | null = null;
+  let baseFingerprint: string | null = null;
   const prevZipPath = NodePath.join(input.baseDir, "prev.zip");
   const prevBlockmapPath = NodePath.join(input.baseDir, "prev.blockmap");
 
@@ -610,6 +700,7 @@ export async function downloadMacZipFast(input: {
           candidate.downloadBytes < totalBytes * MAX_DELTA_DOWNLOAD_RATIO
         ) {
           deltaPlan = candidate;
+          baseFingerprint = `${prevZipStat.size}:${Math.trunc(prevZipStat.mtimeMs)}`;
         }
       }
     } catch {
@@ -621,67 +712,148 @@ export async function downloadMacZipFast(input: {
     return null;
   }
 
-  const partPath = `${input.destPath}.fastpart`;
-  await NodeFSP.rm(partPath, { force: true }).catch(() => undefined);
+  const strategy: "delta" | "parallel" = deltaPlan ? "delta" : "parallel";
+  const allSpans = deltaPlan ? deltaPlan.downloads : splitDownloadSpan(0, totalBytes, chunkBytes);
+  const plannedDownloadBytes = deltaPlan ? deltaPlan.downloadBytes : totalBytes;
 
-  try {
-    const destHandle = await NodeFSP.open(partPath, "w");
+  const partialRoot = NodePath.join(input.baseDir, "partial");
+  const releaseKey = partialReleaseKey(input.sha512);
+  const partialDir = NodePath.join(partialRoot, releaseKey);
+  const partPath = NodePath.join(partialDir, "archive.part");
+  const resumeStatePath = NodePath.join(partialDir, "resume.json");
+
+  await NodeFSP.mkdir(partialDir, { recursive: true, mode: 0o700 });
+  await pruneStalePartials(partialRoot, releaseKey);
+
+  // Resume an interrupted download for the exact same release/base if the preallocated file matches.
+  let canResume = false;
+  let copiesDone = false;
+  const completedKeys = new Set<string>();
+  const completedRanges: Array<readonly [number, number]> = [];
+
+  const saved = await readResumeState(resumeStatePath);
+  if (
+    saved &&
+    saved.sha512 === input.sha512 &&
+    saved.totalBytes === totalBytes &&
+    saved.strategy === strategy &&
+    saved.baseFingerprint === baseFingerprint
+  ) {
     try {
-      await destHandle.truncate(totalBytes);
-      if (deltaPlan) {
-        await copySpansFromBase(prevZipPath, destHandle, deltaPlan.copies);
-        await executeParallelRangeDownloads({
-          resolvedUrl: probe.finalUrl,
-          fallbackUrl: input.url.href,
-          headers,
-          spans: deltaPlan.downloads,
-          destHandle,
-          totalDownloadBytes: deltaPlan.downloadBytes,
-          concurrency,
-          fetchFn: input.fetchFn,
-          onProgress: input.onProgress,
-        });
-      } else {
-        const spans = splitDownloadSpan(0, totalBytes, chunkBytes);
-        await executeParallelRangeDownloads({
-          resolvedUrl: probe.finalUrl,
-          fallbackUrl: input.url.href,
-          headers,
-          spans,
-          destHandle,
-          totalDownloadBytes: totalBytes,
-          concurrency,
-          fetchFn: input.fetchFn,
-          onProgress: input.onProgress,
-        });
+      const stat = await NodeFSP.stat(partPath);
+      if (stat.size === totalBytes) {
+        canResume = true;
+        copiesDone = saved.copiesDone;
+        for (const range of saved.completedRanges) {
+          completedKeys.add(`${range[0]}:${range[1]}`);
+          completedRanges.push(range);
+        }
       }
-    } finally {
-      await destHandle.close();
+    } catch {
+      canResume = false;
     }
+  }
+
+  const remainingSpans = canResume
+    ? allSpans.filter((span) => !completedKeys.has(`${span.targetOffset}:${span.length}`))
+    : allSpans;
+  const resumedBytes = canResume
+    ? allSpans.reduce(
+        (sum, span) =>
+          completedKeys.has(`${span.targetOffset}:${span.length}`) ? sum + span.length : sum,
+        0,
+      )
+    : 0;
+
+  let persistChain = Promise.resolve();
+  const persistState = (nextCopiesDone: boolean): Promise<void> => {
+    const snapshot: PersistedResumeState = {
+      sha512: input.sha512,
+      totalBytes,
+      strategy,
+      baseFingerprint,
+      copiesDone: nextCopiesDone,
+      completedRanges: [...completedRanges],
+    };
+    persistChain = persistChain
+      .catch(() => undefined)
+      .then(() => writeResumeStateAtomic(resumeStatePath, snapshot));
+    return persistChain;
+  };
+
+  let destHandle: NodeFSP.FileHandle | null = null;
+  try {
+    destHandle = await NodeFSP.open(partPath, canResume ? "r+" : "w");
+    if (!canResume) {
+      await destHandle.truncate(totalBytes);
+      completedKeys.clear();
+      completedRanges.length = 0;
+      copiesDone = false;
+      await persistState(false);
+    }
+
+    if (deltaPlan && !copiesDone) {
+      await copySpansFromBase(prevZipPath, destHandle, deltaPlan.copies);
+      copiesDone = true;
+      await persistState(true);
+    }
+
+    const downloadedNow = await executeParallelRangeDownloads({
+      resolvedUrl: probe.finalUrl,
+      fallbackUrl: input.url.href,
+      headers,
+      spans: remainingSpans,
+      destHandle,
+      totalDownloadBytes: plannedDownloadBytes,
+      initialTransferredBytes: resumedBytes,
+      concurrency,
+      fetchFn: input.fetchFn,
+      onChunkComplete: async (span) => {
+        const key = `${span.targetOffset}:${span.length}`;
+        if (!completedKeys.has(key)) {
+          completedKeys.add(key);
+          completedRanges.push([span.targetOffset, span.length]);
+          await persistState(copiesDone);
+        }
+      },
+      onProgress: input.onProgress,
+    });
+
+    await persistChain;
+    await destHandle.close();
+    destHandle = null;
 
     const actualSha512 = await computeFileSha512Base64(partPath);
     if (actualSha512 !== input.sha512) {
+      // Discard corrupted partial completely so the next attempt starts clean.
+      await NodeFSP.rm(partialDir, { recursive: true, force: true }).catch(() => undefined);
       throw new Error("Fast download sha512 mismatch");
     }
 
+    await NodeFSP.mkdir(NodePath.dirname(input.destPath), { recursive: true, mode: 0o700 });
     await NodeFSP.rename(partPath, input.destPath);
+    await NodeFSP.rm(partialDir, { recursive: true, force: true }).catch(() => undefined);
     input.onProgress?.({
       percent: 100,
-      transferred: deltaPlan ? deltaPlan.downloadBytes : totalBytes,
-      total: deltaPlan ? deltaPlan.downloadBytes : totalBytes,
+      transferred: plannedDownloadBytes,
+      total: plannedDownloadBytes,
       bytesPerSecond: 0,
       delta: 0,
     });
 
     return {
-      strategy: deltaPlan ? "delta" : "parallel",
+      strategy,
       totalBytes,
       reusedBytes: deltaPlan ? deltaPlan.reusedBytes : 0,
-      downloadedBytes: deltaPlan ? deltaPlan.downloadBytes : totalBytes,
+      resumedBytes,
+      downloadedBytes: downloadedNow,
       blockmapBytes: newBlockmapBytes,
     };
   } catch (error) {
-    await NodeFSP.rm(partPath, { force: true }).catch(() => undefined);
+    if (destHandle) {
+      await destHandle.close().catch(() => undefined);
+    }
+    // Keep partialDir on transient network interruptions so the next attempt/restart resumes.
     throw error;
   }
 }
