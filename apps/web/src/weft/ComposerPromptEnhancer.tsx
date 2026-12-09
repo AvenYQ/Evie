@@ -8,7 +8,11 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
 import { isMacPlatform } from "../lib/utils";
 import { requestPromptEnhancement } from "./evieAssistClient";
-import { resolveEffectiveTranslationLocale, useEvieAssistConfig } from "./evieAssistConfig";
+import {
+  getDedicatedAssistModelSelection,
+  resolveEffectiveTranslationLocale,
+  useEvieAssistConfig,
+} from "./evieAssistConfig";
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
 
@@ -166,6 +170,12 @@ export function useComposerPromptEnhancer(input: {
         ? originalDraft
         : currentDraft;
 
+    const dedicatedModelSelection = getDedicatedAssistModelSelection(
+      config,
+      "enhance",
+      input.environmentId,
+    );
+
     void requestPromptEnhancement(input.environmentId, {
       draft: currentDraft,
       projectId: input.projectId,
@@ -175,9 +185,7 @@ export function useComposerPromptEnhancer(input: {
       includeRecentTurns: config.promptEnhancerIncludeRecentTurns,
       customPreference: config.promptEnhancerCustomPreference,
       targetLocale: resolveEffectiveTranslationLocale(config.translationTargetLocale),
-      ...(config.promptEnhancerModelSelection
-        ? { modelSelection: config.promptEnhancerModelSelection }
-        : {}),
+      ...(dedicatedModelSelection ? { modelSelection: dedicatedModelSelection } : {}),
     })
       .then((result) => {
         if (requestGenRef.current !== gen || activeSessionRef.current !== capturedSessionKey) {

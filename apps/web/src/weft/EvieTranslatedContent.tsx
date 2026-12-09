@@ -12,7 +12,11 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { getCachedEvieTranslation, requestEvieTranslation } from "./evieAssistClient";
-import { resolveEffectiveTranslationLocale, useEvieAssistConfig } from "./evieAssistConfig";
+import {
+  getDedicatedAssistModelSelection,
+  resolveEffectiveTranslationLocale,
+  useEvieAssistConfig,
+} from "./evieAssistConfig";
 
 const STREAMING_TRANSLATE_DEBOUNCE_MS = 2_200;
 
@@ -53,6 +57,12 @@ function useEvieTextTranslation(input: {
 
   const sourceKey = `${input.kind}:${targetLocale}:${trimmed}`;
 
+  const dedicatedTranslationSelection = getDedicatedAssistModelSelection(
+    config,
+    "translate",
+    input.environmentId,
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- performs debounced external translation RPC with cancellation cleanup
   useEffect(() => {
     if (!shouldTranslate || cachedHit !== null || !input.environmentId) return;
@@ -65,9 +75,7 @@ function useEvieTextTranslation(input: {
         text: trimmed,
         targetLocale,
         ...(input.projectId ? { projectId: input.projectId } : {}),
-        ...(config.translationModelSelection
-          ? { modelSelection: config.translationModelSelection }
-          : {}),
+        ...(dedicatedTranslationSelection ? { modelSelection: dedicatedTranslationSelection } : {}),
       })
         .then((translated) => {
           if (cancelled) return;
@@ -85,7 +93,7 @@ function useEvieTextTranslation(input: {
     };
   }, [
     cachedHit,
-    config.translationModelSelection,
+    dedicatedTranslationSelection,
     input.environmentId,
     input.isStreaming,
     input.kind,

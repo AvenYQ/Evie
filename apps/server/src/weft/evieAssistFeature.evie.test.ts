@@ -304,6 +304,145 @@ describe("Evie assist contracts & server feature", () => {
     ).toEqual({ instanceId: openrouterId, model: "openai/gpt-5-mini" });
   });
 
+  it("remaps or falls back gracefully when explicit or baseline model selection points to a removed or cross-environment instanceId like 'custom'", () => {
+    const customId = ProviderInstanceId.make("custom");
+    const geminiId = ProviderInstanceId.make("gemini");
+    const codexId = ProviderInstanceId.make("codex");
+    const agyId = ProviderInstanceId.make("antigravity");
+    const googleUrl = "https://generativelanguage.googleapis.com/v1beta/openai";
+    const googleConfig = {
+      kind: "openaiCompatible" as const,
+      baseUrl: googleUrl,
+      apiKey: "redacted",
+      enabled: true,
+    };
+    const geminiCatalog = [
+      {
+        id: geminiId,
+        config: googleConfig,
+        models: [{ id: "models/gemini-3.5-flash-lite" }, { id: "models/gemini-3.8-flash" }],
+      },
+    ];
+
+    // 1. User replaced legacy "custom" text generator with the "gemini" preset while localStorage still sent "custom".
+    const settingsWithGemini = {
+      providerInstances: {},
+      textGenerators: { [geminiId]: googleConfig },
+      textGenerationModelSelection: { instanceId: codexId, model: "gpt-5.4-mini" },
+      projectSettingsOverrides: {},
+    } as never;
+    expect(
+      pickFastAssistModelSelection({
+        settings: settingsWithGemini,
+        providers: [],
+        textGeneratorCatalog: geminiCatalog,
+        projectId: null,
+        purpose: "enhance",
+        explicitSelection: { instanceId: customId, model: "models/gemini-3.5-flash-lite" },
+      }),
+    ).toEqual({ instanceId: geminiId, model: "models/gemini-3.5-flash-lite" });
+
+    // 2. Linked environment ("Aven") has no "custom" text generator and uninstalled codex; only Antigravity is ready.
+    const linkedSettings = {
+      providerInstances: {
+        [agyId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+      },
+      textGenerators: {},
+      textGenerationModelSelection: { instanceId: codexId, model: "gpt-5.4-mini" },
+      projectSettingsOverrides: {},
+    } as never;
+    const linkedProviders = [
+      {
+        instanceId: codexId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: false,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        supportsTextGeneration: true,
+        models: [{ slug: "gpt-5.4-mini", supportsTextGeneration: true }],
+      },
+      {
+        instanceId: agyId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        supportsTextGeneration: true,
+        models: [{ slug: "gemini-4-neon", supportsTextGeneration: true }],
+      },
+    ] as never;
+    expect(
+      pickFastAssistModelSelection({
+        settings: linkedSettings,
+        providers: linkedProviders,
+        textGeneratorCatalog: [],
+        projectId: null,
+        purpose: "enhance",
+        explicitSelection: { instanceId: customId, model: "models/gemini-3.5-flash-lite" },
+      }),
+    ).toEqual({ instanceId: agyId, model: "gemini-4-neon" });
+  });
+
+  it.live(
+    "enhancePrompt recovers when client sends stale explicit instanceId 'custom' instead of failing with unregistered provider error",
+    () =>
+      Effect.gen(function* () {
+        const googleId = ProviderInstanceId.make("gemini");
+        const staleCustomId = ProviderInstanceId.make("custom");
+        const seenSelections = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
+        const mockTextGen: ProviderTextGeneration = {
+          generateCommitMessage: () => Effect.die("unused"),
+          generatePrContent: () => Effect.die("unused"),
+          generateBranchName: () => Effect.die("unused"),
+          generateThreadTitle: () => Effect.die("unused"),
+          generateReviewGuide: () => Effect.die("unused"),
+          generatePromptSuggestion: () => Effect.die("unused"),
+          generateTranscriptionPostProcessing: (input) =>
+            Ref.update(seenSelections, (list) => [...list, input.modelSelection]).pipe(
+              Effect.as({ transcription: "请验证提示词增强链路并在异常时给出明确反馈。" }),
+            ),
+        };
+        const env = Layer.mergeAll(
+          NodeServices.layer,
+          ServerSettings.layerTest({
+            providerInstances: { [instanceId]: { driver } },
+            textGenerators: {
+              [googleId]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+                apiKey: "redacted",
+                enabled: true,
+              },
+            },
+            textGenerationModelSelection: modelSelection,
+          }).pipe(Layer.orDie),
+          Layer.succeed(TextGeneration.TextGeneration, mockTextGen),
+          Layer.mock(TextGenerators.TextGenerators)({
+            listModels: () =>
+              Effect.succeed({
+                models: [
+                  { id: "models/gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite" },
+                  { id: "models/gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+                ],
+              }),
+          }),
+        );
+
+        const result = yield* enhancePrompt({
+          draft: "让我来测试一下到底好没好",
+          modelSelection: { instanceId: staleCustomId, model: "models/gemini-3.5-flash-lite" },
+          targetLocale: "zh",
+        }).pipe(Effect.provide(env));
+
+        expect(result.enhanced).toContain("请验证提示词增强链路");
+        expect(yield* Ref.get(seenSelections)).toEqual([
+          { instanceId: googleId, model: "models/gemini-3.5-flash-lite" },
+        ]);
+      }),
+  );
+
   it.live("benchmarks resolved direct Text Generator models via RPC", () =>
     Effect.gen(function* () {
       const googleId = ProviderInstanceId.make("gemini");

@@ -1,6 +1,17 @@
-import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  isUnconfiguredDefaultInstanceEnabled,
+  ProviderInstanceId,
+  resolveProviderInstanceEnabled,
+  type ModelSelection,
+  type ServerProvider,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
+type EvieAssistModelPurpose = "enhance" | "translate";
 export type EvieTranslationDisplayMode = "bilingual" | "translated-only";
 export type EvieTranslationTargetLocale = "follow" | "zh" | "en" | "ja" | "ko";
 
@@ -12,12 +23,14 @@ export interface EvieAssistConfig {
   readonly promptEnhancerIncludeRecentTurns: boolean;
   readonly promptEnhancerCustomPreference: string;
   readonly promptEnhancerModelSelection: ModelSelection | null;
+  readonly promptEnhancerModelSelectionsByEnv: Readonly<Record<string, ModelSelection | null>>;
   readonly thinkingTranslationEnabled: boolean;
   readonly stepSummaryTranslationEnabled: boolean;
   readonly autoTranslateNewThreadTitle: boolean;
   readonly translationDisplayMode: EvieTranslationDisplayMode;
   readonly translationTargetLocale: EvieTranslationTargetLocale;
   readonly translationModelSelection: ModelSelection | null;
+  readonly translationModelSelectionsByEnv: Readonly<Record<string, ModelSelection | null>>;
 }
 
 export const MAX_CUSTOM_REWRITE_PREFERENCE_CHARS = 1000;
@@ -30,12 +43,14 @@ const DEFAULT_EVIE_ASSIST_CONFIG: EvieAssistConfig = {
   promptEnhancerIncludeRecentTurns: true,
   promptEnhancerCustomPreference: "",
   promptEnhancerModelSelection: null,
+  promptEnhancerModelSelectionsByEnv: {},
   thinkingTranslationEnabled: false,
   stepSummaryTranslationEnabled: false,
   autoTranslateNewThreadTitle: false,
   translationDisplayMode: "bilingual",
   translationTargetLocale: "follow",
   translationModelSelection: null,
+  translationModelSelectionsByEnv: {},
 };
 
 const STORAGE_KEY = "evie.assist.config.v1";
@@ -72,6 +87,24 @@ function readModelSelection(value: unknown): ModelSelection | null {
     model,
     ...(options && options.length > 0 ? { options } : {}),
   };
+}
+
+function readModelSelectionMap(value: unknown): Readonly<Record<string, ModelSelection | null>> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, ModelSelection | null> = {};
+  for (const [envId, entry] of Object.entries(value as Record<string, unknown>)) {
+    const trimmedEnvId = envId.trim();
+    if (!trimmedEnvId) continue;
+    if (entry === null) {
+      result[trimmedEnvId] = null;
+      continue;
+    }
+    const parsed = readModelSelection(entry);
+    if (parsed !== null) {
+      result[trimmedEnvId] = parsed;
+    }
+  }
+  return result;
 }
 
 function readStoredConfig(): EvieAssistConfig {
@@ -118,6 +151,9 @@ function readStoredConfig(): EvieAssistConfig {
       ),
       promptEnhancerCustomPreference: customPreference,
       promptEnhancerModelSelection: readModelSelection(parsed.promptEnhancerModelSelection),
+      promptEnhancerModelSelectionsByEnv: readModelSelectionMap(
+        parsed.promptEnhancerModelSelectionsByEnv,
+      ),
       thinkingTranslationEnabled: readBoolean(
         parsed.thinkingTranslationEnabled,
         DEFAULT_EVIE_ASSIST_CONFIG.thinkingTranslationEnabled,
@@ -133,6 +169,9 @@ function readStoredConfig(): EvieAssistConfig {
       translationDisplayMode: displayMode,
       translationTargetLocale: targetLocale,
       translationModelSelection: readModelSelection(parsed.translationModelSelection),
+      translationModelSelectionsByEnv: readModelSelectionMap(
+        parsed.translationModelSelectionsByEnv,
+      ),
     };
   } catch {
     return DEFAULT_EVIE_ASSIST_CONFIG;
@@ -192,6 +231,126 @@ export function useEvieAssistConfig(): EvieAssistConfig {
     getEvieAssistConfig,
     () => DEFAULT_EVIE_ASSIST_CONFIG,
   );
+}
+
+export function getDedicatedAssistModelSelection(
+  config: EvieAssistConfig,
+  purpose: EvieAssistModelPurpose,
+  environmentId: EnvironmentId | null | undefined,
+): ModelSelection | null {
+  const byEnv =
+    purpose === "enhance"
+      ? config.promptEnhancerModelSelectionsByEnv
+      : config.translationModelSelectionsByEnv;
+  if (environmentId && Object.hasOwn(byEnv, environmentId)) {
+    return byEnv[environmentId] ?? null;
+  }
+  return purpose === "enhance"
+    ? config.promptEnhancerModelSelection
+    : config.translationModelSelection;
+}
+
+export function setDedicatedAssistModelSelection(
+  purpose: EvieAssistModelPurpose,
+  environmentId: EnvironmentId | null | undefined,
+  selection: ModelSelection | null,
+): EvieAssistConfig {
+  const current = getEvieAssistConfig();
+  if (!environmentId) {
+    return updateEvieAssistConfig(
+      purpose === "enhance"
+        ? { promptEnhancerModelSelection: selection }
+        : { translationModelSelection: selection },
+    );
+  }
+  if (purpose === "enhance") {
+    return updateEvieAssistConfig({
+      promptEnhancerModelSelectionsByEnv: {
+        ...current.promptEnhancerModelSelectionsByEnv,
+        [environmentId]: selection,
+      },
+      ...(selection === null &&
+      current.promptEnhancerModelSelection !== null &&
+      Object.keys(current.promptEnhancerModelSelectionsByEnv).length === 0
+        ? { promptEnhancerModelSelection: null }
+        : {}),
+    });
+  }
+  return updateEvieAssistConfig({
+    translationModelSelectionsByEnv: {
+      ...current.translationModelSelectionsByEnv,
+      [environmentId]: selection,
+    },
+    ...(selection === null &&
+    current.translationModelSelection !== null &&
+    Object.keys(current.translationModelSelectionsByEnv).length === 0
+      ? { translationModelSelection: null }
+      : {}),
+  });
+}
+
+export function isAssistModelSelectionAvailableInEnvironment(input: {
+  readonly selection: ModelSelection;
+  readonly serverSettings:
+    | Pick<ServerSettings, "providerInstances" | "textGenerators">
+    | null
+    | undefined;
+  readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
+}): boolean {
+  const { selection, serverSettings, providers } = input;
+  if (!serverSettings && !providers) {
+    return true;
+  }
+  if (serverSettings && Object.hasOwn(serverSettings.textGenerators, selection.instanceId)) {
+    return serverSettings.textGenerators[selection.instanceId]?.enabled === true;
+  }
+  if (providers && providers.length > 0) {
+    const matched = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    if (!matched) return false;
+    return (
+      matched.enabled &&
+      matched.installed &&
+      matched.status !== "error" &&
+      matched.auth.status !== "unauthenticated" &&
+      isProviderAvailable(matched) &&
+      isProviderTextGenerationCapable(matched)
+    );
+  }
+  if (serverSettings) {
+    const instanceConfig = Object.hasOwn(serverSettings.providerInstances, selection.instanceId)
+      ? serverSettings.providerInstances[selection.instanceId]
+      : undefined;
+    if (instanceConfig !== undefined) {
+      return resolveProviderInstanceEnabled(instanceConfig);
+    }
+    return isUnconfiguredDefaultInstanceEnabled(selection.instanceId);
+  }
+  return true;
+}
+
+export function resolveDedicatedAssistModelSelectionForEnvironment(input: {
+  readonly config: EvieAssistConfig;
+  readonly purpose: EvieAssistModelPurpose;
+  readonly environmentId: EnvironmentId | null | undefined;
+  readonly serverSettings:
+    | Pick<ServerSettings, "providerInstances" | "textGenerators">
+    | null
+    | undefined;
+  readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
+}): ModelSelection | null {
+  const candidate = getDedicatedAssistModelSelection(
+    input.config,
+    input.purpose,
+    input.environmentId,
+  );
+  if (!candidate) return null;
+  return isAssistModelSelectionAvailableInEnvironment({
+    selection: candidate,
+    serverSettings: input.serverSettings,
+    providers: input.providers,
+  })
+    ? candidate
+    : null;
 }
 
 /** Resolves the effective BCP-47 target locale when the setting is "follow". */

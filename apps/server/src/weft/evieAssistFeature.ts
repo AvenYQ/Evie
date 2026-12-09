@@ -6,6 +6,7 @@ import {
   AuthOrchestrationReadScope,
   isProviderAvailable,
   isProviderTextGenerationCapable,
+  isUnconfiguredDefaultInstanceEnabled,
   type ModelSelection,
   type ProjectId,
   type ProviderInstanceId,
@@ -243,10 +244,104 @@ function pickBestFromTextGenerators(
   return best?.selection ?? null;
 }
 
+function remapModelToEnabledTextGenerator(
+  catalog: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined,
+  requestedModel: string,
+): ModelSelection | null {
+  if (!catalog || catalog.length === 0) return null;
+  const targetNormalized = normalizeModelSlug(requestedModel);
+  if (!targetNormalized) return null;
+  for (const generator of catalog) {
+    if (!generator.config.enabled) continue;
+    const match = generator.models.find(
+      (model) => model.id === requestedModel || normalizeModelSlug(model.id) === targetNormalized,
+    );
+    if (match) {
+      return { instanceId: generator.id, model: match.id };
+    }
+  }
+  return null;
+}
+
+function isProviderUsableForAssist(
+  provider: ServerProvider,
+  settings: ServerSettingsValue,
+  projectId: ProjectId | null | undefined,
+): boolean {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    provider.status !== "error" &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    isProviderTextGenerationCapable(provider) &&
+    resolveProjectProviderInstanceEnabled(settings, projectId ?? null, provider.instanceId)
+  );
+}
+
+function isSelectionAvailableOnServer(input: {
+  readonly selection: ModelSelection;
+  readonly settings: ServerSettingsValue;
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly projectId: ProjectId | null | undefined;
+}): boolean {
+  const { selection, settings, providers, projectId } = input;
+  const textGenerators = settings.textGenerators ?? {};
+  if (Object.hasOwn(textGenerators, selection.instanceId)) {
+    return textGenerators[selection.instanceId]?.enabled === true;
+  }
+  if (providers !== undefined) {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    if (!provider || !isProviderUsableForAssist(provider, settings, projectId)) {
+      return false;
+    }
+    const matchedModel = provider.models.find((model) => model.slug === selection.model);
+    if (matchedModel?.supportsTextGeneration === false) {
+      return false;
+    }
+    return true;
+  }
+  const providerInstances = settings.providerInstances ?? {};
+  if (Object.hasOwn(providerInstances, selection.instanceId)) {
+    return resolveProjectProviderInstanceEnabled(settings, projectId ?? null, selection.instanceId);
+  }
+  return isUnconfiguredDefaultInstanceEnabled(selection.instanceId);
+}
+
+function pickFirstAvailableAssistSelection(input: {
+  readonly settings: ServerSettingsValue;
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly textGeneratorCatalog: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined;
+  readonly projectId: ProjectId | null | undefined;
+}): ModelSelection | null {
+  if (input.textGeneratorCatalog) {
+    for (const generator of input.textGeneratorCatalog) {
+      if (!generator.config.enabled) continue;
+      const candidate =
+        generator.models.find((model) => !isExcludedAutoAssistModel(model.id)) ??
+        generator.models[0];
+      if (candidate) {
+        return { instanceId: generator.id, model: candidate.id };
+      }
+    }
+  }
+  if (input.providers) {
+    for (const provider of input.providers) {
+      if (!isProviderUsableForAssist(provider, input.settings, input.projectId)) continue;
+      const candidate = provider.models.find((model) => model.supportsTextGeneration !== false);
+      if (candidate) {
+        return { instanceId: provider.instanceId, model: candidate.slug };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Picks a fast, economical model when the user leaves Evie Assist on automatic selection.
  * Prioritizes direct HTTP Text Generators (zero CLI cold start, e.g. Google AI Studio Flash /
- * Flash-Lite) before falling back to fast CLI providers.
+ * Flash-Lite) before falling back to fast CLI providers. Also guards against stale or
+ * cross-environment explicit selections whose instanceId is not registered on this server.
  */
 export function pickFastAssistModelSelection(input: {
   readonly settings: ServerSettingsValue;
@@ -257,7 +352,26 @@ export function pickFastAssistModelSelection(input: {
   readonly explicitSelection: ModelSelection | null | undefined;
 }): ModelSelection {
   if (input.explicitSelection) {
-    return input.explicitSelection;
+    if (
+      isSelectionAvailableOnServer({
+        selection: input.explicitSelection,
+        settings: input.settings,
+        providers: input.providers,
+        projectId: input.projectId,
+      })
+    ) {
+      return input.explicitSelection;
+    }
+    // If a dedicated selection references a removed/renamed or foreign-environment generator id
+    // (e.g. legacy "custom" after switching to the "gemini" preset, or opening a linked machine),
+    // remap to an enabled Text Generator offering the same model before falling back to auto.
+    const remapped = remapModelToEnabledTextGenerator(
+      input.textGeneratorCatalog,
+      input.explicitSelection.model,
+    );
+    if (remapped !== null) {
+      return remapped;
+    }
   }
   const scoped = input.projectId
     ? resolveProjectSettings(input.settings, input.projectId).settings
@@ -272,6 +386,12 @@ export function pickFastAssistModelSelection(input: {
     : undefined;
   const baselineIsFastUsable =
     FAST_MODEL_SLUG_RE.test(baseline.model) && !isExcludedAutoAssistModel(baseline.model);
+  const baselineUsable = isSelectionAvailableOnServer({
+    selection: baseline,
+    settings: input.settings,
+    providers: input.providers,
+    projectId: input.projectId,
+  });
 
   // If the user already pointed general text generation at a fast direct Text Generator:
   // - For non-Google endpoints (e.g. OpenAI / Anthropic / OpenRouter), respect their chosen model.
@@ -300,8 +420,8 @@ export function pickFastAssistModelSelection(input: {
     return bestTextGenerator;
   }
 
-  // Priority 2: Respect a fast CLI baseline when no direct HTTP Text Generator is configured.
-  if (baselineIsFastUsable) {
+  // Priority 2: Respect a fast, registered CLI baseline when no direct HTTP Text Generator is configured.
+  if (baselineUsable && baselineIsFastUsable) {
     return baseline;
   }
 
@@ -310,19 +430,7 @@ export function pickFastAssistModelSelection(input: {
   if (providers && providers.length > 0) {
     let best: { readonly rank: number; readonly selection: ModelSelection } | null = null;
     for (const provider of providers) {
-      if (
-        !provider.enabled ||
-        !provider.installed ||
-        provider.status === "error" ||
-        provider.auth.status === "unauthenticated" ||
-        !isProviderAvailable(provider) ||
-        !isProviderTextGenerationCapable(provider) ||
-        !resolveProjectProviderInstanceEnabled(
-          input.settings,
-          input.projectId ?? null,
-          provider.instanceId,
-        )
-      ) {
+      if (!isProviderUsableForAssist(provider, input.settings, input.projectId)) {
         continue;
       }
       for (const model of provider.models) {
@@ -342,7 +450,18 @@ export function pickFastAssistModelSelection(input: {
     }
   }
 
-  return baseline;
+  if (baselineUsable) {
+    return baseline;
+  }
+
+  return (
+    pickFirstAvailableAssistSelection({
+      settings: input.settings,
+      providers: input.providers,
+      textGeneratorCatalog: input.textGeneratorCatalog,
+      projectId: input.projectId,
+    }) ?? baseline
+  );
 }
 
 const loadEnabledTextGeneratorCatalog = Effect.fn("EvieAssist.loadTextGeneratorCatalog")(function* (
@@ -384,12 +503,20 @@ const resolveAssistModelSelection = Effect.fn("EvieAssist.resolveModelSelection"
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => toAssistError(cause, "Could not read server model settings.")),
     );
-    const textGeneratorCatalog = input.explicitSelection
-      ? undefined
-      : yield* loadEnabledTextGeneratorCatalog(settings);
     const providers = Option.isSome(providerRegistryOpt)
       ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
+    const explicitAvailable =
+      input.explicitSelection != null &&
+      isSelectionAvailableOnServer({
+        selection: input.explicitSelection,
+        settings,
+        providers,
+        projectId: input.projectId,
+      });
+    const textGeneratorCatalog = explicitAvailable
+      ? undefined
+      : yield* loadEnabledTextGeneratorCatalog(settings);
     return pickFastAssistModelSelection({
       settings,
       providers,

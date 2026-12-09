@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
 import {
   EVIE_ASSIST_RPC_METHODS,
   type EvieAssistBenchmarkInput,
@@ -13,6 +13,10 @@ import {
 import { useSyncExternalStore } from "react";
 
 import { requestExperimentalFeatureRpc } from "../product/FeatureRpc";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readEnvironmentProviders } from "../state/environments";
+import { serverEnvironment } from "../state/server";
+import { isAssistModelSelectionAvailableInEnvironment } from "./evieAssistConfig";
 
 const CACHE_STORAGE_KEY = "evie.assist.translation-cache.v1";
 const MAX_CACHE_ENTRIES = 300;
@@ -180,11 +184,36 @@ export function useEvieTranslationCacheCount(): number {
   return useSyncExternalStore(subscribeEvieTranslationCache, getEvieTranslationCacheCount, () => 0);
 }
 
+function sanitizeAssistModelSelectionForEnvironment(
+  environmentId: EnvironmentId,
+  selection: ModelSelection | null | undefined,
+): ModelSelection | null | undefined {
+  if (!selection) return selection;
+  const serverSettings = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+  const providers = readEnvironmentProviders(environmentId);
+  if (!serverSettings && !providers) return selection;
+  return isAssistModelSelectionAvailableInEnvironment({
+    selection,
+    serverSettings,
+    providers,
+  })
+    ? selection
+    : null;
+}
+
 export async function requestPromptEnhancement(
   environmentId: EnvironmentId,
   input: EvieEnhancePromptInput,
 ): Promise<EvieEnhancePromptResult> {
-  return activeTransport.enhancePrompt(environmentId, input);
+  const sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
+    environmentId,
+    input.modelSelection,
+  );
+  const { modelSelection: _ignored, ...rest } = input;
+  const payload: EvieEnhancePromptInput = sanitizedSelection
+    ? { ...rest, modelSelection: sanitizedSelection }
+    : rest;
+  return activeTransport.enhancePrompt(environmentId, payload);
 }
 
 export async function requestEvieAssistBenchmark(
@@ -195,7 +224,16 @@ export async function requestEvieAssistBenchmark(
   if (!runner) {
     throw new Error("Benchmark transport is unavailable.");
   }
-  return runner(environmentId, input);
+  const enhanceModelSelection =
+    sanitizeAssistModelSelectionForEnvironment(environmentId, input.enhanceModelSelection) ?? null;
+  const translateModelSelection =
+    sanitizeAssistModelSelectionForEnvironment(environmentId, input.translateModelSelection) ??
+    null;
+  return runner(environmentId, {
+    ...input,
+    enhanceModelSelection,
+    translateModelSelection,
+  });
 }
 
 export async function requestEvieTranslation(
@@ -214,8 +252,17 @@ export async function requestEvieTranslation(
   const existing = inFlightTranslations.get(key);
   if (existing) return existing;
 
+  const sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
+    environmentId,
+    input.modelSelection,
+  );
+  const { modelSelection: _ignored, ...rest } = input;
+  const payload: EvieTranslateInput = sanitizedSelection
+    ? { ...rest, text: trimmed, modelSelection: sanitizedSelection }
+    : { ...rest, text: trimmed };
+
   const promise = activeTransport
-    .translate(environmentId, { ...input, text: trimmed })
+    .translate(environmentId, payload)
     .then((result) => {
       const translated = result.translated.trim() || trimmed;
       const map = loadCacheMap();

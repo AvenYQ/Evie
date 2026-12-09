@@ -41,8 +41,11 @@ import {
 import {
   type EvieTranslationDisplayMode,
   type EvieTranslationTargetLocale,
+  getDedicatedAssistModelSelection,
   MAX_CUSTOM_REWRITE_PREFERENCE_CHARS,
+  resolveDedicatedAssistModelSelectionForEnvironment,
   resolveEffectiveTranslationLocale,
+  setDedicatedAssistModelSelection,
   updateEvieAssistConfig,
   useEvieAssistConfig,
 } from "../weft/evieAssistConfig";
@@ -71,7 +74,6 @@ interface AssistDedicatedModelRowProps {
   readonly description: string;
   readonly switchAriaLabel: string;
   readonly pickerAriaLabel: string;
-  readonly selection: ModelSelection | null;
   readonly onChange: (next: ModelSelection | null) => void;
 }
 
@@ -137,21 +139,30 @@ function ScopedAssistDedicatedModelRow(
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const config = useEvieAssistConfig();
+  const effectiveSelection = resolveDedicatedAssistModelSelectionForEnvironment({
+    config,
+    purpose: props.purpose,
+    environmentId: environment?.environmentId ?? null,
+    serverSettings: settings,
+    providers,
+  });
+
   const targets = useTextGenerationTargets({
     environmentId: environment?.environmentId ?? null,
     settings,
     providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
     projectId: null,
-    selections: [props.selection, settings.textGenerationModelSelection],
+    selections: [effectiveSelection, settings.textGenerationModelSelection],
   });
   const textGenerationProviders = targets.providers;
   const instanceEntries = targets.entries;
   const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const dedicated = props.selection !== null;
+  const dedicated = effectiveSelection !== null;
   const resolved = resolveAppModelSelectionState(
     {
       ...settings,
-      textGenerationModelSelection: props.selection ?? settings.textGenerationModelSelection,
+      textGenerationModelSelection: effectiveSelection ?? settings.textGenerationModelSelection,
     },
     textGenerationProviders,
   );
@@ -353,6 +364,16 @@ export function EvieAssistSettings(props?: { readonly environmentId?: Environmen
   const cacheCount = useEvieTranslationCacheCount();
   const activeEnvironmentId = props?.environmentId ?? scope?.environment?.environmentId ?? null;
   const effectiveTargetLocale = resolveEffectiveTranslationLocale(config.translationTargetLocale);
+  const scopedEnhanceSelection = getDedicatedAssistModelSelection(
+    config,
+    "enhance",
+    activeEnvironmentId,
+  );
+  const scopedTranslateSelection = getDedicatedAssistModelSelection(
+    config,
+    "translate",
+    activeEnvironmentId,
+  );
 
   const shortcutText = isMacPlatform(typeof navigator !== "undefined" ? navigator.platform : "")
     ? "Option+Shift+E"
@@ -401,16 +422,15 @@ export function EvieAssistSettings(props?: { readonly environmentId?: Environmen
               description={gt`When off, Auto prioritizes configured direct Text Generators (such as Gemini Flash) over slower CLI agents. Toggle on to pin a specific model.`}
               switchAriaLabel={gt`Use a dedicated enhancer model`}
               pickerAriaLabel={gt`Enhancer model`}
-              selection={config.promptEnhancerModelSelection}
-              onChange={(promptEnhancerModelSelection) =>
-                updateEvieAssistConfig({ promptEnhancerModelSelection })
+              onChange={(selection) =>
+                setDedicatedAssistModelSelection("enhance", activeEnvironmentId, selection)
               }
             />
 
             <AssistLatencyBenchmarkRow
               environmentId={activeEnvironmentId}
-              enhanceModelSelection={config.promptEnhancerModelSelection}
-              translateModelSelection={config.translationModelSelection}
+              enhanceModelSelection={scopedEnhanceSelection}
+              translateModelSelection={scopedTranslateSelection}
               targetLocale={effectiveTargetLocale}
             />
 
@@ -571,9 +591,8 @@ export function EvieAssistSettings(props?: { readonly environmentId?: Environmen
               description={gt`When off, Auto prioritizes direct Text Generators (preferring ultra-fast Gemini Flash-Lite) over slower CLI agents. Toggle on to pin a dedicated translation model.`}
               switchAriaLabel={gt`Use a dedicated translation model`}
               pickerAriaLabel={gt`Translation model`}
-              selection={config.translationModelSelection}
-              onChange={(translationModelSelection) =>
-                updateEvieAssistConfig({ translationModelSelection })
+              onChange={(selection) =>
+                setDedicatedAssistModelSelection("translate", activeEnvironmentId, selection)
               }
             />
 

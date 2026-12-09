@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -23,7 +23,12 @@ import {
   getEvieTranslationCacheCount,
   setEvieAssistTransportForTest,
 } from "./evieAssistClient";
-import { resetEvieAssistConfig, updateEvieAssistConfig } from "./evieAssistConfig";
+import {
+  resetEvieAssistConfig,
+  resolveDedicatedAssistModelSelectionForEnvironment,
+  setDedicatedAssistModelSelection,
+  updateEvieAssistConfig,
+} from "./evieAssistConfig";
 
 const envId = EnvironmentId.make("env-evie-assist-test");
 const projectId = ProjectId.make("project-evie-assist-test");
@@ -334,5 +339,89 @@ describe("Evie assist browser suite", () => {
     expect(benchmarkMock).toHaveBeenCalledTimes(1);
     await expect.element(page.getByText(/gemini-3\.8-flash · 1580 ms/)).toBeVisible();
     await expect.element(page.getByText(/gemini-3\.5-flash-lite · 510 ms/)).toBeVisible();
+  });
+
+  it("isolates dedicated Assist model selections per environment and drops stale unregistered ids like 'custom'", () => {
+    using _scope = createAssistScope();
+    const envMacMini = EnvironmentId.make("env-mac-mini");
+    const envAven = EnvironmentId.make("env-aven");
+    const customId = ProviderInstanceId.make("custom");
+    const geminiId = ProviderInstanceId.make("gemini");
+
+    // Simulate legacy global selection pointing to "custom".
+    const legacyConfig = updateEvieAssistConfig({
+      promptEnhancerModelSelection: {
+        instanceId: customId,
+        model: "models/gemini-3.5-flash-lite",
+      },
+    });
+
+    const macMiniSettings = {
+      providerInstances: {},
+      textGenerators: {
+        [customId]: {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+          apiKey: "redacted",
+          enabled: true,
+        },
+      },
+    };
+    const avenSettings = {
+      providerInstances: {},
+      textGenerators: {
+        [geminiId]: {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+          apiKey: "redacted",
+          enabled: true,
+        },
+      },
+    };
+
+    // Valid on Mac mini where "custom" exists, ignored on Aven where "custom" is absent.
+    expect(
+      resolveDedicatedAssistModelSelectionForEnvironment({
+        config: legacyConfig,
+        purpose: "enhance",
+        environmentId: envMacMini,
+        serverSettings: macMiniSettings,
+        providers: [],
+      }),
+    ).toEqual({ instanceId: customId, model: "models/gemini-3.5-flash-lite" });
+
+    expect(
+      resolveDedicatedAssistModelSelectionForEnvironment({
+        config: legacyConfig,
+        purpose: "enhance",
+        environmentId: envAven,
+        serverSettings: avenSettings,
+        providers: [],
+      }),
+    ).toBeNull();
+
+    // Pinning a dedicated model on Aven stays scoped to Aven without overwriting Mac mini.
+    const updated = setDedicatedAssistModelSelection("enhance", envAven, {
+      instanceId: geminiId,
+      model: "models/gemini-3.8-flash",
+    });
+    expect(
+      resolveDedicatedAssistModelSelectionForEnvironment({
+        config: updated,
+        purpose: "enhance",
+        environmentId: envAven,
+        serverSettings: avenSettings,
+        providers: [],
+      }),
+    ).toEqual({ instanceId: geminiId, model: "models/gemini-3.8-flash" });
+    expect(
+      resolveDedicatedAssistModelSelectionForEnvironment({
+        config: updated,
+        purpose: "enhance",
+        environmentId: envMacMini,
+        serverSettings: macMiniSettings,
+        providers: [],
+      }),
+    ).toEqual({ instanceId: customId, model: "models/gemini-3.5-flash-lite" });
   });
 });

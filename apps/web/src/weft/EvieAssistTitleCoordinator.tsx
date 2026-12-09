@@ -7,7 +7,11 @@ import { useThreadShells } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { requestEvieTranslation } from "./evieAssistClient";
-import { resolveEffectiveTranslationLocale, useEvieAssistConfig } from "./evieAssistConfig";
+import {
+  getDedicatedAssistModelSelection,
+  resolveEffectiveTranslationLocale,
+  useEvieAssistConfig,
+} from "./evieAssistConfig";
 
 const DEFAULT_UNTITLED_TITLES = new Set(["new thread", "新对话", "新线程"]);
 
@@ -91,14 +95,18 @@ export function EvieAssistTitleCoordinator() {
       handledTitleKeysRef.current.add(titleToken);
       inFlightThreadsRef.current.add(key);
 
+      const dedicatedTranslationSelection = getDedicatedAssistModelSelection(
+        config,
+        "translate",
+        shell.environmentId,
+      );
+
       void requestEvieTranslation(shell.environmentId, {
         kind: "title",
         text: currentTitle,
         targetLocale,
         projectId: shell.projectId,
-        ...(config.translationModelSelection
-          ? { modelSelection: config.translationModelSelection }
-          : {}),
+        ...(dedicatedTranslationSelection ? { modelSelection: dedicatedTranslationSelection } : {}),
       })
         .then(async (translated) => {
           const nextTitle = translated.trim();
@@ -122,7 +130,7 @@ export function EvieAssistTitleCoordinator() {
           inFlightThreadsRef.current.delete(key);
         });
     }
-  }, [config.translationModelSelection, enabled, shells, targetLocale, updateThreadMetadata]);
+  }, [config, enabled, shells, targetLocale, updateThreadMetadata]);
 
   return null;
 }
