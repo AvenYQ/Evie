@@ -27,11 +27,21 @@ html.dark {
 
 .weft-radar-layer {
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
+  inset: var(--weft-radar-inset-block, 0px) var(--weft-radar-inset-right, 0px)
+    var(--weft-radar-inset-block, 0px) var(--weft-radar-inset-left, 0px);
+  border-radius: var(--weft-radar-radius, inherit);
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
+}
+
+/* Project & Chats thread rows paint a 36px capsule (2px block inset) inside the 40px row,
+   and skins like evie-craft offset the capsule right of the recessed guide groove. Lock the
+   radar glow layer to the exact capsule bounds so light effects never spill over the groove. */
+[data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] > .weft-radar-layer {
+  --weft-radar-inset-block: 2px;
+  --weft-radar-inset-left: var(--weft-capsule-inset-left, var(--cf-cap-inset, 0px));
+  --weft-radar-radius: var(--weft-capsule-radius, var(--cf-r-md, 8px));
 }
 
 /* Keep row contents stacked cleanly above the subtle ambient radar layer. */

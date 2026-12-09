@@ -153,4 +153,28 @@ describe("sidebarRadar", () => {
     expect(document.documentElement.dataset.weftSidebarRadar).toBe("off");
     expect(fixture.workingRow.querySelector("[data-weft-radar-layer]")).toBeNull();
   });
+
+  it("clips the folder-row radar layer to the offset capsule bounds on skins with a guide groove", () => {
+    using fixture = createSidebarRadarFixture();
+    fixture.workingRow.dataset.sidebarParent = "folder:demo";
+    fixture.workingRow.style.height = "40px";
+    document.documentElement.style.setProperty("--weft-capsule-inset-left", "22px");
+    document.documentElement.style.setProperty("--weft-capsule-radius", "8px");
+
+    try {
+      const layer = fixture.workingRow.querySelector<HTMLElement>("[data-weft-radar-layer]")!;
+      expect(layer).not.toBeNull();
+      const rowRect = fixture.workingRow.getBoundingClientRect();
+      const layerRect = layer.getBoundingClientRect();
+
+      expect(Math.abs(layerRect.left - (rowRect.left + 22))).toBeLessThan(0.5);
+      expect(Math.abs(layerRect.right - rowRect.right)).toBeLessThan(0.5);
+      expect(Math.abs(layerRect.top - (rowRect.top + 2))).toBeLessThan(0.5);
+      expect(Math.abs(layerRect.bottom - (rowRect.bottom - 2))).toBeLessThan(0.5);
+      expect(getComputedStyle(layer).borderTopLeftRadius).toBe("8px");
+    } finally {
+      document.documentElement.style.removeProperty("--weft-capsule-inset-left");
+      document.documentElement.style.removeProperty("--weft-capsule-radius");
+    }
+  });
 });

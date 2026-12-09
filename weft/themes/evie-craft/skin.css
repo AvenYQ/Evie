@@ -45,6 +45,8 @@
   --cf-hover-bg: rgb(0 0 0 / 4%);
   --cf-sel-bg: rgb(0 0 0 / 7%);
   --cf-cap-inset: 22px;
+  --weft-capsule-inset-left: var(--cf-cap-inset);
+  --weft-capsule-radius: var(--cf-r-md);
 
   /* Matte tactile keys & floating paper cards */
   --cf-key-bg: linear-gradient(180deg, #ffffff, #f5f4f1);

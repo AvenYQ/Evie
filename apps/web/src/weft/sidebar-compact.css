@@ -251,9 +251,9 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     &::after {
       content: "";
       position: absolute;
-      inset: 2px 0;
+      inset: 2px 0 2px var(--weft-capsule-inset-left, var(--cf-cap-inset, 0px));
       z-index: -1;
-      border-radius: 8px;
+      border-radius: var(--weft-capsule-radius, var(--cf-r-md, 8px));
       background: var(--project-thread-highlight, transparent);
       pointer-events: none;
     }
