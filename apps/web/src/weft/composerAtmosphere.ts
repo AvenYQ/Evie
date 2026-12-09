@@ -33,12 +33,22 @@ const FUSED_BANNER_SELECTOR =
   ':scope > [data-slot="composer-banner-attachment"] [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]';
 
 const SKY_HEIGHT = 128;
-const SKY_BASE_OFFSET = 13.5;
-const SNOW_BINS = 148;
+const SKY_BASE_OFFSET = 14;
+const SNOW_BINS = 160;
 const AMBIENT_FRAME_MS = 1000 / 30;
 const GLOW_FRAME_MS = 1000 / 60;
 const COMPLETION_BLOOM_DURATION_S = 1.38;
 const WEATHER_REFRESH_INTERVAL_MS = 35 * 60 * 1000;
+
+interface RoofGeometry {
+  readonly left: number;
+  readonly right: number;
+  readonly span: number;
+  readonly baseY: number;
+  readonly flatLeft: number;
+  readonly flatRight: number;
+  readonly outerR: number;
+}
 
 interface SnowFlake {
   x: number;
@@ -83,6 +93,7 @@ interface StarDot {
   r: number;
   phase: number;
   speed: number;
+  glint: boolean;
 }
 
 interface MeteorStreak {
@@ -227,39 +238,48 @@ function drawDendrite(
   rnd: () => number,
   rgb: string,
 ): void {
-  if (length < 2.2 || depth <= 0 || alpha < 0.02) return;
-  const x2 = x + Math.cos(angle) * length;
-  const y2 = y + Math.sin(angle) * length;
+  if (length < 2.2 || depth <= 0 || alpha < 0.015) return;
+  // Subtle organic curve along frost needles like crystalline ice feathers on glass.
+  const bend = (rnd() - 0.5) * (depth >= 3 ? 0.14 : 0.08);
+  const mx = x + Math.cos(angle + bend * 0.5) * (length * 0.52);
+  const my = y + Math.sin(angle + bend * 0.5) * (length * 0.52);
+  const x2 = x + Math.cos(angle + bend) * length;
+  const y2 = y + Math.sin(angle + bend) * length;
+
   const grad = ctx.createLinearGradient(x, y, x2, y2);
   grad.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
-  grad.addColorStop(1, `rgba(${rgb}, ${(alpha * 0.14).toFixed(3)})`);
+  grad.addColorStop(0.62, `rgba(${rgb}, ${(alpha * 0.52).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(${rgb}, ${(alpha * 0.05).toFixed(3)})`);
 
   ctx.strokeStyle = grad;
   ctx.lineWidth = width;
   ctx.lineCap = "round";
   ctx.beginPath();
   ctx.moveTo(x, y);
-  ctx.lineTo(x2, y2);
+  ctx.quadraticCurveTo(mx, my, x2, y2);
   ctx.stroke();
 
-  const steps = Math.max(2, Math.floor(length / (depth === 3 ? 6.5 : 5)));
+  const steps = Math.max(2, Math.floor(length / (depth === 3 ? 5.6 : 4.6)));
   for (let s = 1; s <= steps; s += 1) {
     const t = s / (steps + 0.45);
-    const bx = x + (x2 - x) * t;
-    const by = y + (y2 - y) * t;
-    const barbLen = length * (0.28 + rnd() * 0.22) * (1 - t * 0.62);
-    const spread = 0.86 + rnd() * 0.24;
+    const inv = 1 - t;
+    const bx = inv * inv * x + 2 * inv * t * mx + t * t * x2;
+    const by = inv * inv * y + 2 * inv * t * my + t * t * y2;
+    const tangent = angle + bend * t;
+    // Forward-sweeping ~28°–38° ice-feather branching prevents dense spiderweb cross-hatching.
+    const barbLen = length * (0.24 + rnd() * 0.2) * (1 - t * 0.58);
+    const spread = 0.48 + rnd() * 0.18;
     for (const side of [-1, 1] as const) {
-      if (rnd() < 0.88) {
+      if (rnd() < 0.84) {
         drawDendrite(
           ctx,
           bx,
           by,
-          angle + side * spread,
+          tangent + side * spread,
           barbLen,
           depth - 1,
-          Math.max(0.32, width * 0.64),
-          alpha * (0.72 - t * 0.28),
+          Math.max(0.24, width * 0.62),
+          alpha * (0.74 - t * 0.36),
           rnd,
           rgb,
         );
@@ -268,27 +288,182 @@ function drawDendrite(
   }
 }
 
+function drawSakuraPetal(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  isDark: boolean,
+  alpha = 1,
+): void {
+  const grad = ctx.createRadialGradient(-size * 0.12, -size * 0.25, size * 0.08, 0, 0, size * 1.15);
+  if (isDark) {
+    grad.addColorStop(0, `rgba(255, 232, 242, ${(0.84 * alpha).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(249, 178, 212, ${(0.72 * alpha).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(236, 132, 180, ${(0.42 * alpha).toFixed(3)})`);
+  } else {
+    grad.addColorStop(0, `rgba(255, 244, 248, ${(0.92 * alpha).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(248, 178, 206, ${(0.78 * alpha).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(235, 134, 176, ${(0.52 * alpha).toFixed(3)})`);
+  }
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  // Tapered petal base -> rounded cheeks -> signature delicate cherry-blossom V-notch at tip.
+  ctx.moveTo(0, size * 0.85);
+  ctx.bezierCurveTo(size * 0.72, size * 0.45, size * 0.82, -size * 0.42, size * 0.22, -size * 0.86);
+  ctx.lineTo(0, -size * 0.56);
+  ctx.lineTo(-size * 0.22, -size * 0.86);
+  ctx.bezierCurveTo(-size * 0.82, -size * 0.42, -size * 0.72, size * 0.45, 0, size * 0.85);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawGinkgoLeaf(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  isDark: boolean,
+  alpha = 1,
+): void {
+  const grad = ctx.createLinearGradient(0, size * 0.9, 0, -size * 0.85);
+  if (isDark) {
+    grad.addColorStop(0, `rgba(217, 138, 42, ${(0.62 * alpha).toFixed(3)})`);
+    grad.addColorStop(0.55, `rgba(248, 198, 72, ${(0.76 * alpha).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(254, 228, 132, ${(0.82 * alpha).toFixed(3)})`);
+  } else {
+    grad.addColorStop(0, `rgba(198, 122, 26, ${(0.7 * alpha).toFixed(3)})`);
+    grad.addColorStop(0.58, `rgba(232, 168, 46, ${(0.8 * alpha).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(248, 206, 86, ${(0.84 * alpha).toFixed(3)})`);
+  }
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  // Graceful fan-shaped ginkgo blade with gentle central cleft.
+  ctx.moveTo(0, size * 0.62);
+  ctx.quadraticCurveTo(size * 0.62, size * 0.14, size * 0.92, -size * 0.36);
+  ctx.quadraticCurveTo(size * 0.52, -size * 0.86, size * 0.08, -size * 0.74);
+  ctx.lineTo(0, -size * 0.44);
+  ctx.lineTo(-size * 0.08, -size * 0.74);
+  ctx.quadraticCurveTo(-size * 0.52, -size * 0.86, -size * 0.92, -size * 0.36);
+  ctx.quadraticCurveTo(-size * 0.62, size * 0.14, 0, size * 0.62);
+  ctx.closePath();
+  ctx.fill();
+
+  // Slender petiole stem & whisper-fine center vein.
+  ctx.strokeStyle = isDark
+    ? `rgba(214, 152, 58, ${(0.62 * alpha).toFixed(3)})`
+    : `rgba(176, 110, 28, ${(0.64 * alpha).toFixed(3)})`;
+  ctx.lineWidth = Math.max(0.45, size * 0.11);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(0, size * 0.98);
+  ctx.lineTo(0, size * 0.55);
+  ctx.stroke();
+}
+
+function drawOsmanthusBlossom(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  isDark: boolean,
+  alpha = 1,
+): void {
+  // Delicate 4-petal golden osmanthus (桂花) silhouette.
+  const r = size * 0.36;
+  ctx.fillStyle = isDark
+    ? `rgba(253, 224, 126, ${(0.76 * alpha).toFixed(3)})`
+    : `rgba(214, 152, 38, ${(0.72 * alpha).toFixed(3)})`;
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.ellipse(
+      Math.cos(a) * r * 0.82,
+      Math.sin(a) * r * 0.82,
+      r * 0.72,
+      r * 0.48,
+      a,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+  ctx.fillStyle = isDark
+    ? `rgba(255, 246, 206, ${(0.88 * alpha).toFixed(3)})`
+    : `rgba(246, 196, 86, ${(0.85 * alpha).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawPetalShape(
   ctx: CanvasRenderingContext2D,
   kind: PetalFlake["kind"],
   size: number,
-  fill: string,
+  isDark: boolean,
+  alpha = 1,
 ): void {
-  ctx.fillStyle = fill;
-  ctx.beginPath();
   if (kind === "sakura") {
-    ctx.moveTo(0, -size * 0.8);
-    ctx.bezierCurveTo(size * 0.75, -size * 0.6, size * 0.85, size * 0.4, 0, size * 0.85);
-    ctx.bezierCurveTo(-size * 0.85, size * 0.4, -size * 0.75, -size * 0.6, 0, -size * 0.8);
+    drawSakuraPetal(ctx, size, isDark, alpha);
   } else if (kind === "midautumn") {
-    ctx.arc(0, 0, size * 0.34, 0, Math.PI * 2);
+    drawOsmanthusBlossom(ctx, size, isDark, alpha);
   } else {
-    ctx.moveTo(0, size * 0.9);
-    ctx.quadraticCurveTo(size * 0.9, size * 0.1, size * 0.75, -size * 0.6);
-    ctx.quadraticCurveTo(0, -size * 0.9, -size * 0.75, -size * 0.6);
-    ctx.quadraticCurveTo(-size * 0.9, size * 0.1, 0, size * 0.9);
+    drawGinkgoLeaf(ctx, size, isDark, alpha);
   }
+}
+
+function drawStarGlint(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  rgb: string,
+  alpha: number,
+): void {
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, r * 3.6);
+  halo.addColorStop(0, `rgba(${rgb}, ${(alpha * 0.7).toFixed(3)})`);
+  halo.addColorStop(1, `rgba(${rgb}, 0)`);
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 3.6, 0, Math.PI * 2);
   ctx.fill();
+
+  const arm = r * 3.2;
+  ctx.strokeStyle = `rgba(${rgb}, ${(alpha * 0.58).toFixed(3)})`;
+  ctx.lineWidth = 0.65;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x - arm, y);
+  ctx.lineTo(x + arm, y);
+  ctx.moveTo(x, y - arm);
+  ctx.lineTo(x, y + arm);
+  ctx.stroke();
+
+  ctx.fillStyle = `rgba(${rgb}, ${Math.min(1, alpha * 1.15).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function strokeRoofRim(
+  ctx: CanvasRenderingContext2D,
+  g: RoofGeometry,
+  contourY: (px: number, geom: RoofGeometry) => number,
+  strokeStyle: string | CanvasGradient,
+  lineWidth: number,
+  startX = g.left,
+  endX = g.right,
+  yOffset = 0,
+): void {
+  const x0 = Math.max(g.left, startX);
+  const x1 = Math.min(g.right, endX);
+  if (x1 <= x0 + 2) return;
+  const steps = 48;
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i += 1) {
+    const px = x0 + (i / steps) * (x1 - x0);
+    const py = contourY(px, g) + yOffset;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
 }
 
 function watchReducedMotion(onChange: (reduced: boolean) => void): () => void {
@@ -324,9 +499,11 @@ class ComposerAtmosphereInstance {
   private readonly skyCanvas: HTMLCanvasElement;
   private readonly innerCanvas: HTMLCanvasElement;
   private readonly innerCache: HTMLCanvasElement;
+  private readonly skyScratch: HTMLCanvasElement;
   private readonly sCtx: CanvasRenderingContext2D | null;
   private readonly iCtx: CanvasRenderingContext2D | null;
   private readonly cCtx: CanvasRenderingContext2D | null;
+  private readonly scCtx: CanvasRenderingContext2D | null;
   private readonly unobserveSurface: () => void;
   private readonly unwatchReduced: () => void;
 
@@ -345,6 +522,7 @@ class ComposerAtmosphereInstance {
 
   private isDark = false;
   private isCraft = false;
+  private isDoubleBezel = true;
   private isRunning = false;
   private isApproval = false;
   private contextPercent: number | null = null;
@@ -402,9 +580,11 @@ class ComposerAtmosphereInstance {
     this.innerCanvas.setAttribute("aria-hidden", "true");
 
     this.innerCache = document.createElement("canvas");
+    this.skyScratch = document.createElement("canvas");
     this.sCtx = this.skyCanvas.getContext("2d");
     this.iCtx = this.innerCanvas.getContext("2d");
     this.cCtx = this.innerCache.getContext("2d");
+    this.scCtx = this.skyScratch.getContext("2d");
 
     this.initSnowPile();
     this.syncRoofHost();
@@ -467,23 +647,29 @@ class ComposerAtmosphereInstance {
   }
 
   private initSnowPile(): void {
-    const rnd = mulberry32(20261209);
+    const rnd = mulberry32(20261210);
+    // Natural wind-sculpted snowbank: lush low-profile pillows (~5.6px–9.8px) with fluffy powdery micro-crests.
     const octaves = [
-      { f: 5.0, a: 0.92, p: rnd() * 6.28 },
-      { f: 14.5, a: 0.88, p: rnd() * 6.28 },
-      { f: 29.0, a: 0.68, p: rnd() * 6.28 },
-      { f: 51.0, a: 0.46, p: rnd() * 6.28 },
-      { f: 78.0, a: 0.25, p: rnd() * 6.28 },
+      { f: 3.6, a: 1.1, p: rnd() * 6.28 },
+      { f: 9.2, a: 0.92, p: rnd() * 6.28 },
+      { f: 18.5, a: 0.68, p: rnd() * 6.28 },
+      { f: 35.0, a: 0.44, p: rnd() * 6.28 },
+      { f: 62.0, a: 0.28, p: rnd() * 6.28 },
+      { f: 96.0, a: 0.16, p: rnd() * 6.28 },
     ];
     for (let i = 0; i < SNOW_BINS; i += 1) {
       const u = i / (SNOW_BINS - 1);
-      const edge = Math.min(1, u / 0.04) * Math.min(1, (1 - u) / 0.04);
+      // Taper smoothly onto the outer rounded bezel shoulders while keeping gentle pillows near the ends.
+      const edge = Math.min(1, u / 0.075) * Math.min(1, (1 - u) / 0.075);
       const smooth = edge * edge * (3 - 2 * edge);
-      let h = 2.8;
+      const shoulderLift =
+        0.9 * Math.exp(-Math.pow((u - 0.1) / 0.08, 2)) +
+        1.0 * Math.exp(-Math.pow((u - 0.9) / 0.08, 2));
+      let h = 6.4 + shoulderLift;
       for (const o of octaves) {
         h += Math.sin(u * Math.PI * o.f + o.p) * o.a;
       }
-      const base = Math.max(1.1, h) * smooth;
+      const base = Math.max(3.6, h) * smooth;
       this.basePile[i] = base;
       this.pile[i] = base;
       this.maxPile[i] = (base + 3.2) * smooth;
@@ -492,7 +678,9 @@ class ComposerAtmosphereInstance {
 
   private syncThemeAndState(): void {
     this.isDark = document.documentElement.classList.contains("dark");
-    this.isCraft = appliedThemeId() === EVIE_CRAFT_THEME_ID;
+    const themeId = appliedThemeId();
+    this.isCraft = themeId === EVIE_CRAFT_THEME_ID;
+    this.isDoubleBezel = !this.isCraft && (themeId === null || themeId === "evie");
 
     const stack = this.surface.closest<HTMLElement>(STACK_SELECTOR);
     const searchRoot = stack ?? this.form ?? this.surface;
@@ -664,57 +852,84 @@ class ComposerAtmosphereInstance {
     }
   }
 
-  private roofSpan(): {
-    readonly left: number;
-    readonly right: number;
-    readonly span: number;
-    readonly baseY: number;
-  } {
-    const cornerInset = Math.min(22, Math.max(4, this.cardRadius * 0.82));
-    const left = 16 + cornerInset;
-    const right = Math.max(left + 40, this.skyW - 16 - cornerInset);
-    return { left, right, span: right - left, baseY: this.skyH - SKY_BASE_OFFSET };
+  private roofSpan(): RoofGeometry {
+    const bezelOut = this.isDoubleBezel ? 6 : 0;
+    const outerR = Math.max(2, this.cardRadius + bezelOut);
+    const outerLeft = 16 - bezelOut;
+    const outerRight = this.skyW - 16 + bezelOut;
+    const flatLeft = outerLeft + outerR;
+    const flatRight = Math.max(flatLeft + 24, outerRight - outerR);
+    // Wrap gracefully onto the outer rounded bezel shoulders (~40° down the corner arc).
+    const shoulderReach = Math.min(outerR * 0.66, 18.5);
+    const left = Math.max(outerLeft + 2, flatLeft - shoulderReach);
+    const right = Math.min(outerRight - 2, flatRight + shoulderReach);
+    return {
+      left,
+      right,
+      span: Math.max(40, right - left),
+      baseY: this.skyH - SKY_BASE_OFFSET,
+      flatLeft,
+      flatRight,
+      outerR,
+    };
   }
+
+  private readonly roofContourY = (px: number, g: RoofGeometry): number => {
+    if (px < g.flatLeft) {
+      const d = Math.min(g.outerR, g.flatLeft - px);
+      return g.baseY + (g.outerR - Math.sqrt(Math.max(0, g.outerR * g.outerR - d * d)));
+    }
+    if (px > g.flatRight) {
+      const d = Math.min(g.outerR, px - g.flatRight);
+      return g.baseY + (g.outerR - Math.sqrt(Math.max(0, g.outerR * g.outerR - d * d)));
+    }
+    return g.baseY;
+  };
 
   private makeSnow(randomY: boolean): SnowFlake {
     const depth = Math.random();
-    const windBias = Math.min(18, this.atmosphere.windSpeedKmh * 0.55);
+    const windBias = Math.min(14, this.atmosphere.windSpeedKmh * 0.45);
     return {
-      x: 16 + Math.random() * Math.max(120, this.skyW - 32),
-      y: randomY ? Math.random() * (this.skyH - SKY_BASE_OFFSET - 8) : -4 - Math.random() * 18,
-      r: 0.85 + depth * 1.3,
-      vy: 14 + depth * 17,
-      vx: (Math.random() - 0.45) * 4 + windBias * 0.25,
-      swayAmp: 3 + Math.random() * 6.5,
-      swayFreq: 0.55 + Math.random() * 0.85,
+      x: 20 + Math.random() * Math.max(120, this.skyW - 40),
+      y: randomY ? Math.random() * (this.skyH - SKY_BASE_OFFSET - 10) : -4 - Math.random() * 18,
+      r: 0.72 + depth * 0.95,
+      vy: 11 + depth * 13,
+      vx: (Math.random() - 0.45) * 3.2 + windBias * 0.22,
+      swayAmp: 2.5 + Math.random() * 5.5,
+      swayFreq: 0.48 + Math.random() * 0.75,
       phase: Math.random() * Math.PI * 2,
-      alpha: 0.26 + depth * 0.48,
+      alpha: 0.22 + depth * 0.42,
     };
   }
 
   private makeRain(randomY: boolean): RainDrop {
     const depth = Math.random();
-    const windTilt = Math.max(24, Math.min(82, this.atmosphere.windSpeedKmh * 3.1));
+    const windTilt = Math.max(20, Math.min(72, this.atmosphere.windSpeedKmh * 2.8));
     return {
       x: 16 + Math.random() * Math.max(120, this.skyW),
-      y: randomY ? Math.random() * (this.skyH - SKY_BASE_OFFSET) : -14 - Math.random() * 34,
-      len: 8 + depth * 9,
-      vy: 230 + depth * 120,
-      vx: -windTilt - depth * 16,
-      alpha: 0.16 + depth * 0.3,
+      y: randomY ? Math.random() * (this.skyH - SKY_BASE_OFFSET) : -16 - Math.random() * 34,
+      len: 10 + depth * 11,
+      vy: 245 + depth * 130,
+      vx: -windTilt - depth * 15,
+      alpha: 0.14 + depth * 0.28,
     };
   }
 
   private makePetal(kind: PetalFlake["kind"], randomY: boolean): PetalFlake {
     return {
       kind,
-      x: 20 + Math.random() * Math.max(120, this.skyW - 40),
+      x: 24 + Math.random() * Math.max(120, this.skyW - 48),
       y: randomY ? Math.random() * (this.skyH - SKY_BASE_OFFSET - 14) : -10 - Math.random() * 24,
-      vx: kind === "autumn" ? 20 + Math.random() * 16 : 9 + Math.random() * 11,
-      vy: kind === "autumn" ? 22 + Math.random() * 14 : 14 + Math.random() * 10,
-      size: kind === "autumn" ? 5 + Math.random() * 2.1 : 4 + Math.random() * 1.9,
+      vx: kind === "autumn" ? 16 + Math.random() * 14 : 8 + Math.random() * 9,
+      vy: kind === "autumn" ? 18 + Math.random() * 12 : 12 + Math.random() * 9,
+      size:
+        kind === "autumn"
+          ? 4.1 + Math.random() * 1.6
+          : kind === "midautumn"
+            ? 3.4 + Math.random() * 1.1
+            : 3.5 + Math.random() * 1.4,
       rot: Math.random() * Math.PI * 2,
-      vrot: (Math.random() - 0.5) * 2.1,
+      vrot: (Math.random() - 0.5) * 1.8,
       flip: Math.random() * Math.PI * 2,
       phase: Math.random() * Math.PI * 2,
     };
@@ -723,40 +938,42 @@ class ComposerAtmosphereInstance {
   private initParticlePools(): void {
     const { left, span } = this.roofSpan();
     const scene = this.atmosphere.scene;
-    this.snowFlakes = Array.from({ length: 24 }, () => this.makeSnow(true));
-    this.rainDrops = Array.from({ length: scene === "thunderstorm" ? 30 : 22 }, () =>
+    // Restrained airy flake count so the sky stays calm and architectural.
+    this.snowFlakes = Array.from({ length: 14 }, () => this.makeSnow(true));
+    this.rainDrops = Array.from({ length: scene === "thunderstorm" ? 28 : 18 }, () =>
       this.makeRain(true),
     );
-    this.roofBeads = Array.from({ length: 13 }, (_, idx) => ({
-      u: 0.06 + (idx / 12) * 0.88 + (Math.random() - 0.5) * 0.025,
-      r: 1.15 + Math.random() * 1.5,
+    this.roofBeads = Array.from({ length: 9 }, (_, idx) => ({
+      u: 0.08 + (idx / 8) * 0.84 + (Math.random() - 0.5) * 0.024,
+      r: 0.85 + Math.random() * 0.65,
     }));
-    this.dustMotes = Array.from({ length: 10 }, () => ({
+    this.dustMotes = Array.from({ length: 8 }, () => ({
       x: left + Math.random() * span,
-      y: 24 + Math.random() * (this.skyH - 42),
-      r: 0.85 + Math.random() * 1.3,
-      vx: 2.8 + Math.random() * 3.5,
-      vy: -1.4 + Math.random() * 2.8,
+      y: 26 + Math.random() * (this.skyH - 46),
+      r: 0.7 + Math.random() * 0.95,
+      vx: 2.2 + Math.random() * 2.8,
+      vy: -1.1 + Math.random() * 2.2,
       phase: Math.random() * Math.PI * 2,
     }));
-    this.stars = Array.from({ length: 24 }, () => ({
-      x: 20 + Math.random() * Math.max(120, this.skyW - 40),
-      y: 16 + Math.random() * (this.skyH - 40),
-      r: 0.6 + Math.random() * 1.0,
+    this.stars = Array.from({ length: 20 }, (_, idx) => ({
+      x: 24 + Math.random() * Math.max(120, this.skyW - 48),
+      y: 16 + Math.random() * (this.skyH - 42),
+      r: idx < 4 ? 0.95 + Math.random() * 0.35 : 0.5 + Math.random() * 0.65,
       phase: Math.random() * Math.PI * 2,
-      speed: 0.8 + Math.random() * 1.5,
+      speed: 0.7 + Math.random() * 1.35,
+      glint: idx < 4,
     }));
     const petalKind: PetalFlake["kind"] =
       scene === "autumn" ? "autumn" : scene === "midautumn" ? "midautumn" : "sakura";
-    this.petals = Array.from({ length: petalKind === "midautumn" ? 9 : 6 }, () =>
+    this.petals = Array.from({ length: petalKind === "midautumn" ? 8 : 6 }, () =>
       this.makePetal(petalKind, true),
     );
-    this.sparks = Array.from({ length: 15 }, () => ({
+    this.sparks = Array.from({ length: 13 }, () => ({
       x: left + Math.random() * span,
-      y: 24 + Math.random() * (this.skyH - 40),
-      r: 0.7 + Math.random() * 1.2,
+      y: 24 + Math.random() * (this.skyH - 42),
+      r: 0.65 + Math.random() * 0.95,
       vx: 0,
-      vy: -7 - Math.random() * 9,
+      vy: -6 - Math.random() * 8,
       phase: Math.random() * Math.PI * 2,
     }));
     this.splashes = [];
@@ -850,259 +1067,352 @@ class ComposerAtmosphereInstance {
     const h = this.cardH;
 
     if (scene === "snow") {
-      const rnd = mulberry32(isCraft ? 90421 : 42088);
-      const mistRgb = isDark ? "168, 212, 255" : "195, 222, 252";
-      const stippleRgb = isDark ? "205, 232, 255" : "130, 172, 224";
-      const crystalRgb = isDark ? "198, 228, 255" : "112, 158, 218";
+      const rnd = mulberry32(isCraft ? 90421 : 42089);
+      const mistRgb = isDark ? "168, 212, 255" : "188, 218, 252";
+      const crystalRgb = isDark ? "196, 228, 255" : "122, 166, 220";
 
-      const tr = ctx.createRadialGradient(w - 4, 8, 2, w - 22, 24, Math.min(230, w * 0.36));
-      tr.addColorStop(0, `rgba(${mistRgb}, ${((isDark ? 0.16 : 0.42) * strength).toFixed(3)})`);
-      tr.addColorStop(0.45, `rgba(${mistRgb}, ${((isDark ? 0.07 : 0.17) * strength).toFixed(3)})`);
+      // 1. Silky glacial frost mist strictly hugging the glass corners (zero noisy polka-dot splatter).
+      const tr = ctx.createRadialGradient(
+        w - 2,
+        topSafe + 4,
+        2,
+        w - 16,
+        topSafe + 16,
+        Math.min(200, w * 0.3),
+      );
+      tr.addColorStop(0, `rgba(${mistRgb}, ${((isDark ? 0.16 : 0.36) * strength).toFixed(3)})`);
+      tr.addColorStop(0.45, `rgba(${mistRgb}, ${((isDark ? 0.06 : 0.13) * strength).toFixed(3)})`);
       tr.addColorStop(1, `rgba(${mistRgb}, 0)`);
       ctx.fillStyle = tr;
       ctx.fillRect(0, 0, w, h);
 
-      const br = ctx.createRadialGradient(w - 6, h - 4, 2, w - 14, h - 12, 128);
-      br.addColorStop(0, `rgba(${mistRgb}, ${((isDark ? 0.11 : 0.28) * strength).toFixed(3)})`);
+      const br = ctx.createRadialGradient(w - 4, h - 4, 2, w - 10, h - 10, 112);
+      br.addColorStop(0, `rgba(${mistRgb}, ${((isDark ? 0.11 : 0.24) * strength).toFixed(3)})`);
+      br.addColorStop(0.55, `rgba(${mistRgb}, ${((isDark ? 0.04 : 0.08) * strength).toFixed(3)})`);
       br.addColorStop(1, `rgba(${mistRgb}, 0)`);
       ctx.fillStyle = br;
       ctx.fillRect(0, 0, w, h);
 
-      const bl = ctx.createRadialGradient(8, h - 4, 2, 14, h - 10, 78);
-      bl.addColorStop(0, `rgba(${mistRgb}, ${((isDark ? 0.08 : 0.22) * strength).toFixed(3)})`);
+      const bl = ctx.createRadialGradient(6, h - 4, 2, 10, h - 8, 76);
+      bl.addColorStop(0, `rgba(${mistRgb}, ${((isDark ? 0.08 : 0.18) * strength).toFixed(3)})`);
       bl.addColorStop(1, `rgba(${mistRgb}, 0)`);
       ctx.fillStyle = bl;
       ctx.fillRect(0, 0, w, h);
 
-      const grainCount = isCraft ? 280 : 500;
-      for (let i = 0; i < grainCount; i += 1) {
-        let gx = 0;
-        let gy = 0;
-        let df = 0;
-        const pick = rnd();
-        if (pick < 0.72) {
-          const dx = -Math.log(1 - rnd() * 0.96) * (w * 0.085);
-          gx = w - dx;
-          gy = rnd() * h;
-          df = Math.exp(-dx / (w * 0.14)) * (1 - Math.min(1, gy / (h * 1.15)) * 0.45);
-        } else if (pick < 0.88) {
-          gx = w * (0.56 + rnd() * 0.44);
-          const dy = -Math.log(1 - rnd() * 0.94) * 14;
-          gy = topSafe + dy;
-          df = ((gx - w * 0.56) / (w * 0.44)) * Math.exp(-dy / 20);
-        } else {
-          const dx = -Math.log(1 - rnd() * 0.92) * 26;
-          const dy = -Math.log(1 - rnd() * 0.92) * 22;
-          gx = dx;
-          gy = h - dy;
-          df = Math.exp(-(dx + dy) / 48) * 0.75;
-        }
-        if (gx < 0 || gx > w || gy < topSafe || gy > h) continue;
-        const a = df * (0.14 + rnd() * 0.34) * strength;
-        if (a < 0.03) continue;
-        ctx.fillStyle = `rgba(${stippleRgb}, ${a.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(gx, gy, 0.45 + rnd() * 1.05, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      const tl = ctx.createRadialGradient(6, topSafe + 4, 2, 10, topSafe + 8, 56);
+      tl.addColorStop(0, `rgba(${mistRgb}, ${((isDark ? 0.05 : 0.12) * strength).toFixed(3)})`);
+      tl.addColorStop(1, `rgba(${mistRgb}, 0)`);
+      ctx.fillStyle = tl;
+      ctx.fillRect(0, 0, w, h);
 
-      const cornerFerns = [
-        { x: w - 2, y: topSafe + 4, a: Math.PI * 0.76, l: 48, d: 3, lw: 0.95, al: 0.54 },
-        { x: w - 14, y: topSafe + 1, a: Math.PI * 0.64, l: 42, d: 3, lw: 0.85, al: 0.48 },
-        { x: w - 1, y: topSafe + 19, a: Math.PI * 0.89, l: 38, d: 3, lw: 0.82, al: 0.46 },
-        { x: w - 30, y: topSafe + 1, a: Math.PI * 0.58, l: 30, d: 2, lw: 0.72, al: 0.38 },
-        { x: w - 1, y: topSafe + 38, a: Math.PI * 0.97, l: 28, d: 2, lw: 0.72, al: 0.36 },
-      ];
-      for (const f of cornerFerns) {
-        drawDendrite(
-          ctx,
-          f.x,
-          f.y,
-          f.a,
-          f.l * strength,
-          f.d,
-          f.lw,
-          f.al * strength,
-          rnd,
-          crystalRgb,
-        );
-      }
-      if (!isCraft) {
-        for (let i = 0; i < 8; i += 1) {
-          const u = 0.54 + (i / 7) * 0.4;
-          const tx = w * u + (rnd() - 0.5) * 12;
-          const len = (10 + (u - 0.5) * 34) * (0.75 + rnd() * 0.45);
+      // 2. Render ultra-fine crystalline window-pane ice-fern dendrites into a scratch layer,
+      //    then dissolve cleanly with a smooth corner-hugging radial mask so needles never end abruptly.
+      const frostLayer = document.createElement("canvas");
+      frostLayer.width = this.innerCache.width;
+      frostLayer.height = this.innerCache.height;
+      const fCtx = frostLayer.getContext("2d");
+      if (fCtx) {
+        fCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        const cornerScale = isDark ? 0.8 : 1.0;
+
+        // Top-right corner crystalline frost feathers spaced cleanly around the arc (individual feathery fronds, never a tangled grid).
+        const trFerns = [
+          { x: w - 2, y: topSafe + 3, a: Math.PI * 0.78, l: 62, d: 3, lw: 0.86, al: 0.5 },
+          { x: w - 16, y: topSafe + 1, a: Math.PI * 0.64, l: 50, d: 3, lw: 0.78, al: 0.44 },
+          { x: w - 1, y: topSafe + 20, a: Math.PI * 0.9, l: 48, d: 3, lw: 0.76, al: 0.42 },
+          { x: w - 38, y: topSafe + 1, a: Math.PI * 0.56, l: 38, d: 2, lw: 0.68, al: 0.34 },
+          { x: w - 1, y: topSafe + 42, a: Math.PI * 1.0, l: 34, d: 2, lw: 0.66, al: 0.32 },
+          { x: w - 64, y: topSafe + 1, a: Math.PI * 0.5, l: 28, d: 2, lw: 0.58, al: 0.25 },
+        ];
+        for (const f of trFerns) {
           drawDendrite(
-            ctx,
-            tx,
-            0.5,
-            Math.PI * (0.46 + (rnd() - 0.5) * 0.24),
-            len,
-            2,
-            0.66,
-            0.14 + (u - 0.5) * 0.58,
+            fCtx,
+            f.x,
+            f.y,
+            f.a,
+            f.l * strength,
+            f.d,
+            f.lw,
+            f.al * strength * cornerScale,
             rnd,
             crystalRgb,
           );
         }
-      }
-      for (const f of [
-        { x: w - 2, y: h - 6, a: -Math.PI * 0.78, l: 30, d: 2, lw: 0.75, al: 0.38 },
-        { x: w - 16, y: h - 1, a: -Math.PI * 0.64, l: 24, d: 2, lw: 0.68, al: 0.3 },
-        { x: 3, y: h - 6, a: -Math.PI * 0.22, l: 25, d: 2, lw: 0.72, al: 0.32 },
-      ]) {
-        drawDendrite(
-          ctx,
-          f.x,
-          f.y,
-          f.a,
-          f.l * strength,
-          f.d,
-          f.lw,
-          f.al * strength,
-          rnd,
-          crystalRgb,
-        );
+
+        // Flanking fine crystalline tufts creeping gently along the upper-right glass rim (~18% of width).
+        if (!isCraft) {
+          for (let i = 0; i < 3; i += 1) {
+            const tx = w - 88 - i * 28 + (rnd() - 0.5) * 10;
+            if (tx < w * 0.72) continue;
+            const fade = 1 - i * 0.26;
+            drawDendrite(
+              fCtx,
+              tx,
+              0.5,
+              Math.PI * (0.44 + rnd() * 0.24),
+              (24 - i * 4) * (0.85 + rnd() * 0.25),
+              2,
+              0.52,
+              0.22 * fade * cornerScale,
+              rnd,
+              crystalRgb,
+            );
+          }
+        }
+
+        // Bottom-right, bottom-left, and top-left subtle crystalline frost echoes strictly tucked into the corners.
+        for (const f of [
+          { x: w - 2, y: h - 4, a: -Math.PI * 0.76, l: 36, d: 3, lw: 0.72, al: 0.38 },
+          { x: w - 18, y: h - 1, a: -Math.PI * 0.6, l: 26, d: 2, lw: 0.62, al: 0.28 },
+          { x: 2, y: h - 4, a: -Math.PI * 0.22, l: 32, d: 3, lw: 0.68, al: 0.32 },
+          { x: 18, y: h - 1, a: -Math.PI * 0.38, l: 22, d: 2, lw: 0.56, al: 0.22 },
+          { x: 2, y: topSafe + 4, a: Math.PI * 0.24, l: 22, d: 2, lw: 0.54, al: 0.2 },
+        ]) {
+          drawDendrite(
+            fCtx,
+            f.x,
+            f.y,
+            f.a,
+            f.l * strength,
+            f.d,
+            f.lw,
+            f.al * strength * cornerScale,
+            rnd,
+            crystalRgb,
+          );
+        }
+
+        // Soft corner-hugging radial alpha mask so crystal tips dissolve seamlessly into clean glass.
+        fCtx.globalCompositeOperation = "destination-in";
+        const maskCanvas = document.createElement("canvas");
+        maskCanvas.width = this.innerCache.width;
+        maskCanvas.height = this.innerCache.height;
+        const mCtx = maskCanvas.getContext("2d");
+        if (mCtx) {
+          mCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+          for (const [cx, cy, rInner, rOuter, peak] of [
+            [w - 4, topSafe + 4, 18, Math.min(185, w * 0.28), 1],
+            [w - 4, h - 4, 10, 96, 0.85],
+            [4, h - 4, 8, 72, 0.78],
+            [4, topSafe + 4, 6, 48, 0.65],
+          ] as const) {
+            const mg = mCtx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+            mg.addColorStop(0, `rgba(0,0,0,${peak})`);
+            mg.addColorStop(0.55, `rgba(0,0,0,${(peak * 0.58).toFixed(2)})`);
+            mg.addColorStop(1, "rgba(0,0,0,0)");
+            mCtx.fillStyle = mg;
+            mCtx.fillRect(0, 0, w, h);
+          }
+          fCtx.drawImage(maskCanvas, 0, 0, w, h);
+        }
+        ctx.drawImage(frostLayer, 0, 0, w, h);
       }
     } else if (scene === "rain" || scene === "thunderstorm") {
-      const rnd = mulberry32(77312);
-      const hazeRgb = isDark ? "135, 190, 245" : "165, 206, 245";
-      const g = ctx.createRadialGradient(w - 8, 12, 4, w - 24, 24, 210);
-      g.addColorStop(0, `rgba(${hazeRgb}, ${((isDark ? 0.16 : 0.3) * strength).toFixed(3)})`);
-      g.addColorStop(0.55, `rgba(${hazeRgb}, ${((isDark ? 0.06 : 0.11) * strength).toFixed(3)})`);
+      const rnd = mulberry32(77315);
+      const hazeRgb = isDark ? "132, 184, 240" : "158, 200, 242";
+      const g = ctx.createRadialGradient(
+        w - 4,
+        topSafe + 8,
+        2,
+        w - 16,
+        topSafe + 18,
+        Math.min(185, w * 0.28),
+      );
+      g.addColorStop(0, `rgba(${hazeRgb}, ${((isDark ? 0.14 : 0.24) * strength).toFixed(3)})`);
+      g.addColorStop(0.5, `rgba(${hazeRgb}, ${((isDark ? 0.05 : 0.08) * strength).toFixed(3)})`);
       g.addColorStop(1, `rgba(${hazeRgb}, 0)`);
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
 
-      for (let i = 0; i < 24; i += 1) {
-        const dx = -Math.log(1 - rnd() * 0.93) * 44;
-        const gx = w - 6 - dx;
-        const gy = topSafe + 8 + rnd() * Math.max(12, h - topSafe - 16);
-        if (gx < w * 0.62) continue;
-        const r = 1.1 + rnd() * 2.3;
-        ctx.fillStyle = isDark ? "rgba(0,0,0,0.34)" : "rgba(70,115,170,0.16)";
-        ctx.beginPath();
-        ctx.arc(gx + 0.4, gy + 0.8, r, 0, Math.PI * 2);
-        ctx.fill();
-        const bg = ctx.createRadialGradient(gx - r * 0.3, gy - r * 0.3, 0.2, gx, gy, r);
-        bg.addColorStop(0, isDark ? "rgba(225,242,255,0.42)" : "rgba(255,255,255,0.85)");
-        bg.addColorStop(0.7, isDark ? "rgba(140,196,250,0.18)" : "rgba(180,214,248,0.36)");
-        bg.addColorStop(1, isDark ? "rgba(165,212,255,0.34)" : "rgba(116,162,216,0.34)");
+      // Ultra-delicate tiny glass micro-droplets strictly along the outer right glass rim (zero cartoon shadows).
+      for (let i = 0; i < 10; i += 1) {
+        const dx = 4 + rnd() * 28;
+        const gx = w - dx;
+        const gy = topSafe + 10 + rnd() * Math.max(12, h - topSafe - 22);
+        const r = 0.8 + rnd() * 1.15;
+        const edgeFade = Math.max(0.25, 1 - dx / 36);
+
+        const bg = ctx.createRadialGradient(gx - r * 0.28, gy - r * 0.28, 0.15, gx, gy, r);
+        if (isDark) {
+          bg.addColorStop(0, `rgba(220, 240, 255, ${(0.34 * edgeFade).toFixed(3)})`);
+          bg.addColorStop(0.65, `rgba(148, 198, 248, ${(0.14 * edgeFade).toFixed(3)})`);
+          bg.addColorStop(1, `rgba(170, 214, 255, ${(0.24 * edgeFade).toFixed(3)})`);
+        } else {
+          bg.addColorStop(0, `rgba(255, 255, 255, ${(0.72 * edgeFade).toFixed(3)})`);
+          bg.addColorStop(0.65, `rgba(182, 214, 248, ${(0.26 * edgeFade).toFixed(3)})`);
+          bg.addColorStop(1, `rgba(120, 166, 220, ${(0.26 * edgeFade).toFixed(3)})`);
+        }
         ctx.fillStyle = bg;
         ctx.beginPath();
         ctx.arc(gx, gy, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = isDark ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.95)";
+
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.65 * edgeFade).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(gx - r * 0.32, gy - r * 0.32, Math.max(0.4, r * 0.26), 0, Math.PI * 2);
+        ctx.arc(gx - r * 0.3, gy - r * 0.3, Math.max(0.3, r * 0.24), 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (scene === "sunny") {
-      ctx.save();
-      const sun = ctx.createRadialGradient(w - 36, 0, 8, w - 50, 12, 230);
-      sun.addColorStop(0, isDark ? "rgba(253, 224, 155, 0.14)" : "rgba(254, 215, 130, 0.32)");
-      sun.addColorStop(0.48, isDark ? "rgba(251, 191, 36, 0.05)" : "rgba(253, 224, 155, 0.11)");
+      // Silky architectural afternoon sunlight: warm corner glow + feathered soft volumetric shafts (zero hard rectangles).
+      const sun = ctx.createRadialGradient(
+        w - 28,
+        topSafe - 6,
+        6,
+        w - 42,
+        topSafe + 10,
+        Math.min(235, w * 0.36),
+      );
+      sun.addColorStop(0, isDark ? "rgba(253, 220, 148, 0.13)" : "rgba(254, 214, 128, 0.28)");
+      sun.addColorStop(0.45, isDark ? "rgba(248, 196, 92, 0.05)" : "rgba(253, 224, 155, 0.10)");
       sun.addColorStop(1, "rgba(255, 240, 200, 0)");
       ctx.fillStyle = sun;
       ctx.fillRect(0, 0, w, h);
 
-      ctx.translate(w - 140, 0);
-      ctx.transform(1, 0, -0.45, 1, 0, 0);
-      for (const band of [
-        { x: 20, bw: 34, a: 0.13 },
-        { x: 66, bw: 22, a: 0.09 },
-      ]) {
-        const bg = ctx.createLinearGradient(0, 0, 0, h * 0.85);
-        bg.addColorStop(
-          0,
-          isDark
-            ? `rgba(255, 236, 185, ${(band.a * 0.65).toFixed(3)})`
-            : `rgba(255, 232, 165, ${(band.a * 1.4).toFixed(3)})`,
-        );
-        bg.addColorStop(1, "rgba(255, 235, 180, 0)");
-        ctx.fillStyle = bg;
-        ctx.fillRect(band.x, 0, band.bw, h * 0.85);
+      const shaftLayer = document.createElement("canvas");
+      shaftLayer.width = this.innerCache.width;
+      shaftLayer.height = this.innerCache.height;
+      const shCtx = shaftLayer.getContext("2d");
+      if (shCtx) {
+        shCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        shCtx.save();
+        shCtx.translate(w - 155, topSafe);
+        shCtx.transform(1, 0, -0.44, 1, 0, 0);
+        for (const band of [
+          { x: 18, bw: 56, peak: isDark ? 0.075 : 0.16 },
+          { x: 82, bw: 38, peak: isDark ? 0.05 : 0.11 },
+        ]) {
+          // Horizontal bell-curve gradient ensures zero hard geometric bar edges.
+          const hg = shCtx.createLinearGradient(band.x, 0, band.x + band.bw, 0);
+          const rgb = isDark ? "255, 232, 172" : "255, 228, 152";
+          hg.addColorStop(0, `rgba(${rgb}, 0)`);
+          hg.addColorStop(0.32, `rgba(${rgb}, ${(band.peak * 0.65).toFixed(3)})`);
+          hg.addColorStop(0.5, `rgba(${rgb}, ${band.peak.toFixed(3)})`);
+          hg.addColorStop(0.68, `rgba(${rgb}, ${(band.peak * 0.65).toFixed(3)})`);
+          hg.addColorStop(1, `rgba(${rgb}, 0)`);
+          shCtx.fillStyle = hg;
+          shCtx.fillRect(band.x, 0, band.bw, h * 0.9);
+        }
+        shCtx.restore();
+
+        // Smooth vertical fade from top edge into pure glass.
+        shCtx.globalCompositeOperation = "destination-in";
+        const vg = shCtx.createLinearGradient(0, topSafe, 0, h * 0.92);
+        vg.addColorStop(0, "rgba(0,0,0,1)");
+        vg.addColorStop(0.55, "rgba(0,0,0,0.45)");
+        vg.addColorStop(1, "rgba(0,0,0,0)");
+        shCtx.fillStyle = vg;
+        shCtx.fillRect(0, 0, w, h);
+        ctx.drawImage(shaftLayer, 0, 0, w, h);
       }
-      const prism = ctx.createLinearGradient(54, 0, 62, 0);
-      prism.addColorStop(0, "rgba(244, 114, 182, 0)");
-      prism.addColorStop(0.35, isDark ? "rgba(251, 146, 60, 0.08)" : "rgba(251, 146, 60, 0.14)");
-      prism.addColorStop(0.65, isDark ? "rgba(56, 189, 248, 0.08)" : "rgba(56, 189, 248, 0.14)");
-      prism.addColorStop(1, "rgba(56, 189, 248, 0)");
-      ctx.fillStyle = prism;
-      ctx.fillRect(54, 0, 8, h * 0.55);
-      ctx.restore();
     } else if (scene === "night" || scene === "midautumn") {
-      const moon = ctx.createRadialGradient(w - 18, 6, 2, w - 26, 16, 210);
+      const moon = ctx.createRadialGradient(
+        w - 14,
+        topSafe + 4,
+        2,
+        w - 22,
+        topSafe + 14,
+        Math.min(200, w * 0.3),
+      );
       if (scene === "midautumn") {
-        moon.addColorStop(0, isDark ? "rgba(253, 224, 155, 0.16)" : "rgba(245, 200, 118, 0.28)");
-        moon.addColorStop(0.5, isDark ? "rgba(217, 178, 108, 0.06)" : "rgba(253, 224, 155, 0.10)");
+        moon.addColorStop(0, isDark ? "rgba(253, 224, 155, 0.15)" : "rgba(246, 206, 126, 0.22)");
+        moon.addColorStop(0.48, isDark ? "rgba(217, 178, 108, 0.05)" : "rgba(253, 228, 168, 0.08)");
         moon.addColorStop(1, "rgba(253, 224, 155, 0)");
       } else {
-        moon.addColorStop(0, isDark ? "rgba(165, 180, 252, 0.16)" : "rgba(148, 163, 224, 0.22)");
-        moon.addColorStop(0.5, isDark ? "rgba(129, 140, 248, 0.06)" : "rgba(165, 180, 252, 0.09)");
+        moon.addColorStop(0, isDark ? "rgba(168, 184, 252, 0.14)" : "rgba(164, 178, 232, 0.15)");
+        moon.addColorStop(
+          0.48,
+          isDark ? "rgba(129, 140, 248, 0.045)" : "rgba(180, 194, 242, 0.055)",
+        );
         moon.addColorStop(1, "rgba(129, 140, 248, 0)");
       }
       ctx.fillStyle = moon;
       ctx.fillRect(0, 0, w, h);
     } else if (scene === "fog") {
-      const rgb = isDark ? "200, 214, 232" : "205, 218, 234";
-      for (const [cx, cy, rad] of [
-        [w, 0, 210],
-        [w, h, 160],
-        [0, h, 140],
-        [0, 0, 120],
+      // Airy morning mist strictly hugging corners so card contrast stays crisp and light.
+      const rgb = isDark ? "200, 214, 232" : "196, 212, 230";
+      for (const [cx, cy, rad, scale] of [
+        [w, topSafe, 180, 1.0],
+        [w, h, 130, 0.72],
+        [0, h, 115, 0.65],
       ] as const) {
         const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-        g.addColorStop(0, `rgba(${rgb}, ${((isDark ? 0.18 : 0.42) * strength).toFixed(3)})`);
-        g.addColorStop(0.55, `rgba(${rgb}, ${((isDark ? 0.07 : 0.16) * strength).toFixed(3)})`);
+        g.addColorStop(
+          0,
+          `rgba(${rgb}, ${((isDark ? 0.14 : 0.22) * scale * strength).toFixed(3)})`,
+        );
+        g.addColorStop(
+          0.55,
+          `rgba(${rgb}, ${((isDark ? 0.05 : 0.08) * scale * strength).toFixed(3)})`,
+        );
         g.addColorStop(1, `rgba(${rgb}, 0)`);
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, w, h);
       }
     } else if (scene === "sakura") {
-      const g = ctx.createRadialGradient(w - 10, 10, 4, w - 20, 18, 190);
-      g.addColorStop(0, isDark ? "rgba(244, 114, 182, 0.13)" : "rgba(251, 207, 232, 0.34)");
-      g.addColorStop(0.55, isDark ? "rgba(244, 114, 182, 0.04)" : "rgba(252, 231, 243, 0.12)");
+      const g = ctx.createRadialGradient(
+        w - 8,
+        topSafe + 8,
+        4,
+        w - 18,
+        topSafe + 16,
+        Math.min(185, w * 0.28),
+      );
+      g.addColorStop(0, isDark ? "rgba(244, 142, 192, 0.11)" : "rgba(251, 207, 232, 0.26)");
+      g.addColorStop(0.52, isDark ? "rgba(244, 142, 192, 0.035)" : "rgba(252, 231, 243, 0.09)");
       g.addColorStop(1, "rgba(251, 207, 232, 0)");
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
     } else if (scene === "autumn") {
-      const g = ctx.createRadialGradient(w - 10, 10, 4, w - 20, 18, 190);
-      g.addColorStop(0, isDark ? "rgba(245, 158, 11, 0.13)" : "rgba(253, 230, 138, 0.32)");
-      g.addColorStop(0.55, isDark ? "rgba(217, 119, 6, 0.04)" : "rgba(254, 243, 199, 0.12)");
+      const g = ctx.createRadialGradient(
+        w - 8,
+        topSafe + 8,
+        4,
+        w - 18,
+        topSafe + 16,
+        Math.min(185, w * 0.28),
+      );
+      g.addColorStop(0, isDark ? "rgba(245, 168, 42, 0.12)" : "rgba(253, 224, 132, 0.25)");
+      g.addColorStop(0.52, isDark ? "rgba(217, 134, 24, 0.035)" : "rgba(254, 243, 199, 0.09)");
       g.addColorStop(1, "rgba(253, 230, 138, 0)");
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
     } else if (scene === "lunar") {
-      const g = ctx.createRadialGradient(w - 8, 8, 2, w - 18, 18, 190);
-      g.addColorStop(0, isDark ? "rgba(239, 68, 68, 0.14)" : "rgba(252, 165, 165, 0.22)");
-      g.addColorStop(0.5, isDark ? "rgba(245, 158, 11, 0.06)" : "rgba(253, 224, 145, 0.14)");
+      // Refined contemporary oriental restraint: soft warm cinnabar-champagne silk corner wash + delicate gold-leaf dust (洒金).
+      const rnd = mulberry32(20260217);
+      const g = ctx.createRadialGradient(
+        w - 6,
+        topSafe + 6,
+        2,
+        w - 18,
+        topSafe + 16,
+        Math.min(195, w * 0.3),
+      );
+      g.addColorStop(0, isDark ? "rgba(235, 92, 78, 0.13)" : "rgba(248, 174, 158, 0.20)");
+      g.addColorStop(0.45, isDark ? "rgba(245, 184, 88, 0.06)" : "rgba(253, 224, 148, 0.12)");
       g.addColorStop(1, "rgba(245, 158, 11, 0)");
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
 
-      ctx.save();
-      ctx.strokeStyle = isDark ? "rgba(245, 200, 120, 0.22)" : "rgba(198, 92, 74, 0.20)";
-      ctx.lineWidth = 0.85;
-      const ox = w - 10;
-      const oy = topSafe + 10;
-      for (const s of [14, 24, 34]) {
-        ctx.beginPath();
-        ctx.moveTo(ox - s, oy);
-        ctx.lineTo(ox - s, oy + s * 0.45);
-        ctx.lineTo(ox - s * 0.45, oy + s * 0.45);
-        ctx.lineTo(ox - s * 0.45, oy + s);
-        ctx.lineTo(ox, oy + s);
-        ctx.stroke();
+      // Artisanal gold-leaf micro-flecks nestled softly inside the upper-right glass bevel.
+      const goldRgb = isDark ? "252, 214, 132" : "206, 142, 46";
+      const fleckCount = isCraft ? 22 : 34;
+      for (let i = 0; i < fleckCount; i += 1) {
+        const dist = Math.pow(rnd(), 1.7) * 96;
+        const theta = Math.PI * 0.5 + rnd() * (Math.PI * 0.5);
+        const fx = w - 4 + Math.cos(theta) * dist * 1.15;
+        const fy = topSafe + 4 + Math.sin(theta) * dist * 0.85;
+        if (fx < w * 0.72 || fx > w - 2 || fy < topSafe + 2 || fy > h - 6) continue;
+        const fade = Math.max(0, 1 - dist / 96);
+        const alpha = fade * (0.14 + rnd() * 0.34) * strength;
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.rotate(rnd() * Math.PI);
+        ctx.fillStyle = `rgba(${goldRgb}, ${alpha.toFixed(3)})`;
+        const fw = 0.7 + rnd() * 1.5;
+        const fh = 0.55 + rnd() * 0.95;
+        ctx.fillRect(-fw * 0.5, -fh * 0.5, fw, fh);
+        ctx.restore();
       }
-      ctx.beginPath();
-      ctx.moveTo(ox - 12, oy + 6);
-      ctx.lineTo(ox - 6, oy + 12);
-      ctx.lineTo(ox - 12, oy + 18);
-      ctx.lineTo(ox - 18, oy + 12);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.restore();
     }
 
     this.innerCacheDirty = false;
@@ -1120,7 +1430,8 @@ class ComposerAtmosphereInstance {
 
     const isDark = this.isDark;
     const staticOnly = this.reducedMotion;
-    const { left, right, span, baseY } = this.roofSpan();
+    const g = this.roofSpan();
+    const { left, right, span, baseY } = g;
 
     if (scene === "snow") {
       if (!staticOnly) {
@@ -1131,13 +1442,14 @@ class ComposerAtmosphereInstance {
           let landed = false;
           if (u >= 0.01 && u <= 0.99) {
             const bin = Math.min(SNOW_BINS - 1, Math.max(0, Math.round(u * (SNOW_BINS - 1))));
-            if (fl.y >= baseY - this.pile[bin]!) {
+            const surfY = this.roofContourY(fl.x, g) - this.pile[bin]!;
+            if (fl.y >= surfY) {
               for (let k = -3; k <= 3; k += 1) {
                 const idx = bin + k;
                 if (idx >= 0 && idx < SNOW_BINS) {
                   this.pile[idx] = Math.min(
                     this.maxPile[idx]!,
-                    this.pile[idx]! + 0.14 * Math.exp(-(k * k) / 4.2),
+                    this.pile[idx]! + 0.13 * Math.exp(-(k * k) / 4.2),
                   );
                 }
               }
@@ -1147,66 +1459,107 @@ class ComposerAtmosphereInstance {
           if (landed || fl.y > this.skyH + 4 || fl.x < -8 || fl.x > this.skyW + 8) {
             Object.assign(fl, this.makeSnow(false));
           }
-          ctx.fillStyle = `rgba(${isDark ? "216, 236, 255" : "122, 165, 224"}, ${fl.alpha.toFixed(3)})`;
+          ctx.fillStyle = `rgba(${isDark ? "220, 238, 255" : "136, 176, 226"}, ${fl.alpha.toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(fl.x, fl.y, fl.r, 0, Math.PI * 2);
           ctx.fill();
         }
         for (let i = 1; i < SNOW_BINS - 1; i += 1) {
           const avg = (this.pile[i - 1]! + this.pile[i]! * 6 + this.pile[i + 1]!) / 8;
-          this.pile[i] = this.pile[i]! * 0.95 + avg * 0.05;
+          this.pile[i] = this.pile[i]! * 0.98 + avg * 0.02;
         }
       }
 
+      // Lush, organically contoured snowbank hugging the exact rounded outer bezel curve.
       ctx.beginPath();
-      ctx.moveTo(left, baseY + 0.6);
       for (let i = 0; i < SNOW_BINS; i += 1) {
         const px = left + (i / (SNOW_BINS - 1)) * span;
-        const py = baseY - this.pile[i]!;
-        if (i === 0) ctx.lineTo(px, py);
-        else {
+        const py = this.roofContourY(px, g) - this.pile[i]!;
+        if (i === 0) {
+          ctx.moveTo(px, this.roofContourY(px, g) + 0.7);
+          ctx.lineTo(px, py);
+        } else {
           const prevX = left + ((i - 1) / (SNOW_BINS - 1)) * span;
-          const prevY = baseY - this.pile[i - 1]!;
+          const prevY = this.roofContourY(prevX, g) - this.pile[i - 1]!;
           ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
         }
       }
-      ctx.lineTo(right, baseY + 0.6);
+      const lastPy = this.roofContourY(right, g) - this.pile[SNOW_BINS - 1]!;
+      ctx.lineTo(right, lastPy);
+      // Trace back along the curved outer bezel contact seam so snow rests flush on both shoulders.
+      for (let i = SNOW_BINS - 1; i >= 0; i -= 1) {
+        const px = left + (i / (SNOW_BINS - 1)) * span;
+        ctx.lineTo(px, this.roofContourY(px, g) + 0.7);
+      }
       ctx.closePath();
 
-      const fill = ctx.createLinearGradient(0, baseY - 7, 0, baseY + 1);
+      const fill = ctx.createLinearGradient(0, baseY - 11, 0, baseY + 5);
       if (isDark) {
-        fill.addColorStop(0, "rgba(195, 224, 255, 0.36)");
-        fill.addColorStop(1, "rgba(225, 241, 255, 0.58)");
+        fill.addColorStop(0, "rgba(176, 212, 248, 0.36)");
+        fill.addColorStop(0.55, "rgba(204, 228, 255, 0.52)");
+        fill.addColorStop(1, "rgba(228, 242, 255, 0.66)");
       } else {
-        fill.addColorStop(0, "rgba(208, 228, 252, 0.78)");
-        fill.addColorStop(1, "rgba(241, 248, 255, 0.96)");
+        fill.addColorStop(0, "rgba(182, 212, 246, 0.92)");
+        fill.addColorStop(0.5, "rgba(206, 228, 252, 0.95)");
+        fill.addColorStop(1, "rgba(224, 240, 255, 0.97)");
       }
       ctx.fillStyle = fill;
       ctx.fill();
 
+      // Delicate inner sunlit snow cushion right under the crest in light mode.
+      if (!isDark) {
+        ctx.beginPath();
+        for (let i = 0; i < SNOW_BINS; i += 1) {
+          const px = left + (i / (SNOW_BINS - 1)) * span;
+          const py = this.roofContourY(px, g) - Math.max(0, this.pile[i]! - 1.4);
+          if (i === 0) ctx.moveTo(px, py);
+          else {
+            const prevX = left + ((i - 1) / (SNOW_BINS - 1)) * span;
+            const prevY = this.roofContourY(prevX, g) - Math.max(0, this.pile[i - 1]! - 1.4);
+            ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
+          }
+        }
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+      }
+
+      // Crisp pale-ice top snow crest outline with feathered shoulder ends so it melts into the bezel curve.
       ctx.beginPath();
       for (let i = 0; i < SNOW_BINS; i += 1) {
         const px = left + (i / (SNOW_BINS - 1)) * span;
-        const py = baseY - this.pile[i]!;
+        const py = this.roofContourY(px, g) - this.pile[i]!;
         if (i === 0) ctx.moveTo(px, py);
         else {
           const prevX = left + ((i - 1) / (SNOW_BINS - 1)) * span;
-          const prevY = baseY - this.pile[i - 1]!;
+          const prevY = this.roofContourY(prevX, g) - this.pile[i - 1]!;
           ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
         }
       }
-      ctx.strokeStyle = isDark ? "rgba(186, 222, 255, 0.76)" : "rgba(124, 170, 226, 0.84)";
+      const crestGrad = ctx.createLinearGradient(left, baseY, right, baseY);
+      const crestRgb = isDark ? "204, 230, 255" : "126, 172, 226";
+      const crestAlpha = isDark ? 0.78 : 0.84;
+      crestGrad.addColorStop(0, `rgba(${crestRgb}, 0)`);
+      crestGrad.addColorStop(0.03, `rgba(${crestRgb}, ${crestAlpha})`);
+      crestGrad.addColorStop(0.97, `rgba(${crestRgb}, ${crestAlpha})`);
+      crestGrad.addColorStop(1, `rgba(${crestRgb}, 0)`);
+      ctx.strokeStyle = crestGrad;
       ctx.lineWidth = 1.05;
       ctx.stroke();
 
-      ctx.beginPath();
-      ctx.moveTo(left + 2, baseY + 0.5);
-      ctx.lineTo(right - 2, baseY + 0.5);
-      ctx.strokeStyle = isDark ? "rgba(165, 208, 255, 0.30)" : "rgba(136, 178, 230, 0.45)";
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
+      // Soft contact seam anchoring snowbank flush along the curved outer bezel hairline.
+      strokeRoofRim(
+        ctx,
+        g,
+        this.roofContourY,
+        isDark ? "rgba(168, 210, 255, 0.30)" : "rgba(142, 184, 234, 0.42)",
+        0.8,
+        left + 1,
+        right - 1,
+        0.5,
+      );
     } else if (scene === "rain" || scene === "thunderstorm") {
-      const rgb = isDark ? "180, 218, 255" : "100, 150, 214";
+      const rgb = isDark ? "182, 220, 255" : "92, 146, 214";
       if (!staticOnly) {
         if (scene === "thunderstorm") {
           if (nowSec >= this.nextLightningAt) {
@@ -1214,19 +1567,14 @@ class ComposerAtmosphereInstance {
             this.nextLightningAt = nowSec + 28 + Math.random() * 38;
           }
           if (this.lightningFlash > 0) {
-            this.lightningFlash = Math.max(0, this.lightningFlash - dt * 5.2);
-            const lg = ctx.createRadialGradient(
-              this.skyW * 0.65,
-              18,
-              10,
-              this.skyW * 0.65,
-              18,
-              this.skyW * 0.45,
-            );
-            lg.addColorStop(0, `rgba(215, 234, 255, ${(this.lightningFlash * 0.14).toFixed(3)})`);
+            this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.8);
+            const lx = this.skyW * 0.62;
+            const lr = Math.min(this.skyW * 0.34, 220);
+            const lg = ctx.createRadialGradient(lx, 24, 6, lx, 24, lr);
+            lg.addColorStop(0, `rgba(215, 234, 255, ${(this.lightningFlash * 0.13).toFixed(3)})`);
             lg.addColorStop(1, "rgba(215, 234, 255, 0)");
             ctx.fillStyle = lg;
-            ctx.fillRect(0, 0, this.skyW, this.skyH);
+            ctx.fillRect(0, 0, this.skyW, baseY);
           }
         }
 
@@ -1234,18 +1582,24 @@ class ComposerAtmosphereInstance {
         for (const rd of this.rainDrops) {
           rd.x += rd.vx * dt;
           rd.y += rd.vy * dt;
-          if (rd.x >= left && rd.x <= right && rd.y >= baseY) {
-            this.splashes.push({ x: rd.x, y: baseY, life: 0, maxLife: 0.28 });
+          const hitY = this.roofContourY(rd.x, g);
+          if (rd.x >= left && rd.x <= right && rd.y >= hitY) {
+            this.splashes.push({ x: rd.x, y: hitY, life: 0, maxLife: 0.28 });
             Object.assign(rd, this.makeRain(false));
           } else if (rd.y > this.skyH + 10 || rd.x < -12) {
             Object.assign(rd, this.makeRain(false));
           }
           const dx = (rd.vx / rd.vy) * rd.len;
-          ctx.strokeStyle = `rgba(${rgb}, ${rd.alpha.toFixed(3)})`;
-          ctx.lineWidth = 0.9;
+          const tx = rd.x - dx;
+          const ty = rd.y - rd.len;
+          const dropGrad = ctx.createLinearGradient(tx, ty, rd.x, rd.y);
+          dropGrad.addColorStop(0, `rgba(${rgb}, 0)`);
+          dropGrad.addColorStop(1, `rgba(${rgb}, ${rd.alpha.toFixed(3)})`);
+          ctx.strokeStyle = dropGrad;
+          ctx.lineWidth = 0.85;
           ctx.beginPath();
-          ctx.moveTo(rd.x, rd.y);
-          ctx.lineTo(rd.x - dx, rd.y - rd.len);
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(rd.x, rd.y);
           ctx.stroke();
         }
         for (let i = this.splashes.length - 1; i >= 0; i -= 1) {
@@ -1256,80 +1610,96 @@ class ComposerAtmosphereInstance {
             continue;
           }
           const t = sp.life / sp.maxLife;
-          ctx.strokeStyle = `rgba(${rgb}, ${((1 - t) * 0.55).toFixed(3)})`;
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = `rgba(${rgb}, ${((1 - t) * 0.5).toFixed(3)})`;
+          ctx.lineWidth = 0.85;
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y - t * 1.5, 1.4 + t * 3.6, Math.PI * 1.1, Math.PI * 1.9);
+          ctx.arc(sp.x, sp.y - t * 1.4, 1.2 + t * 3.2, Math.PI * 1.12, Math.PI * 1.88);
           ctx.stroke();
         }
       }
 
       const sheen = ctx.createLinearGradient(left, baseY, right, baseY);
       sheen.addColorStop(0, "rgba(120,175,235,0)");
-      sheen.addColorStop(0.15, isDark ? "rgba(170,215,255,0.34)" : "rgba(120,170,230,0.42)");
-      sheen.addColorStop(0.85, isDark ? "rgba(170,215,255,0.34)" : "rgba(120,170,230,0.42)");
+      sheen.addColorStop(0.14, isDark ? "rgba(175,218,255,0.34)" : "rgba(124,174,232,0.40)");
+      sheen.addColorStop(0.86, isDark ? "rgba(175,218,255,0.34)" : "rgba(124,174,232,0.40)");
       sheen.addColorStop(1, "rgba(120,175,235,0)");
-      ctx.strokeStyle = sheen;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(left, baseY);
-      ctx.lineTo(right, baseY);
-      ctx.stroke();
+      strokeRoofRim(ctx, g, this.roofContourY, sheen, 1.35);
 
       for (const b of this.roofBeads) {
         const bx = left + b.u * span;
-        ctx.fillStyle = isDark ? "rgba(195,228,255,0.48)" : "rgba(165,204,244,0.72)";
+        const by = this.roofContourY(bx, g);
+        ctx.fillStyle = isDark ? "rgba(195,228,255,0.42)" : "rgba(154,198,242,0.62)";
         ctx.beginPath();
-        ctx.arc(bx, baseY - b.r * 0.45, b.r, Math.PI, 0);
+        ctx.arc(bx, by - b.r * 0.3, b.r, Math.PI, 0);
         ctx.fill();
-        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.fillStyle = "rgba(255,255,255,0.82)";
         ctx.beginPath();
-        ctx.arc(bx - b.r * 0.3, baseY - b.r * 0.8, Math.max(0.35, b.r * 0.25), 0, Math.PI * 2);
+        ctx.arc(bx - b.r * 0.28, by - b.r * 0.62, Math.max(0.3, b.r * 0.24), 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (scene === "sunny") {
       const hour = new Date().getHours();
       const sunProgress = Math.max(0, Math.min(1, (hour - 6) / 12));
-      const startX = left + span * (0.1 + sunProgress * 0.35);
-      const endX = Math.min(right, startX + span * 0.58);
+      const startX = left + span * (0.14 + sunProgress * 0.3);
+      const endX = Math.min(right, startX + span * 0.56);
       const sunRim = ctx.createLinearGradient(startX, baseY, endX, baseY);
       sunRim.addColorStop(0, "rgba(251, 191, 36, 0)");
-      sunRim.addColorStop(0.5, isDark ? "rgba(253, 224, 155, 0.48)" : "rgba(245, 178, 60, 0.54)");
+      sunRim.addColorStop(0.5, isDark ? "rgba(253, 224, 155, 0.46)" : "rgba(242, 178, 66, 0.52)");
       sunRim.addColorStop(1, "rgba(251, 191, 36, 0)");
-      ctx.strokeStyle = sunRim;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(startX, baseY);
-      ctx.lineTo(endX, baseY);
-      ctx.stroke();
+      strokeRoofRim(ctx, g, this.roofContourY, sunRim, 1.45, startX, endX);
 
       for (const m of this.dustMotes) {
         if (!staticOnly) {
           m.x += m.vx * dt;
-          m.y += (m.vy + Math.sin(nowSec * 0.6 + m.phase) * 2.2) * dt;
-          if (m.x > right + 10) m.x = left - 6;
-          if (m.y < 18) m.y = this.skyH - 28;
-          if (m.y > this.skyH - 22) m.y = 22;
+          m.y += (m.vy + Math.sin(nowSec * 0.6 + m.phase) * 1.9) * dt;
+          if (m.x > right + 8) m.x = left - 6;
+          if (m.y < 20) m.y = baseY - 16;
+          if (m.y > baseY - 10) m.y = 24;
         }
-        const a = 0.16 + 0.14 * Math.sin(nowSec * 1.1 + m.phase);
+        const a = 0.14 + 0.12 * Math.sin(nowSec * 1.1 + m.phase);
         ctx.fillStyle = isDark
           ? `rgba(254, 232, 165, ${a.toFixed(3)})`
-          : `rgba(225, 162, 56, ${a.toFixed(3)})`;
+          : `rgba(218, 156, 52, ${a.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (scene === "night" || scene === "midautumn") {
+      if (scene === "midautumn") {
+        // Ethereal pale-gold full-moon atmospheric aura softly peeking in the upper-right sky.
+        const mx = Math.min(this.skyW - 96, right - 68);
+        const my = 44;
+        const aura = ctx.createRadialGradient(mx, my, 4, mx, my, 64);
+        aura.addColorStop(0, isDark ? "rgba(254, 236, 178, 0.22)" : "rgba(244, 196, 102, 0.20)");
+        aura.addColorStop(0.42, isDark ? "rgba(253, 220, 140, 0.08)" : "rgba(246, 206, 126, 0.08)");
+        aura.addColorStop(1, "rgba(253, 224, 155, 0)");
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(mx, my, 64, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const starRgb =
+        scene === "midautumn"
+          ? isDark
+            ? "252, 234, 186"
+            : "178, 138, 68"
+          : isDark
+            ? "218, 228, 255"
+            : "106, 122, 186";
       for (const st of this.stars) {
         const tw = staticOnly
-          ? 0.42
-          : 0.22 + 0.45 * (0.5 + 0.5 * Math.sin(nowSec * st.speed + st.phase));
-        ctx.fillStyle = isDark
-          ? `rgba(218, 228, 255, ${tw.toFixed(3)})`
-          : `rgba(99, 114, 178, ${(tw * 0.78).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
-        ctx.fill();
+          ? 0.44
+          : 0.24 + 0.46 * (0.5 + 0.5 * Math.sin(nowSec * st.speed + st.phase));
+        const a = isDark ? tw : tw * 0.72;
+        if (st.glint) {
+          drawStarGlint(ctx, st.x, st.y, st.r, starRgb, a);
+        } else {
+          ctx.fillStyle = `rgba(${starRgb}, ${a.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       if (!staticOnly) {
@@ -1348,8 +1718,8 @@ class ComposerAtmosphereInstance {
             } else {
               const alpha = Math.sin(t * Math.PI) * 0.84;
               const len = Math.hypot(this.meteor.vx, this.meteor.vy) || 1;
-              const tx = this.meteor.x - (this.meteor.vx / len) * 42;
-              const ty = this.meteor.y - (this.meteor.vy / len) * 42;
+              const tx = this.meteor.x - (this.meteor.vx / len) * 44;
+              const ty = this.meteor.y - (this.meteor.vy / len) * 44;
               const mg = ctx.createLinearGradient(this.meteor.x, this.meteor.y, tx, ty);
               mg.addColorStop(
                 0,
@@ -1359,7 +1729,7 @@ class ComposerAtmosphereInstance {
               );
               mg.addColorStop(1, "rgba(180, 198, 255, 0)");
               ctx.strokeStyle = mg;
-              ctx.lineWidth = 1.4;
+              ctx.lineWidth = 1.35;
               ctx.lineCap = "round";
               ctx.beginPath();
               ctx.moveTo(this.meteor.x, this.meteor.y);
@@ -1368,16 +1738,18 @@ class ComposerAtmosphereInstance {
             }
           }
         } else {
-          // Subtle drifting golden osmanthus motes for Mid-Autumn.
-          const fill = isDark ? "rgba(253, 224, 130, 0.72)" : "rgba(217, 154, 42, 0.72)";
+          // Delicate 4-petal golden osmanthus blossoms drifting gently on the autumn night breeze.
           for (const p of this.petals) {
-            p.x += (p.vx + Math.sin(nowSec * 1.2 + p.phase) * 10) * dt;
+            p.x += (p.vx + Math.sin(nowSec * 1.15 + p.phase) * 9) * dt;
             p.y += p.vy * dt;
-            if (p.y > baseY + 4 || p.x > this.skyW + 18)
+            p.rot += p.vrot * 0.65 * dt;
+            if (p.y > baseY + 2 || p.x > this.skyW + 18) {
               Object.assign(p, this.makePetal("midautumn", false));
+            }
             ctx.save();
             ctx.translate(p.x, p.y);
-            drawPetalShape(ctx, "midautumn", p.size, fill);
+            ctx.rotate(p.rot);
+            drawPetalShape(ctx, "midautumn", p.size, isDark, 0.9);
             ctx.restore();
           }
         }
@@ -1387,119 +1759,169 @@ class ComposerAtmosphereInstance {
       const rimColor =
         scene === "midautumn"
           ? isDark
-            ? "rgba(253,224,155,0.48)"
-            : "rgba(217,158,64,0.45)"
+            ? "rgba(253,224,155,0.46)"
+            : "rgba(214,158,66,0.44)"
           : isDark
-            ? "rgba(199,210,254,0.42)"
-            : "rgba(129,140,218,0.38)";
+            ? "rgba(199,210,254,0.40)"
+            : "rgba(129,140,218,0.36)";
       moonRim.addColorStop(0, "rgba(165,180,252,0)");
       moonRim.addColorStop(0.5, rimColor);
       moonRim.addColorStop(1, "rgba(165,180,252,0)");
-      ctx.strokeStyle = moonRim;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.moveTo(left, baseY);
-      ctx.lineTo(right, baseY);
-      ctx.stroke();
+      strokeRoofRim(ctx, g, this.roofContourY, moonRim, 1.25);
     } else if (scene === "fog") {
-      const rgb = isDark ? "196, 212, 232" : "180, 198, 218";
+      // Feathered drifting mist strictly fading to 0 at left/right canvas edges and cleanly above baseY (zero clipped rectangle).
+      const rgb = isDark ? "196, 212, 232" : "178, 198, 220";
       const t = staticOnly ? 12 : nowSec;
-      for (const band of [
-        {
-          ox: ((t * 9) % (this.skyW + 240)) - 120,
-          y: baseY - 12,
-          rx: 190,
-          ry: 26,
-          a: isDark ? 0.14 : 0.34,
-        },
-        {
-          ox: this.skyW - ((t * 6.5) % (this.skyW + 280)) + 120,
-          y: baseY - 24,
-          rx: 230,
-          ry: 32,
-          a: isDark ? 0.1 : 0.26,
-        },
-      ]) {
-        const g = ctx.createRadialGradient(band.ox, band.y, 10, band.ox, band.y, band.rx);
-        g.addColorStop(0, `rgba(${rgb}, ${band.a})`);
-        g.addColorStop(0.6, `rgba(${rgb}, ${(band.a * 0.4).toFixed(3)})`);
-        g.addColorStop(1, `rgba(${rgb}, 0)`);
-        ctx.save();
-        ctx.translate(band.ox, band.y);
-        ctx.scale(1, band.ry / band.rx);
-        ctx.translate(-band.ox, -band.y);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(band.ox, band.y, band.rx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+      const fg = this.scCtx;
+      if (fg) {
+        if (
+          this.skyScratch.width !== this.skyCanvas.width ||
+          this.skyScratch.height !== this.skyCanvas.height
+        ) {
+          this.skyScratch.width = this.skyCanvas.width;
+          this.skyScratch.height = this.skyCanvas.height;
+        }
+        fg.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        fg.globalCompositeOperation = "source-over";
+        fg.clearRect(0, 0, this.skyW, this.skyH);
+        for (const band of [
+          {
+            ox: ((t * 8) % (this.skyW + 220)) - 110,
+            y: baseY - 18,
+            rx: 175,
+            ry: 22,
+            a: isDark ? 0.12 : 0.24,
+          },
+          {
+            ox: this.skyW - ((t * 5.8) % (this.skyW + 240)) + 110,
+            y: baseY - 30,
+            rx: 205,
+            ry: 26,
+            a: isDark ? 0.085 : 0.18,
+          },
+        ]) {
+          const grad = fg.createRadialGradient(band.ox, band.y, 8, band.ox, band.y, band.rx);
+          grad.addColorStop(0, `rgba(${rgb}, ${band.a})`);
+          grad.addColorStop(0.58, `rgba(${rgb}, ${(band.a * 0.36).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${rgb}, 0)`);
+          fg.save();
+          fg.translate(band.ox, band.y);
+          fg.scale(1, band.ry / band.rx);
+          fg.translate(-band.ox, -band.y);
+          fg.fillStyle = grad;
+          fg.beginPath();
+          fg.arc(band.ox, band.y, band.rx, 0, Math.PI * 2);
+          fg.fill();
+          fg.restore();
+        }
+        // Horizontal fade envelope so clouds dissolve softly well before canvas left/right edges.
+        fg.globalCompositeOperation = "destination-in";
+        const hMask = fg.createLinearGradient(0, 0, this.skyW, 0);
+        hMask.addColorStop(0, "rgba(0,0,0,0)");
+        hMask.addColorStop(0.18, "rgba(0,0,0,1)");
+        hMask.addColorStop(0.82, "rgba(0,0,0,1)");
+        hMask.addColorStop(1, "rgba(0,0,0,0)");
+        fg.fillStyle = hMask;
+        fg.fillRect(0, 0, this.skyW, this.skyH);
+        // Bottom fade right at baseY so mist kisses the bezel softly instead of cutting off in a flat line.
+        const vMask = fg.createLinearGradient(0, baseY - 22, 0, baseY + 1);
+        vMask.addColorStop(0, "rgba(0,0,0,1)");
+        vMask.addColorStop(0.75, "rgba(0,0,0,0.45)");
+        vMask.addColorStop(1, "rgba(0,0,0,0)");
+        fg.fillStyle = vMask;
+        fg.fillRect(0, baseY - 22, this.skyW, this.skyH - (baseY - 22));
+        fg.globalCompositeOperation = "source-over";
+        ctx.drawImage(this.skyScratch, 0, 0, this.skyW, this.skyH);
       }
+
+      const mistRim = ctx.createLinearGradient(left, baseY, right, baseY);
+      mistRim.addColorStop(0, `rgba(${rgb}, 0)`);
+      mistRim.addColorStop(0.25, `rgba(${rgb}, ${isDark ? 0.24 : 0.34})`);
+      mistRim.addColorStop(0.75, `rgba(${rgb}, ${isDark ? 0.24 : 0.34})`);
+      mistRim.addColorStop(1, `rgba(${rgb}, 0)`);
+      strokeRoofRim(ctx, g, this.roofContourY, mistRim, 1.15);
     } else if (scene === "sakura" || scene === "autumn") {
-      const fill =
+      // Whisper-thin seasonal rim highlight tracing the curved outer bezel.
+      const rim = ctx.createLinearGradient(left, baseY, right, baseY);
+      const rimMid =
         scene === "sakura"
           ? isDark
-            ? "rgba(249, 168, 212, 0.72)"
-            : "rgba(244, 152, 190, 0.76)"
+            ? "rgba(249, 178, 212, 0.32)"
+            : "rgba(238, 152, 188, 0.38)"
           : isDark
-            ? "rgba(251, 191, 36, 0.74)"
-            : "rgba(226, 154, 42, 0.78)";
+            ? "rgba(248, 196, 82, 0.34)"
+            : "rgba(222, 154, 48, 0.38)";
+      rim.addColorStop(0, "rgba(255,255,255,0)");
+      rim.addColorStop(0.22, rimMid);
+      rim.addColorStop(0.78, rimMid);
+      rim.addColorStop(1, "rgba(255,255,255,0)");
+      strokeRoofRim(ctx, g, this.roofContourY, rim, 1.15);
+
       if (!staticOnly) {
         for (const p of this.petals) {
-          p.x += (p.vx + Math.sin(nowSec * 1.4 + p.phase) * 14) * dt;
+          p.x += (p.vx + Math.sin(nowSec * 1.35 + p.phase) * 12) * dt;
           p.y += p.vy * dt;
           p.rot += p.vrot * dt;
-          p.flip += 2.6 * dt;
-          if (p.y > baseY + 4 || p.x > this.skyW + 18) {
+          p.flip += 2.3 * dt;
+          if (p.y > baseY + 2 || p.x > this.skyW + 18) {
             Object.assign(p, this.makePetal(scene, false));
           }
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
-          ctx.scale(1, 0.45 + 0.55 * Math.abs(Math.cos(p.flip)));
-          drawPetalShape(ctx, scene, p.size, fill);
+          ctx.scale(1, 0.42 + 0.58 * Math.abs(Math.cos(p.flip)));
+          drawPetalShape(ctx, scene, p.size, isDark, 0.92);
           ctx.restore();
         }
       }
+      // Subtle naturally perched petals/leaves resting flush on the curved outer bezel.
       for (const pp of [
-        { u: 0.14, rot: -0.25, size: 4.8 },
-        { u: 0.78, rot: 0.38, size: 5.2 },
-        { u: 0.84, rot: -0.15, size: 4.3 },
+        { u: 0.12, rot: -0.32, size: scene === "autumn" ? 4.4 : 3.9 },
+        { u: 0.79, rot: 0.42, size: scene === "autumn" ? 4.8 : 4.2 },
+        { u: 0.86, rot: -0.18, size: scene === "autumn" ? 3.8 : 3.4 },
       ]) {
+        const px = left + pp.u * span;
+        const py = this.roofContourY(px, g);
         ctx.save();
-        ctx.translate(left + pp.u * span, baseY - 1.8);
+        ctx.translate(px, py - 1.5);
         ctx.rotate(pp.rot);
-        drawPetalShape(ctx, scene, pp.size, fill);
+        ctx.scale(1, 0.74);
+        drawPetalShape(ctx, scene, pp.size, isDark, 0.88);
         ctx.restore();
       }
     } else if (scene === "lunar") {
       if (!staticOnly) {
         for (const sp of this.sparks) {
           sp.y += sp.vy * dt;
-          sp.x += Math.sin(nowSec * 1.1 + sp.phase) * 5 * dt;
+          sp.x += Math.sin(nowSec * 1.1 + sp.phase) * 4.5 * dt;
           if (sp.y < 14) {
             sp.y = baseY - 2;
             sp.x = left + Math.random() * span;
           }
-          const a = 0.48 * Math.min(1, (sp.y - 14) / 36);
-          ctx.fillStyle = isDark
-            ? `rgba(253, 214, 128, ${a.toFixed(3)})`
-            : `rgba(218, 134, 48, ${a.toFixed(3)})`;
+          const a = 0.44 * Math.min(1, (sp.y - 14) / 36);
+          const halo = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, sp.r * 3.4);
+          const rgb = isDark ? "253, 214, 128" : "216, 138, 46";
+          halo.addColorStop(0, `rgba(${rgb}, ${(a * 0.9).toFixed(3)})`);
+          halo.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+          ctx.arc(sp.x, sp.y, sp.r * 3.4, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = isDark
+            ? `rgba(255, 240, 194, ${Math.min(1, a * 1.35).toFixed(3)})`
+            : `rgba(218, 134, 48, ${Math.min(1, a * 1.2).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.r * 0.72, 0, Math.PI * 2);
           ctx.fill();
         }
       }
       const rim = ctx.createLinearGradient(left, baseY, right, baseY);
       rim.addColorStop(0, "rgba(245, 158, 11, 0)");
-      rim.addColorStop(0.25, isDark ? "rgba(251, 191, 36, 0.45)" : "rgba(217, 119, 6, 0.42)");
-      rim.addColorStop(0.75, isDark ? "rgba(248, 113, 113, 0.42)" : "rgba(220, 72, 72, 0.36)");
+      rim.addColorStop(0.25, isDark ? "rgba(251, 191, 36, 0.44)" : "rgba(217, 132, 42, 0.42)");
+      rim.addColorStop(0.75, isDark ? "rgba(244, 116, 108, 0.38)" : "rgba(216, 84, 78, 0.34)");
       rim.addColorStop(1, "rgba(245, 158, 11, 0)");
-      ctx.strokeStyle = rim;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(left, baseY);
-      ctx.lineTo(right, baseY);
-      ctx.stroke();
+      strokeRoofRim(ctx, g, this.roofContourY, rim, 1.3);
     }
 
     for (let i = this.bursts.length - 1; i >= 0; i -= 1) {
@@ -1924,30 +2346,35 @@ class ComposerAtmosphereInstance {
       this.jostleTimer = null;
     }, 260);
 
-    const { left, span, baseY } = this.roofSpan();
+    const g = this.roofSpan();
+    const { left, span } = g;
     const scene = this.atmosphere.scene;
     if (scene === "snow") {
       for (let i = 0; i < SNOW_BINS; i += 1) {
-        this.pile[i] = Math.max(this.basePile[i]! * 0.55, this.pile[i]! * 0.78);
+        this.pile[i] = Math.max(this.basePile[i]! * 0.62, this.pile[i]! * 0.82);
       }
       const rgb = this.isDark ? "226, 240, 255" : "130, 174, 230";
       for (let i = 0; i < 8; i += 1) {
-        this.spawnBurst(left + Math.random() * span, baseY - 3, 2, rgb);
+        const bx = left + Math.random() * span;
+        this.spawnBurst(bx, this.roofContourY(bx, g) - 5, 2, rgb);
       }
     } else if (scene === "rain" || scene === "thunderstorm") {
       for (let i = 0; i < 6; i += 1) {
-        this.splashes.push({ x: left + Math.random() * span, y: baseY, life: 0, maxLife: 0.3 });
+        const bx = left + Math.random() * span;
+        this.splashes.push({ x: bx, y: this.roofContourY(bx, g), life: 0, maxLife: 0.3 });
       }
     } else if (scene === "night") {
       this.spawnMeteor();
     } else if (scene === "lunar") {
       for (let i = 0; i < 6; i += 1) {
-        this.spawnBurst(left + Math.random() * span, baseY - 2, 3, "245, 185, 72");
+        const bx = left + Math.random() * span;
+        this.spawnBurst(bx, this.roofContourY(bx, g) - 2, 3, "245, 185, 72");
       }
     } else if (scene === "sakura" || scene === "autumn") {
       const rgb = scene === "sakura" ? "244, 152, 190" : "234, 170, 50";
       for (let i = 0; i < 5; i += 1) {
-        this.spawnBurst(left + Math.random() * span, baseY - 2, 2, rgb);
+        const bx = left + Math.random() * span;
+        this.spawnBurst(bx, this.roofContourY(bx, g) - 2, 2, rgb);
       }
     } else if (scene === "fog") {
       this.fogClearEnergy = 1;
@@ -1960,28 +2387,30 @@ class ComposerAtmosphereInstance {
     const rect = this.roofHost.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     if (
-      event.clientX < rect.left + 14 ||
-      event.clientX > rect.right - 14 ||
-      event.clientY < rect.top - 12 ||
+      event.clientX < rect.left + 8 ||
+      event.clientX > rect.right - 8 ||
+      event.clientY < rect.top - 16 ||
       event.clientY > rect.top + 8
     ) {
       return;
     }
 
     const xCanvas = event.clientX - rect.left + 16;
-    const { left, span, baseY } = this.roofSpan();
+    const g = this.roofSpan();
+    const { left, span } = g;
     const u = (xCanvas - left) / Math.max(1, span);
     if (u < 0.02 || u > 0.98) return;
 
     const scene = this.atmosphere.scene;
+    const contourY = this.roofContourY(xCanvas, g);
     if (scene === "snow") {
       const bin = Math.min(SNOW_BINS - 1, Math.max(0, Math.round(u * (SNOW_BINS - 1))));
-      if (this.pile[bin]! > 1.0) {
-        const ySurf = baseY - this.pile[bin]!;
+      if (this.pile[bin]! > 1.2) {
+        const ySurf = contourY - this.pile[bin]!;
         for (let k = -4; k <= 4; k += 1) {
           const idx = bin + k;
           if (idx >= 0 && idx < SNOW_BINS) {
-            this.pile[idx] = Math.max(0.55, this.pile[idx]! - 0.35 * Math.exp(-(k * k) / 6));
+            this.pile[idx] = Math.max(0.85, this.pile[idx]! - 0.35 * Math.exp(-(k * k) / 6));
           }
         }
         if (Math.random() < 0.65) {
@@ -1989,9 +2418,14 @@ class ComposerAtmosphereInstance {
         }
       }
     } else if ((scene === "rain" || scene === "thunderstorm") && Math.random() < 0.25) {
-      this.splashes.push({ x: xCanvas, y: baseY, life: 0, maxLife: 0.28 });
+      this.splashes.push({ x: xCanvas, y: contourY, life: 0, maxLife: 0.28 });
     } else if ((scene === "sakura" || scene === "autumn") && Math.random() < 0.22) {
-      this.spawnBurst(xCanvas, baseY - 2, 2, scene === "sakura" ? "244, 152, 190" : "234, 170, 50");
+      this.spawnBurst(
+        xCanvas,
+        contourY - 2,
+        2,
+        scene === "sakura" ? "244, 152, 190" : "234, 170, 50",
+      );
     }
   };
 

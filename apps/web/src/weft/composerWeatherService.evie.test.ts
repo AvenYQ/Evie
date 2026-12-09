@@ -3,10 +3,12 @@ import { DEFAULT_COMPOSER_ATMOSPHERE_CONFIG } from "./composerAtmosphereConfig";
 import {
   detectCityByIp,
   fetchOpenMeteoWeather,
+  filterPresetWeatherCities,
   geocodeWeatherCity,
   mapWmoCodeToScene,
   resolveEffectiveAtmosphere,
   resolveHolidayOverride,
+  searchWeatherCities,
   type LiveWeatherSnapshot,
 } from "./composerWeatherService";
 
@@ -155,5 +157,54 @@ describe("composerWeatherService", () => {
       windSpeedKmh: 11,
       isDay: true,
     });
+  });
+
+  it("supports free city search with Chinese suffix normalization, built-in presets, and multi-candidate results", async () => {
+    // Suffix-normalized preset match works immediately without hitting Open-Meteo (avoids "上海市" -> Illinois, US).
+    const offlineFetch = vi.fn<typeof fetch>(async () => mockJsonResponse({}, false));
+    const shanghai = await geocodeWeatherCity("上海市", offlineFetch);
+    expect(shanghai).toEqual({
+      name: "上海",
+      latitude: 31.2304,
+      longitude: 121.4737,
+      source: "manual",
+    });
+    expect(offlineFetch).not.toHaveBeenCalled();
+
+    // Pinyin / English filtering works immediately on built-in cities.
+    expect(filterPresetWeatherCities("hangzhou")[0]?.name).toBe("杭州");
+    expect(filterPresetWeatherCities("tokyo")[0]?.name).toBe("东京");
+
+    // Global search returns multiple region-labeled candidates and strips "市" before querying Open-Meteo.
+    const requestedUrls: string[] = [];
+    const searchFetch = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      return mockJsonResponse({
+        results: [
+          {
+            name: "朝阳",
+            admin1: "北京市",
+            country: "中国",
+            latitude: 39.9219,
+            longitude: 116.4436,
+          },
+          {
+            name: "朝阳",
+            admin1: "辽宁省",
+            country: "中国",
+            latitude: 41.5734,
+            longitude: 120.4503,
+          },
+        ],
+      });
+    });
+
+    const candidates = await searchWeatherCities("朝阳市", searchFetch);
+    expect(requestedUrls[0]).toContain("name=%E6%9C%9D%E9%98%B3");
+    expect(candidates.map((c) => `${c.name} (${c.region})`)).toEqual([
+      "朝阳 (北京市 · 中国)",
+      "朝阳 (辽宁省 · 中国)",
+    ]);
   });
 });

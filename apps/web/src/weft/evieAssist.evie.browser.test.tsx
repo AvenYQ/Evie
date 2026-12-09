@@ -7,9 +7,14 @@ import "~/index.css";
 import "./evie-assist.css";
 
 import { render } from "../../test/render";
+import { ComposerAtmosphereSettings } from "../product/ComposerAtmosphereSettings";
 import { EvieAssistSettings } from "../product/EvieAssistSettings";
 import { TEXT_GENERATOR_PRESETS, textGeneratorBrand } from "../textGenerators";
 import { ComposerAtmospherePreview } from "./ComposerAtmospherePreview";
+import {
+  getComposerAtmosphereConfig,
+  resetComposerAtmosphereConfigForTests,
+} from "./composerAtmosphereConfig";
 import { ComposerPromptEnhancerButton, useComposerPromptEnhancer } from "./ComposerPromptEnhancer";
 import { EvieTranslatedInlineLabel, EvieTranslatedThinkingEntry } from "./EvieTranslatedContent";
 import { DEFAULT_COMPOSER_ATMOSPHERE_CONFIG } from "./composerAtmosphereConfig";
@@ -416,5 +421,28 @@ describe("Evie assist browser suite", () => {
         providers: [],
       }),
     ).toEqual({ instanceId: customId, model: "models/gemini-3.5-flash-lite" });
+  });
+
+  it("lets users freely pick a weather city from popular presets or search without relying on auto-location", async () => {
+    resetComposerAtmosphereConfigForTests();
+    try {
+      await using _screen = await render(<ComposerAtmosphereSettings />);
+      const pickerTrigger = page.getByRole("button", { name: "Choose weather city" });
+      await expect.element(pickerTrigger).toBeVisible();
+      await userEvent.click(pickerTrigger);
+
+      await expect.element(page.getByText("Popular cities")).toBeVisible();
+      const searchInput = page.getByLabelText("Search weather city");
+      await userEvent.fill(searchInput, "hangzhou");
+      await userEvent.click(page.getByRole("button", { name: /杭州/ }).first());
+
+      await expect.element(pickerTrigger).toHaveTextContent("杭州");
+      expect(getComposerAtmosphereConfig().city).toMatchObject({
+        name: "杭州",
+        source: "manual",
+      });
+    } finally {
+      resetComposerAtmosphereConfigForTests();
+    }
   });
 });

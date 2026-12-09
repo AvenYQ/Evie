@@ -14,6 +14,8 @@ import { EVIE_HOME_DIRECTORY_NAME } from "@t3tools/shared/evieIdentity";
 import { CancellationToken, type Provider, type UpdateInfo } from "electron-updater";
 import type { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
 
+import { downloadMacZipFast, persistDeltaBase, type FastFetchFn } from "./macFastDownload.ts";
+
 declare const __WEFT_APP_NAME__: string | undefined;
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -228,16 +230,52 @@ async function prepareMacUpdate(updater: unknown): Promise<void> {
 
   const zip = NodePath.join(work, "update.zip");
   const unpacked = NodePath.join(work, "unpacked");
+  const baseDir = NodePath.join(Electron.app.getPath("userData"), "evie-update-base");
   await removeDirectory(unpacked);
+  let downloadedBlockmapBytes: Buffer | null = null;
   try {
-    const options: Parameters<ElectronHttpExecutor["download"]>[2] & { resumeExisting: true } = {
-      headers: internals.computeRequestHeaders(provider),
-      cancellationToken: new CancellationToken(),
-      sha512,
-      resumeExisting: true,
-      onProgress: (progress) => internals.emit("download-progress", progress),
-    };
-    await internals.httpExecutor.download(file.url, zip, options);
+    const requestHeaders = internals.computeRequestHeaders(provider);
+    let electronNet: { readonly fetch?: FastFetchFn } | undefined;
+    try {
+      electronNet = (Electron as unknown as { readonly net?: { readonly fetch?: FastFetchFn } })
+        .net;
+    } catch {
+      electronNet = undefined;
+    }
+
+    let fastSucceeded = false;
+    if (electronNet && typeof electronNet.fetch === "function") {
+      try {
+        const fastResult = await downloadMacZipFast({
+          url: file.url,
+          destPath: zip,
+          baseDir,
+          sha512,
+          knownSize: file.info.size,
+          headers: requestHeaders,
+          fetchFn: (targetUrl, init) => electronNet.fetch!(targetUrl, init),
+          onProgress: (progress) => internals.emit("download-progress", progress),
+        });
+        if (fastResult !== null) {
+          fastSucceeded = true;
+          downloadedBlockmapBytes = fastResult.blockmapBytes;
+        }
+      } catch {
+        // Any delta/parallel hiccup falls back seamlessly to electron-updater's resilient downloader.
+      }
+    }
+
+    if (!fastSucceeded) {
+      const options: Parameters<ElectronHttpExecutor["download"]>[2] & { resumeExisting: true } = {
+        headers: requestHeaders,
+        cancellationToken: new CancellationToken(),
+        sha512,
+        resumeExisting: true,
+        onProgress: (progress) => internals.emit("download-progress", progress),
+      };
+      await internals.httpExecutor.download(file.url, zip, options);
+    }
+
     await NodeFSP.mkdir(unpacked);
     await run("/usr/bin/ditto", ["-x", "-k", zip, unpacked]);
     const entries = await NodeFSP.readdir(unpacked);
@@ -254,7 +292,17 @@ async function prepareMacUpdate(updater: unknown): Promise<void> {
     if (shown !== info.version) {
       throw new Error(`the download is version ${shown ?? "unknown"}, not ${info.version}`);
     }
-    await NodeFSP.rm(zip, { force: true });
+    if (downloadedBlockmapBytes !== null) {
+      await persistDeltaBase({
+        baseDir,
+        zipPath: zip,
+        blockmapBytes: downloadedBlockmapBytes,
+        version: info.version,
+        sha512,
+      }).catch(() => NodeFSP.rm(zip, { force: true }));
+    } else {
+      await NodeFSP.rm(zip, { force: true });
+    }
     prepared = { version: info.version, app, work };
   } catch (error) {
     await removeDirectory(unpacked);

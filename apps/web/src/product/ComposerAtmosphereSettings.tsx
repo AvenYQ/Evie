@@ -1,10 +1,18 @@
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-import { LocateFixedIcon, PlayIcon, SquareIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronsUpDownIcon,
+  LocateFixedIcon,
+  MapPinIcon,
+  PlayIcon,
+  SearchIcon,
+  SquareIcon,
+} from "lucide-react";
 
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import {
   Select,
   SelectItem,
@@ -12,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
+import { Spinner } from "../components/ui/spinner";
 import { Switch } from "../components/ui/switch";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { cn } from "../lib/utils";
@@ -22,6 +31,7 @@ import {
   MIN_COMPOSER_GLOW_THICKNESS,
   type ComposerGlowPalette,
   type ComposerWeatherMode,
+  type ResolvedWeatherCity,
   type SidebarRadarStyle,
   type SidebarRadarTint,
   updateComposerAtmosphereConfig,
@@ -30,9 +40,12 @@ import {
 import { ComposerAtmospherePreview } from "../weft/ComposerAtmospherePreview";
 import {
   detectCityByIp,
-  geocodeWeatherCity,
+  filterPresetWeatherCities,
+  PRESET_WEATHER_CITIES,
   refreshLiveWeather,
+  searchWeatherCities,
   useLiveWeatherSnapshot,
+  type WeatherCityCandidate,
 } from "../weft/composerWeatherService";
 
 const WEATHER_MODE_OPTIONS: ReadonlyArray<readonly [ComposerWeatherMode, string | Msg]> = [
@@ -103,8 +116,24 @@ export function ComposerAtmosphereSettings() {
   const config = useComposerAtmosphereConfig();
   const weather = useLiveWeatherSnapshot();
 
-  const [cityInput, setCityInput] = useState(config.city?.name ?? "");
+  const [cityPickerOpen, setCityPickerOpen] = useState(false);
+  const [citySearch, setCitySearch] = useState("");
+  const [remoteSearch, setRemoteSearch] = useState<{
+    readonly query: string;
+    readonly results: ReadonlyArray<WeatherCityCandidate>;
+  } | null>(null);
+  const [remoteDoneQuery, setRemoteDoneQuery] = useState<string | null>(null);
   const [cityStatus, setCityStatus] = useState<"idle" | "busy" | "not-found">("idle");
+  const searchGenRef = useRef(0);
+
+  const trimmedCitySearch = citySearch.trim();
+  const immediateCities = filterPresetWeatherCities(trimmedCitySearch);
+  const searchResults =
+    trimmedCitySearch.length > 0 && remoteSearch?.query === trimmedCitySearch
+      ? remoteSearch.results
+      : immediateCities;
+  const searchingCities =
+    cityPickerOpen && trimmedCitySearch.length > 0 && remoteDoneQuery !== trimmedCitySearch;
 
   const activeModeEntry = WEATHER_MODE_OPTIONS.find(([value]) => value === config.weatherMode);
   const activeModeLabel = activeModeEntry ? m(activeModeEntry[1]) : m(WEATHER_MODE_OPTIONS[0]![1]);
@@ -125,16 +154,37 @@ export function ComposerAtmosphereSettings() {
     "--settings-slider-fill-offset": `${0.5 - thicknessRatio}rem`,
   } as CSSProperties;
 
-  const handleCitySubmit = async () => {
-    const query = cityInput.trim();
-    if (!query) return;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces external Open-Meteo geocoding lookup while built-in cities filter synchronously during render
+  useEffect(() => {
+    if (!cityPickerOpen || !trimmedCitySearch) return;
+    const gen = ++searchGenRef.current;
+    const timer = window.setTimeout(() => {
+      void searchWeatherCities(trimmedCitySearch)
+        .then((results) => {
+          if (searchGenRef.current !== gen) return;
+          setRemoteSearch({ query: trimmedCitySearch, results });
+        })
+        .finally(() => {
+          if (searchGenRef.current === gen) {
+            setRemoteDoneQuery(trimmedCitySearch);
+          }
+        });
+    }, 240);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [cityPickerOpen, trimmedCitySearch]);
+
+  const applySelectedCity = async (candidate: WeatherCityCandidate) => {
+    const resolved: ResolvedWeatherCity = {
+      name: candidate.name,
+      latitude: candidate.latitude,
+      longitude: candidate.longitude,
+      source: "manual",
+    };
+    setCityPickerOpen(false);
+    setCitySearch("");
     setCityStatus("busy");
-    const resolved = await geocodeWeatherCity(query);
-    if (!resolved) {
-      setCityStatus("not-found");
-      return;
-    }
-    setCityInput(resolved.name);
     updateComposerAtmosphereConfig({ city: resolved });
     await refreshLiveWeather({ force: true, cityOverride: resolved });
     setCityStatus("idle");
@@ -147,7 +197,6 @@ export function ComposerAtmosphereSettings() {
       setCityStatus("not-found");
       return;
     }
-    setCityInput(detected.name);
     updateComposerAtmosphereConfig({ city: detected });
     await refreshLiveWeather({ force: true, cityOverride: detected });
     setCityStatus("idle");
@@ -157,7 +206,10 @@ export function ComposerAtmosphereSettings() {
     ? gt`Current: ${{ city: weather.cityName }} · ${{ temp: `${weather.temperatureC}°C` }}`
     : config.city
       ? gt`Selected city: ${{ city: config.city.name }}`
-      : gt`Automatically detects your city without system location prompts.`;
+      : gt`Choose any city manually or auto-detect without system location prompts.`;
+
+  const quickCities = PRESET_WEATHER_CITIES.slice(0, 12);
+  const currentCityLabel = config.city?.name ?? weather?.cityName ?? null;
 
   return (
     <SettingsSection title={gt`Composer atmosphere & glow`}>
@@ -204,36 +256,124 @@ export function ComposerAtmosphereSettings() {
             title={gt`Weather city`}
             description={
               cityStatus === "not-found"
-                ? gt`Could not resolve that city right now. Check the name or try again.`
+                ? gt`Could not detect your city automatically. Pick one manually from the list.`
                 : weatherSummary
             }
             control={
               <div className="flex w-full items-center gap-2 sm:w-auto">
-                <Input
-                  size="sm"
-                  value={cityInput}
-                  onChange={(event) => {
-                    setCityInput(event.currentTarget.value);
-                    if (cityStatus === "not-found") setCityStatus("idle");
+                <Popover
+                  open={cityPickerOpen}
+                  onOpenChange={(open) => {
+                    setCityPickerOpen(open);
+                    if (!open) setCitySearch("");
                   }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void handleCitySubmit();
-                    }
-                  }}
-                  placeholder={gt`Enter city name`}
-                  aria-label={gt`Weather city`}
-                  className="w-full sm:w-36"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={cityStatus === "busy" || cityInput.trim() === ""}
-                  onClick={() => void handleCitySubmit()}
                 >
-                  {gt`Apply`}
-                </Button>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={cityStatus === "busy"}
+                        aria-label={gt`Choose weather city`}
+                        className="w-full justify-between sm:w-48"
+                      />
+                    }
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                      <MapPinIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{currentCityLabel ?? gt`Choose city…`}</span>
+                    </span>
+                    <ChevronsUpDownIcon className="size-3.5 shrink-0 opacity-60" />
+                  </PopoverTrigger>
+                  <PopoverPopup align="end" padding="none" width="md" className="overflow-hidden">
+                    <div className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
+                      <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <input
+                        type="text"
+                        autoFocus
+                        value={citySearch}
+                        onChange={(event) => {
+                          setCitySearch(event.currentTarget.value);
+                          if (cityStatus === "not-found") setCityStatus("idle");
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && searchResults[0]) {
+                            event.preventDefault();
+                            void applySelectedCity(searchResults[0]);
+                          }
+                        }}
+                        placeholder={gt`Search any city (e.g. Shanghai, Tokyo)…`}
+                        aria-label={gt`Search weather city`}
+                        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
+                      />
+                      {searchingCities ? <Spinner size="sm" /> : null}
+                    </div>
+
+                    {citySearch.trim() === "" ? (
+                      <div className="border-b border-border/60 px-3 py-2.5">
+                        <div className="mb-1.5 text-2xs font-medium text-muted-foreground">
+                          {gt`Popular cities`}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {quickCities.map((city) => {
+                            const selected = config.city?.name === city.name;
+                            return (
+                              <button
+                                key={city.id}
+                                type="button"
+                                onClick={() => void applySelectedCity(city)}
+                                className={cn(
+                                  "cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors",
+                                  selected
+                                    ? "border-primary/60 bg-primary/10 font-medium text-foreground"
+                                    : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:bg-accent/60 hover:text-foreground",
+                                )}
+                              >
+                                {city.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="max-h-56 overflow-y-auto p-1.5">
+                      {searchResults.length > 0 ? (
+                        searchResults.map((candidate) => {
+                          const isCurrent =
+                            config.city !== null &&
+                            Math.abs(config.city.latitude - candidate.latitude) < 0.1 &&
+                            Math.abs(config.city.longitude - candidate.longitude) < 0.1;
+                          return (
+                            <button
+                              key={candidate.id}
+                              type="button"
+                              onClick={() => void applySelectedCity(candidate)}
+                              className={cn(
+                                "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                                isCurrent && "bg-accent/70 font-medium",
+                              )}
+                            >
+                              <span className="min-w-0 truncate text-foreground">
+                                {candidate.name}
+                              </span>
+                              <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                                {candidate.region ? <span>{candidate.region}</span> : null}
+                                {isCurrent ? <CheckIcon className="size-3.5 text-primary" /> : null}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                          {searchingCities
+                            ? gt`Searching cities…`
+                            : gt`No matching cities found. Try another spelling.`}
+                        </div>
+                      )}
+                    </div>
+                  </PopoverPopup>
+                </Popover>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -242,7 +382,11 @@ export function ComposerAtmosphereSettings() {
                   title={gt`Auto-detect city`}
                   aria-label={gt`Auto-detect city`}
                 >
-                  <LocateFixedIcon className="size-3.5" />
+                  {cityStatus === "busy" ? (
+                    <Spinner size="sm" />
+                  ) : (
+                    <LocateFixedIcon className="size-3.5" />
+                  )}
                 </Button>
               </div>
             }

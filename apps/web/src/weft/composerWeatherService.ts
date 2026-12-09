@@ -18,6 +18,398 @@ export interface LiveWeatherSnapshot {
   readonly fetchedAt: number;
 }
 
+export interface WeatherCityCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly region: string;
+  readonly latitude: number;
+  readonly longitude: number;
+}
+
+interface PresetWeatherCityEntry extends WeatherCityCandidate {
+  readonly aliases: ReadonlyArray<string>;
+}
+
+const PRESET_WEATHER_CITY_ENTRIES: ReadonlyArray<PresetWeatherCityEntry> = [
+  {
+    id: "cn-shanghai",
+    name: "上海",
+    region: "中国",
+    latitude: 31.2304,
+    longitude: 121.4737,
+    aliases: ["shanghai", "sh", "上海市", "魔都"],
+  },
+  {
+    id: "cn-beijing",
+    name: "北京",
+    region: "中国",
+    latitude: 39.9042,
+    longitude: 116.4074,
+    aliases: ["beijing", "bj", "北京市"],
+  },
+  {
+    id: "cn-hangzhou",
+    name: "杭州",
+    region: "浙江 · 中国",
+    latitude: 30.2741,
+    longitude: 120.1551,
+    aliases: ["hangzhou", "hz", "杭州市"],
+  },
+  {
+    id: "cn-shenzhen",
+    name: "深圳",
+    region: "广东 · 中国",
+    latitude: 22.5431,
+    longitude: 114.0579,
+    aliases: ["shenzhen", "sz", "深圳市"],
+  },
+  {
+    id: "cn-guangzhou",
+    name: "广州",
+    region: "广东 · 中国",
+    latitude: 23.1291,
+    longitude: 113.2644,
+    aliases: ["guangzhou", "gz", "广州市"],
+  },
+  {
+    id: "cn-suzhou",
+    name: "苏州",
+    region: "江苏 · 中国",
+    latitude: 31.299,
+    longitude: 120.5853,
+    aliases: ["suzhou", "苏州市"],
+  },
+  {
+    id: "cn-chengdu",
+    name: "成都",
+    region: "四川 · 中国",
+    latitude: 30.5728,
+    longitude: 104.0668,
+    aliases: ["chengdu", "cd", "成都市"],
+  },
+  {
+    id: "cn-nanjing",
+    name: "南京",
+    region: "江苏 · 中国",
+    latitude: 32.0603,
+    longitude: 118.7969,
+    aliases: ["nanjing", "nj", "南京市"],
+  },
+  {
+    id: "cn-wuhan",
+    name: "武汉",
+    region: "湖北 · 中国",
+    latitude: 30.5928,
+    longitude: 114.3055,
+    aliases: ["wuhan", "wh", "武汉市"],
+  },
+  {
+    id: "cn-chongqing",
+    name: "重庆",
+    region: "中国",
+    latitude: 29.563,
+    longitude: 106.5516,
+    aliases: ["chongqing", "cq", "重庆市"],
+  },
+  {
+    id: "cn-xian",
+    name: "西安",
+    region: "陕西 · 中国",
+    latitude: 34.3416,
+    longitude: 108.9398,
+    aliases: ["xian", "xi'an", "西安市"],
+  },
+  {
+    id: "cn-ningbo",
+    name: "宁波",
+    region: "浙江 · 中国",
+    latitude: 29.8683,
+    longitude: 121.544,
+    aliases: ["ningbo", "nb", "宁波市"],
+  },
+  {
+    id: "cn-jiaxing",
+    name: "嘉兴",
+    region: "浙江 · 中国",
+    latitude: 30.7468,
+    longitude: 120.7555,
+    aliases: ["jiaxing", "jx", "嘉兴市"],
+  },
+  {
+    id: "cn-wuxi",
+    name: "无锡",
+    region: "江苏 · 中国",
+    latitude: 31.4912,
+    longitude: 120.3119,
+    aliases: ["wuxi", "无锡市"],
+  },
+  {
+    id: "cn-tianjin",
+    name: "天津",
+    region: "中国",
+    latitude: 39.0842,
+    longitude: 117.201,
+    aliases: ["tianjin", "tj", "天津市"],
+  },
+  {
+    id: "cn-changsha",
+    name: "长沙",
+    region: "湖南 · 中国",
+    latitude: 28.2282,
+    longitude: 112.9388,
+    aliases: ["changsha", "cs", "长沙市"],
+  },
+  {
+    id: "cn-xiamen",
+    name: "厦门",
+    region: "福建 · 中国",
+    latitude: 24.4798,
+    longitude: 118.0894,
+    aliases: ["xiamen", "xm", "厦门市"],
+  },
+  {
+    id: "cn-qingdao",
+    name: "青岛",
+    region: "山东 · 中国",
+    latitude: 36.0671,
+    longitude: 120.3826,
+    aliases: ["qingdao", "qd", "青岛市"],
+  },
+  {
+    id: "cn-hefei",
+    name: "合肥",
+    region: "安徽 · 中国",
+    latitude: 31.8206,
+    longitude: 117.2272,
+    aliases: ["hefei", "hf", "合肥市"],
+  },
+  {
+    id: "cn-zhengzhou",
+    name: "郑州",
+    region: "河南 · 中国",
+    latitude: 34.7466,
+    longitude: 113.6253,
+    aliases: ["zhengzhou", "zz", "郑州市"],
+  },
+  {
+    id: "cn-fuzhou",
+    name: "福州",
+    region: "福建 · 中国",
+    latitude: 26.0745,
+    longitude: 119.2965,
+    aliases: ["fuzhou", "fz", "福州市"],
+  },
+  {
+    id: "cn-wenzhou",
+    name: "温州",
+    region: "浙江 · 中国",
+    latitude: 27.9938,
+    longitude: 120.6994,
+    aliases: ["wenzhou", "wz", "温州市"],
+  },
+  {
+    id: "cn-dalian",
+    name: "大连",
+    region: "辽宁 · 中国",
+    latitude: 38.914,
+    longitude: 121.6147,
+    aliases: ["dalian", "dl", "大连市"],
+  },
+  {
+    id: "cn-shenyang",
+    name: "沈阳",
+    region: "辽宁 · 中国",
+    latitude: 41.8057,
+    longitude: 123.4315,
+    aliases: ["shenyang", "sy", "沈阳市"],
+  },
+  {
+    id: "cn-harbin",
+    name: "哈尔滨",
+    region: "黑龙江 · 中国",
+    latitude: 45.8038,
+    longitude: 126.5349,
+    aliases: ["harbin", "haerbin", "哈尔滨市"],
+  },
+  {
+    id: "cn-kunming",
+    name: "昆明",
+    region: "云南 · 中国",
+    latitude: 25.0389,
+    longitude: 102.7183,
+    aliases: ["kunming", "km", "昆明市"],
+  },
+  {
+    id: "cn-jinan",
+    name: "济南",
+    region: "山东 · 中国",
+    latitude: 36.6512,
+    longitude: 117.1201,
+    aliases: ["jinan", "jn", "济南市"],
+  },
+  {
+    id: "cn-changzhou",
+    name: "常州",
+    region: "江苏 · 中国",
+    latitude: 31.8112,
+    longitude: 119.9741,
+    aliases: ["changzhou", "常州市"],
+  },
+  {
+    id: "cn-nantong",
+    name: "南通",
+    region: "江苏 · 中国",
+    latitude: 31.9802,
+    longitude: 120.8943,
+    aliases: ["nantong", "南通市"],
+  },
+  {
+    id: "cn-hongkong",
+    name: "香港",
+    region: "中国香港",
+    latitude: 22.3193,
+    longitude: 114.1694,
+    aliases: ["hong kong", "hongkong", "hk", "香港特别行政区"],
+  },
+  {
+    id: "cn-taipei",
+    name: "台北",
+    region: "中国台湾",
+    latitude: 25.033,
+    longitude: 121.5654,
+    aliases: ["taipei", "台北市", "臺北"],
+  },
+  {
+    id: "jp-tokyo",
+    name: "东京",
+    region: "日本",
+    latitude: 35.6762,
+    longitude: 139.6503,
+    aliases: ["tokyo", "jp", "東京都"],
+  },
+  {
+    id: "kr-seoul",
+    name: "首尔",
+    region: "韩国",
+    latitude: 37.5665,
+    longitude: 126.978,
+    aliases: ["seoul", "kr"],
+  },
+  {
+    id: "sg-singapore",
+    name: "新加坡",
+    region: "新加坡",
+    latitude: 1.3521,
+    longitude: 103.8198,
+    aliases: ["singapore", "sg"],
+  },
+  {
+    id: "uk-london",
+    name: "伦敦",
+    region: "英国",
+    latitude: 51.5072,
+    longitude: -0.1276,
+    aliases: ["london", "uk"],
+  },
+  {
+    id: "us-sf",
+    name: "旧金山",
+    region: "美国",
+    latitude: 37.7749,
+    longitude: -122.4194,
+    aliases: ["san francisco", "sf", "bay area"],
+  },
+  {
+    id: "us-ny",
+    name: "纽约",
+    region: "美国",
+    latitude: 40.7128,
+    longitude: -74.006,
+    aliases: ["new york", "nyc", "ny"],
+  },
+  {
+    id: "us-seattle",
+    name: "西雅图",
+    region: "美国",
+    latitude: 47.6062,
+    longitude: -122.3321,
+    aliases: ["seattle", "sea"],
+  },
+  {
+    id: "au-sydney",
+    name: "悉尼",
+    region: "澳大利亚",
+    latitude: -33.8688,
+    longitude: 151.2093,
+    aliases: ["sydney", "au"],
+  },
+];
+
+export const PRESET_WEATHER_CITIES: ReadonlyArray<WeatherCityCandidate> =
+  PRESET_WEATHER_CITY_ENTRIES.map(({ id, name, region, latitude, longitude }) => ({
+    id,
+    name,
+    region,
+    latitude,
+    longitude,
+  }));
+
+function normalizeCityQuery(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  // Strip Chinese administrative suffixes ("上海市" -> "上海", "杭州市" -> "杭州") so Open-Meteo
+  // matches the Chinese city instead of unrelated overseas homonyms (e.g. "上海市" -> Illinois, US).
+  if (/[\u3400-\u9fff]/u.test(trimmed)) {
+    const stripped = trimmed
+      .replace(/(?:特别行政区|自治区|自治州|地区|盟)$/u, "")
+      .replace(/市$/u, "");
+    if (stripped.length >= 2) return stripped;
+  }
+  return trimmed;
+}
+
+export function filterPresetWeatherCities(query: string): ReadonlyArray<WeatherCityCandidate> {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return PRESET_WEATHER_CITIES;
+  const normalized = normalizeCityQuery(query).toLowerCase();
+  return PRESET_WEATHER_CITY_ENTRIES.filter((entry) => {
+    const name = entry.name.toLowerCase();
+    const region = entry.region.toLowerCase();
+    if (name.includes(trimmed) || name.includes(normalized) || region.includes(trimmed)) {
+      return true;
+    }
+    return entry.aliases.some(
+      (alias) => alias.includes(trimmed) || (normalized.length >= 2 && alias.includes(normalized)),
+    );
+  }).map(({ id, name, region, latitude, longitude }) => ({
+    id,
+    name,
+    region,
+    latitude,
+    longitude,
+  }));
+}
+
+function findExactPresetCity(query: string): WeatherCityCandidate | null {
+  const trimmed = query.trim().toLowerCase();
+  const normalized = normalizeCityQuery(query).toLowerCase();
+  if (!trimmed) return null;
+  const matched = PRESET_WEATHER_CITY_ENTRIES.find(
+    (entry) =>
+      entry.name.toLowerCase() === trimmed ||
+      entry.name.toLowerCase() === normalized ||
+      entry.aliases.some((alias) => alias === trimmed || alias === normalized),
+  );
+  if (!matched) return null;
+  return {
+    id: matched.id,
+    name: matched.name,
+    region: matched.region,
+    latitude: matched.latitude,
+    longitude: matched.longitude,
+  };
+}
+
 export interface EffectiveAtmosphereState {
   readonly scene: AtmosphereScene;
   readonly holiday: "winter-fest" | "lunar-new-year" | "mid-autumn" | null;
@@ -330,28 +722,101 @@ export async function detectCityByIp(
   return null;
 }
 
+function formatOpenMeteoRegion(entry: Record<string, unknown>, name: string): string {
+  const parts: string[] = [];
+  const admin1 = typeof entry.admin1 === "string" ? entry.admin1.trim() : "";
+  const country = typeof entry.country === "string" ? entry.country.trim() : "";
+  if (admin1 && admin1 !== name && admin1 !== `${name}市`) {
+    parts.push(admin1);
+  }
+  if (country && !parts.includes(country)) {
+    parts.push(country);
+  }
+  return parts.join(" · ");
+}
+
+export async function searchWeatherCities(
+  query: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<ReadonlyArray<WeatherCityCandidate>> {
+  const trimmed = query.trim();
+  if (!trimmed) return PRESET_WEATHER_CITIES;
+
+  const presetMatches = filterPresetWeatherCities(trimmed);
+  if (typeof fetchImpl !== "function") {
+    return presetMatches;
+  }
+
+  const normalized = normalizeCityQuery(trimmed);
+  const fetchCandidates = async (term: string): Promise<ReadonlyArray<WeatherCityCandidate>> => {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(term)}&count=8&language=zh&format=json`;
+    const data = await fetchJsonWithTimeout(url, fetchImpl);
+    const results = Array.isArray(data?.results) ? data.results : [];
+    const parsed: WeatherCityCandidate[] = [];
+    for (const raw of results) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as Record<string, unknown>;
+      const lat = Number(entry.latitude);
+      const lon = Number(entry.longitude);
+      const name = typeof entry.name === "string" ? entry.name.trim() : "";
+      if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      const region = formatOpenMeteoRegion(entry, name);
+      parsed.push({
+        id: `om:${lat.toFixed(3)},${lon.toFixed(3)}:${name}`,
+        name,
+        region,
+        latitude: lat,
+        longitude: lon,
+      });
+    }
+    return parsed;
+  };
+
+  let remote = await fetchCandidates(normalized);
+  if (remote.length === 0 && normalized !== trimmed) {
+    remote = await fetchCandidates(trimmed);
+  }
+
+  // Merge preset matches first (fast & clean labels), then append non-overlapping global results.
+  const merged: WeatherCityCandidate[] = [...presetMatches];
+  for (const candidate of remote) {
+    const duplicatesExisting = merged.some(
+      (existing) =>
+        Math.abs(existing.latitude - candidate.latitude) < 0.15 &&
+        Math.abs(existing.longitude - candidate.longitude) < 0.15,
+    );
+    if (!duplicatesExisting) {
+      merged.push(candidate);
+    }
+  }
+  return merged.slice(0, 12);
+}
+
 export async function geocodeWeatherCity(
   query: string,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<ResolvedWeatherCity | null> {
   const trimmed = query.trim();
-  if (!trimmed || typeof fetchImpl !== "function") return null;
+  if (!trimmed) return null;
 
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}&count=1&language=zh&format=json`;
-  const data = await fetchJsonWithTimeout(url, fetchImpl);
-  const results = Array.isArray(data?.results) ? data.results : [];
-  const first = results[0] as Record<string, unknown> | undefined;
+  const exactPreset = findExactPresetCity(trimmed);
+  if (exactPreset) {
+    return {
+      name: exactPreset.name,
+      latitude: exactPreset.latitude,
+      longitude: exactPreset.longitude,
+      source: "manual",
+    };
+  }
+
+  const results = await searchWeatherCities(trimmed, fetchImpl);
+  const first = results[0];
   if (!first) return null;
 
-  const lat = Number(first.latitude);
-  const lon = Number(first.longitude);
-  const rawName = typeof first.name === "string" ? first.name.trim() : trimmed;
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-
   return {
-    name: rawName || trimmed,
-    latitude: lat,
-    longitude: lon,
+    name: first.name,
+    latitude: first.latitude,
+    longitude: first.longitude,
     source: "manual",
   };
 }
