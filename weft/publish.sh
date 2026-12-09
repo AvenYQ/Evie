@@ -96,8 +96,26 @@ content_type_for() {
   esac
 }
 
-# 5. 推送提交，再按「草稿创建 → HTTP/1.1 分步重试上传 → 完整性校验 → 原子公开」发布。
-git push origin "HEAD:evie/main"
+# 5. 推送提交（固定 HTTP/1.1 + 3 次重试，避开 macOS LibreSSL HTTP/2 推包偶发 SSL_ERROR_SYSCALL），
+#    再按「草稿创建 → HTTP/1.1 分步重试上传 → 完整性校验 → 原子公开」发布。
+push_evie_main() {
+  local attempt=1
+  local max_attempts=3
+  while [[ "${attempt}" -le "${max_attempts}" ]]; do
+    if git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 push origin "HEAD:evie/main"; then
+      return 0
+    fi
+    if [[ "${attempt}" -lt "${max_attempts}" ]]; then
+      local delay=$((attempt * 3))
+      echo "  ⚠ git push 第 ${attempt}/${max_attempts} 次失败，${delay}s 后重试..." >&2
+      sleep "${delay}"
+    fi
+    attempt=$((attempt + 1))
+  done
+  echo "✗ git push origin HEAD:evie/main 连续 ${max_attempts} 次失败，可稍后执行 weft/publish.sh --resume-upload 续传。" >&2
+  return 1
+}
+push_evie_main
 OFFICIAL="$(git describe --tags --abbrev=0 --match 'v*-nightly.*' HEAD 2>/dev/null || echo 未知)"
 NOTES="$(printf '基于官方 T3 Code %s。\n\nEvie 提交：%s（在 Mac mini 本地打包发布）' "$OFFICIAL" "$(git rev-parse --short HEAD)")"
 
