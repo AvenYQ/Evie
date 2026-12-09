@@ -95,11 +95,11 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   border-radius: 21px;
 }
 
-/* Keep composer surface & attached banners cleanly above the ambient inner glass canvas so frost,
-   sunlight, rain sheen, and mist never wash out text, icons, or the send button. */
+/* Keep composer surface & attached banners cleanly above the ambient glass canvas (z-0)
+   while allowing the thin perimeter glow canvas (z-5) and sky roof canvas (z-22) to frame cleanly. */
 [data-chat-composer-main-surface="true"] > [data-chat-composer-surface="true"],
-[data-chat-composer-form="true"]:has(> .weft-atmo-inner-canvas)
-  > :not(.weft-atmo-inner-canvas):not(.weft-atmo-sky-canvas) {
+[data-chat-composer-form="true"]:has(> .weft-atmo-glass-canvas)
+  > :not(.weft-atmo-glass-canvas):not(.weft-atmo-inner-canvas):not(.weft-atmo-sky-canvas) {
   position: relative;
   z-index: 1;
 }
@@ -177,7 +177,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) .weft-atmo-sky
   bottom: calc(100% - 8px);
 }
 
-.weft-atmo-inner-canvas {
+.weft-atmo-glass-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -187,11 +187,25 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) .weft-atmo-sky
   z-index: 0;
 }
 
+.weft-atmo-inner-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 5;
+}
+
 /* Hide atmosphere overlays when mobile composer is collapsed into a single pill row. */
 [data-chat-composer-main-surface="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
   )
   .weft-atmo-sky-canvas,
+[data-chat-composer-main-surface="true"]:has(
+    > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
+  )
+  .weft-atmo-glass-canvas,
 [data-chat-composer-main-surface="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
   )

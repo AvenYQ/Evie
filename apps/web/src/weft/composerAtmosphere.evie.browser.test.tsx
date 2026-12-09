@@ -117,34 +117,39 @@ describe("composerAtmosphere", () => {
     expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).not.toBe("22px");
   });
 
-  it("mounts sky and inner frost canvases for snow mode and cleans up on dispose", async () => {
+  it("mounts sky, ambient glass, and perimeter glow canvases for snow mode and cleans up on dispose", async () => {
     using fixture = createAtmosphereFixture();
     updateComposerAtmosphereConfig({ weatherMode: "snow" });
 
     const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]");
+    const glass = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]");
     const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
     expect(sky).not.toBeNull();
+    expect(glass).not.toBeNull();
     expect(inner).not.toBeNull();
     expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("snow");
 
     await vi.waitFor(() => {
       expect(hasNonTransparentPixels(sky!)).toBe(true);
-      expect(hasNonTransparentPixels(inner!)).toBe(true);
+      expect(hasNonTransparentPixels(glass!)).toBe(true);
     });
 
     fixture.stop();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-sky]")).toBeNull();
+    expect(fixture.mainSurface.querySelector("[data-weft-atmo-glass]")).toBeNull();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-inner]")).toBeNull();
     expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBeUndefined();
   });
 
-  it("elevates both sky and inner canvases onto the fused form when an attached full-width banner appears", async () => {
+  it("elevates sky, ambient glass, and perimeter glow canvases onto the fused form when an attached full-width banner appears", async () => {
     using fixture = createAtmosphereFixture();
     updateComposerAtmosphereConfig({ weatherMode: "snow" });
 
     const sky = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]");
+    const glass = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]");
     const inner = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
     expect(sky?.parentElement).toBe(fixture.mainSurface);
+    expect(glass?.parentElement).toBe(fixture.mainSurface);
     expect(inner?.parentElement).toBe(fixture.mainSurface);
 
     const attachment = document.createElement("div");
@@ -157,12 +162,14 @@ describe("composerAtmosphere", () => {
 
     await vi.waitFor(() => {
       expect(sky?.parentElement).toBe(fixture.form);
+      expect(glass?.parentElement).toBe(fixture.form);
       expect(inner?.parentElement).toBe(fixture.form);
     });
 
     attachment.remove();
     await vi.waitFor(() => {
       expect(sky?.parentElement).toBe(fixture.mainSurface);
+      expect(glass?.parentElement).toBe(fixture.mainSurface);
       expect(inner?.parentElement).toBe(fixture.mainSurface);
     });
   });

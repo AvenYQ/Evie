@@ -16,7 +16,11 @@ import {
   resetComposerAtmosphereConfigForTests,
 } from "./composerAtmosphereConfig";
 import { ComposerPromptEnhancerButton, useComposerPromptEnhancer } from "./ComposerPromptEnhancer";
-import { EvieTranslatedInlineLabel, EvieTranslatedThinkingEntry } from "./EvieTranslatedContent";
+import {
+  EvieTranslatedInlineLabel,
+  EvieTranslatedThinkingEntry,
+  splitThinkingBlocks,
+} from "./EvieTranslatedContent";
 import { DEFAULT_COMPOSER_ATMOSPHERE_CONFIG } from "./composerAtmosphereConfig";
 import {
   clearEvieTranslationCache,
@@ -421,6 +425,82 @@ describe("Evie assist browser suite", () => {
         providers: [],
       }),
     ).toEqual({ instanceId: customId, model: "models/gemini-3.5-flash-lite" });
+  });
+
+  it("translates settled thinking paragraphs immediately during streaming without re-translating earlier blocks or code fences", async () => {
+    expect(
+      splitThinkingBlocks(
+        "First paragraph.\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\nSecond paragraph.",
+      ),
+    ).toEqual([
+      "First paragraph.",
+      "```ts\nconst a = 1;\n\nconst b = 2;\n```",
+      "Second paragraph.",
+    ]);
+
+    const translatedTexts: string[] = [];
+    const translateMock = vi.fn(async (_env, input) => {
+      translatedTexts.push(input.text);
+      if (input.text.includes("First")) {
+        return { translated: "第一段：检查架构边界与渲染层级。" };
+      }
+      if (input.text.includes("Second")) {
+        return { translated: "第二段：确认融合审批条不被背景遮挡。" };
+      }
+      return { translated: `译文：${input.text}` };
+    });
+
+    using _scope = createAssistScope({
+      enhancePrompt: vi.fn(async () => ({ enhanced: "", contextTags: [] })),
+      translate: translateMock,
+    });
+    updateEvieAssistConfig({
+      thinkingTranslationEnabled: true,
+      translationDisplayMode: "bilingual",
+      translationTargetLocale: "zh",
+    });
+
+    function StreamingThinkingHarness() {
+      const [stage, setStage] = useState<1 | 2>(1);
+      const text =
+        stage === 1
+          ? "First paragraph inspecting architecture boundaries.\n\n```ts\nconst x = 1;\n\nconst y = 2;\n```\n\nSec"
+          : "First paragraph inspecting architecture boundaries.\n\n```ts\nconst x = 1;\n\nconst y = 2;\n```\n\nSecond paragraph confirming fused approval seam visibility.";
+      return (
+        <div className="space-y-2 p-4">
+          <button type="button" onClick={() => setStage(2)}>
+            Finish stream
+          </button>
+          <EvieTranslatedThinkingEntry
+            environmentId={envId}
+            text={text}
+            cwd={undefined}
+            threadRef={undefined}
+            skills={undefined}
+            isStreaming={stage === 1}
+            streamingId="think-inc"
+            headingLevelOffset={2}
+            onUseArtifactTemplate={undefined}
+            onImageExpand={undefined}
+          />
+        </div>
+      );
+    }
+
+    await using _screen = await render(<StreamingThinkingHarness />);
+
+    // Settled paragraph 1 translates immediately while paragraph 2 ("Sec") is still streaming;
+    // the fenced code block is kept verbatim and never sent to the translator.
+    await expect.element(page.getByText(/第一段：检查架构边界与渲染层级。/)).toBeVisible();
+    expect(translatedTexts).toEqual(["First paragraph inspecting architecture boundaries."]);
+
+    // Finishing the stream only translates paragraph 2 and reuses cached paragraph 1 (zero duplicate RPC).
+    await userEvent.click(page.getByRole("button", { name: "Finish stream" }));
+    await expect.element(page.getByText(/第二段：确认融合审批条不被背景遮挡。/)).toBeVisible();
+    expect(translatedTexts).toEqual([
+      "First paragraph inspecting architecture boundaries.",
+      "Second paragraph confirming fused approval seam visibility.",
+    ]);
   });
 
   it("lets users freely pick a weather city from popular presets or search without relying on auto-location", async () => {

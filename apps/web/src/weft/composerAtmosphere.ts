@@ -497,12 +497,12 @@ function watchReducedMotion(onChange: (reduced: boolean) => void): () => void {
 
 class ComposerAtmosphereInstance {
   private readonly skyCanvas: HTMLCanvasElement;
+  private readonly glassCanvas: HTMLCanvasElement;
   private readonly innerCanvas: HTMLCanvasElement;
-  private readonly innerCache: HTMLCanvasElement;
   private readonly skyScratch: HTMLCanvasElement;
   private readonly sCtx: CanvasRenderingContext2D | null;
+  private readonly gCtx: CanvasRenderingContext2D | null;
   private readonly iCtx: CanvasRenderingContext2D | null;
-  private readonly cCtx: CanvasRenderingContext2D | null;
   private readonly scCtx: CanvasRenderingContext2D | null;
   private readonly unobserveSurface: () => void;
   private readonly unwatchReduced: () => void;
@@ -574,16 +574,20 @@ class ComposerAtmosphereInstance {
     this.skyCanvas.dataset.weftAtmoSky = "true";
     this.skyCanvas.setAttribute("aria-hidden", "true");
 
+    this.glassCanvas = document.createElement("canvas");
+    this.glassCanvas.className = "weft-atmo-glass-canvas";
+    this.glassCanvas.dataset.weftAtmoGlass = "true";
+    this.glassCanvas.setAttribute("aria-hidden", "true");
+
     this.innerCanvas = document.createElement("canvas");
     this.innerCanvas.className = "weft-atmo-inner-canvas";
     this.innerCanvas.dataset.weftAtmoInner = "true";
     this.innerCanvas.setAttribute("aria-hidden", "true");
 
-    this.innerCache = document.createElement("canvas");
     this.skyScratch = document.createElement("canvas");
     this.sCtx = this.skyCanvas.getContext("2d");
+    this.gCtx = this.glassCanvas.getContext("2d");
     this.iCtx = this.innerCanvas.getContext("2d");
-    this.cCtx = this.innerCache.getContext("2d");
     this.scCtx = this.skyScratch.getContext("2d");
 
     this.initSnowPile();
@@ -610,8 +614,10 @@ class ComposerAtmosphereInstance {
   ownsNode(node: Node): boolean {
     return (
       node === this.skyCanvas ||
+      node === this.glassCanvas ||
       node === this.innerCanvas ||
       this.skyCanvas.contains(node) ||
+      this.glassCanvas.contains(node) ||
       this.innerCanvas.contains(node)
     );
   }
@@ -781,6 +787,7 @@ class ComposerAtmosphereInstance {
     if (
       nextHost !== this.roofHost ||
       this.skyCanvas.parentElement !== nextHost ||
+      this.glassCanvas.parentElement !== nextHost ||
       this.innerCanvas.parentElement !== nextHost
     ) {
       this.unobserveRoof?.();
@@ -790,7 +797,9 @@ class ComposerAtmosphereInstance {
         nextHost.style.position = "relative";
       }
       nextHost.appendChild(this.skyCanvas);
+      nextHost.appendChild(this.glassCanvas);
       nextHost.appendChild(this.innerCanvas);
+      this.innerCacheDirty = true;
       this.unobserveRoof =
         nextHost !== this.surface
           ? observeResize(nextHost, () => {
@@ -1046,10 +1055,10 @@ class ComposerAtmosphereInstance {
   };
 
   private rebuildInnerCache(): void {
-    if (!this.cCtx || this.cardW <= 0 || this.cardH <= 0) return;
-    this.innerCache.width = Math.max(1, Math.round(this.cardW * this.dpr));
-    this.innerCache.height = Math.max(1, Math.round(this.cardH * this.dpr));
-    const ctx = this.cCtx;
+    if (!this.gCtx || this.cardW <= 0 || this.cardH <= 0) return;
+    this.glassCanvas.width = Math.max(1, Math.round(this.cardW * this.dpr));
+    this.glassCanvas.height = Math.max(1, Math.round(this.cardH * this.dpr));
+    const ctx = this.gCtx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.cardW, this.cardH);
 
@@ -1062,7 +1071,9 @@ class ComposerAtmosphereInstance {
     const isDark = this.isDark;
     const isCraft = this.isCraft;
     const strength = isCraft ? 0.72 : 1.0;
-    const topSafe = isCraft ? 22 : 0;
+    // On unfused Evie Craft, reserve top 22px for the engraved platen paper ruler;
+    // when fused with an approval drawer above, the ruler sits below the divider so top corners stay flush.
+    const topSafe = isCraft && this.innerHost === this.surface ? 22 : 0;
     const w = this.cardW;
     const h = this.cardH;
 
@@ -1108,8 +1119,8 @@ class ComposerAtmosphereInstance {
       // 2. Render ultra-fine crystalline window-pane ice-fern dendrites into a scratch layer,
       //    then dissolve cleanly with a smooth corner-hugging radial mask so needles never end abruptly.
       const frostLayer = document.createElement("canvas");
-      frostLayer.width = this.innerCache.width;
-      frostLayer.height = this.innerCache.height;
+      frostLayer.width = this.glassCanvas.width;
+      frostLayer.height = this.glassCanvas.height;
       const fCtx = frostLayer.getContext("2d");
       if (fCtx) {
         fCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1185,8 +1196,8 @@ class ComposerAtmosphereInstance {
         // Soft corner-hugging radial alpha mask so crystal tips dissolve seamlessly into clean glass.
         fCtx.globalCompositeOperation = "destination-in";
         const maskCanvas = document.createElement("canvas");
-        maskCanvas.width = this.innerCache.width;
-        maskCanvas.height = this.innerCache.height;
+        maskCanvas.width = this.glassCanvas.width;
+        maskCanvas.height = this.glassCanvas.height;
         const mCtx = maskCanvas.getContext("2d");
         if (mCtx) {
           mCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1269,8 +1280,8 @@ class ComposerAtmosphereInstance {
       ctx.fillRect(0, 0, w, h);
 
       const shaftLayer = document.createElement("canvas");
-      shaftLayer.width = this.innerCache.width;
-      shaftLayer.height = this.innerCache.height;
+      shaftLayer.width = this.glassCanvas.width;
+      shaftLayer.height = this.glassCanvas.height;
       const shCtx = shaftLayer.getContext("2d");
       if (shCtx) {
         shCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1956,13 +1967,13 @@ class ComposerAtmosphereInstance {
       this.fogClearEnergy = Math.max(0, this.fogClearEnergy - dt * 0.35);
     }
 
-    if (this.atmosphere.scene !== "none") {
-      ctx.save();
-      if (this.atmosphere.scene === "fog" && this.fogClearEnergy > 0.01) {
-        ctx.globalAlpha = Math.max(0.22, 1 - this.fogClearEnergy * 0.72);
-      }
-      ctx.drawImage(this.innerCache, 0, 0, this.cardW, this.cardH);
-      ctx.restore();
+    // Drive ambient glass layer opacity directly via compositor without 60fps full-card blitting.
+    const nextGlassOpacity =
+      this.atmosphere.scene === "fog" && this.fogClearEnergy > 0.01
+        ? Math.max(0.22, 1 - this.fogClearEnergy * 0.72).toFixed(3)
+        : "";
+    if (this.glassCanvas.style.opacity !== nextGlassOpacity) {
+      this.glassCanvas.style.opacity = nextGlassOpacity;
     }
 
     // Smoothly crossfade working orbit glow and approval champagne breathing arc.
@@ -2474,6 +2485,7 @@ class ComposerAtmosphereInstance {
     this.unobserveRoof?.();
     this.unwatchReduced();
     this.skyCanvas.remove();
+    this.glassCanvas.remove();
     this.innerCanvas.remove();
     delete this.roofHost.dataset.weftAtmoJostle;
     delete this.surface.dataset.weftAtmosphereScene;
