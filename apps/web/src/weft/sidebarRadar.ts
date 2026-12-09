@@ -112,7 +112,8 @@ function ensureLayer(row: HTMLElement, doc: Document): HTMLElement {
   layer.className = "weft-radar-layer";
   layer.dataset.weftRadarLayer = "true";
   layer.setAttribute("aria-hidden", "true");
-  row.prepend(layer);
+  // Append rather than prepend so decorative spans never shift :first-child layout hooks.
+  row.append(layer);
   return layer;
 }
 

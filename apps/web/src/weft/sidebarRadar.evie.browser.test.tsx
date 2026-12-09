@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import "./sidebar-compact.css";
 import {
   resetComposerAtmosphereConfigForTests,
   updateComposerAtmosphereConfig,
@@ -154,27 +155,77 @@ describe("sidebarRadar", () => {
     expect(fixture.workingRow.querySelector("[data-weft-radar-layer]")).toBeNull();
   });
 
-  it("clips the folder-row radar layer to the offset capsule bounds on skins with a guide groove", () => {
+  it("clips folder-row radar glow right of the tree guide and inside right bounds across default and groove skins", () => {
     using fixture = createSidebarRadarFixture();
     fixture.workingRow.dataset.sidebarParent = "folder:demo";
     fixture.workingRow.style.height = "40px";
-    document.documentElement.style.setProperty("--weft-capsule-inset-left", "22px");
+
+    const layer = fixture.workingRow.querySelector<HTMLElement>("[data-weft-radar-layer]")!;
+    expect(layer).not.toBeNull();
+    const rowRect = fixture.workingRow.getBoundingClientRect();
+
+    // Default skin (no --weft-capsule-inset-left): still stays strictly right of the 15.5px guide line.
+    const defaultRect = layer.getBoundingClientRect();
+    expect(Math.abs(defaultRect.left - (rowRect.left + 22))).toBeLessThan(0.5);
+    expect(Math.abs(defaultRect.right - (rowRect.right - 2))).toBeLessThan(0.5);
+    expect(Math.abs(defaultRect.top - (rowRect.top + 2))).toBeLessThan(0.5);
+    expect(Math.abs(defaultRect.bottom - (rowRect.bottom - 2))).toBeLessThan(0.5);
+    expect(getComputedStyle(layer).maskImage).toContain("linear-gradient");
+
+    // Unselected working row dials down the bottom mist wash to avoid a floating half-box look.
+    expect(Number.parseFloat(getComputedStyle(layer, "::after").opacity)).toBeLessThan(0.6);
+
+    // Groove skin with an even wider capsule inset (e.g. 26px) expands the left clip accordingly.
+    document.documentElement.style.setProperty("--weft-capsule-inset-left", "26px");
     document.documentElement.style.setProperty("--weft-capsule-radius", "8px");
-
     try {
-      const layer = fixture.workingRow.querySelector<HTMLElement>("[data-weft-radar-layer]")!;
-      expect(layer).not.toBeNull();
-      const rowRect = fixture.workingRow.getBoundingClientRect();
-      const layerRect = layer.getBoundingClientRect();
-
-      expect(Math.abs(layerRect.left - (rowRect.left + 22))).toBeLessThan(0.5);
-      expect(Math.abs(layerRect.right - rowRect.right)).toBeLessThan(0.5);
-      expect(Math.abs(layerRect.top - (rowRect.top + 2))).toBeLessThan(0.5);
-      expect(Math.abs(layerRect.bottom - (rowRect.bottom - 2))).toBeLessThan(0.5);
+      const grooveRect = layer.getBoundingClientRect();
+      expect(Math.abs(grooveRect.left - (rowRect.left + 26))).toBeLessThan(0.5);
       expect(getComputedStyle(layer).borderTopLeftRadius).toBe("8px");
     } finally {
       document.documentElement.style.removeProperty("--weft-capsule-inset-left");
       document.documentElement.style.removeProperty("--weft-capsule-radius");
     }
+  });
+
+  it("keeps short titles left-aligned on multiline flex-col working rows when the radar layer attaches", () => {
+    using fixture = createSidebarRadarFixture();
+
+    const row = document.createElement("div");
+    row.dataset.sidebarRow = "thread:short-working";
+    row.dataset.sidebarParent = "folder:pane";
+    row.dataset.weftRadarState = "working";
+    row.className = "flex-col";
+    row.style.display = "flex";
+    row.style.justifyContent = "center";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.style.display = "flex";
+    titleWrap.style.alignItems = "center";
+    const title = document.createElement("span");
+    title.dataset.threadTitle = "";
+    title.textContent = "增加背景虚化选项";
+    const status = document.createElement("span");
+    status.dataset.weftRowStatus = "working";
+    status.style.marginLeft = "auto";
+    status.textContent = "工作中";
+    titleWrap.append(title, status);
+    row.append(titleWrap);
+    fixture.sidebar.appendChild(row);
+
+    // Trigger reconcile for the newly appended row.
+    updateComposerAtmosphereConfig({ sidebarRadarEnabled: true });
+
+    const layer = row.querySelector<HTMLElement>("[data-weft-radar-layer]")!;
+    expect(layer).not.toBeNull();
+    // Radar layer is appended, never prepended ahead of the title container.
+    expect(row.firstElementChild).toBe(titleWrap);
+
+    const rowRect = row.getBoundingClientRect();
+    const titleWrapRect = titleWrap.getBoundingClientRect();
+    const titleRect = title.getBoundingClientRect();
+    // Title wrapper fills the padded row width (flex: 1) and stays left-aligned at x + 30px.
+    expect(Math.abs(titleRect.left - (rowRect.left + 30))).toBeLessThan(1.5);
+    expect(titleWrapRect.width).toBeGreaterThan(rowRect.width - 42);
   });
 });

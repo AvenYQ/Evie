@@ -280,10 +280,11 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   &.flex-col {
     flex-direction: row;
     align-items: center;
+    justify-content: flex-start;
     gap: 7px;
   }
 
-  &.flex-col > div:first-child {
+  &.flex-col > div:first-of-type {
     flex: 1;
     min-width: 0;
   }
@@ -309,7 +310,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 
   /* Idle timestamps are plain spans. Status indicators carry different markup. */
-  & > div:first-child > span.min-w-8 > span.tabular-nums > span.text-xs:not(.inline-flex) {
+  & > div:first-of-type > span.min-w-8 > span.tabular-nums > span.text-xs:not(.inline-flex) {
     display: none;
   }
 }

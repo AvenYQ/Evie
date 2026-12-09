@@ -185,7 +185,7 @@ html.dark [data-weft-motion] {
 }
 
 /* Hover nudge: unselected rows lean a little toward the pointer; the active row stays steady. */
-[data-weft-motion] [data-sidebar-row][data-sidebar-parent^="folder:"] > div:first-child {
+[data-weft-motion] [data-sidebar-row][data-sidebar-parent^="folder:"] > div:first-of-type {
   transition: translate var(--weft-dur-hover) var(--weft-ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -194,7 +194,7 @@ html.dark [data-weft-motion] {
       :not([aria-current]),
       [aria-current="false"]
     ):hover
-    > div:first-child {
+    > div:first-of-type {
     translate: 2px 0;
   }
 }
@@ -1038,7 +1038,7 @@ html
   [data-slot="sheet-popup"] {
     transition-property: opacity;
   }
-  [data-weft-motion] [data-sidebar-row] > div:first-child {
+  [data-weft-motion] [data-sidebar-row] > div:first-of-type {
     transition: none;
     translate: none;
   }
