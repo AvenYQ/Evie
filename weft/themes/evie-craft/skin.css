@@ -95,13 +95,6 @@
   --cf-thumb-shadow:
     inset 0 0 0 0.5px rgb(var(--cf-ink) / 18%), inset 0 -1px 1px rgb(var(--cf-ink) / 8%);
   --cf-code-sep: rgb(var(--cf-ink) / 8%);
-  --cf-header-slot-bg: #dededc;
-  --cf-header-shade: linear-gradient(
-    180deg,
-    rgb(0 0 0 / 7%) 0,
-    rgb(0 0 0 / 2.5%) 4px,
-    transparent 13px
-  );
 
   /* Shared Weft tokens (sidebar tick, caret, suggestion motion & banner fusion) */
   --weft-tick-color: #242426;
@@ -180,13 +173,6 @@
   --cf-thumb-hover: #46464b;
   --cf-thumb-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 10%);
   --cf-code-sep: rgb(255 255 255 / 7%);
-  --cf-header-slot-bg: #0b0b0c;
-  --cf-header-shade: linear-gradient(
-    180deg,
-    rgb(0 0 0 / 38%) 0,
-    rgb(0 0 0 / 12%) 4px,
-    transparent 13px
-  );
 
   --weft-tick-color: #d0cfcb;
   --weft-suggestion-secondary: #f5e8cc;
@@ -200,7 +186,7 @@
   --weft-composer-main-bg: var(--cf-paper);
 }
 
-/* ===== 2. Workstation Frame (One Housing, Recessed Chat Well) ===== */
+/* ===== 2. Workstation Frame (Unified L1 Housing + Recessed L0 Content Well) ===== */
 
 [data-slot="sidebar-wrapper"],
 [data-slot="sidebar-container"] {
@@ -208,38 +194,116 @@
   border: 0 !important;
 }
 
+/* Flush to top edge so the sidebar and main topbar form one continuous L1 matte housing. */
 [data-slot="sidebar-container"] {
-  padding: var(--cf-gap) 0 var(--cf-gap) var(--cf-gap) !important;
+  padding: 0 0 var(--cf-gap) var(--cf-gap) !important;
 }
 
 [data-slot="sidebar-inner"] {
-  --workspace-topbar-height: calc(var(--cf-bar) - 2 * var(--cf-gap));
   border-radius: 0 !important;
   box-shadow: none !important;
 }
 
 [data-slot="sidebar-inset"] {
-  --workspace-topbar-height: calc(var(--cf-bar) - 2 * var(--cf-gap));
-  margin: var(--cf-gap);
-  height: calc(100svh - 2 * var(--cf-gap));
+  --cf-well-top: var(--cf-bar);
+  margin: 0 !important;
+  padding: 0 var(--cf-gap) var(--cf-gap) var(--cf-gap) !important;
+  height: 100svh;
   min-height: 0 !important;
   overflow: hidden;
-  border-radius: var(--cf-r-lg) !important;
+  background: var(--sidebar) !important;
+  border-radius: 0 !important;
   box-shadow: none !important;
 }
 
-[data-slot="sidebar-inner"] .fixed,
-[data-slot="sidebar-inset"] .fixed {
-  --workspace-topbar-height: var(--cf-bar);
+/* Fallback for headerless routes (e.g. non-Electron minimal pages) so the well never slices empty content. */
+[data-slot="sidebar-inset"]:not(
+  :has(
+    [data-chat-header],
+    [data-right-panel-tabbar],
+    header[class*="h-[var(--workspace-topbar-height)]"],
+    div.drag-region[class*="h-[var(--workspace-topbar-height)]"]
+  )
+) {
+  --cf-well-top: var(--cf-gap);
+  padding-top: var(--cf-gap) !important;
 }
 
-/* Recessed well rim floats over content so scrolled text tucks cleanly behind the bevel */
+/* Unify every topbar strip with the sidebar housing and drop any redundant bottom divider. */
+[data-chat-workspace-layout],
+[data-slot="sidebar-inset"] > div.bg-background,
+[data-preview-panel-mode="inline"] {
+  background: var(--sidebar) !important;
+}
+
+[data-chat-header],
+[data-right-panel-tabbar],
+[data-slot="sidebar-inset"] header[class*="h-[var(--workspace-topbar-height)]"],
+[data-slot="sidebar-inset"] div.drag-region[class*="h-[var(--workspace-topbar-height)]"] {
+  background: var(--sidebar) !important;
+  border-bottom-color: transparent !important;
+}
+
+[data-chat-column] > [data-chat-header] + div,
+[data-right-panel-surface-content],
+[data-slot="sidebar-inset"] header[class*="h-[var(--workspace-topbar-height)]"] + *,
+[data-slot="sidebar-inset"] div.drag-region[class*="h-[var(--workspace-topbar-height)]"] + * {
+  background: var(--background);
+}
+
+/* Keep the split divider strictly inside the recessed well so the L1 topbar stays unbroken. */
+[data-preview-panel-mode="inline"] {
+  border-left-color: transparent !important;
+}
+
+[data-preview-panel-mode="inline"][data-preview-panel-maximized="false"]:not(
+    [data-workspace-unavailable="true"]
+  )
+  [data-right-panel-surface-content] {
+  border-left: 1px solid var(--border);
+}
+
+/* Carve the recessed L0 well strictly below the unified topbar: ::before masks the four 10px
+   outer corner triangles into var(--sidebar) and ::after floats the machined inner bevel on top. */
+[data-slot="sidebar-inset"]::before {
+  content: "";
+  position: absolute;
+  inset: var(--cf-well-top) var(--cf-gap) var(--cf-gap) var(--cf-gap);
+  z-index: 46;
+  pointer-events: none;
+  background:
+    radial-gradient(
+        circle var(--cf-r-lg) at var(--cf-r-lg) var(--cf-r-lg),
+        transparent calc(var(--cf-r-lg) - 0.5px),
+        var(--sidebar) var(--cf-r-lg)
+      )
+      top left / var(--cf-r-lg) var(--cf-r-lg) no-repeat,
+    radial-gradient(
+        circle var(--cf-r-lg) at 0 var(--cf-r-lg),
+        transparent calc(var(--cf-r-lg) - 0.5px),
+        var(--sidebar) var(--cf-r-lg)
+      )
+      top right / var(--cf-r-lg) var(--cf-r-lg) no-repeat,
+    radial-gradient(
+        circle var(--cf-r-lg) at var(--cf-r-lg) 0,
+        transparent calc(var(--cf-r-lg) - 0.5px),
+        var(--sidebar) var(--cf-r-lg)
+      )
+      bottom left / var(--cf-r-lg) var(--cf-r-lg) no-repeat,
+    radial-gradient(
+        circle var(--cf-r-lg) at 0 0,
+        transparent calc(var(--cf-r-lg) - 0.5px),
+        var(--sidebar) var(--cf-r-lg)
+      )
+      bottom right / var(--cf-r-lg) var(--cf-r-lg) no-repeat;
+}
+
 [data-slot="sidebar-inset"]::after {
   content: "";
   position: absolute;
-  inset: 0;
-  z-index: 40;
-  border-radius: inherit;
+  inset: var(--cf-well-top) var(--cf-gap) var(--cf-gap) var(--cf-gap);
+  z-index: 46;
+  border-radius: var(--cf-r-lg);
   pointer-events: none;
   box-shadow: var(--cf-inset-rim);
 }
@@ -271,54 +335,6 @@
 [data-slot="sidebar-rail"]:hover::after {
   height: 27px !important;
   opacity: 1;
-}
-
-/* Scroll-linked paper slot under the chat header (compositor-only opacity, zero backdrop blur pass) */
-[data-chat-column] {
-  timeline-scope: --cf-chat;
-}
-[data-chat-column] .messages-timeline-scroll {
-  scroll-timeline: --cf-chat y;
-}
-[data-chat-header] {
-  z-index: 20;
-}
-[data-chat-header]::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  pointer-events: none;
-  background: var(--cf-header-slot-bg);
-  box-shadow: var(--cf-groove-shadow);
-  opacity: 0;
-  animation: cf-header-slot linear both;
-  animation-timeline: --cf-chat;
-  animation-range: 0px 44px;
-}
-[data-chat-header]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  height: 13px;
-  pointer-events: none;
-  background: var(--cf-header-shade);
-  opacity: 0;
-  animation: cf-header-slot linear both;
-  animation-timeline: --cf-chat;
-  animation-range: 0px 44px;
-}
-@keyframes cf-header-slot {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 /* ===== 3. Quiet Tactile Sidebar ===== */
