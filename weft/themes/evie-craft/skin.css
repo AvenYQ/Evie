@@ -363,7 +363,13 @@
   font-weight: 400 !important;
 }
 
-/* Search well */
+/* Search well: align top edge flush with the recessed chat well below the unified topbar */
+[data-app-sidebar] [data-sidebar="group"]:has(input[type="search"][role="combobox"]) {
+  padding-block: 0 4px !important;
+}
+[data-app-sidebar] [data-sidebar="group"] > div:has(> div input[type="search"][role="combobox"]) {
+  height: 36px !important;
+}
 [data-app-sidebar] div.rounded-md:has(input[type="search"][role="combobox"]) {
   background: var(--cf-well) !important;
   box-shadow: var(--cf-well-shadow) !important;
