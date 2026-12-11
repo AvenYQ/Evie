@@ -25,6 +25,12 @@ import { Switch } from "../components/ui/switch";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { cn } from "../lib/utils";
 import {
+  formatClockHour,
+  getLocalClockHour,
+  SOLAR_TIME_PRESETS,
+  type SolarTimePreset,
+} from "../weft/solarSky";
+import {
   MAX_COMPOSER_GLOW_SPEED,
   MAX_COMPOSER_GLOW_THICKNESS,
   MIN_COMPOSER_GLOW_SPEED,
@@ -50,19 +56,25 @@ import {
 
 const WEATHER_MODE_OPTIONS: ReadonlyArray<readonly [ComposerWeatherMode, string | Msg]> = [
   ["auto", msg("Auto (city weather)")],
+  ["clear", msg("Clear sky (24h solar & lunar)")],
+  ["fog", msg("Fog & mist")],
+  ["rain", msg("Light rain")],
+  ["storm", msg("Thunderstorm")],
+  ["snow", msg("Snow & frost")],
   ["holiday-only", msg("Holidays only")],
-  ["snow", msg("Snow & frost crystals")],
-  ["rain", msg("Rain & glass droplets")],
-  ["thunderstorm", msg("Thunderstorm")],
-  ["sunny", msg("Sunny window light")],
-  ["night", msg("Starry night")],
-  ["fog", msg("Morning mist")],
-  ["sakura", msg("Spring sakura breeze")],
-  ["autumn", msg("Autumn ginkgo breeze")],
   ["lunar", msg("Lunar New Year filigree")],
   ["midautumn", msg("Mid-Autumn moonlight")],
   ["off", msg("Off")],
 ];
+
+const TIME_PRESET_LABELS: Readonly<Record<SolarTimePreset["id"], string | Msg>> = {
+  dawn: msg("Dawn"),
+  noon: msg("Noon"),
+  afternoon: msg("Afternoon"),
+  sunset: msg("Sunset"),
+  "blue-hour": msg("Blue hour"),
+  night: msg("Night"),
+};
 
 const GLOW_PALETTE_OPTIONS: ReadonlyArray<{
   readonly id: ComposerGlowPalette;
@@ -137,6 +149,14 @@ export function ComposerAtmosphereSettings() {
 
   const activeModeEntry = WEATHER_MODE_OPTIONS.find(([value]) => value === config.weatherMode);
   const activeModeLabel = activeModeEntry ? m(activeModeEntry[1]) : m(WEATHER_MODE_OPTIONS[0]![1]);
+
+  const effectivePreviewHour =
+    config.timeOverrideHour !== null ? config.timeOverrideHour : getLocalClockHour();
+  const timeRatio = Math.max(0, Math.min(1, effectivePreviewHour / 23.75));
+  const timeSliderStyle = {
+    "--settings-slider-progress": `${timeRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - timeRatio}rem`,
+  } as CSSProperties;
 
   const speedRatio =
     (config.glowSpeed - MIN_COMPOSER_GLOW_SPEED) /
@@ -220,9 +240,9 @@ export function ComposerAtmosphereSettings() {
       <SettingsRow
         devicePreference
         title={gt`Window-sill weather`}
-        description={gt`Link the composer roof and glass corners to your local weather, seasonal breezes, or preview any scene manually.`}
+        description={gt`Turn the composer into a south-facing indoor window synced to local weather and 24-hour sunlight, or preview any scene manually.`}
         control={
-          <div className="w-full sm:w-48">
+          <div className="w-full sm:w-52">
             <Select
               value={config.weatherMode}
               onValueChange={(value) => {
@@ -248,6 +268,79 @@ export function ComposerAtmosphereSettings() {
           </div>
         }
       />
+
+      {config.weatherMode !== "off" ? (
+        <SettingsRow
+          devicePreference
+          title={gt`Window sunlight time`}
+          description={gt`Follow your local clock automatically, or preview any time of day from dawn to midnight.`}
+          control={
+            <div className="flex w-full flex-col items-end gap-2 sm:w-72">
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                <button
+                  type="button"
+                  aria-pressed={config.timeOverrideHour === null}
+                  onClick={() => updateComposerAtmosphereConfig({ timeOverrideHour: null })}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
+                    config.timeOverrideHour === null
+                      ? "border-primary/60 bg-primary/10 text-foreground shadow-2xs"
+                      : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:text-foreground",
+                  )}
+                >
+                  {gt`Auto`}
+                </button>
+                {SOLAR_TIME_PRESETS.map((preset) => {
+                  const selected =
+                    config.timeOverrideHour !== null &&
+                    Math.abs(config.timeOverrideHour - preset.hour) < 0.15;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        updateComposerAtmosphereConfig({ timeOverrideHour: preset.hour })
+                      }
+                      className={cn(
+                        "inline-flex cursor-pointer items-center rounded-full border px-2 py-0.5 text-2xs font-medium transition-colors",
+                        selected
+                          ? "border-primary/60 bg-primary/10 text-foreground shadow-2xs"
+                          : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:text-foreground",
+                      )}
+                    >
+                      {m(TIME_PRESET_LABELS[preset.id])}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex w-full items-center gap-2.5">
+                <input
+                  type="range"
+                  className="settings-slider min-w-0 flex-1"
+                  min={0}
+                  max={23.75}
+                  step={0.25}
+                  value={Math.min(23.75, Math.round(effectivePreviewHour * 4) / 4)}
+                  style={timeSliderStyle}
+                  aria-label={gt`Window sunlight time`}
+                  onChange={(event) => {
+                    const next = Number.parseFloat(event.currentTarget.value);
+                    if (Number.isFinite(next)) {
+                      updateComposerAtmosphereConfig({ timeOverrideHour: next });
+                    }
+                  }}
+                />
+                <output className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-2xs font-medium tabular-nums text-foreground">
+                  {config.timeOverrideHour === null
+                    ? gt`Auto`
+                    : formatClockHour(config.timeOverrideHour)}
+                </output>
+              </div>
+            </div>
+          }
+        />
+      ) : null}
 
       {config.weatherMode === "auto" ? (
         <>

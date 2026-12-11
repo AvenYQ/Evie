@@ -1,8 +1,11 @@
-/* Evie Composer Atmosphere:
+/* Evie Composer Atmosphere — Indoor Window Pane (室内一扇窗):
  * 1) Concentric double-bezel soft-halo shell for default & Evie themes (inner 22px + 4px bezel = 26px outer)
  *    while preserving Evie 工艺 (evie-craft) matte paper sheet & third-party skins untouched.
- * 2) Three-layer window-sill canvas overlays (sky+roof above outer shell, cached inner-corner glass textures +
- *    rotating running-state border glow strictly clipped inside the composer card). */
+ * 2) Three physical optical planes (all pointer-events: none, zero gimmicks):
+ *    - Plane 1: Exterior sky (.weft-atmo-sky-canvas) extending above/around top bezel.
+ *    - Plane 2: Solid window frame bezel ring (.weft-atmo-inner-canvas, clipped strictly with evenodd)
+ *      + transparent glass surface (.weft-atmo-glass-canvas + .weft-atmo-glass-mid-canvas, z-0 below text/toolbar).
+ *    - Plane 3: Indoor floor/desk projection (.weft-atmo-floor-canvas, z--1 behind composer bezel). */
 
 :root {
   --weft-bezel-inner-bg: #ffffff;
@@ -41,6 +44,12 @@ html[data-weft][data-theme-id="evie"].dark {
   --weft-bezel-drop: rgb(0 0 0 / 66%);
 }
 
+/* Ensure composer shell establishes an isolated stacking context for the behind-bezel floor projection. */
+[data-slot="composer-shell"] {
+  position: relative;
+  isolation: isolate;
+}
+
 /* Concentric double-bezel soft-halo shell for default & Evie themes only. */
 html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) {
   --weft-composer-radius: 22px;
@@ -77,9 +86,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
     0 0 0 5px var(--weft-bezel-channel),
     0 0 0 6px var(--weft-bezel-outer-edge),
     0 12px 30px -14px var(--weft-bezel-drop) !important;
-  transition:
-    box-shadow 180ms ease,
-    transform 90ms ease-out;
+  transition: box-shadow 180ms ease;
 }
 
 html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
@@ -95,11 +102,13 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   border-radius: 21px;
 }
 
-/* Keep composer surface & attached banners cleanly above the ambient glass canvas (z-0)
-   while allowing the thin perimeter glow canvas (z-5) and sky roof canvas (z-22) to frame cleanly. */
+/* Keep composer surface & attached banners cleanly above both glass canvases (z-0)
+   while allowing the bezel ring canvas (z-5) and exterior sky canvas (z-22) to frame cleanly. */
 [data-chat-composer-main-surface="true"] > [data-chat-composer-surface="true"],
 [data-chat-composer-form="true"]:has(> .weft-atmo-glass-canvas)
-  > :not(.weft-atmo-glass-canvas):not(.weft-atmo-inner-canvas):not(.weft-atmo-sky-canvas) {
+  > :not(.weft-atmo-glass-canvas):not(.weft-atmo-glass-mid-canvas):not(.weft-atmo-inner-canvas):not(
+    .weft-atmo-sky-canvas
+  ) {
   position: relative;
   z-index: 1;
 }
@@ -131,53 +140,31 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   box-shadow: none !important;
 }
 
-/* Gentle jostle micro-reaction on message send (drops a puff of snow/petals). */
-@keyframes weft-atmo-jostle {
-  0% {
-    transform: translateY(0);
-  }
-  32% {
-    transform: translateY(1.2px);
-  }
-  68% {
-    transform: translateY(-0.45px);
-  }
-  100% {
-    transform: translateY(0);
-  }
-}
-
-[data-weft-atmo-jostle="true"] {
-  animation: weft-atmo-jostle 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* ===== Atmosphere Canvas Overlays ===== */
+/* ===== Plane 1: Exterior Sky (above/around top bezel) ===== */
 
 .weft-atmo-sky-canvas {
   position: absolute;
-  left: -16px;
-  right: -16px;
-  width: calc(100% + 32px);
-  height: 128px;
-  bottom: calc(100% - 14px);
+  left: -34px;
+  width: calc(100% + 68px);
+  height: 152px;
+  bottom: calc(100% - 24px);
   pointer-events: none;
   z-index: 22;
-  -webkit-mask-image: linear-gradient(
-    180deg,
-    transparent 0%,
-    rgb(0 0 0 / 30%) 22%,
-    #000 56%,
-    #000 100%
-  );
-  mask-image: linear-gradient(180deg, transparent 0%, rgb(0 0 0 / 30%) 22%, #000 56%, #000 100%);
 }
 
-/* Shift sky roof up 6px to kiss the outer 5px+1px bezel hairline on default & Evie themes. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) .weft-atmo-sky-canvas {
-  bottom: calc(100% - 8px);
+/* Shift sky canvas up 6px & expand 6px each side to hug the outer 6px double bezel on default & Evie themes. */
+html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
+  [data-chat-composer-main-surface="true"]
+  > .weft-atmo-sky-canvas {
+  left: -40px;
+  width: calc(100% + 80px);
+  bottom: calc(100% - 18px);
 }
 
-.weft-atmo-glass-canvas {
+/* ===== Plane 2: Transparent Glass Surface & Solid Bezel Ring ===== */
+
+.weft-atmo-glass-canvas,
+.weft-atmo-glass-mid-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -197,6 +184,24 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) .weft-atmo-sky
   z-index: 5;
 }
 
+/* Expand bezel canvas 6px outward on unfused default & Evie themes so the evenodd bezel highlight hugs the outer 6px channel. */
+html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
+  [data-chat-composer-main-surface="true"]
+  > .weft-atmo-inner-canvas {
+  inset: -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 12px);
+  border-radius: 28px;
+}
+
+/* ===== Plane 3: Indoor Floor / Desk Projection (behind composer bezel) ===== */
+
+.weft-atmo-floor-canvas {
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+}
+
 /* Hide atmosphere overlays when mobile composer is collapsed into a single pill row. */
 [data-chat-composer-main-surface="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
@@ -209,12 +214,12 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) .weft-atmo-sky
 [data-chat-composer-main-surface="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
   )
-  .weft-atmo-inner-canvas {
+  .weft-atmo-glass-mid-canvas,
+[data-chat-composer-main-surface="true"]:has(
+    > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
+  )
+  .weft-atmo-inner-canvas,
+[data-slot="composer-shell"]:has([data-chat-composer-mobile-collapsed="true"])
+  > .weft-atmo-floor-canvas {
   display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-weft-atmo-jostle="true"] {
-    animation: none !important;
-  }
 }

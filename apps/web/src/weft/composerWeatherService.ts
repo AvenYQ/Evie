@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
 import {
   getComposerAtmosphereConfig,
+  normalizeWeatherMode,
   type AtmosphereScene,
   type ComposerAtmosphereConfig,
   type ResolvedWeatherCity,
+  type WindowWeather,
   updateComposerAtmosphereConfig,
 } from "./composerAtmosphereConfig";
 
@@ -482,10 +484,10 @@ export function resolveHolidayOverride(date: Date = new Date()): {
 
 export function mapWmoCodeToScene(
   weatherCode: number,
-  isDay: boolean,
-  windSpeedKmh: number,
-  date: Date = new Date(),
-): Exclude<AtmosphereScene, "none"> {
+  _isDay = true,
+  _windSpeedKmh = 0,
+  _date: Date = new Date(),
+): WindowWeather {
   if (
     weatherCode === 71 ||
     weatherCode === 73 ||
@@ -497,7 +499,7 @@ export function mapWmoCodeToScene(
     return "snow";
   }
   if (weatherCode === 95 || weatherCode === 96 || weatherCode === 99) {
-    return "thunderstorm";
+    return "storm";
   }
   if (
     (weatherCode >= 51 && weatherCode <= 67) ||
@@ -510,17 +512,7 @@ export function mapWmoCodeToScene(
   if (weatherCode === 45 || weatherCode === 48) {
     return "fog";
   }
-  if (!isDay) {
-    return "night";
-  }
-  const month = date.getMonth() + 1;
-  if (windSpeedKmh >= 10 && (month === 3 || month === 4)) {
-    return "sakura";
-  }
-  if (windSpeedKmh >= 10 && (month === 10 || month === 11)) {
-    return "autumn";
-  }
-  return "sunny";
+  return "clear";
 }
 
 export function resolveEffectiveAtmosphere(
@@ -528,13 +520,15 @@ export function resolveEffectiveAtmosphere(
   weather: LiveWeatherSnapshot | null,
   now: Date = new Date(),
 ): EffectiveAtmosphereState {
-  if (config.weatherMode === "off") {
+  const mode = normalizeWeatherMode(config.weatherMode);
+
+  if (mode === "off") {
     return { scene: "none", holiday: null, weather, windSpeedKmh: 0 };
   }
 
-  if (config.weatherMode !== "auto" && config.weatherMode !== "holiday-only") {
+  if (mode !== "auto" && mode !== "holiday-only") {
     return {
-      scene: config.weatherMode,
+      scene: mode,
       holiday: null,
       weather,
       windSpeedKmh: weather?.windSpeedKmh ?? 12,
@@ -543,7 +537,7 @@ export function resolveEffectiveAtmosphere(
 
   const holidayHit = config.holidayOverride ? resolveHolidayOverride(now) : null;
 
-  if (config.weatherMode === "holiday-only") {
+  if (mode === "holiday-only") {
     return {
       scene: holidayHit?.scene ?? "none",
       holiday: holidayHit?.holiday ?? null,
@@ -570,10 +564,8 @@ export function resolveEffectiveAtmosphere(
     };
   }
 
-  const hour = now.getHours();
-  const isDay = hour >= 6 && hour < 19;
   return {
-    scene: isDay ? "sunny" : "night",
+    scene: "clear",
     holiday: null,
     weather: null,
     windSpeedKmh: 8,

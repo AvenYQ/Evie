@@ -117,40 +117,78 @@ describe("composerAtmosphere", () => {
     expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).not.toBe("22px");
   });
 
-  it("mounts sky, ambient glass, and perimeter glow canvases for snow mode and cleans up on dispose", async () => {
+  it("mounts all 3 optical planes (sky, glass back/mid, bezel, floor) across weathers and cleans up on dispose", async () => {
     using fixture = createAtmosphereFixture();
-    updateComposerAtmosphereConfig({ weatherMode: "snow" });
+    updateComposerAtmosphereConfig({ weatherMode: "snow", timeOverrideHour: 15.4 });
 
     const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]");
     const glass = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]");
+    const glassMid = fixture.mainSurface.querySelector<HTMLCanvasElement>(
+      "[data-weft-atmo-glass-mid]",
+    );
     const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
+    const floor = fixture.shell.querySelector<HTMLCanvasElement>("[data-weft-atmo-floor]");
     expect(sky).not.toBeNull();
     expect(glass).not.toBeNull();
+    expect(glassMid).not.toBeNull();
     expect(inner).not.toBeNull();
+    expect(floor).not.toBeNull();
     expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("snow");
+    expect(fixture.mainSurface.dataset.weftAtmosphereHour).toBe("15.40");
 
     await vi.waitFor(() => {
       expect(hasNonTransparentPixels(sky!)).toBe(true);
       expect(hasNonTransparentPixels(glass!)).toBe(true);
+      expect(hasNonTransparentPixels(inner!)).toBe(true);
+      expect(hasNonTransparentPixels(floor!)).toBe(true);
+    });
+
+    // Switch to clear sunset and verify clear glass reflection + sky + bezel + floor render cleanly.
+    updateComposerAtmosphereConfig({ weatherMode: "clear", timeOverrideHour: 17.8 });
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("clear");
+      expect(hasNonTransparentPixels(sky!)).toBe(true);
+      expect(hasNonTransparentPixels(glassMid!)).toBe(true);
+      expect(hasNonTransparentPixels(floor!)).toBe(true);
+    });
+
+    // Switch to rain and fog to verify dynamic mist/drop planes render without error.
+    updateComposerAtmosphereConfig({ weatherMode: "rain", timeOverrideHour: 19.3 });
+    await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(glass!)).toBe(true);
+      expect(hasNonTransparentPixels(glassMid!)).toBe(true);
+    });
+
+    updateComposerAtmosphereConfig({ weatherMode: "fog", timeOverrideHour: 7.0 });
+    await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(glass!)).toBe(true);
+      expect(hasNonTransparentPixels(glassMid!)).toBe(true);
     });
 
     fixture.stop();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-sky]")).toBeNull();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-glass]")).toBeNull();
+    expect(fixture.mainSurface.querySelector("[data-weft-atmo-glass-mid]")).toBeNull();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-inner]")).toBeNull();
+    expect(fixture.shell.querySelector("[data-weft-atmo-floor]")).toBeNull();
     expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBeUndefined();
+    expect(fixture.mainSurface.dataset.weftAtmosphereHour).toBeUndefined();
   });
 
-  it("elevates sky, ambient glass, and perimeter glow canvases onto the fused form when an attached full-width banner appears", async () => {
+  it("elevates sky, glass, and bezel canvases onto the fused form when an attached full-width banner appears while keeping floor in composer-shell", async () => {
     using fixture = createAtmosphereFixture();
     updateComposerAtmosphereConfig({ weatherMode: "snow" });
 
     const sky = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]");
     const glass = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]");
+    const glassMid = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass-mid]");
     const inner = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
+    const floor = fixture.shell.querySelector<HTMLCanvasElement>("[data-weft-atmo-floor]");
     expect(sky?.parentElement).toBe(fixture.mainSurface);
     expect(glass?.parentElement).toBe(fixture.mainSurface);
+    expect(glassMid?.parentElement).toBe(fixture.mainSurface);
     expect(inner?.parentElement).toBe(fixture.mainSurface);
+    expect(floor?.parentElement).toBe(fixture.shell);
 
     const attachment = document.createElement("div");
     attachment.dataset.slot = "composer-banner-attachment";
@@ -163,13 +201,16 @@ describe("composerAtmosphere", () => {
     await vi.waitFor(() => {
       expect(sky?.parentElement).toBe(fixture.form);
       expect(glass?.parentElement).toBe(fixture.form);
+      expect(glassMid?.parentElement).toBe(fixture.form);
       expect(inner?.parentElement).toBe(fixture.form);
+      expect(floor?.parentElement).toBe(fixture.shell);
     });
 
     attachment.remove();
     await vi.waitFor(() => {
       expect(sky?.parentElement).toBe(fixture.mainSurface);
       expect(glass?.parentElement).toBe(fixture.mainSurface);
+      expect(glassMid?.parentElement).toBe(fixture.mainSurface);
       expect(inner?.parentElement).toBe(fixture.mainSurface);
     });
   });

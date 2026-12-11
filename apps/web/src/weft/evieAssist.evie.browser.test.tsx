@@ -525,4 +525,21 @@ describe("Evie assist browser suite", () => {
       resetComposerAtmosphereConfigForTests();
     }
   });
+
+  it("supports switching window sunlight time presets and returning to Auto clock", async () => {
+    resetComposerAtmosphereConfigForTests();
+    try {
+      await using _screen = await render(<ComposerAtmosphereSettings />);
+      const sunsetBtn = page.getByRole("button", { name: "Sunset" });
+      await expect.element(sunsetBtn).toBeVisible();
+      await userEvent.click(sunsetBtn);
+      expect(getComposerAtmosphereConfig().timeOverrideHour).toBe(17.8);
+
+      const autoBtn = page.getByRole("button", { name: "Auto" });
+      await userEvent.click(autoBtn);
+      expect(getComposerAtmosphereConfig().timeOverrideHour).toBeNull();
+    } finally {
+      resetComposerAtmosphereConfigForTests();
+    }
+  });
 });

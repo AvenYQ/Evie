@@ -1,17 +1,12 @@
 import { useSyncExternalStore } from "react";
+import {
+  normalizeClockHour,
+  type AtmosphereScene,
+  type HolidayAtmosphereScene,
+  type WindowWeather,
+} from "./solarSky";
 
-export type AtmosphereScene =
-  | "none"
-  | "snow"
-  | "rain"
-  | "thunderstorm"
-  | "sunny"
-  | "night"
-  | "fog"
-  | "sakura"
-  | "autumn"
-  | "lunar"
-  | "midautumn";
+export type { AtmosphereScene, HolidayAtmosphereScene, WindowWeather };
 
 export type ComposerWeatherMode =
   | "auto"
@@ -34,6 +29,7 @@ export interface ResolvedWeatherCity {
 
 export interface ComposerAtmosphereConfig {
   readonly weatherMode: ComposerWeatherMode;
+  readonly timeOverrideHour: number | null;
   readonly holidayOverride: boolean;
   readonly city: ResolvedWeatherCity | null;
   readonly glowEnabled: boolean;
@@ -54,6 +50,7 @@ export const MAX_COMPOSER_GLOW_THICKNESS = 100;
 
 export const DEFAULT_COMPOSER_ATMOSPHERE_CONFIG: ComposerAtmosphereConfig = {
   weatherMode: "auto",
+  timeOverrideHour: null,
   holidayOverride: true,
   city: null,
   glowEnabled: true,
@@ -73,17 +70,28 @@ const VALID_WEATHER_MODES: ReadonlySet<string> = new Set<ComposerWeatherMode>([
   "auto",
   "holiday-only",
   "off",
-  "snow",
-  "rain",
-  "thunderstorm",
-  "sunny",
-  "night",
+  "clear",
   "fog",
+  "rain",
+  "storm",
+  "snow",
   "sakura",
   "autumn",
   "lunar",
   "midautumn",
 ]);
+
+const LEGACY_WEATHER_MODE_ALIASES: Readonly<Record<string, ComposerWeatherMode>> = {
+  sunny: "clear",
+  "clear-night": "clear",
+  clear_night: "clear",
+  clearnight: "clear",
+  night: "clear",
+  cloudy: "fog",
+  overcast: "fog",
+  mist: "fog",
+  thunderstorm: "storm",
+};
 
 const VALID_GLOW_PALETTES: ReadonlySet<string> = new Set<ComposerGlowPalette>([
   "gemini",
@@ -100,6 +108,28 @@ const VALID_RADAR_STYLES: ReadonlySet<string> = new Set<SidebarRadarStyle>([
 ]);
 
 const VALID_RADAR_TINTS: ReadonlySet<string> = new Set<SidebarRadarTint>(["monochrome", "follow"]);
+
+export function normalizeWeatherMode(value: unknown): ComposerWeatherMode {
+  if (typeof value !== "string") {
+    return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.weatherMode;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (VALID_WEATHER_MODES.has(normalized)) {
+    return normalized as ComposerWeatherMode;
+  }
+  const migrated = LEGACY_WEATHER_MODE_ALIASES[normalized];
+  if (migrated) {
+    return migrated;
+  }
+  return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.weatherMode;
+}
+
+export function normalizeTimeOverrideHour(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const wrapped = normalizeClockHour(value);
+  return Math.round(wrapped * 20) / 20;
+}
 
 function clampSpeed(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -138,16 +168,14 @@ function parseCity(value: unknown): ResolvedWeatherCity | null {
   };
 }
 
-function parseStoredConfig(raw: string | null): ComposerAtmosphereConfig {
+export function parseStoredComposerAtmosphereConfig(raw: string | null): ComposerAtmosphereConfig {
   if (!raw) return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object") return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG;
     return {
-      weatherMode:
-        typeof parsed.weatherMode === "string" && VALID_WEATHER_MODES.has(parsed.weatherMode)
-          ? (parsed.weatherMode as ComposerWeatherMode)
-          : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.weatherMode,
+      weatherMode: normalizeWeatherMode(parsed.weatherMode),
+      timeOverrideHour: normalizeTimeOverrideHour(parsed.timeOverrideHour),
       holidayOverride:
         typeof parsed.holidayOverride === "boolean"
           ? parsed.holidayOverride
@@ -194,7 +222,7 @@ function parseStoredConfig(raw: string | null): ComposerAtmosphereConfig {
 function readFromStorage(): ComposerAtmosphereConfig {
   if (typeof window === "undefined") return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG;
   try {
-    return parseStoredConfig(window.localStorage.getItem(STORAGE_KEY));
+    return parseStoredComposerAtmosphereConfig(window.localStorage.getItem(STORAGE_KEY));
   } catch {
     return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG;
   }
@@ -215,7 +243,7 @@ function bindStorageSync(): void {
   storageListenerBound = true;
   window.addEventListener("storage", (event) => {
     if (event.key !== STORAGE_KEY) return;
-    cachedConfig = parseStoredConfig(event.newValue);
+    cachedConfig = parseStoredComposerAtmosphereConfig(event.newValue);
     emitChange();
   });
 }
@@ -233,6 +261,14 @@ export function updateComposerAtmosphereConfig(
   const next: ComposerAtmosphereConfig = {
     ...current,
     ...patch,
+    weatherMode:
+      patch.weatherMode !== undefined
+        ? normalizeWeatherMode(patch.weatherMode)
+        : current.weatherMode,
+    timeOverrideHour:
+      patch.timeOverrideHour !== undefined
+        ? normalizeTimeOverrideHour(patch.timeOverrideHour)
+        : current.timeOverrideHour,
     glowSpeed: patch.glowSpeed !== undefined ? clampSpeed(patch.glowSpeed) : current.glowSpeed,
     glowThickness:
       patch.glowThickness !== undefined

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { DEFAULT_COMPOSER_ATMOSPHERE_CONFIG } from "./composerAtmosphereConfig";
+import {
+  DEFAULT_COMPOSER_ATMOSPHERE_CONFIG,
+  normalizeTimeOverrideHour,
+  normalizeWeatherMode,
+  parseStoredComposerAtmosphereConfig,
+} from "./composerAtmosphereConfig";
 import {
   detectCityByIp,
   fetchOpenMeteoWeather,
@@ -36,19 +41,41 @@ describe("composerWeatherService", () => {
     expect(resolveHolidayOverride(new Date("2026-06-15T12:00:00"))).toBeNull();
   });
 
-  it("maps WMO weather codes and seasonal breezes to composer scenes", () => {
+  it("maps WMO weather codes to the 5 canonical window weathers", () => {
     const summerDay = new Date("2026-07-10T14:00:00");
-    const springDay = new Date("2026-04-03T14:00:00");
-    const autumnDay = new Date("2026-10-20T14:00:00");
 
     expect(mapWmoCodeToScene(73, true, 8, summerDay)).toBe("snow");
-    expect(mapWmoCodeToScene(95, true, 16, summerDay)).toBe("thunderstorm");
+    expect(mapWmoCodeToScene(95, true, 16, summerDay)).toBe("storm");
     expect(mapWmoCodeToScene(61, true, 10, summerDay)).toBe("rain");
     expect(mapWmoCodeToScene(45, true, 4, summerDay)).toBe("fog");
-    expect(mapWmoCodeToScene(0, false, 6, summerDay)).toBe("night");
-    expect(mapWmoCodeToScene(1, true, 14, springDay)).toBe("sakura");
-    expect(mapWmoCodeToScene(1, true, 14, autumnDay)).toBe("autumn");
-    expect(mapWmoCodeToScene(0, true, 6, summerDay)).toBe("sunny");
+    // Clear sky unifies sunny day, golden hour, blue hour & clear night via the 24h solar/lunar clock.
+    expect(mapWmoCodeToScene(0, false, 6, summerDay)).toBe("clear");
+    expect(mapWmoCodeToScene(0, true, 6, summerDay)).toBe("clear");
+    expect(mapWmoCodeToScene(2, true, 14, summerDay)).toBe("clear");
+  });
+
+  it("migrates legacy saved weatherMode overrides gracefully without hitting invalid state", () => {
+    expect(normalizeWeatherMode("sunny")).toBe("clear");
+    expect(normalizeWeatherMode("clear-night")).toBe("clear");
+    expect(normalizeWeatherMode("night")).toBe("clear");
+    expect(normalizeWeatherMode("cloudy")).toBe("fog");
+    expect(normalizeWeatherMode("thunderstorm")).toBe("storm");
+    expect(normalizeWeatherMode("nonexistent-mode")).toBe("auto");
+
+    const migrated = parseStoredComposerAtmosphereConfig(
+      JSON.stringify({ weatherMode: "sunny", timeOverrideHour: 17.8 }),
+    );
+    expect(migrated.weatherMode).toBe("clear");
+    expect(migrated.timeOverrideHour).toBe(17.8);
+
+    const migratedNight = parseStoredComposerAtmosphereConfig(
+      JSON.stringify({ weatherMode: "clear-night", timeOverrideHour: 25.5 }),
+    );
+    expect(migratedNight.weatherMode).toBe("clear");
+    expect(migratedNight.timeOverrideHour).toBe(1.5);
+
+    expect(normalizeTimeOverrideHour(null)).toBeNull();
+    expect(normalizeTimeOverrideHour(-1)).toBe(23);
   });
 
   it("respects off, manual override, holiday-only, and auto precedence", () => {
@@ -111,7 +138,7 @@ describe("composerWeatherService", () => {
         null,
         new Date("2026-06-10T22:30:00"),
       ).scene,
-    ).toBe("night");
+    ).toBe("clear");
   });
 
   it("parses IP detection, Open-Meteo geocoding, and current weather snapshots", async () => {
