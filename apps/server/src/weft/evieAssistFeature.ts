@@ -18,6 +18,7 @@ import {
   type TextGeneratorModel,
   type ThreadId,
 } from "@t3tools/contracts";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   EVIE_ASSIST_RPC_METHODS,
   EVIE_ASSIST_RPC_NAMESPACE,
@@ -44,6 +45,7 @@ import * as Schema from "effect/Schema";
 
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { selectChronologicalConversationMessages } from "../orchestration-v2/PromptSuggestionWorker.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { defineNamespacedRpcContribution } from "../product/RpcContribution.ts";
 import { defineExperimentalServerFeature } from "../product/ServerProduct.ts";
@@ -610,17 +612,26 @@ const readRecentTurnsContext = Effect.fn("EvieAssist.readRecentTurns")(function*
   const threadsOpt = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
   if (Option.isNone(threadsOpt)) return undefined;
   const records = yield* threadsOpt.value
-    .getThreadRecords(threadId, ["messages"], { messageRoles: ["user", "assistant"] })
+    .getThreadRecords(threadId, ["messages", "runs"], { messageRoles: ["user", "assistant"] })
     .pipe(Effect.orElseSucceed(() => undefined));
   if (!records) return undefined;
-  const completed = records.messages
-    .filter((message) => !message.streaming && message.text.trim().length > 0)
+  const completed = selectChronologicalConversationMessages({
+    messages: records.messages,
+    runs: records.runs,
+  })
+    .flatMap((message) => {
+      const text =
+        message.role === "assistant"
+          ? assistantCitationsToPlainText(message.text).trim()
+          : message.text.trim();
+      return text.length > 0 ? [{ role: message.role, text }] : [];
+    })
     .slice(-4);
   if (completed.length === 0) return undefined;
 
   const parts = completed.map((message) => {
     const role = message.role === "user" ? "User" : "Assistant";
-    const text = truncateSafe(redactSensitiveContext(message.text.trim()), 650);
+    const text = truncateSafe(redactSensitiveContext(message.text), 650);
     return `${role}: ${text}`;
   });
   return truncateSafe(parts.join("\n\n"), MAX_RECENT_TURNS_CHARS);

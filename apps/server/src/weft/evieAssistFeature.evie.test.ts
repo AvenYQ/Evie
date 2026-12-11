@@ -5,9 +5,11 @@ import {
   AuthOrchestrationReadScope,
   AuthSessionId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type ModelSelection,
 } from "@t3tools/contracts";
@@ -602,6 +604,186 @@ describe("Evie assist contracts & server feature", () => {
       expect(sentPrompt).toContain("sidebar-radar.css");
       expect(sentPrompt).toContain("保持简洁分段");
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "excludes trailing internal delegated/restart/compaction wakes and sorts recent turns by run ordinal",
+    () =>
+      Effect.gen(function* () {
+        const capturedPrompts = yield* Ref.make<Array<string>>([]);
+        const threadId = ThreadId.make("thread:assist-recent-order");
+        const run1 = RunId.make("run:assist:1");
+        const run2 = RunId.make("run:assist:2");
+        const run3 = RunId.make("run:assist:3");
+        const run4 = RunId.make("run:assist:4");
+        const run5 = RunId.make("run:assist:5");
+        const env = Layer.mergeAll(
+          NodeServices.layer,
+          ServerSettings.layerTest({
+            providerInstances: { [instanceId]: { driver } },
+            textGenerationModelSelection: modelSelection,
+          }).pipe(Layer.orDie),
+          makeMockTextGeneration((prompt) =>
+            Ref.update(capturedPrompts, (items) => [...items, prompt]).pipe(
+              Effect.as("确认实机无彩色锯齿后，推进二期视觉剪贴板中心与设置面板开发。"),
+            ),
+          ),
+          Layer.mock(TextGenerators.TextGenerators)({
+            listModels: () => Effect.succeed({ models: [] }),
+            runner: () => Effect.undefined,
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                runs: [
+                  {
+                    id: run1,
+                    ordinal: 1,
+                    status: "completed",
+                    userMessageId: MessageId.make("m:wake:1"),
+                  },
+                  {
+                    id: run2,
+                    ordinal: 2,
+                    status: "rolled_back",
+                    userMessageId: MessageId.make("m:rollback:2"),
+                  },
+                  {
+                    id: run3,
+                    ordinal: 3,
+                    status: "completed",
+                    userMessageId: MessageId.make("m:user:3"),
+                  },
+                  {
+                    id: run4,
+                    ordinal: 4,
+                    status: "completed",
+                    userMessageId: MessageId.make("m:compact:4"),
+                  },
+                  {
+                    id: run5,
+                    ordinal: 5,
+                    status: "completed",
+                    userMessageId: MessageId.make("m:user:5"),
+                  },
+                ],
+                messages: [
+                  {
+                    id: MessageId.make("m:rollback:2"),
+                    runId: run2,
+                    role: "user",
+                    text: "回滚分支的废弃提问",
+                    streaming: false,
+                    createdBy: "user",
+                    creationSource: "web",
+                  },
+                  {
+                    id: MessageId.make("m:user:5"),
+                    runId: run5,
+                    role: "user",
+                    text: "我主要在意彩色锯齿问题，其他两个顺手修了。",
+                    streaming: false,
+                    createdBy: "user",
+                    creationSource: "web",
+                  },
+                  {
+                    id: MessageId.make("m:assistant:5"),
+                    runId: run5,
+                    role: "assistant",
+                    text: "彩色锯齿已彻底修干净，实机确认后可推进二期。",
+                    streaming: false,
+                    createdBy: "agent",
+                    creationSource: "provider",
+                  },
+                  // Older real turn arriving out of order + idle compaction summary.
+                  {
+                    id: MessageId.make("m:user:3"),
+                    runId: run3,
+                    role: "user",
+                    text: "深色底出现彩色锯齿",
+                    streaming: false,
+                    createdBy: "user",
+                    creationSource: "web",
+                  },
+                  {
+                    id: MessageId.make("m:compact:4"),
+                    runId: run4,
+                    role: "user",
+                    text: "/compact",
+                    streaming: false,
+                    createdBy: "agent",
+                    creationSource: "server",
+                    idleCompaction: "beforeCacheExpires",
+                  },
+                  {
+                    id: MessageId.make("m:assistant:4"),
+                    runId: run4,
+                    role: "assistant",
+                    text: "Compaction summary noise",
+                    streaming: false,
+                    createdBy: "agent",
+                    creationSource: "provider",
+                  },
+                  // Trailing internal wakes sorted after real turns by ProjectionStore.
+                  {
+                    id: MessageId.make("m:wake:1"),
+                    runId: run1,
+                    role: "user",
+                    text: "Delegated task node:audit-1 (深度审核) [completed]",
+                    streaming: false,
+                    createdBy: "agent",
+                    creationSource: "server",
+                    delegatedCompletion: {
+                      parentRunId: run1,
+                      generation: 1,
+                      taskIds: [NodeId.make("node:audit-1")],
+                    },
+                  },
+                  {
+                    id: MessageId.make("m:restart:1"),
+                    runId: run1,
+                    role: "user",
+                    text: "Continue where you left off. Your last turn was cut short.",
+                    streaming: false,
+                    createdBy: "agent",
+                    creationSource: "server",
+                    notification: {
+                      source: { kind: "system" },
+                      outcome: "updated",
+                      summary: "T3 Code restarted and resumed this turn",
+                    },
+                  },
+                ],
+              } as never),
+          }),
+        );
+
+        const result = yield* enhancePrompt({
+          draft: "没问题，开始做二期",
+          threadId,
+          includeProjectRules: false,
+          includeGitStatus: false,
+          includeRecentTurns: true,
+        }).pipe(Effect.provide(env));
+
+        expect(result.contextTags).toEqual(["history"]);
+        const [sentPrompt] = yield* Ref.get(capturedPrompts);
+        expect(sentPrompt).not.toContain("Delegated task");
+        expect(sentPrompt).not.toContain("Continue where you left off");
+        expect(sentPrompt).not.toContain("Compaction summary noise");
+        expect(sentPrompt).not.toContain("回滚分支的废弃提问");
+        expect(sentPrompt).toContain("深色底出现彩色锯齿");
+        expect(sentPrompt).toContain("彩色锯齿已彻底修干净，实机确认后可推进二期。");
+        expect(sentPrompt!.indexOf("深色底出现彩色锯齿")).toBeLessThan(
+          sentPrompt!.indexOf("我主要在意彩色锯齿问题"),
+        );
+        expect(sentPrompt!.indexOf("我主要在意彩色锯齿问题")).toBeLessThan(
+          sentPrompt!.indexOf("彩色锯齿已彻底修干净"),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live(

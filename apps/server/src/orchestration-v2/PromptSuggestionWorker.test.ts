@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
+  NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
@@ -92,15 +93,21 @@ function makeMessage(
     id: overrides.id,
     threadId: overrides.threadId ?? THREAD_ID,
     runId: overrides.runId === undefined ? null : overrides.runId,
-    nodeId: null,
+    nodeId: overrides.nodeId ?? null,
     role: overrides.role,
     text: overrides.text,
     attachments: overrides.attachments ?? [],
     streaming: overrides.streaming ?? false,
-    createdAt: NOW,
-    updatedAt: NOW,
-    createdBy: overrides.role === "user" ? "user" : "agent",
-    creationSource: "web",
+    createdAt: overrides.createdAt ?? NOW,
+    updatedAt: overrides.updatedAt ?? NOW,
+    createdBy: overrides.createdBy ?? (overrides.role === "user" ? "user" : "agent"),
+    creationSource: overrides.creationSource ?? "web",
+    ...(overrides.delegatedCompletion !== undefined
+      ? { delegatedCompletion: overrides.delegatedCompletion }
+      : {}),
+    ...(overrides.notification !== undefined ? { notification: overrides.notification } : {}),
+    ...(overrides.idleCompaction !== undefined ? { idleCompaction: overrides.idleCompaction } : {}),
+    ...(overrides.workflowScript !== undefined ? { workflowScript: overrides.workflowScript } : {}),
   };
 }
 
@@ -404,6 +411,260 @@ describe("PromptSuggestionWorker pure helpers", () => {
     assert.notInclude(formatted!.conversation, "旧话题内容");
     assert.include(formatted!.conversation, "实现 Antigravity 下一条提示词建议");
     assert.include(formatted!.conversation, "已接通后端生成逻辑");
+  });
+
+  it("excludes internal delegated/notification wakes appended after later runs and sorts by run ordinal", () => {
+    const run14 = makeRun({ id: RunId.make("run:14"), ordinal: 14 });
+    const run37 = makeRun({ id: RunId.make("run:37"), ordinal: 37 });
+    const run53 = makeRun({ id: RunId.make("run:53"), ordinal: 53 });
+    const run59 = makeRun({ id: RunId.make("run:59"), ordinal: 59 });
+    const run65 = makeRun({ id: RunId.make("run:65"), ordinal: 65 });
+    const run68 = makeRun({ id: RunId.make("run:68"), ordinal: 68 });
+    const run69 = makeRun({ id: RunId.make("run:69"), ordinal: 69 });
+
+    // Mirrors ProjectionStore.sortMessagesByTurnItemOrder: messages lacking a user_message turn
+    // item (delegatedCompletion wakes, system restart continuations, server agent resumes) fall
+    // back to Number.MAX_SAFE_INTEGER and land AFTER the latest real turn.
+    const messages = [
+      makeMessage({
+        id: MessageId.make("msg:user:68"),
+        runId: run68.id,
+        role: "user",
+        text: "黑色底出现了彩色锯齿",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:68"),
+        runId: run68.id,
+        role: "assistant",
+        text: "确认一下，你指的是彩色锯齿和左侧重影对吗？",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:user:69"),
+        runId: run69.id,
+        role: "user",
+        text: "我主要在意的还是彩色锯齿问题，其他两个可以顺手修了。",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:69"),
+        runId: run69.id,
+        role: "assistant",
+        text: "已修干净彩色锯齿并重新打包，你实机试一下没问题就能推进二期了。",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:wake:14"),
+        runId: run14.id,
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Delegated task node:task-14 [completed]",
+        delegatedCompletion: {
+          parentRunId: run14.id,
+          generation: 1,
+          taskIds: [NodeId.make("node:task-14")],
+        },
+      }),
+      makeMessage({
+        id: MessageId.make("msg:wake:37"),
+        runId: run37.id,
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Delegated task node:audit-1 (深度审核) [completed]. Use task_status to read.",
+        delegatedCompletion: {
+          parentRunId: run37.id,
+          generation: 1,
+          taskIds: [NodeId.make("node:audit-1")],
+        },
+      }),
+      makeMessage({
+        id: MessageId.make("msg:restart:53"),
+        runId: run53.id,
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Continue where you left off. Your last turn was cut short.",
+        notification: {
+          source: { kind: "system" },
+          outcome: "updated",
+          summary: "T3 Code restarted and resumed this turn",
+        },
+      }),
+      makeMessage({
+        id: MessageId.make("msg:wake:59"),
+        runId: run59.id,
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Delegated task node:audit-2 (全量审查) [completed]. Use task_status to read.",
+        delegatedCompletion: {
+          parentRunId: run59.id,
+          generation: 1,
+          taskIds: [NodeId.make("node:audit-2")],
+        },
+      }),
+      makeMessage({
+        id: MessageId.make("msg:limit-resume:65"),
+        runId: run65.id,
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Continue where you left off.",
+      }),
+    ];
+
+    const formatted = formatPromptSuggestionContext({
+      messages,
+      runs: [run14, run37, run53, run59, run65, run68, run69],
+      targetRunId: run69.id,
+    });
+
+    assert.isNotNull(formatted);
+    assert.notInclude(formatted!.conversation, "Delegated task");
+    assert.notInclude(formatted!.conversation, "深度审核");
+    assert.notInclude(formatted!.conversation, "全量审查");
+    assert.notInclude(formatted!.conversation, "Continue where you left off");
+    assert.isTrue(
+      formatted!.conversation.endsWith(
+        "ASSISTANT:\n已修干净彩色锯齿并重新打包，你实机试一下没问题就能推进二期了。",
+      ),
+    );
+    assert.equal(formatted!.targetUserMessage?.id, MessageId.make("msg:user:69"));
+  });
+
+  it("sorts out-of-order real turns chronologically by run ordinal and skips rolled-back or idle-compaction runs", () => {
+    const run1 = makeRun({ id: RunId.make("run:1"), ordinal: 1 });
+    const run2 = makeRun({ id: RunId.make("run:2"), ordinal: 2, status: "rolled_back" });
+    const run3 = makeRun({
+      id: RunId.make("run:3"),
+      ordinal: 3,
+      userMessageId: MessageId.make("msg:async-answer:3"),
+    });
+    const run4 = makeRun({
+      id: RunId.make("run:4"),
+      ordinal: 4,
+      userMessageId: MessageId.make("msg:wake:4"),
+    });
+    const run5 = makeRun({
+      id: RunId.make("run:5"),
+      ordinal: 5,
+      userMessageId: MessageId.make("msg:compact:5"),
+    });
+
+    const messages = [
+      makeMessage({
+        id: MessageId.make("msg:assistant:3"),
+        runId: run3.id,
+        role: "assistant",
+        text: "已按你的选择继续执行。",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:async-answer:3"),
+        runId: run3.id,
+        role: "user",
+        createdBy: "user",
+        creationSource: "server",
+        text: "选择方案 A",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:user:2"),
+        runId: run2.id,
+        role: "user",
+        text: "被回滚的旧分支问题",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:2"),
+        runId: run2.id,
+        role: "assistant",
+        text: "被回滚的旧分支回复",
+      }),
+      // Older run 1 messages deliberately placed AFTER run 3 in the input array.
+      makeMessage({
+        id: MessageId.make("msg:user:1"),
+        runId: run1.id,
+        role: "user",
+        text: "第一轮真实提问",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:1"),
+        runId: run1.id,
+        role: "assistant",
+        text: "第一轮回复",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:wake:4"),
+        runId: run4.id,
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Delegated task node:review [completed]",
+        delegatedCompletion: {
+          parentRunId: run3.id,
+          generation: 1,
+          taskIds: [NodeId.make("node:review")],
+        },
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:4"),
+        runId: run4.id,
+        role: "assistant",
+        text: "审查问题已全部修完并重新打包。",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:compact:5"),
+        runId: run5.id,
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "/compact",
+        idleCompaction: "beforeCacheExpires",
+      }),
+      makeMessage({
+        id: MessageId.make("msg:assistant:5"),
+        runId: run5.id,
+        role: "assistant",
+        text: "Compaction summary",
+      }),
+    ];
+
+    const run3Formatted = formatPromptSuggestionContext({
+      messages,
+      runs: [run1, run2, run3, run4, run5],
+      targetRunId: run3.id,
+    });
+    assert.isNotNull(run3Formatted);
+    assert.notInclude(run3Formatted!.conversation, "被回滚的旧分支");
+    assert.include(run3Formatted!.conversation, "选择方案 A");
+    assert.isTrue(
+      run3Formatted!.conversation.indexOf("第一轮真实提问") <
+        run3Formatted!.conversation.indexOf("选择方案 A"),
+    );
+    assert.isTrue(
+      run3Formatted!.conversation.indexOf("选择方案 A") <
+        run3Formatted!.conversation.indexOf("已按你的选择继续执行。"),
+    );
+
+    // A run woken by a delegated completion still formats prior human context + its assistant reply.
+    const run4Formatted = formatPromptSuggestionContext({
+      messages,
+      runs: [run1, run2, run3, run4, run5],
+      targetRunId: run4.id,
+    });
+    assert.isNotNull(run4Formatted);
+    assert.notInclude(run4Formatted!.conversation, "Delegated task");
+    assert.include(run4Formatted!.conversation, "选择方案 A");
+    assert.isTrue(
+      run4Formatted!.conversation.endsWith("ASSISTANT:\n审查问题已全部修完并重新打包。"),
+    );
+    assert.isUndefined(run4Formatted!.targetUserMessage);
+
+    // Silent idle compaction runs must not generate a suggestion that would clobber the user's turn.
+    assert.isNull(
+      formatPromptSuggestionContext({
+        messages,
+        runs: [run1, run2, run3, run4, run5],
+        targetRunId: run5.id,
+      }),
+    );
   });
 
   it("ignores queued runs cancelled before starting when checking latest executed run", () => {

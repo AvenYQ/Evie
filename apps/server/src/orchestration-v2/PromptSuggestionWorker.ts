@@ -4,6 +4,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import {
+  idleCompactionOf,
   isDelegatedAppThread,
   isProviderAvailable,
   isProviderTextGenerationCapable,
@@ -125,6 +126,98 @@ function formatMessageContents(message: OrchestrationV2ConversationMessage): str
 }
 
 /**
+ * Internal wakes/notices use `role: "user"` without a `user_message` turn item, so
+ * `ProjectionStore` sorts them after real turns; drop them from conversation context.
+ */
+export function isInternalSystemUserMessage(message: OrchestrationV2ConversationMessage): boolean {
+  if (message.role !== "user") {
+    return false;
+  }
+  return (
+    message.delegatedCompletion !== undefined ||
+    message.notification !== undefined ||
+    message.workflowScript === true ||
+    idleCompactionOf(message) !== undefined ||
+    (message.createdBy === "agent" && message.creationSource === "server")
+  );
+}
+
+/**
+ * Filter streaming/internal/rolled-back/idle-compaction turns, respect `/clear`, and sort
+ * remaining user/assistant turns chronologically by run ordinal.
+ */
+export function selectChronologicalConversationMessages(input: {
+  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly runs?: ReadonlyArray<OrchestrationV2Run> | undefined;
+  readonly maxRunOrdinal?: number | undefined;
+}): ReadonlyArray<OrchestrationV2ConversationMessage> {
+  const runs = input.runs ?? [];
+  const hasRuns = runs.length > 0;
+
+  const idleCompactionMessageIds = new Set<string>();
+  for (const message of input.messages) {
+    if (idleCompactionOf(message) !== undefined) {
+      idleCompactionMessageIds.add(message.id);
+    }
+  }
+
+  let freshContextStartOrdinal = 0;
+  const runById = new Map<RunId, OrchestrationV2Run>();
+  for (const run of runs) {
+    if (run.status === "rolled_back" || idleCompactionMessageIds.has(run.userMessageId)) {
+      continue;
+    }
+    runById.set(run.id, run);
+    if (
+      run.freshContext === true &&
+      (input.maxRunOrdinal === undefined || run.ordinal <= input.maxRunOrdinal) &&
+      run.ordinal > freshContextStartOrdinal
+    ) {
+      freshContextStartOrdinal = run.ordinal;
+    }
+  }
+
+  return input.messages
+    .flatMap((message, originalIndex) => {
+      if (
+        message.streaming ||
+        (message.role !== "user" && message.role !== "assistant") ||
+        isInternalSystemUserMessage(message)
+      ) {
+        return [];
+      }
+      if (message.runId == null) {
+        if (freshContextStartOrdinal !== 0) {
+          return [];
+        }
+        return [{ message, runOrdinal: 0, openingRank: 1, originalIndex }];
+      }
+      if (!hasRuns) {
+        return [{ message, runOrdinal: 0, openingRank: 1, originalIndex }];
+      }
+      const run = runById.get(message.runId);
+      if (run === undefined) {
+        return [];
+      }
+      if (
+        run.ordinal < freshContextStartOrdinal ||
+        (input.maxRunOrdinal !== undefined && run.ordinal > input.maxRunOrdinal)
+      ) {
+        return [];
+      }
+      const openingRank = message.id === run.userMessageId ? 0 : 1;
+      return [{ message, runOrdinal: run.ordinal, openingRank, originalIndex }];
+    })
+    .toSorted(
+      (left, right) =>
+        left.runOrdinal - right.runOrdinal ||
+        left.openingRank - right.openingRank ||
+        left.originalIndex - right.originalIndex,
+    )
+    .map((entry) => entry.message);
+}
+
+/**
  * Build a concise, chronologically ordered excerpt of recent conversation turns up through
  * `targetRunId`, respecting `/clear` (`freshContext`) boundaries.
  */
@@ -134,35 +227,21 @@ export function formatPromptSuggestionContext(input: {
   readonly targetRunId: RunId;
 }): FormattedPromptSuggestionContext | null {
   const targetRun = input.runs.find((run) => run.id === input.targetRunId);
-  if (targetRun === undefined) {
+  if (targetRun === undefined || targetRun.status === "rolled_back") {
     return null;
   }
 
-  let freshContextStartOrdinal = 0;
-  const runOrdinalById = new Map<RunId, number>();
-  for (const run of input.runs) {
-    runOrdinalById.set(run.id, run.ordinal);
-    if (
-      run.freshContext === true &&
-      run.ordinal <= targetRun.ordinal &&
-      run.ordinal > freshContextStartOrdinal
-    ) {
-      freshContextStartOrdinal = run.ordinal;
-    }
+  const rawTargetUserMessage = input.messages.find(
+    (message) => message.id === targetRun.userMessageId,
+  );
+  if (rawTargetUserMessage !== undefined && idleCompactionOf(rawTargetUserMessage) !== undefined) {
+    return null;
   }
 
-  const eligible = input.messages.filter((message) => {
-    if (message.streaming || (message.role !== "user" && message.role !== "assistant")) {
-      return false;
-    }
-    if (message.runId === null) {
-      return freshContextStartOrdinal === 0;
-    }
-    const ordinal = runOrdinalById.get(message.runId);
-    if (ordinal === undefined) {
-      return false;
-    }
-    return ordinal >= freshContextStartOrdinal && ordinal <= targetRun.ordinal;
+  const eligible = selectChronologicalConversationMessages({
+    messages: input.messages,
+    runs: input.runs,
+    maxRunOrdinal: targetRun.ordinal,
   });
 
   const hasTargetAssistantReply = eligible.some(
