@@ -5,9 +5,9 @@
 
 import {
   clamp,
+  computeFloorOuterUv,
   computeFloorProjectionMetrics,
   FLOOR_INNER_UV,
-  FLOOR_OUTER_UV,
   getSkyRgb,
   lerp,
   mixRgb,
@@ -2728,6 +2728,8 @@ export class WindowPaneRenderer {
       scene === "lunar" ||
       scene === "midautumn";
 
+    const floorOuterUv = computeFloorOuterUv(metrics.winW, geom.cardRadius + geom.bezelOut);
+
     const sCtx = this.floorShadowCtx;
     if (sCtx) {
       ensureBufferSize(this.floorShadowBuf, floorW * dpr, floorH * dpr);
@@ -2780,7 +2782,7 @@ export class WindowPaneRenderer {
       farGrad.addColorStop(1, rgba(frameColor, baseAlpha * 0.14));
       sCtx.fillStyle = farGrad;
       sCtx.beginPath();
-      traceProjectedRoundedRect(sCtx, FLOOR_OUTER_UV, metrics, false);
+      traceProjectedRoundedRect(sCtx, floorOuterUv, metrics, false);
       traceProjectedRoundedRect(sCtx, FLOOR_INNER_UV, metrics, true);
       sCtx.fill("evenodd");
       sCtx.restore();
@@ -2795,7 +2797,7 @@ export class WindowPaneRenderer {
       nearGrad.addColorStop(1, rgba(frameColor, 0));
       sCtx.fillStyle = nearGrad;
       sCtx.beginPath();
-      traceProjectedRoundedRect(sCtx, FLOOR_OUTER_UV, metrics, false);
+      traceProjectedRoundedRect(sCtx, floorOuterUv, metrics, false);
       traceProjectedRoundedRect(sCtx, FLOOR_INNER_UV, metrics, true);
       sCtx.fill("evenodd");
       sCtx.restore();

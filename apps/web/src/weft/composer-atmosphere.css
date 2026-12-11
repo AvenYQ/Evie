@@ -202,6 +202,37 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   z-index: -1;
 }
 
+/* Strip rectangular .surface-glass slab from the context strip while the window floor projection is active
+   so cast frame shadows & sunlit pools flow uninterrupted behind the controls. */
+[data-slot="composer-shell"][data-weft-floor-active="true"] [data-slot="composer-context-strip"] {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Docked active-chat edgeless bottom fade: sits at z-0 inside the composer overlay (above scrolled
+   messages, below the z-10 composer stack and behind .weft-atmo-floor-canvas) using the exact chat
+   surface background across light, dark, evie, and evie-craft themes. Centered New Thread overlays
+   carry .inset-0 and keep a pure clean background with no fade layer. */
+[data-chat-composer-overlay="true"]:not(.inset-0):has([data-weft-floor-active="true"])::before {
+  --weft-floor-fade-bg: var(--chat-canvas-bg, var(--background));
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: min(100%, 132px);
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    var(--weft-floor-fade-bg) 0%,
+    color-mix(in srgb, var(--weft-floor-fade-bg) 96%, transparent) 36%,
+    color-mix(in srgb, var(--weft-floor-fade-bg) 72%, transparent) 58%,
+    color-mix(in srgb, var(--weft-floor-fade-bg) 22%, transparent) 80%,
+    transparent 100%
+  );
+}
+
 /* Hide atmosphere overlays when mobile composer is collapsed into a single pill row. */
 [data-chat-composer-main-surface="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]

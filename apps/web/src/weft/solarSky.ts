@@ -63,13 +63,26 @@ export interface FloorProjectionMetrics {
 }
 
 export const FLOOR_OUTER_UV: FloorUvRect = {
-  u0: 0,
-  u1: 1,
+  u0: 0.008,
+  u1: 0.992,
   v0: 0,
   v1: 1,
   ru: 0.052,
-  rv: 0.24,
+  rv: 0.28,
 };
+
+export function computeFloorOuterUv(winW: number, outerCornerRadius: number): FloorUvRect {
+  const safeW = Math.max(1, winW);
+  const safeRadius = Math.max(0, outerCornerRadius);
+  return {
+    u0: FLOOR_OUTER_UV.u0,
+    u1: FLOOR_OUTER_UV.u1,
+    v0: FLOOR_OUTER_UV.v0,
+    v1: FLOOR_OUTER_UV.v1,
+    ru: clamp((safeRadius / safeW) * 1.15, 0.052, 0.09),
+    rv: FLOOR_OUTER_UV.rv,
+  };
+}
 
 export const FLOOR_INNER_UV: FloorUvRect = {
   u0: 0.038,
@@ -227,7 +240,7 @@ export function evaluateSky(rawHour: number): SkyEvaluation {
   const floorShear = clamp((-activeAz / Math.max(0.32, activeElev)) * 0.52, -1.35, 1.35);
   const floorReach =
     sunUp > 0.08
-      ? 0.42 + Math.pow(1 - Math.max(0, sunElev), 1.25) * 0.66
+      ? 0.5 + Math.pow(1 - Math.max(0, sunElev), 1.25) * 0.58
       : 0.64 + (1 - moonElev) * 0.22;
 
   const goldenAmt = sunUp * (1 - smoothstep(0.22, 0.72, Math.max(0, sunElev)));
@@ -266,10 +279,10 @@ export function computeFloorProjectionMetrics(params: {
   readonly containerBottom: number;
   readonly sky: SkyEvaluation;
 }): FloorProjectionMetrics {
-  const floorTop = params.winBot - 4;
+  const floorTop = params.winBot - 8;
   const availH = Math.max(28, params.containerBottom - floorTop);
   const maxProjH = Math.max(54, Math.min(availH * 1.04, 118));
-  const projH = maxProjH * clamp(params.sky.floorReach, 0.44, 1.04);
+  const projH = maxProjH * clamp(params.sky.floorReach, 0.5, 1.04);
   const shearPx = params.sky.floorShear * Math.min(134, projH * 1.18);
   return {
     winL: params.winL,

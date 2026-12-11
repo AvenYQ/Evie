@@ -199,8 +199,8 @@ class ComposerAtmosphereInstance {
     floorH: 0,
     floorWinL: 0,
     floorWinW: 0,
-    floorWinBot: 12,
-    floorContainerBottom: 80,
+    floorWinBot: 24,
+    floorContainerBottom: 132,
   };
 
   private isRunning = false;
@@ -403,6 +403,16 @@ class ComposerAtmosphereInstance {
     this.surface.dataset.weftGlowActive = glowActive ? "true" : "false";
     this.surface.dataset.weftGlowState = this.resolveGlowStateLabel();
     this.surface.dataset.weftGlowPalette = this.config.glowPalette;
+    this.syncFloorActiveAttribute();
+  }
+
+  private syncFloorActiveAttribute(): void {
+    if (!this.floorHost) return;
+    if (this.atmosphere.scene !== "none") {
+      this.floorHost.dataset.weftFloorActive = "true";
+    } else {
+      delete this.floorHost.dataset.weftFloorActive;
+    }
   }
 
   private resolveGlowStateLabel(): "working" | "approval" | "completing" | "idle" {
@@ -482,6 +492,9 @@ class ComposerAtmosphereInstance {
       this.surface.closest<HTMLElement>(SHELL_SELECTOR) ?? nextHost.parentElement ?? nextHost;
 
     if (nextFloorHost !== this.floorHost || this.floorCanvas.parentElement !== nextFloorHost) {
+      if (this.floorHost && this.floorHost !== nextFloorHost) {
+        delete this.floorHost.dataset.weftFloorActive;
+      }
       this.unobserveFloorHost?.();
       this.floorHost = nextFloorHost;
       if (window.getComputedStyle(nextFloorHost).position === "static") {
@@ -497,6 +510,7 @@ class ComposerAtmosphereInstance {
             })
           : null;
     }
+    this.syncFloorActiveAttribute();
   }
 
   private syncDimensions(): void {
@@ -552,11 +566,11 @@ class ComposerAtmosphereInstance {
 
     // Measure Plane 3 floor projection canvas relative to floorHost & visible viewport bounds
     let floorW = Math.max(0, cardW + bezelOut * 2);
-    let floorH = 128;
+    let floorH = 140;
     let floorWinL = 0;
     let floorWinW = Math.max(0, cardW + bezelOut * 2);
-    const floorWinBot = 12;
-    let floorContainerBottom = 120;
+    const floorWinBot = 24;
+    let floorContainerBottom = 132;
 
     if (this.floorHost && cardW > 0 && cardH > 0) {
       const roofRect = this.roofHost.getBoundingClientRect();
@@ -591,13 +605,13 @@ class ComposerAtmosphereInstance {
 
       const padLeft = Math.max(0, Math.min(168, Math.floor(winLeftAbs - containerLeft)));
       const padRight = Math.max(0, Math.min(168, Math.floor(containerRight - winRightAbs)));
-      const availBelow = Math.max(28, containerBottom - (winBottomAbs - 4));
+      const availBelow = Math.max(28, containerBottom - (winBottomAbs - 8));
 
       floorWinW = Math.max(0, Math.round(roofRect.width + bezelOut * 2));
       floorWinL = padLeft;
       floorW = Math.max(1, Math.round(floorWinW + padLeft + padRight));
-      floorH = Math.max(44, Math.min(164, Math.ceil(availBelow + 16)));
-      floorContainerBottom = Math.min(floorH, floorWinBot - 4 + availBelow);
+      floorH = Math.max(52, Math.min(180, Math.ceil(availBelow + floorWinBot)));
+      floorContainerBottom = Math.min(floorH, floorWinBot - 8 + availBelow);
 
       this.floorCanvas.style.left = `${Math.round(relLeft - padLeft)}px`;
       this.floorCanvas.style.top = `${Math.round(relBot - floorWinBot)}px`;
@@ -1119,6 +1133,11 @@ class ComposerAtmosphereInstance {
     this.glassMidCanvas.remove();
     this.bezelCanvas.remove();
     this.floorCanvas.remove();
+
+    if (this.floorHost) {
+      delete this.floorHost.dataset.weftFloorActive;
+      this.floorHost = null;
+    }
 
     delete this.surface.dataset.weftAtmosphereScene;
     delete this.surface.dataset.weftAtmosphereHour;

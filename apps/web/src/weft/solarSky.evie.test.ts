@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  computeFloorOuterUv,
   computeFloorProjectionMetrics,
   evaluateSky,
+  FLOOR_INNER_UV,
   formatClockHour,
   normalizeClockHour,
   projectFloorUV,
@@ -33,7 +35,7 @@ describe("solarSky 24-hour optical model", () => {
     expect(noon.goldenAmt).toBeLessThan(0.05);
     expect(goldenSunset.goldenAmt).toBeGreaterThan(0.75);
 
-    expect(noon.floorReach).toBeCloseTo(0.42, 2);
+    expect(noon.floorReach).toBeCloseTo(0.5, 2);
     expect(dawn.floorReach).toBeGreaterThan(0.85);
     expect(goldenSunset.floorReach).toBeGreaterThan(0.85);
     expect(goldenSunset.floorReach).toBeGreaterThan(noon.floorReach * 1.8);
@@ -88,12 +90,12 @@ describe("solarSky 24-hour optical model", () => {
     const metrics = computeFloorProjectionMetrics({
       winL: 100,
       winW: 600,
-      winBot: 12,
-      containerBottom: 150,
+      winBot: 24,
+      containerBottom: 164,
       sky: sunset,
     });
 
-    expect(metrics.floorTop).toBe(8);
+    expect(metrics.floorTop).toBe(16);
     expect(metrics.projH).toBeGreaterThan(80);
     expect(metrics.shearPx).toBeLessThan(-40);
 
@@ -102,11 +104,34 @@ describe("solarSky 24-hour optical model", () => {
     const [botL, botY] = projectFloorUV(metrics, 0, 1);
     const [botR] = projectFloorUV(metrics, 1, 1);
 
-    expect(topY).toBe(8);
-    expect(botY).toBeCloseTo(8 + metrics.projH, 5);
+    expect(topY).toBe(16);
+    expect(botY).toBeCloseTo(16 + metrics.projH, 5);
     // Perspective spread widens the far edge by 10%
     expect(botR - botL).toBeCloseTo((topR - topL) * 1.1, 4);
     // Sunset shifts far edge left relative to near edge
     expect((botL + botR) * 0.5).toBeLessThan((topL + topR) * 0.5);
+  });
+
+  it("scales OUTER floor UV corner rounding proportionally to outer bezel radius while enclosing INNER", () => {
+    const wide = computeFloorOuterUv(760, 28);
+    const medium = computeFloorOuterUv(500, 28);
+    const narrow = computeFloorOuterUv(280, 28);
+
+    expect(wide.u0).toBe(0.008);
+    expect(wide.u1).toBe(0.992);
+    expect(wide.rv).toBe(0.28);
+    expect(wide.ru).toBe(0.052);
+    expect(medium.ru).toBeCloseTo((28 / 500) * 1.15, 5);
+    expect(narrow.ru).toBe(0.09);
+
+    for (const outer of [wide, medium, narrow]) {
+      expect(outer.u0).toBeLessThan(FLOOR_INNER_UV.u0);
+      expect(outer.u1).toBeGreaterThan(FLOOR_INNER_UV.u1);
+      // Verify outer top-left corner curve stays strictly outside INNER at INNER's top edge (v = v0).
+      const sinAtInnerTop = (FLOOR_INNER_UV.v0 - (outer.v0 + outer.rv)) / outer.rv;
+      const cosAtInnerTop = -Math.sqrt(Math.max(0, 1 - sinAtInnerTop * sinAtInnerTop));
+      const outerUAtInnerTop = outer.u0 + outer.ru + cosAtInnerTop * outer.ru;
+      expect(outerUAtInnerTop).toBeLessThan(FLOOR_INNER_UV.u0 + FLOOR_INNER_UV.ru);
+    }
   });
 });

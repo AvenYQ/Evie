@@ -1,3 +1,4 @@
+import "../index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { startComposerAtmosphere } from "./composerAtmosphere";
 import {
@@ -6,12 +7,14 @@ import {
 } from "./composerAtmosphereConfig";
 import { setLiveWeatherSnapshotForTests } from "./composerWeatherService";
 
-function createAtmosphereFixture(): {
+function createAtmosphereFixture(options?: { readonly centered?: boolean }): {
+  readonly overlay: HTMLDivElement;
   readonly stack: HTMLDivElement;
   readonly shell: HTMLDivElement;
   readonly host: HTMLDivElement;
   readonly form: HTMLFormElement;
   readonly mainSurface: HTMLDivElement;
+  readonly contextStrip: HTMLDivElement;
   readonly actionButton: HTMLButtonElement;
   readonly stop: () => void;
   [Symbol.dispose](): void;
@@ -22,9 +25,18 @@ function createAtmosphereFixture(): {
   document.documentElement.removeAttribute("data-theme-id");
   document.documentElement.classList.remove("dark");
 
+  const overlay = document.createElement("div");
+  overlay.dataset.chatComposerOverlay = "true";
+  overlay.className = options?.centered ? "inset-0" : "";
+  overlay.style.position = "relative";
+  overlay.style.width = "760px";
+  overlay.style.paddingBottom = "36px";
+
   const stack = document.createElement("div");
   stack.dataset.chatComposerStack = "true";
   stack.dataset.weftThreadKey = "env:thread-1";
+  stack.style.position = "relative";
+  stack.style.zIndex = "10";
 
   const shell = document.createElement("div");
   shell.dataset.slot = "composer-shell";
@@ -57,13 +69,20 @@ function createAtmosphereFixture(): {
   actionButton.type = "button";
   actionButton.dataset.composerAction = "send";
 
+  const contextStrip = document.createElement("div");
+  contextStrip.dataset.slot = "composer-context-strip";
+  contextStrip.className = "surface-glass";
+  contextStrip.style.height = "28px";
+  contextStrip.textContent = "Local · main · Full access";
+
   surface.append(editor, actionButton);
   mainSurface.appendChild(surface);
   form.appendChild(mainSurface);
   host.appendChild(form);
-  shell.appendChild(host);
+  shell.append(host, contextStrip);
   stack.appendChild(shell);
-  document.body.appendChild(stack);
+  overlay.appendChild(stack);
+  document.body.appendChild(overlay);
 
   let stopFn: (() => void) | null = startComposerAtmosphere(document);
   const stop = () => {
@@ -72,16 +91,18 @@ function createAtmosphereFixture(): {
   };
 
   return {
+    overlay,
     stack,
     shell,
     host,
     form,
     mainSurface,
+    contextStrip,
     actionButton,
     stop,
     [Symbol.dispose]() {
       stop();
-      stack.remove();
+      overlay.remove();
       delete document.documentElement.dataset.weft;
       document.documentElement.removeAttribute("data-theme-id");
       document.documentElement.classList.remove("dark");
@@ -171,8 +192,50 @@ describe("composerAtmosphere", () => {
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-glass-mid]")).toBeNull();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-inner]")).toBeNull();
     expect(fixture.shell.querySelector("[data-weft-atmo-floor]")).toBeNull();
+    expect(fixture.shell.dataset.weftFloorActive).toBeUndefined();
     expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBeUndefined();
     expect(fixture.mainSurface.dataset.weftAtmosphereHour).toBeUndefined();
+  });
+
+  it("toggles data-weft-floor-active, strips .surface-glass on composer-context-strip when active, and applies edgeless bottom fade only in docked mode", () => {
+    using fixture = createAtmosphereFixture();
+
+    updateComposerAtmosphereConfig({ weatherMode: "off" });
+    const offHeight = fixture.overlay.getBoundingClientRect().height;
+    expect(fixture.shell.dataset.weftFloorActive).toBeUndefined();
+    const offStripStyle = window.getComputedStyle(fixture.contextStrip);
+    expect(offStripStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(offStripStyle.backdropFilter).toContain("blur(");
+    expect(window.getComputedStyle(fixture.overlay, "::before").content).toBe("none");
+
+    // Enabling a weather scene activates data-weft-floor-active, clears .surface-glass on the strip,
+    // and enables the docked overlay ::before gradient fade without shifting layout height.
+    updateComposerAtmosphereConfig({ weatherMode: "clear", timeOverrideHour: 12.25 });
+    expect(fixture.shell.dataset.weftFloorActive).toBe("true");
+    const activeStripStyle = window.getComputedStyle(fixture.contextStrip);
+    expect(activeStripStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(activeStripStyle.backdropFilter).toBe("none");
+
+    const dockedFade = window.getComputedStyle(fixture.overlay, "::before");
+    expect(dockedFade.content).not.toBe("none");
+    expect(dockedFade.backgroundImage).toContain("linear-gradient");
+    expect(dockedFade.zIndex).toBe("0");
+    expect(dockedFade.pointerEvents).toBe("none");
+    expect(fixture.overlay.getBoundingClientRect().height).toBeCloseTo(offHeight, 2);
+
+    // Centered New Thread overlays (.inset-0) keep a pure clean background with no fade pseudo-element.
+    fixture.overlay.classList.add("inset-0");
+    expect(window.getComputedStyle(fixture.overlay, "::before").content).toBe("none");
+    fixture.overlay.classList.remove("inset-0");
+    expect(window.getComputedStyle(fixture.overlay, "::before").content).not.toBe("none");
+
+    // Turning atmosphere back off restores original .surface-glass and removes the fade layer.
+    updateComposerAtmosphereConfig({ weatherMode: "off" });
+    expect(fixture.shell.dataset.weftFloorActive).toBeUndefined();
+    const restoredStripStyle = window.getComputedStyle(fixture.contextStrip);
+    expect(restoredStripStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(restoredStripStyle.backdropFilter).toContain("blur(");
+    expect(window.getComputedStyle(fixture.overlay, "::before").content).toBe("none");
   });
 
   it("elevates sky, glass, and bezel canvases onto the fused form when an attached full-width banner appears while keeping floor in composer-shell", async () => {
