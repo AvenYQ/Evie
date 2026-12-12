@@ -385,4 +385,70 @@ describe("composerAtmosphere", () => {
       expect(hasNonTransparentPixels(inner)).toBe(false);
     });
   });
+
+  it("renders clearly contrasted cool-toned exterior rain, snow, and fog in light daytime while keeping dark mode luminous", async () => {
+    using fixture = createAtmosphereFixture();
+    const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]")!;
+
+    const sampleUpperSky = () => {
+      const ctx = sky.getContext("2d")!;
+      const cropH = Math.max(1, Math.floor(sky.height * 0.72));
+      const data = ctx.getImageData(0, 0, sky.width, cropH).data;
+      let maxAlpha = 0;
+      let visibleCount = 0;
+      let lumSum = 0;
+      let alphaWeightSum = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3] ?? 0;
+        if (a > maxAlpha) maxAlpha = a;
+        if (a >= 24) {
+          visibleCount += 1;
+          const r = data[i] ?? 0;
+          const g = data[i + 1] ?? 0;
+          const b = data[i + 2] ?? 0;
+          lumSum += (0.299 * r + 0.587 * g + 0.114 * b) * a;
+          alphaWeightSum += a;
+        }
+      }
+      return {
+        maxAlpha,
+        visibleCount,
+        meanLuminance: alphaWeightSum > 0 ? lumSum / alphaWeightSum : 0,
+      };
+    };
+
+    // Midday rain in light mode must stay visibly darkened & contrasted against bright/warm paper.
+    updateComposerAtmosphereConfig({ weatherMode: "rain", timeOverrideHour: 12.3 });
+    let lightRain = { maxAlpha: 0, visibleCount: 0, meanLuminance: 0 };
+    await vi.waitFor(() => {
+      lightRain = sampleUpperSky();
+      expect(lightRain.visibleCount).toBeGreaterThan(20);
+      expect(lightRain.maxAlpha).toBeGreaterThanOrEqual(70);
+    });
+    expect(lightRain.meanLuminance).toBeLessThan(175);
+
+    // Midday snow & fog in light mode also render distinct visible contrast above the top bezel.
+    updateComposerAtmosphereConfig({ weatherMode: "snow", timeOverrideHour: 12.3 });
+    await vi.waitFor(() => {
+      const lightSnow = sampleUpperSky();
+      expect(lightSnow.visibleCount).toBeGreaterThan(20);
+      expect(lightSnow.maxAlpha).toBeGreaterThanOrEqual(70);
+    });
+
+    updateComposerAtmosphereConfig({ weatherMode: "fog", timeOverrideHour: 12.3 });
+    await vi.waitFor(() => {
+      const lightFog = sampleUpperSky();
+      expect(lightFog.visibleCount).toBeGreaterThan(100);
+      expect(lightFog.maxAlpha).toBeGreaterThanOrEqual(40);
+    });
+
+    // Dark mode rain preserves bright luminous cool-ice streaks (zero regression).
+    document.documentElement.classList.add("dark");
+    updateComposerAtmosphereConfig({ weatherMode: "rain", timeOverrideHour: 12.3 });
+    await vi.waitFor(() => {
+      const darkRain = sampleUpperSky();
+      expect(darkRain.visibleCount).toBeGreaterThan(10);
+      expect(darkRain.meanLuminance).toBeGreaterThan(lightRain.meanLuminance + 30);
+    });
+  });
 });

@@ -1308,16 +1308,18 @@ export class WindowPaneRenderer {
         const maxRx = Math.max(30, Math.min(gx - 2, outerW - gx - 2, 138));
         const maxRy = Math.max(24, Math.min(gy - 2, 68));
         const peak =
-          (isDark ? 0.14 + sky.goldenAmt * 0.09 : 0.19 + sky.goldenAmt * 0.11) * sky.sunUp;
+          (isDark ? 0.14 + sky.goldenAmt * 0.09 : 0.26 + sky.goldenAmt * 0.14) * sky.sunUp;
+        const glowRgb =
+          !isDark && sky.noonAmt > 0.5 ? mixRgb(skyRgb, [238, 188, 102], 0.36) : skyRgb;
 
         ctx.save();
         ctx.translate(gx, gy);
         ctx.scale(1, maxRy / maxRx);
         const sunAir = ctx.createRadialGradient(0, 0, 2, 0, 0, maxRx);
-        sunAir.addColorStop(0, rgba(skyRgb, peak));
-        sunAir.addColorStop(0.45, rgba(skyRgb, peak * 0.42));
-        sunAir.addColorStop(0.78, rgba(skyRgb, peak * 0.1));
-        sunAir.addColorStop(1, rgba(skyRgb, 0));
+        sunAir.addColorStop(0, rgba(glowRgb, peak));
+        sunAir.addColorStop(0.45, rgba(glowRgb, peak * 0.42));
+        sunAir.addColorStop(0.78, rgba(glowRgb, peak * 0.1));
+        sunAir.addColorStop(1, rgba(glowRgb, 0));
         ctx.fillStyle = sunAir;
         ctx.beginPath();
         ctx.arc(0, 0, maxRx, 0, Math.PI * 2);
@@ -1326,6 +1328,7 @@ export class WindowPaneRenderer {
 
         // 10 ultra-slow Tyndall dust motes along sun ray (most visible at golden angles)
         const moteVis = sky.sunUp * (0.34 + sky.goldenAmt * 0.86);
+        const moteRgb = isDark ? skyRgb : mixRgb(glowRgb, [206, 148, 52], 0.48);
         for (const m of this.tyndallMotes) {
           const edgeEnv =
             smoothstep(outerLeft, outerLeft + 40, m.x) *
@@ -1333,11 +1336,11 @@ export class WindowPaneRenderer {
             smoothstep(12, 34, m.y) *
             (1 - smoothstep(baseY - 22, baseY - 4, m.y));
           const pulse = reducedMotion ? 0.72 : 0.48 + 0.52 * Math.sin(nowSec * 0.9 + m.phase);
-          const alpha = moteVis * edgeEnv * pulse * (isDark ? 0.34 : 0.28);
+          const alpha = moteVis * edgeEnv * pulse * (isDark ? 0.34 : 0.46);
           if (alpha <= 0.01) continue;
           const mg = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.r * 2.4);
-          mg.addColorStop(0, rgba(skyRgb, alpha));
-          mg.addColorStop(1, rgba(skyRgb, 0));
+          mg.addColorStop(0, rgba(moteRgb, alpha));
+          mg.addColorStop(1, rgba(moteRgb, 0));
           ctx.fillStyle = mg;
           ctx.beginPath();
           ctx.arc(m.x, m.y, m.r * 2.4, 0, Math.PI * 2);
@@ -1397,14 +1400,15 @@ export class WindowPaneRenderer {
       const rimGrad = ctx.createLinearGradient(x0, baseY, x1, baseY);
       const rimPeak = isDark
         ? 0.44 * clamp(sky.sunUp + sky.nightAmt * 0.72 + sky.blueHour * 0.55, 0.25, 1)
-        : 0.48 * clamp(sky.sunUp + sky.nightAmt * 0.55 + sky.blueHour * 0.45, 0.25, 1);
-      rimGrad.addColorStop(0, rgba(skyRgb, 0));
+        : 0.62 * clamp(sky.sunUp + sky.nightAmt * 0.55 + sky.blueHour * 0.45, 0.25, 1);
+      const rimRgb = !isDark && sky.noonAmt > 0.5 ? mixRgb(skyRgb, [228, 166, 68], 0.38) : skyRgb;
+      rimGrad.addColorStop(0, rgba(rimRgb, 0));
       rimGrad.addColorStop(
         0.5,
-        rgba(mixRgb(skyRgb, [255, 255, 255], isDark ? 0.28 : 0.12), rimPeak),
+        rgba(mixRgb(rimRgb, [255, 255, 255], isDark ? 0.28 : 0.08), rimPeak),
       );
-      rimGrad.addColorStop(1, rgba(skyRgb, 0));
-      strokeTopLip(rimGrad, 1.3, x0, x1, 0);
+      rimGrad.addColorStop(1, rgba(rimRgb, 0));
+      strokeTopLip(rimGrad, isDark ? 1.3 : 1.55, x0, x1, 0);
 
       // Brief meteorFlash kiss on the top bezel
       if (this.meteorFlash > 0.02) {
@@ -1426,8 +1430,8 @@ export class WindowPaneRenderer {
         sc.globalCompositeOperation = "source-over";
         sc.clearRect(0, 0, outerW, outerH);
 
-        const neutral: RgbTuple = isDark ? [196, 210, 228] : [180, 196, 216];
-        const mistRgb = mixRgb(neutral, skyRgb, 0.34);
+        const neutral: RgbTuple = isDark ? [196, 210, 228] : [142, 164, 194];
+        const mistRgb = mixRgb(neutral, skyRgb, isDark ? 0.34 : 0.22);
         const t = reducedMotion ? 14 : nowSec;
         const wisps = [
           {
@@ -1436,7 +1440,7 @@ export class WindowPaneRenderer {
             y: baseY - 16,
             rx: 165,
             ry: 22,
-            a: isDark ? 0.13 : 0.22,
+            a: isDark ? 0.13 : 0.32,
             offset: 0.12,
           },
           {
@@ -1445,7 +1449,7 @@ export class WindowPaneRenderer {
             y: baseY - 28,
             rx: 195,
             ry: 26,
-            a: isDark ? 0.1 : 0.17,
+            a: isDark ? 0.1 : 0.25,
             offset: 0.48,
           },
           {
@@ -1454,7 +1458,7 @@ export class WindowPaneRenderer {
             y: baseY - 40,
             rx: 150,
             ry: 22,
-            a: isDark ? 0.08 : 0.14,
+            a: isDark ? 0.08 : 0.2,
             offset: 0.78,
           },
           {
@@ -1463,7 +1467,7 @@ export class WindowPaneRenderer {
             y: baseY - 22,
             rx: 140,
             ry: 18,
-            a: isDark ? 0.09 : 0.15,
+            a: isDark ? 0.09 : 0.22,
             offset: 0.32,
           },
         ];
@@ -1509,15 +1513,15 @@ export class WindowPaneRenderer {
 
         const rim = ctx.createLinearGradient(outerLeft, baseY, outerRight, baseY);
         rim.addColorStop(0, rgba(mistRgb, 0));
-        rim.addColorStop(0.25, rgba(mistRgb, isDark ? 0.24 : 0.34));
-        rim.addColorStop(0.75, rgba(mistRgb, isDark ? 0.24 : 0.34));
+        rim.addColorStop(0.25, rgba(mistRgb, isDark ? 0.24 : 0.48));
+        rim.addColorStop(0.75, rgba(mistRgb, isDark ? 0.24 : 0.48));
         rim.addColorStop(1, rgba(mistRgb, 0));
-        strokeTopLip(rim, 1.15);
+        strokeTopLip(rim, isDark ? 1.15 : 1.35);
       }
     } else if (scene === "rain" || scene === "storm") {
       const isStorm = scene === "storm";
-      const rainBase: RgbTuple = isDark ? [184, 218, 250] : [96, 144, 206];
-      const streakRgb = mixRgb(rainBase, skyRgb, 0.28);
+      const rainBase: RgbTuple = isDark ? [184, 218, 250] : [68, 108, 166];
+      const streakRgb = mixRgb(rainBase, skyRgb, isDark ? 0.28 : 0.22);
 
       // Storm distant cloud lightning glow (strictly radial inside upper sky!)
       if (isStorm && this.lightning > 0.02) {
@@ -1542,20 +1546,24 @@ export class WindowPaneRenderer {
         ctx.restore();
       }
 
-      // Slanted exterior rain streaks
+      // Slanted exterior rain streaks (light mode deepens contrast & line weight against bright paper)
+      const lightLenScale = isDark ? 1.0 : 1.08;
+      const lightAlphaScale = isDark ? 1.0 : 1.65;
+      const lightLwBoost = isDark ? 0 : 0.25;
       ctx.lineCap = "round";
       for (const st of this.rainStreaks) {
         const topFade = smoothstep(4, 30, st.y);
         if (topFade <= 0.01) continue;
-        const dx = (st.vx / st.vy) * st.len;
+        const segLen = st.len * lightLenScale;
+        const dx = (st.vx / st.vy) * segLen;
         const tx = st.x - dx;
-        const ty = st.y - st.len;
-        const a = st.alpha * topFade * (1 + this.lightning * 0.5);
+        const ty = st.y - segLen;
+        const a = clamp(st.alpha * lightAlphaScale * topFade * (1 + this.lightning * 0.5), 0, 0.85);
         const g = ctx.createLinearGradient(tx, ty, st.x, st.y);
         g.addColorStop(0, rgba(streakRgb, 0));
         g.addColorStop(1, rgba(streakRgb, a));
         ctx.strokeStyle = g;
-        ctx.lineWidth = st.lw;
+        ctx.lineWidth = st.lw + lightLwBoost;
         ctx.beginPath();
         ctx.moveTo(tx, ty);
         ctx.lineTo(st.x, st.y);
@@ -1565,8 +1573,8 @@ export class WindowPaneRenderer {
       // Top-sill micro-splashes
       for (const sp of this.sillSplashes) {
         const t = clamp(sp.life / sp.maxLife, 0, 1);
-        ctx.strokeStyle = rgba(streakRgb, (1 - t) * (isDark ? 0.52 : 0.48));
-        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = rgba(streakRgb, (1 - t) * (isDark ? 0.52 : 0.62));
+        ctx.lineWidth = isDark ? 0.8 : 0.95;
         ctx.beginPath();
         ctx.arc(sp.x, sp.y - t * 1.4, 1.0 + t * sp.size, Math.PI * 1.12, Math.PI * 1.88);
         ctx.stroke();
@@ -1574,31 +1582,40 @@ export class WindowPaneRenderer {
 
       // Wet top-lip glint tinted by current sky color
       const rimX = outerLeft + winW * sky.lightX;
-      const wetRgb = mixRgb(isDark ? [188, 222, 252] : [126, 174, 228], skyRgb, 0.42);
+      const wetRgb = mixRgb(
+        isDark ? [188, 222, 252] : [94, 140, 198],
+        skyRgb,
+        isDark ? 0.42 : 0.28,
+      );
       const wetGrad = ctx.createLinearGradient(outerLeft, baseY, outerRight, baseY);
       const uLight = clamp((rimX - outerLeft) / winW, 0.14, 0.86);
       wetGrad.addColorStop(0, rgba(wetRgb, 0));
-      wetGrad.addColorStop(0.12, rgba(wetRgb, (isDark ? 0.24 : 0.3) + this.lightning * 0.25));
+      wetGrad.addColorStop(0.12, rgba(wetRgb, (isDark ? 0.24 : 0.38) + this.lightning * 0.25));
       wetGrad.addColorStop(
         uLight,
-        rgba(mixRgb(wetRgb, [255, 255, 255], 0.38), (isDark ? 0.44 : 0.48) + this.lightning * 0.35),
+        rgba(
+          mixRgb(wetRgb, [255, 255, 255], isDark ? 0.38 : 0.24),
+          (isDark ? 0.44 : 0.56) + this.lightning * 0.35,
+        ),
       );
-      wetGrad.addColorStop(0.88, rgba(wetRgb, (isDark ? 0.24 : 0.3) + this.lightning * 0.25));
+      wetGrad.addColorStop(0.88, rgba(wetRgb, (isDark ? 0.24 : 0.38) + this.lightning * 0.25));
       wetGrad.addColorStop(1, rgba(wetRgb, 0));
-      strokeTopLip(wetGrad, 1.3);
+      strokeTopLip(wetGrad, isDark ? 1.3 : 1.5);
     } else if (scene === "snow") {
       // 22 gentle drifting snowflakes
-      const flakeRgb: RgbTuple = isDark ? [222, 238, 255] : [132, 172, 224];
+      const flakeRgb: RgbTuple = isDark ? [222, 238, 255] : [92, 134, 190];
+      const flakeAlphaScale = isDark ? 1.0 : 1.55;
+      const flakeRadiusScale = isDark ? 1.0 : 1.15;
       for (const fl of this.snowFlakes) {
         const env =
           smoothstep(4, 24, fl.y) *
           smoothstep(4, 28, fl.x) *
           (1 - smoothstep(outerW - 28, outerW - 4, fl.x));
-        const a = fl.alpha * env;
+        const a = clamp(fl.alpha * env * flakeAlphaScale, 0, 0.85);
         if (a <= 0.01) continue;
         ctx.fillStyle = rgba(flakeRgb, a);
         ctx.beginPath();
-        ctx.arc(fl.x, fl.y, fl.r, 0, Math.PI * 2);
+        ctx.arc(fl.x, fl.y, fl.r * flakeRadiusScale, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -1634,7 +1651,7 @@ export class WindowPaneRenderer {
       }
       ctx.closePath();
 
-      const bodyTint = mixRgb(isDark ? [206, 226, 248] : [206, 224, 246], skyRgb, 0.22);
+      const bodyTint = mixRgb(isDark ? [206, 226, 248] : [182, 208, 238], skyRgb, 0.22);
       const ridgeFill = ctx.createLinearGradient(0, baseY - 4, 0, baseY + 4);
       if (isDark) {
         ridgeFill.addColorStop(0, rgba(mixRgb(bodyTint, [255, 255, 255], 0.35), 0.52));
@@ -1674,14 +1691,14 @@ export class WindowPaneRenderer {
       const rimX = outerLeft + winW * sky.lightX;
       const uPeak = clamp((rimX - left) / span, 0.12, 0.88);
       const crestGrad = ctx.createLinearGradient(left, baseY, right, baseY);
-      const edgeTint: RgbTuple = isDark ? [184, 212, 242] : [142, 180, 226];
+      const edgeTint: RgbTuple = isDark ? [184, 212, 242] : [112, 152, 204];
       crestGrad.addColorStop(0, rgba(edgeTint, 0));
-      crestGrad.addColorStop(Math.max(0.04, uPeak - 0.34), rgba(edgeTint, isDark ? 0.34 : 0.42));
+      crestGrad.addColorStop(Math.max(0.04, uPeak - 0.34), rgba(edgeTint, isDark ? 0.34 : 0.54));
       crestGrad.addColorStop(uPeak, rgba(crestRgb, isDark ? 0.88 : 0.92));
-      crestGrad.addColorStop(Math.min(0.96, uPeak + 0.34), rgba(edgeTint, isDark ? 0.34 : 0.42));
+      crestGrad.addColorStop(Math.min(0.96, uPeak + 0.34), rgba(edgeTint, isDark ? 0.34 : 0.54));
       crestGrad.addColorStop(1, rgba(edgeTint, 0));
       ctx.strokeStyle = crestGrad;
-      ctx.lineWidth = 1.05;
+      ctx.lineWidth = isDark ? 1.05 : 1.15;
       ctx.stroke();
     } else if (scene === "midautumn") {
       const mx = Math.min(outerRight - 64, outerLeft + winW * 0.82);
@@ -1997,10 +2014,12 @@ export class WindowPaneRenderer {
   ): void {
     // 100% CRYSTAL CLEAR GLASS — ZERO tree shadows printed on glass!
     // (1) Silky low-iron specular diagonal glass reflection (5-stop bell curve 0 -> 0.45 -> 1.0 -> 0.42 -> 0)
-    const maxSpecAlpha = (isDark ? 0.036 : 0.056) * (0.72 + 0.28 * sky.sunUp) * strength;
+    const maxSpecAlpha = (isDark ? 0.036 : 0.082) * (0.72 + 0.28 * sky.sunUp) * strength;
     const bandCenterX = w * (0.28 + sky.lightX * 0.44);
     const bandW = Math.min(138, Math.max(82, w * 0.2));
-    const specRgb: RgbTuple = isDark ? [238, 246, 255] : [255, 255, 255];
+    const specRgb: RgbTuple = isDark
+      ? [238, 246, 255]
+      : mixRgb(skyRgb, [242, 198, 128], sky.sunUp * 0.35);
 
     ctx.save();
     ctx.beginPath();
@@ -2022,7 +2041,7 @@ export class WindowPaneRenderer {
     const rimX = w * sky.lightX;
     const glazeR = Math.min(w * 0.34, 210);
     const glazeMax =
-      (isDark ? 0.095 : 0.125) *
+      (isDark ? 0.095 : 0.165) *
       clamp(sky.sunUp + sky.nightAmt * 0.62 + sky.blueHour * 0.55, 0.35, 1) *
       strength;
 
@@ -2167,8 +2186,8 @@ export class WindowPaneRenderer {
 
     // Dynamically tint neutral white alpha plate via source-in directional gradient to match 24h sky
     tCtx.globalCompositeOperation = "source-in";
-    const neutral: RgbTuple = isDark ? [204, 216, 232] : [184, 198, 216];
-    const litTint = mixRgb(neutral, skyRgb, isDark ? 0.56 : 0.48);
+    const neutral: RgbTuple = isDark ? [204, 216, 232] : [148, 170, 198];
+    const litTint = mixRgb(neutral, skyRgb, isDark ? 0.56 : 0.34);
     const shadeTint = mixRgb(neutral, skyRgb, 0.18);
     const rimX = w * sky.lightX;
     const grad = tCtx.createLinearGradient(rimX, 0, w - rimX, h);
@@ -2193,8 +2212,8 @@ export class WindowPaneRenderer {
     nowSec: number,
   ): void {
     // 4 slowly breathing seal vapor clouds tinted by 24h sky
-    const neutral: RgbTuple = isDark ? [208, 220, 236] : [188, 202, 220];
-    const tint = mixRgb(neutral, skyRgb, 0.45);
+    const neutral: RgbTuple = isDark ? [208, 220, 236] : [152, 174, 202];
+    const tint = mixRgb(neutral, skyRgb, isDark ? 0.45 : 0.28);
     const t = reducedMotion ? 2 : nowSec;
     const clouds = [
       {
@@ -2204,10 +2223,10 @@ export class WindowPaneRenderer {
         ry: 48,
         ph: 0.0,
         sp: 0.34,
-        a: isDark ? 0.095 : 0.14,
+        a: isDark ? 0.095 : 0.2,
       },
-      { cx: w - 12, cy: h - 14, rx: 94, ry: 42, ph: 1.7, sp: 0.28, a: isDark ? 0.078 : 0.12 },
-      { cx: 14, cy: h - 10, rx: 86, ry: 38, ph: 3.1, sp: 0.31, a: isDark ? 0.068 : 0.1 },
+      { cx: w - 12, cy: h - 14, rx: 94, ry: 42, ph: 1.7, sp: 0.28, a: isDark ? 0.078 : 0.17 },
+      { cx: 14, cy: h - 10, rx: 86, ry: 38, ph: 3.1, sp: 0.31, a: isDark ? 0.068 : 0.14 },
       {
         cx: w * 0.84,
         cy: topSafe + (h - topSafe) * 0.52,
@@ -2215,7 +2234,7 @@ export class WindowPaneRenderer {
         ry: 44,
         ph: 4.5,
         sp: 0.25,
-        a: isDark ? 0.062 : 0.09,
+        a: isDark ? 0.062 : 0.13,
       },
     ];
     for (const c of clouds) {
@@ -2257,8 +2276,12 @@ export class WindowPaneRenderer {
         this.mistImgData = mCtx.createImageData(MIST_COLS, MIST_ROWS);
       }
       const data = this.mistImgData.data;
-      const mistRgb = mixRgb(isDark ? [152, 192, 236] : [148, 186, 226], skyRgb, 0.28);
-      const maxAlpha = (isDark ? 36 : 56) * (isStorm ? 1.18 : 1.0);
+      const mistRgb = mixRgb(
+        isDark ? [152, 192, 236] : [118, 160, 210],
+        skyRgb,
+        isDark ? 0.28 : 0.2,
+      );
+      const maxAlpha = (isDark ? 36 : 62) * (isStorm ? 1.18 : 1.0);
       for (let i = 0; i < MIST_CELLS; i += 1) {
         const p = i * 4;
         data[p] = mistRgb[0];
@@ -2274,14 +2297,18 @@ export class WindowPaneRenderer {
     }
 
     // 2. 480 fine micro-specks masked by mistGrid (disappear cleanly inside wiped tracks!)
-    const speckRgb = mixRgb(isDark ? [208, 232, 255] : [132, 174, 224], skyRgb, 0.24);
+    const speckRgb = mixRgb(
+      isDark ? [208, 232, 255] : [96, 140, 196],
+      skyRgb,
+      isDark ? 0.24 : 0.18,
+    );
     const activeH = Math.max(1, h - topSafe);
     for (const sp of this.mistSpecks) {
       const col = Math.min(MIST_COLS - 1, Math.max(0, Math.floor(sp.u * MIST_COLS)));
       const row = Math.min(MIST_ROWS - 1, Math.max(0, Math.floor(sp.v * MIST_ROWS)));
       const mask = this.mistGrid[row * MIST_COLS + col]!;
       if (mask < 0.08) continue;
-      const a = sp.alpha * mask * (isDark ? 0.34 : 0.42);
+      const a = sp.alpha * mask * (isDark ? 0.34 : 0.5);
       backCtx.fillStyle = rgba(speckRgb, a);
       backCtx.beginPath();
       backCtx.arc(sp.u * w, topSafe + sp.v * activeH, sp.r, 0, Math.PI * 2);
@@ -2415,9 +2442,9 @@ export class WindowPaneRenderer {
     ctx.clearRect(0, 0, w, h);
 
     const strength = isCraft ? 0.78 : 1.0;
-    const hazeRgb: RgbTuple = isDark ? [176, 214, 252] : [172, 206, 244];
-    const rimeRgb: RgbTuple = isDark ? [220, 238, 255] : [126, 168, 222];
-    const needleRgb: RgbTuple = isDark ? [204, 232, 255] : [118, 164, 220];
+    const hazeRgb: RgbTuple = isDark ? [176, 214, 252] : [142, 182, 228];
+    const rimeRgb: RgbTuple = isDark ? [220, 238, 255] : [98, 142, 200];
+    const needleRgb: RgbTuple = isDark ? [204, 232, 255] : [90, 138, 198];
 
     // 1. Asymmetric mineral frost haze: right (~28%) + top-right + bottom-left (~14%)
     const zones: ReadonlyArray<readonly [number, number, number, number]> = [
@@ -2836,7 +2863,7 @@ export class WindowPaneRenderer {
 
         const [litX, litY] = projectFloorUV(metrics, clamp(sky.lightX, 0.14, 0.86), 0.18);
         const [farX, farY] = projectFloorUV(metrics, 1 - clamp(sky.lightX, 0.14, 0.86), 0.96);
-        const dayPeak = isDark ? 0.24 + sky.goldenAmt * 0.08 : 0.3 + sky.goldenAmt * 0.08;
+        const dayPeak = isDark ? 0.24 + sky.goldenAmt * 0.08 : 0.35 + sky.goldenAmt * 0.09;
         const nightPeak = isDark ? 0.15 : 0.14;
         const peakAlpha = lerp(nightPeak, dayPeak, clamp(sky.sunUp + sky.blueHour * 0.32, 0, 1));
 
@@ -2891,7 +2918,7 @@ export class WindowPaneRenderer {
             if (!isDark) {
               spCtx.save();
               spCtx.globalCompositeOperation = "source-in";
-              spCtx.fillStyle = `rgba(36, 44, 70, ${lerp(0.085, 0.145, sky.sunUp).toFixed(4)})`;
+              spCtx.fillStyle = `rgba(36, 44, 70, ${lerp(0.105, 0.165, sky.sunUp).toFixed(4)})`;
               spCtx.fillRect(0, 0, floorW, floorH);
               spCtx.restore();
               featherBufferBottom(spCtx);
@@ -2907,8 +2934,12 @@ export class WindowPaneRenderer {
         const [cx, cy] = projectFloorUV(metrics, 0.5, 0.44);
         const rx = metrics.winW * 0.52;
         const ry = Math.max(26, metrics.projH * 0.54);
-        const fogRgb = mixRgb(isDark ? [204, 218, 236] : [224, 232, 244], skyRgb, 0.36);
-        const peak = isDark ? 0.13 : 0.22;
+        const fogRgb = mixRgb(
+          isDark ? [204, 218, 236] : [162, 182, 208],
+          skyRgb,
+          isDark ? 0.36 : 0.22,
+        );
+        const peak = isDark ? 0.13 : 0.25;
 
         lCtx.save();
         lCtx.translate(cx, cy);
@@ -2931,8 +2962,8 @@ export class WindowPaneRenderer {
         const wetPoolRgb =
           flash > 0.05
             ? mixRgb(skyRgb, [218, 236, 255], clamp(flash * 0.9, 0, 1))
-            : mixRgb(isDark ? [154, 188, 228] : [172, 200, 234], skyRgb, 0.35);
-        const peak = (isDark ? 0.12 : 0.16) + flash * (isDark ? 0.28 : 0.24);
+            : mixRgb(isDark ? [154, 188, 228] : [126, 162, 208], skyRgb, isDark ? 0.35 : 0.24);
+        const peak = (isDark ? 0.12 : 0.2) + flash * (isDark ? 0.28 : 0.26);
 
         lCtx.save();
         lCtx.beginPath();
@@ -2987,7 +3018,7 @@ export class WindowPaneRenderer {
         const [cx, cy] = projectFloorUV(metrics, 0.5, 0.44);
         const rx = metrics.winW * 0.54;
         const ry = Math.max(28, metrics.projH * 0.56);
-        const snowBase: RgbTuple = isDark ? [214, 232, 252] : [224, 238, 255];
+        const snowBase: RgbTuple = isDark ? [214, 232, 252] : [156, 192, 234];
         const sunKiss =
           sky.goldenAmt > 0.12
             ? mixRgb(snowBase, skyRgb, clamp(sky.goldenAmt * 0.42, 0, 0.38))
