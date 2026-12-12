@@ -10,10 +10,15 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  TextGenerationError,
+  TextGeneratorError,
   ThreadId,
   type ModelSelection,
 } from "@t3tools/contracts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Schema from "effect/Schema";
 import {
   EVIE_ASSIST_RPC_METHODS,
   EvieAssistRpcGroup,
@@ -39,15 +44,20 @@ import {
   rpcContributionHandlersLayer,
   rpcContributionScopes,
 } from "../product/RpcContribution.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { buildOpenAICompatibleChatBody } from "../textGeneration/textGeneratorDrivers.ts";
+import {
+  TEXT_GENERATOR_DRIVERS,
+  buildOpenAICompatibleChatBody,
+} from "../textGeneration/textGeneratorDrivers.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   EVIE_ASSIST_SERVER_FEATURE,
   benchmarkAssistModels,
   enhancePrompt,
   pickFastAssistModelSelection,
+  resetEvieAssistHealthStateForTest,
   translateText,
 } from "./evieAssistFeature.ts";
 import { sanitizeEvieGeneratedText } from "./evieAssistPrompts.ts";
@@ -860,6 +870,368 @@ describe("Evie assist contracts & server feature", () => {
         expect(forbiddenEnhance).toMatchObject({
           _tag: "EnvironmentAuthorizationError",
           requiredPermission: AuthOrchestrationOperateScope,
+        });
+      }),
+  );
+
+  it.live(
+    "skips unreachable direct Text Generator instead of double-waiting and falls back to ready CLI provider in auto mode",
+    () =>
+      Effect.gen(function* () {
+        resetEvieAssistHealthStateForTest();
+        const customId = ProviderInstanceId.make("custom");
+        const agyId = ProviderInstanceId.make("antigravity");
+        const seenSelections = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
+        const listModelCalls = yield* Ref.make(0);
+
+        const mockTextGen: ProviderTextGeneration = {
+          generateCommitMessage: () => Effect.die("unused"),
+          generatePrContent: () => Effect.die("unused"),
+          generateBranchName: () => Effect.die("unused"),
+          generateThreadTitle: () => Effect.die("unused"),
+          generateReviewGuide: () => Effect.die("unused"),
+          generatePromptSuggestion: () => Effect.die("unused"),
+          generateTranscriptionPostProcessing: (input) =>
+            Ref.update(seenSelections, (list) => [...list, input.modelSelection]).pipe(
+              Effect.as({ transcription: "排查大爆炸界面闪退和 Dock 栏切换卡顿的根因。" }),
+            ),
+        };
+
+        const envWithFallback = Layer.mergeAll(
+          NodeServices.layer,
+          ServerSettings.layerTest({
+            providerInstances: {
+              [agyId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+            },
+            textGenerators: {
+              [customId]: {
+                kind: "openaiCompatible",
+                label: "Google AI Studio",
+                baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+                apiKey: "redacted",
+                enabled: true,
+              },
+            },
+            textGenerationModelSelection: {
+              instanceId: customId,
+              model: "models/gemini-3.5-flash-lite",
+            },
+          }).pipe(Layer.orDie),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: agyId,
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                supportsTextGeneration: true,
+                models: [{ slug: "gemini-3.8-flash", supportsTextGeneration: true }],
+              } as never,
+            ]),
+          }),
+          Layer.succeed(TextGeneration.TextGeneration, mockTextGen),
+          Layer.mock(TextGenerators.TextGenerators)({
+            listModels: () =>
+              Ref.update(listModelCalls, (n) => n + 1).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new TextGeneratorError({
+                      detail:
+                        "Couldn't reach Google AI Studio. Check the base URL and your connection.",
+                    }),
+                  ),
+                ),
+              ),
+          }),
+        );
+
+        const first = yield* enhancePrompt({
+          draft: "大爆炸会闪退，dock 栏切换卡顿",
+          targetLocale: "zh",
+        }).pipe(Effect.provide(envWithFallback));
+
+        expect(first.enhanced).toContain("排查大爆炸界面闪退");
+        // Never attempted the unreachable Google AI Studio generator for chat/completions.
+        expect(yield* Ref.get(seenSelections)).toEqual([
+          { instanceId: agyId, model: "gemini-3.8-flash" },
+        ]);
+        expect(yield* Ref.get(listModelCalls)).toBe(1);
+
+        // Cooldown prevents re-probing the unreachable generator on the very next click.
+        yield* enhancePrompt({
+          draft: "再试一次",
+          targetLocale: "zh",
+        }).pipe(Effect.provide(envWithFallback));
+        expect(yield* Ref.get(listModelCalls)).toBe(1);
+
+        // When NO fallback provider exists, fail fast with the catalog error instead of waiting a second time.
+        resetEvieAssistHealthStateForTest();
+        const soloAttempts = yield* Ref.make(0);
+        const envNoFallback = Layer.mergeAll(
+          NodeServices.layer,
+          ServerSettings.layerTest({
+            providerInstances: {},
+            textGenerators: {
+              [customId]: {
+                kind: "openaiCompatible",
+                label: "Google AI Studio",
+                baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+                apiKey: "redacted",
+                enabled: true,
+              },
+            },
+            textGenerationModelSelection: {
+              instanceId: customId,
+              model: "models/gemini-3.5-flash-lite",
+            },
+          }).pipe(Layer.orDie),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+          }),
+          Layer.succeed(TextGeneration.TextGeneration, {
+            ...mockTextGen,
+            generateTranscriptionPostProcessing: () =>
+              Ref.update(soloAttempts, (n) => n + 1).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateTranscriptionPostProcessing",
+                      detail: "should not be called twice",
+                    }),
+                  ),
+                ),
+              ),
+          }),
+          Layer.mock(TextGenerators.TextGenerators)({
+            listModels: () =>
+              Effect.fail(
+                new TextGeneratorError({
+                  detail:
+                    "Couldn't reach Google AI Studio. Check the base URL and your connection.",
+                }),
+              ),
+          }),
+        );
+
+        const failed = yield* enhancePrompt({
+          draft: "测试无备选快速失败",
+          targetLocale: "zh",
+        }).pipe(Effect.provide(envNoFallback), Effect.flip);
+        expect(failed.message).toContain("Couldn't reach Google AI Studio");
+        expect(yield* Ref.get(soloAttempts)).toBe(0);
+      }),
+  );
+
+  it.live(
+    "falls back to a ready CLI provider when a previously cached direct Text Generator fails at runtime",
+    () =>
+      Effect.gen(function* () {
+        resetEvieAssistHealthStateForTest();
+        const customId = ProviderInstanceId.make("custom");
+        const agyId = ProviderInstanceId.make("antigravity");
+        const seenSelections = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
+
+        const mockTextGen: ProviderTextGeneration = {
+          generateCommitMessage: () => Effect.die("unused"),
+          generatePrContent: () => Effect.die("unused"),
+          generateBranchName: () => Effect.die("unused"),
+          generateThreadTitle: () => Effect.die("unused"),
+          generateReviewGuide: () => Effect.die("unused"),
+          generatePromptSuggestion: () => Effect.die("unused"),
+          generateTranscriptionPostProcessing: (input) =>
+            Ref.update(seenSelections, (list) => [...list, input.modelSelection]).pipe(
+              Effect.andThen(
+                input.modelSelection.instanceId === customId
+                  ? Effect.fail(
+                      new TextGenerationError({
+                        operation: "generateTranscriptionPostProcessing",
+                        detail:
+                          "Couldn't reach Google AI Studio. Check the base URL and your connection.",
+                      }),
+                    )
+                  : Effect.succeed({ transcription: "已通过备选模型完成提示词增强。" }),
+              ),
+            ),
+        };
+
+        const env = Layer.mergeAll(
+          NodeServices.layer,
+          ServerSettings.layerTest({
+            providerInstances: {
+              [agyId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+            },
+            textGenerators: {
+              [customId]: {
+                kind: "openaiCompatible",
+                label: "Google AI Studio",
+                baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+                apiKey: "redacted",
+                enabled: true,
+              },
+            },
+            textGenerationModelSelection: {
+              instanceId: customId,
+              model: "models/gemini-3.5-flash-lite",
+            },
+          }).pipe(Layer.orDie),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: agyId,
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                supportsTextGeneration: true,
+                models: [{ slug: "gemini-3.8-flash", supportsTextGeneration: true }],
+              } as never,
+            ]),
+          }),
+          Layer.succeed(TextGeneration.TextGeneration, mockTextGen),
+          Layer.mock(TextGenerators.TextGenerators)({
+            listModels: () =>
+              Effect.succeed({
+                models: [{ id: "models/gemini-3.8-flash", name: "Gemini 3.8 Flash" }],
+              }),
+          }),
+        );
+
+        const result = yield* enhancePrompt({
+          draft: "帮我优化这段提问",
+          targetLocale: "zh",
+        }).pipe(Effect.provide(env));
+        expect(result.enhanced).toBe("已通过备选模型完成提示词增强。");
+        expect(yield* Ref.get(seenSelections)).toEqual([
+          { instanceId: customId, model: "models/gemini-3.8-flash" },
+          { instanceId: agyId, model: "gemini-3.8-flash" },
+        ]);
+      }),
+  );
+
+  it.live(
+    "retries transient 503 and socket resets once in TextGenerator driver, skips retry on unchanged connect timeout, and repairs raw newlines in JSON strings",
+    () =>
+      Effect.gen(function* () {
+        let statusAttempts = 0;
+        const transient503Fetch: typeof fetch = async () => {
+          statusAttempts += 1;
+          if (statusAttempts === 1) {
+            return Response.json({ error: { message: "Overloaded" } }, { status: 503 });
+          }
+          return Response.json({
+            choices: [{ finish_reason: "stop", message: { content: '{"transcription":"ok"}' } }],
+          });
+        };
+        const recovered503 = yield* TEXT_GENERATOR_DRIVERS.openaiCompatible
+          .generate(
+            {
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+              apiKey: "secret",
+              label: "Google AI Studio",
+            },
+            "models/gemini-3.8-flash",
+            "hi",
+          )
+          .pipe(
+            Effect.provide(FetchHttpClient.layer),
+            Effect.provideService(FetchHttpClient.Fetch, transient503Fetch),
+          );
+        expect(recovered503).toBe('{"transcription":"ok"}');
+        expect(statusAttempts).toBe(2);
+
+        let resetAttempts = 0;
+        const socketResetFetch: typeof fetch = async () => {
+          resetAttempts += 1;
+          if (resetAttempts === 1) {
+            const socketErr = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+            throw Object.assign(new TypeError("fetch failed"), { cause: socketErr });
+          }
+          return Response.json({
+            choices: [{ finish_reason: "stop", message: { content: "recovered" } }],
+          });
+        };
+        const recoveredReset = yield* TEXT_GENERATOR_DRIVERS.openaiCompatible
+          .generate(
+            {
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+              apiKey: "secret",
+              label: "Google AI Studio",
+            },
+            "models/gemini-3.8-flash",
+            "hi",
+          )
+          .pipe(
+            Effect.provide(FetchHttpClient.layer),
+            Effect.provideService(FetchHttpClient.Fetch, socketResetFetch),
+          );
+        expect(recoveredReset).toBe("recovered");
+        expect(resetAttempts).toBe(2);
+
+        let timeoutAttempts = 0;
+        const timeoutFetch: typeof fetch = async () => {
+          timeoutAttempts += 1;
+          const timeoutErr = Object.assign(new Error("Connect Timeout Error"), {
+            name: "ConnectTimeoutError",
+            code: "UND_ERR_CONNECT_TIMEOUT",
+          });
+          throw Object.assign(new TypeError("fetch failed"), { cause: timeoutErr });
+        };
+        const timeoutError = yield* TEXT_GENERATOR_DRIVERS.openaiCompatible
+          .generate(
+            {
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+              apiKey: "secret",
+              label: "Google AI Studio",
+            },
+            "models/gemini-3.8-flash",
+            "hi",
+          )
+          .pipe(
+            Effect.provide(FetchHttpClient.layer),
+            Effect.provideService(FetchHttpClient.Fetch, timeoutFetch),
+            Effect.flip,
+          );
+        expect(timeoutError.detail).toContain("Couldn't reach Google AI Studio");
+        expect(timeoutAttempts).toBe(1);
+
+        // Google AI Studio wraps OpenAI-compatible chat error bodies in a single-element array.
+        const googleArrayErrorFetch: typeof fetch = async () =>
+          Response.json([{ error: { code: 400, message: "Please pass a valid API key" } }], {
+            status: 400,
+          });
+        const arrayError = yield* TEXT_GENERATOR_DRIVERS.openaiCompatible
+          .generate(
+            {
+              baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+              apiKey: "bad",
+              label: "Google AI Studio",
+            },
+            "models/gemini-3.8-flash",
+            "hi",
+          )
+          .pipe(
+            Effect.provide(FetchHttpClient.layer),
+            Effect.provideService(FetchHttpClient.Fetch, googleArrayErrorFetch),
+            Effect.flip,
+          );
+        expect(arrayError.detail).toBe(
+          "Google AI Studio returned HTTP 400: Please pass a valid API key",
+        );
+
+        // Multi-line enhanced prompts with literal newlines inside JSON strings decode cleanly.
+        const decoded = yield* TextGenerationOperations.decodeJsonReply(
+          {
+            operation: "generateTranscriptionPostProcessing",
+            outputSchema: Schema.Struct({ transcription: Schema.String }),
+          },
+          "Google AI Studio",
+          '{"transcription": "1. 修复大爆炸闪退\n2. 优化 Dock 栏切换性能"}',
+        );
+        expect(decoded).toEqual({
+          transcription: "1. 修复大爆炸闪退\n2. 优化 Dock 栏切换性能",
         });
       }),
   );

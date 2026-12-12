@@ -65,6 +65,8 @@ const MAX_RULE_CHARS = 2_000;
 const MAX_GIT_FILES = 15;
 const MAX_RECENT_TURNS_CHARS = 1_400;
 const CONTEXT_GATHER_TIMEOUT = "400 millis" as const;
+const CATALOG_PROBE_TIMEOUT = "4 seconds" as const;
+const TEXT_GENERATOR_COOLDOWN_MS = 45_000;
 const MAX_TRANSLATE_INPUT_CHARS = 12_000;
 const MAX_DRAFT_INPUT_CHARS = 12_000;
 const MAX_SERVER_TRANSLATION_CACHE_ENTRIES = 256;
@@ -142,6 +144,51 @@ class BoundedTranslationCache {
 }
 
 const serverTranslationCache = new BoundedTranslationCache();
+
+interface UnhealthyGeneratorEntry {
+  readonly until: number;
+  readonly error: string;
+}
+
+// Short-lived circuit breaker so an unreachable HTTP Text Generator does not repeatedly stall
+// interactive prompt enhancement / translation on every click.
+const unhealthyTextGenerators = new Map<ProviderInstanceId, UnhealthyGeneratorEntry>();
+
+export function resetEvieAssistHealthStateForTest(): void {
+  unhealthyTextGenerators.clear();
+}
+
+function readActiveUnhealthyGenerator(
+  id: ProviderInstanceId,
+  nowMs = performance.now(),
+): UnhealthyGeneratorEntry | undefined {
+  const entry = unhealthyTextGenerators.get(id);
+  if (!entry) return undefined;
+  if (nowMs >= entry.until) {
+    unhealthyTextGenerators.delete(id);
+    return undefined;
+  }
+  return entry;
+}
+
+function markTextGeneratorUnhealthy(
+  id: ProviderInstanceId,
+  error: string,
+  nowMs = performance.now(),
+): void {
+  unhealthyTextGenerators.set(id, {
+    until: nowMs + TEXT_GENERATOR_COOLDOWN_MS,
+    error,
+  });
+}
+
+function shouldCooldownGeneratorFailure(message: string): boolean {
+  return !/invalid structured output|returned no text|reached its output limit/i.test(message);
+}
+
+function clearTextGeneratorUnhealthy(id: ProviderInstanceId): void {
+  unhealthyTextGenerators.delete(id);
+}
 
 type AssistModelPurpose = "enhance" | "translate";
 
@@ -228,11 +275,12 @@ function fastModelRank(slug: string, purpose: AssistModelPurpose): number | null
 function pickBestFromTextGenerators(
   catalog: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined,
   purpose: AssistModelPurpose,
+  unreachableGeneratorIds?: ReadonlySet<ProviderInstanceId> | undefined,
 ): ModelSelection | null {
   if (!catalog || catalog.length === 0) return null;
   let best: { readonly rank: number; readonly selection: ModelSelection } | null = null;
   for (const generator of catalog) {
-    if (!generator.config.enabled) continue;
+    if (!generator.config.enabled || unreachableGeneratorIds?.has(generator.id)) continue;
     for (const model of generator.models) {
       const rank = fastModelRank(model.id, purpose);
       if (rank === null) continue;
@@ -250,12 +298,13 @@ function pickBestFromTextGenerators(
 function remapModelToEnabledTextGenerator(
   catalog: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined,
   requestedModel: string,
+  unreachableGeneratorIds?: ReadonlySet<ProviderInstanceId> | undefined,
 ): ModelSelection | null {
   if (!catalog || catalog.length === 0) return null;
   const targetNormalized = normalizeModelSlug(requestedModel);
   if (!targetNormalized) return null;
   for (const generator of catalog) {
-    if (!generator.config.enabled) continue;
+    if (!generator.config.enabled || unreachableGeneratorIds?.has(generator.id)) continue;
     const match = generator.models.find(
       (model) => model.id === requestedModel || normalizeModelSlug(model.id) === targetNormalized,
     );
@@ -316,10 +365,11 @@ function pickFirstAvailableAssistSelection(input: {
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly textGeneratorCatalog: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined;
   readonly projectId: ProjectId | null | undefined;
+  readonly unreachableGeneratorIds?: ReadonlySet<ProviderInstanceId> | undefined;
 }): ModelSelection | null {
   if (input.textGeneratorCatalog) {
     for (const generator of input.textGeneratorCatalog) {
-      if (!generator.config.enabled) continue;
+      if (!generator.config.enabled || input.unreachableGeneratorIds?.has(generator.id)) continue;
       const candidate =
         generator.models.find((model) => !isExcludedAutoAssistModel(model.id)) ??
         generator.models[0];
@@ -330,6 +380,7 @@ function pickFirstAvailableAssistSelection(input: {
   }
   if (input.providers) {
     for (const provider of input.providers) {
+      if (input.unreachableGeneratorIds?.has(provider.instanceId)) continue;
       if (!isProviderUsableForAssist(provider, input.settings, input.projectId)) continue;
       const candidate = provider.models.find((model) => model.supportsTextGeneration !== false);
       if (candidate) {
@@ -343,8 +394,8 @@ function pickFirstAvailableAssistSelection(input: {
 /**
  * Picks a fast, economical model when the user leaves Evie Assist on automatic selection.
  * Prioritizes direct HTTP Text Generators (zero CLI cold start, e.g. Google AI Studio Flash /
- * Flash-Lite) before falling back to fast CLI providers. Also guards against stale or
- * cross-environment explicit selections whose instanceId is not registered on this server.
+ * Flash-Lite) before falling back to fast CLI providers. Also guards against stale,
+ * cross-environment, or currently unreachable generator selections.
  */
 export function pickFastAssistModelSelection(input: {
   readonly settings: ServerSettingsValue;
@@ -353,7 +404,9 @@ export function pickFastAssistModelSelection(input: {
   readonly projectId: ProjectId | null | undefined;
   readonly purpose: AssistModelPurpose;
   readonly explicitSelection: ModelSelection | null | undefined;
+  readonly unreachableGeneratorIds?: ReadonlySet<ProviderInstanceId> | undefined;
 }): ModelSelection {
+  const unreachable = input.unreachableGeneratorIds;
   if (input.explicitSelection) {
     if (
       isSelectionAvailableOnServer({
@@ -371,6 +424,7 @@ export function pickFastAssistModelSelection(input: {
     const remapped = remapModelToEnabledTextGenerator(
       input.textGeneratorCatalog,
       input.explicitSelection.model,
+      unreachable,
     );
     if (remapped !== null) {
       return remapped;
@@ -387,20 +441,23 @@ export function pickFastAssistModelSelection(input: {
   const baselineGenerator = Object.hasOwn(textGenerators, baseline.instanceId)
     ? textGenerators[baseline.instanceId]
     : undefined;
+  const baselineReachable = !unreachable?.has(baseline.instanceId);
   const baselineIsFastUsable =
     FAST_MODEL_SLUG_RE.test(baseline.model) && !isExcludedAutoAssistModel(baseline.model);
-  const baselineUsable = isSelectionAvailableOnServer({
-    selection: baseline,
-    settings: input.settings,
-    providers: input.providers,
-    projectId: input.projectId,
-  });
+  const baselineUsable =
+    baselineReachable &&
+    isSelectionAvailableOnServer({
+      selection: baseline,
+      settings: input.settings,
+      providers: input.providers,
+      projectId: input.projectId,
+    });
 
   // If the user already pointed general text generation at a fast direct Text Generator:
   // - For non-Google endpoints (e.g. OpenAI / Anthropic / OpenRouter), respect their chosen model.
   // - For Google AI Studio, keep Flash-Lite for translation, and allow purpose-specific Flash
   //   pairing (e.g. 3.8-flash for prompt enhancement) from that same generator when available.
-  if (baselineGenerator?.enabled && baselineIsFastUsable) {
+  if (baselineGenerator?.enabled && baselineReachable && baselineIsFastUsable) {
     if (!isGoogleGeminiEndpoint(baselineGenerator.baseUrl)) {
       return baseline;
     }
@@ -410,7 +467,7 @@ export function pickFastAssistModelSelection(input: {
     const googleCatalog = input.textGeneratorCatalog?.filter(
       (entry) => entry.id === baseline.instanceId,
     );
-    const pairedGoogle = pickBestFromTextGenerators(googleCatalog, input.purpose);
+    const pairedGoogle = pickBestFromTextGenerators(googleCatalog, input.purpose, unreachable);
     if (pairedGoogle !== null) {
       return pairedGoogle;
     }
@@ -418,7 +475,11 @@ export function pickFastAssistModelSelection(input: {
   }
 
   // Priority 1: Enabled direct HTTP Text Generators (sub-second, zero CLI startup overhead).
-  const bestTextGenerator = pickBestFromTextGenerators(input.textGeneratorCatalog, input.purpose);
+  const bestTextGenerator = pickBestFromTextGenerators(
+    input.textGeneratorCatalog,
+    input.purpose,
+    unreachable,
+  );
   if (bestTextGenerator !== null) {
     return bestTextGenerator;
   }
@@ -433,6 +494,7 @@ export function pickFastAssistModelSelection(input: {
   if (providers && providers.length > 0) {
     let best: { readonly rank: number; readonly selection: ModelSelection } | null = null;
     for (const provider of providers) {
+      if (unreachable?.has(provider.instanceId)) continue;
       if (!isProviderUsableForAssist(provider, input.settings, input.projectId)) {
         continue;
       }
@@ -463,12 +525,20 @@ export function pickFastAssistModelSelection(input: {
       providers: input.providers,
       textGeneratorCatalog: input.textGeneratorCatalog,
       projectId: input.projectId,
+      unreachableGeneratorIds: unreachable,
     }) ?? baseline
   );
 }
 
+interface LoadedTextGeneratorCatalog {
+  readonly entries: ReadonlyArray<AssistTextGeneratorCatalogEntry>;
+  readonly unreachableIds: ReadonlySet<ProviderInstanceId>;
+  readonly errorsById: ReadonlyMap<ProviderInstanceId, string>;
+}
+
 const loadEnabledTextGeneratorCatalog = Effect.fn("EvieAssist.loadTextGeneratorCatalog")(function* (
   settings: ServerSettingsValue,
+  options?: { readonly bypassCooldown?: boolean | undefined },
 ) {
   const textGeneratorsOpt = yield* Effect.serviceOption(TextGenerators.TextGenerators);
   if (Option.isNone(textGeneratorsOpt)) return undefined;
@@ -479,27 +549,74 @@ const loadEnabledTextGeneratorCatalog = Effect.fn("EvieAssist.loadTextGeneratorC
   ).filter(([, config]) => config.enabled);
   if (entries.length === 0) return undefined;
 
+  const unreachableIds = new Set<ProviderInstanceId>();
+  const errorsById = new Map<ProviderInstanceId, string>();
   const catalog = yield* Effect.forEach(
     entries,
     ([id, config]) =>
-      textGeneratorsOpt.value.listModels({ id }).pipe(
-        Effect.map((result): AssistTextGeneratorCatalogEntry => ({
+      Effect.gen(function* () {
+        if (!options?.bypassCooldown) {
+          const cooled = readActiveUnhealthyGenerator(id);
+          if (cooled) {
+            unreachableIds.add(id);
+            errorsById.set(id, cooled.error);
+            return null;
+          }
+        }
+        const label = config.label?.trim() || config.baseUrl;
+        const timed = yield* textGeneratorsOpt.value
+          .listModels({ id })
+          .pipe(Effect.result, Effect.timeoutOption(CATALOG_PROBE_TIMEOUT));
+        if (Option.isNone(timed)) {
+          const detail = `Couldn't reach ${label}. Check the base URL and your connection.`;
+          unreachableIds.add(id);
+          errorsById.set(id, detail);
+          markTextGeneratorUnhealthy(id, detail);
+          return null;
+        }
+        if (timed.value._tag === "Failure") {
+          const detail = timed.value.failure.detail.trim() || `Couldn't reach ${label}.`;
+          unreachableIds.add(id);
+          errorsById.set(id, detail);
+          markTextGeneratorUnhealthy(id, detail);
+          return null;
+        }
+        clearTextGeneratorUnhealthy(id);
+        return {
           id,
           config,
-          models: result.models,
-        })),
-        Effect.orElseSucceed((): AssistTextGeneratorCatalogEntry | null => null),
-      ),
+          models: timed.value.success.models,
+        } satisfies AssistTextGeneratorCatalogEntry;
+      }),
     { concurrency: 4 },
   );
-  return catalog.filter((entry): entry is AssistTextGeneratorCatalogEntry => entry !== null);
+  const catalogEntries: Array<AssistTextGeneratorCatalogEntry> = [];
+  for (const entry of catalog) {
+    if (entry !== null) catalogEntries.push(entry);
+  }
+  return {
+    entries: catalogEntries,
+    unreachableIds,
+    errorsById,
+  } satisfies LoadedTextGeneratorCatalog;
 });
+
+interface ResolvedAssistModelPlan {
+  readonly selection: ModelSelection;
+  readonly isExplicit: boolean;
+  readonly settings: ServerSettingsValue;
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly textGeneratorCatalog: ReadonlyArray<AssistTextGeneratorCatalogEntry> | undefined;
+  readonly unreachableIds: ReadonlySet<ProviderInstanceId>;
+  readonly errorsById: ReadonlyMap<ProviderInstanceId, string>;
+}
 
 const resolveAssistModelSelection = Effect.fn("EvieAssist.resolveModelSelection")(
   function* (input: {
     readonly projectId: ProjectId | null | undefined;
     readonly purpose: AssistModelPurpose;
     readonly explicitSelection: ModelSelection | null | undefined;
+    readonly bypassCooldown?: boolean | undefined;
   }) {
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -517,17 +634,31 @@ const resolveAssistModelSelection = Effect.fn("EvieAssist.resolveModelSelection"
         providers,
         projectId: input.projectId,
       });
-    const textGeneratorCatalog = explicitAvailable
+    const loadedCatalog = explicitAvailable
       ? undefined
-      : yield* loadEnabledTextGeneratorCatalog(settings);
-    return pickFastAssistModelSelection({
+      : yield* loadEnabledTextGeneratorCatalog(settings, {
+          bypassCooldown: input.bypassCooldown,
+        });
+    const unreachableIds = loadedCatalog?.unreachableIds ?? new Set<ProviderInstanceId>();
+    const errorsById = loadedCatalog?.errorsById ?? new Map<ProviderInstanceId, string>();
+    const selection = pickFastAssistModelSelection({
       settings,
       providers,
-      textGeneratorCatalog,
+      textGeneratorCatalog: loadedCatalog?.entries,
       projectId: input.projectId,
       purpose: input.purpose,
       explicitSelection: input.explicitSelection,
+      unreachableGeneratorIds: unreachableIds,
     });
+    return {
+      selection,
+      isExplicit: explicitAvailable,
+      settings,
+      providers,
+      textGeneratorCatalog: loadedCatalog?.entries,
+      unreachableIds,
+      errorsById,
+    };
   },
 );
 
@@ -637,56 +768,129 @@ const readRecentTurnsContext = Effect.fn("EvieAssist.readRecentTurns")(function*
   return truncateSafe(parts.join("\n\n"), MAX_RECENT_TURNS_CHARS);
 });
 
+const executeAssistGeneration = Effect.fn("EvieAssist.executeGeneration")(function* (input: {
+  readonly prompt: string;
+  readonly modelSelection: ModelSelection;
+  readonly settings: ServerSettingsValue;
+  readonly textGen: TextGeneration.TextGeneration["Service"];
+  readonly fs: FileSystem.FileSystem;
+}) {
+  const isDirectTextGenerator =
+    Object.hasOwn(input.settings.textGenerators ?? {}, input.modelSelection.instanceId) &&
+    input.settings.textGenerators[input.modelSelection.instanceId]?.enabled === true;
+
+  if (isDirectTextGenerator) {
+    // Direct HTTP text generators never inspect cwd, so skip temp-dir allocation on disk.
+    const result = yield* input.textGen
+      .generateTranscriptionPostProcessing({
+        cwd: ".",
+        prompt: input.prompt,
+        modelSelection: input.modelSelection,
+      })
+      .pipe(
+        Effect.mapError((cause) => toAssistError(cause, "Text generation request failed.")),
+        Effect.result,
+      );
+    if (result._tag === "Success") {
+      clearTextGeneratorUnhealthy(input.modelSelection.instanceId);
+      return result.success;
+    }
+    if (shouldCooldownGeneratorFailure(result.failure.message)) {
+      markTextGeneratorUnhealthy(input.modelSelection.instanceId, result.failure.message);
+    }
+    return yield* result.failure;
+  }
+
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const cwd = yield* input.fs.makeTempDirectoryScoped({ prefix: "evie-assist-" });
+      return yield* input.textGen.generateTranscriptionPostProcessing({
+        cwd,
+        prompt: input.prompt,
+        modelSelection: input.modelSelection,
+      });
+    }),
+  ).pipe(Effect.mapError((cause) => toAssistError(cause, "Text generation request failed.")));
+});
+
 const runTextGenerationPrompt = Effect.fn("EvieAssist.runTextGenerationPrompt")(function* (input: {
   readonly prompt: string;
   readonly projectId: ProjectId | null | undefined;
   readonly purpose: AssistModelPurpose;
   readonly explicitSelection: ModelSelection | null | undefined;
-  readonly preResolvedSelection?: ModelSelection | undefined;
+  readonly preResolvedPlan?: ResolvedAssistModelPlan | undefined;
 }) {
   const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
-  const serverSettings = yield* ServerSettings.ServerSettingsService;
   if (Option.isNone(textGenOpt) || Option.isNone(fsOpt)) {
     return yield* new EvieAssistError({
       message: "Text generation is not available in this server runtime.",
       code: "unavailable",
     });
   }
-  const modelSelection =
-    input.preResolvedSelection ??
+  const plan =
+    input.preResolvedPlan ??
     (yield* resolveAssistModelSelection({
       projectId: input.projectId,
       purpose: input.purpose,
       explicitSelection: input.explicitSelection,
     }));
-  const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
-  const isDirectTextGenerator =
-    settings !== null &&
-    Object.hasOwn(settings.textGenerators ?? {}, modelSelection.instanceId) &&
-    settings.textGenerators[modelSelection.instanceId]?.enabled === true;
 
-  if (isDirectTextGenerator) {
-    // Direct HTTP text generators never inspect cwd, so skip temp-dir allocation on disk.
-    return yield* textGenOpt.value
-      .generateTranscriptionPostProcessing({
-        cwd: ".",
-        prompt: input.prompt,
-        modelSelection,
-      })
-      .pipe(Effect.mapError((cause) => toAssistError(cause, "Text generation request failed.")));
+  // Avoid a second full connect timeout when the catalog probe just confirmed this only remaining
+  // generator is unreachable and no fallback provider is available.
+  if (!plan.isExplicit && plan.unreachableIds.has(plan.selection.instanceId)) {
+    const knownError = plan.errorsById.get(plan.selection.instanceId);
+    if (knownError) {
+      return yield* new EvieAssistError({
+        message: knownError,
+        code: "text_generation_failed",
+      });
+    }
   }
 
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const cwd = yield* fsOpt.value.makeTempDirectoryScoped({ prefix: "evie-assist-" });
-      return yield* textGenOpt.value.generateTranscriptionPostProcessing({
-        cwd,
+  const primaryOutcome = yield* executeAssistGeneration({
+    prompt: input.prompt,
+    modelSelection: plan.selection,
+    settings: plan.settings,
+    textGen: textGenOpt.value,
+    fs: fsOpt.value,
+  }).pipe(Effect.result);
+
+  if (primaryOutcome._tag === "Success") {
+    return primaryOutcome.success;
+  }
+
+  // In automatic mode, seamlessly fall back to the next healthy generator or ready CLI provider
+  // when the primary model fails at runtime (e.g. outage, quota, or proxy disconnect).
+  if (!plan.isExplicit) {
+    const failedIds = new Set<ProviderInstanceId>([
+      ...plan.unreachableIds,
+      plan.selection.instanceId,
+    ]);
+    const fallbackSelection = pickFastAssistModelSelection({
+      settings: plan.settings,
+      providers: plan.providers,
+      textGeneratorCatalog: plan.textGeneratorCatalog,
+      projectId: input.projectId,
+      purpose: input.purpose,
+      explicitSelection: null,
+      unreachableGeneratorIds: failedIds,
+    });
+    if (!failedIds.has(fallbackSelection.instanceId)) {
+      const fallbackOutcome = yield* executeAssistGeneration({
         prompt: input.prompt,
-        modelSelection,
-      });
-    }),
-  ).pipe(Effect.mapError((cause) => toAssistError(cause, "Text generation request failed.")));
+        modelSelection: fallbackSelection,
+        settings: plan.settings,
+        textGen: textGenOpt.value,
+        fs: fsOpt.value,
+      }).pipe(Effect.result);
+      if (fallbackOutcome._tag === "Success") {
+        return fallbackOutcome.success;
+      }
+    }
+  }
+
+  return yield* primaryOutcome.failure;
 });
 
 export const enhancePrompt = Effect.fn("EvieAssist.enhancePrompt")(function* (
@@ -704,7 +908,7 @@ export const enhancePrompt = Effect.fn("EvieAssist.enhancePrompt")(function* (
 
   // Gather optional context and resolve the target model concurrently with a tight ceiling so
   // large Git repos never stall interactive prompt enhancement.
-  const [projectRules, gitSummary, recentTurns, preResolvedSelection] = yield* Effect.all(
+  const [projectRules, gitSummary, recentTurns, preResolvedPlan] = yield* Effect.all(
     [
       input.includeProjectRules !== false && workspaceRoot
         ? readProjectRulesContext(workspaceRoot).pipe(
@@ -751,7 +955,7 @@ export const enhancePrompt = Effect.fn("EvieAssist.enhancePrompt")(function* (
     projectId: input.projectId,
     purpose: "enhance",
     explicitSelection: input.modelSelection,
-    preResolvedSelection,
+    preResolvedPlan,
   });
   const enhanced = sanitizeEvieGeneratedText(generated.transcription, "enhance");
   return {
@@ -837,11 +1041,13 @@ const runBenchmarkProbe = Effect.fn("EvieAssist.runBenchmarkProbe")(function* (i
 }) {
   const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
-  const modelSelection = yield* resolveAssistModelSelection({
+  const plan = yield* resolveAssistModelSelection({
     projectId: input.projectId,
     purpose: input.purpose,
     explicitSelection: input.explicitSelection,
+    bypassCooldown: true,
   });
+  const modelSelection = plan.selection;
   if (Option.isNone(textGenOpt) || Option.isNone(fsOpt)) {
     return {
       instanceId: modelSelection.instanceId,
@@ -852,19 +1058,13 @@ const runBenchmarkProbe = Effect.fn("EvieAssist.runBenchmarkProbe")(function* (i
     } satisfies EvieAssistBenchmarkProbe;
   }
   const startedAt = performance.now();
-  const outcome = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const cwd = yield* fsOpt.value.makeTempDirectoryScoped({ prefix: "evie-assist-bench-" });
-      return yield* textGenOpt.value.generateTranscriptionPostProcessing({
-        cwd,
-        prompt: input.prompt,
-        modelSelection,
-      });
-    }),
-  ).pipe(
-    Effect.mapError((cause) => toAssistError(cause, "Benchmark probe failed.")),
-    Effect.result,
-  );
+  const outcome = yield* executeAssistGeneration({
+    prompt: input.prompt,
+    modelSelection,
+    settings: plan.settings,
+    textGen: textGenOpt.value,
+    fs: fsOpt.value,
+  }).pipe(Effect.result);
   const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
   if (outcome._tag === "Success") {
     return {

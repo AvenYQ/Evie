@@ -8,6 +8,8 @@ import {
   type HttpClientResponse,
 } from "effect/http";
 
+import { refreshSystemProxyConfig } from "../weft/systemProxyFetch.ts";
+
 /** Where a text generator is reached, with its key already read from wherever settings keep it. */
 export interface TextGeneratorConnection {
   readonly baseUrl: string;
@@ -75,6 +77,44 @@ const endpoint = (connection: TextGeneratorConnection, path: string) => {
   return url.toString();
 };
 
+const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
+const RETRYABLE_SOCKET_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ECONNABORTED",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+function isQuickRetryableTransportError(cause: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current: unknown = cause;
+  while (current && typeof current === "object" && !visited.has(current)) {
+    visited.add(current);
+    const record = current as {
+      readonly code?: unknown;
+      readonly name?: unknown;
+      readonly cause?: unknown;
+    };
+    const code = typeof record.code === "string" ? record.code : "";
+    const name = typeof record.name === "string" ? record.name : "";
+    if (
+      code === "UND_ERR_CONNECT_TIMEOUT" ||
+      code === "ETIMEDOUT" ||
+      name === "ConnectTimeoutError" ||
+      name === "AbortError"
+    ) {
+      return false;
+    }
+    if (RETRYABLE_SOCKET_ERROR_CODES.has(code)) {
+      return true;
+    }
+    current = record.cause;
+  }
+  return false;
+}
+
 /** Sends a request and decodes a 2xx JSON body; anything else becomes a readable error. */
 const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema.Top>(
   label: string,
@@ -82,21 +122,59 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
   schema: S,
 ) {
   const http = yield* HttpClient.HttpClient;
-  const response: HttpClientResponse.HttpClientResponse = yield* http.execute(request).pipe(
-    // A redirect could carry the key to another origin.
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-    Effect.mapError(
-      (cause) =>
-        new TextGeneratorRequestError({
-          detail: `Couldn't reach ${label}. Check the base URL and your connection.`,
-          cause,
-        }),
-    ),
-  );
+  const executeOnce = () =>
+    http.execute(request).pipe(
+      // A redirect could carry the key to another origin.
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    );
+
+  let response: HttpClientResponse.HttpClientResponse | undefined;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const attemptResult = yield* Effect.result(executeOnce());
+    if (attemptResult._tag === "Failure") {
+      const cause = attemptResult.failure;
+      if (attempt === 0) {
+        // Refresh cached OS proxy settings on transport failure so toggling or switching proxies
+        // recovers transparently on the same user action without re-waiting on unchanged timeouts.
+        const proxyChanged = yield* Effect.promise(() =>
+          refreshSystemProxyConfig().catch(() => false),
+        );
+        if (proxyChanged) {
+          continue;
+        }
+        if (isQuickRetryableTransportError(cause)) {
+          yield* Effect.sleep("150 millis");
+          continue;
+        }
+      }
+      return yield* new TextGeneratorRequestError({
+        detail: `Couldn't reach ${label}. Check the base URL and your connection.`,
+        cause,
+      });
+    }
+
+    const candidate = attemptResult.success;
+    if (attempt === 0 && TRANSIENT_HTTP_STATUSES.has(candidate.status)) {
+      // Drain body before retrying so the underlying keep-alive socket can be released cleanly.
+      yield* candidate.text.pipe(Effect.ignore);
+      yield* Effect.sleep("200 millis");
+      continue;
+    }
+    response = candidate;
+    break;
+  }
+
+  if (response === undefined) {
+    return yield* new TextGeneratorRequestError({
+      detail: `Couldn't reach ${label}. Check the base URL and your connection.`,
+    });
+  }
   const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
   if (response.status < 200 || response.status >= 300) {
-    const message = decodeApiErrorBody(body).pipe((option) =>
+    // Google AI Studio's OpenAI-compatible chat endpoint returns errors wrapped in a 1-element array.
+    const errorPayload = Array.isArray(body) ? body[0] : body;
+    const message = decodeApiErrorBody(errorPayload).pipe((option) =>
       option._tag === "Some" ? option.value.error.message : undefined,
     );
     return yield* new TextGeneratorRequestError({

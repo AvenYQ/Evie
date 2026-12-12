@@ -61,13 +61,58 @@ export const withoutInvestigation =
       ? Effect.fail(investigationUnsupported(request.operation, provider))
       : run(request);
 
+/**
+ * Repairs unescaped raw newlines/tabs inside JSON string literals, which smaller fast models
+ * occasionally emit when wrapping multi-line prose inside `{"transcription": "..."}`.
+ */
+function escapeRawControlCharsInJsonStrings(raw: string): string {
+  let out = "";
+  let inString = false;
+  let escaping = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (inString) {
+      if (escaping) {
+        escaping = false;
+        out += ch;
+      } else if (ch === "\\") {
+        escaping = true;
+        out += ch;
+      } else if (ch === '"') {
+        inString = false;
+        out += ch;
+      } else if (ch === "\n") {
+        out += "\\n";
+      } else if (ch === "\r") {
+        out += "\\r";
+      } else if (ch === "\t") {
+        out += "\\t";
+      } else {
+        out += ch;
+      }
+    } else {
+      if (ch === '"') inString = true;
+      out += ch;
+    }
+  }
+  return out;
+}
+
 export const decodeJsonReply = <S extends Schema.Top>(
   request: Pick<Request<S>, "operation" | "outputSchema">,
   provider: string,
   text: string,
 ) => {
   const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(request.outputSchema));
-  return decodeOutput(extractJsonObject(text)).pipe(
+  const extracted = extractJsonObject(text);
+  return decodeOutput(extracted).pipe(
+    Effect.catch((firstCause) => {
+      const repaired = escapeRawControlCharsInJsonStrings(extracted);
+      if (repaired !== extracted) {
+        return decodeOutput(repaired);
+      }
+      return Effect.fail(firstCause);
+    }),
     Effect.mapError(
       (cause) =>
         new TextGenerationError({

@@ -20,6 +20,7 @@ import { browserCommand } from "./cli/browser.ts";
 import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
+import { installSystemProxyFetchDispatcher } from "./weft/systemProxyFetch.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
@@ -131,6 +132,7 @@ export function runCli(product = CORE_SERVER_PRODUCT_COMPOSITION) {
   applyEvieEnvAliases(process.env);
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
+  installSystemProxyFetchDispatcher();
   offerCliInstall({
     args: process.argv.slice(2),
     // A child started over IPC (a service launcher) has no one to answer.
