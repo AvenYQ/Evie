@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Read-only repository governance guard run by weft/verify.sh and CI.
+// oxlint-disable effecttsgo/node-builtin-import -- Read-only repository governance guard run by weft/verify.sh and CI.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

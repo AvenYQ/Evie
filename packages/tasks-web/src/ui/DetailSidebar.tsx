@@ -17,7 +17,7 @@ export function DetailColumn({
   children,
   stacked = false,
 }: {
-  readonly children: ReactNode;
+  readonly children?: ReactNode;
   readonly stacked?: boolean | undefined;
 }) {
   return (
@@ -48,7 +48,7 @@ export function DetailSidebarSection({
   readonly contentReady?: boolean | undefined;
   /** Called on pointer enter or focus while unmounted to preload async assets without mounting children. */
   readonly onWarm?: (() => void) | undefined;
-  readonly children: ReactNode;
+  readonly children?: ReactNode;
 }) {
   const panelId = useId();
   const [open, setOpen] = useState(defaultOpen);
@@ -122,7 +122,7 @@ export function DetailSidebarRow({
   onClick,
 }: {
   readonly label: string;
-  readonly children: ReactNode;
+  readonly children?: ReactNode;
   readonly interactive?: boolean | undefined;
   readonly emphasizeLabel?: boolean | undefined;
   readonly controlSelector?: "button" | "input" | undefined;

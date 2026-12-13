@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Fast synchronous SHA-256 digest for bounded in-memory translation cache keys.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Fast synchronous SHA-256 digest for bounded in-memory translation cache keys.
 import * as NodeCrypto from "node:crypto";
 
 import {

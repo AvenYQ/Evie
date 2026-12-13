@@ -31,7 +31,8 @@ export interface BotStatus {
 type BotStatusCandidate = { readonly kind: ThreadStatusLabelKind; readonly detail: string | null };
 
 export type BotChatInput = Parameters<typeof resolveSidebarThreadStatus>[0] &
-  Parameters<typeof hasUnseenCompletion>[0];
+  Parameters<typeof hasUnseenCompletion>[0] &
+  Pick<SidebarThreadSummary, "interactionMode" | "hasActionableProposedPlan">;
 
 const CHARACTER_STATE: { readonly [Kind in ThreadStatusLabelKind]: BotCharacterState } = {
   preparing: "working",

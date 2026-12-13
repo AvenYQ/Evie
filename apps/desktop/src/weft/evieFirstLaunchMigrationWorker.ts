@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Dedicated worker thread keeps first-launch migration off the Electron UI thread.
 import * as NodeWorkerThreads from "node:worker_threads";
 import {
   migrateFirstLaunch,

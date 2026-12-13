@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- First-launch migration tests operate on temporary filesystem fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- First-launch migration tests operate on temporary filesystem fixtures.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";

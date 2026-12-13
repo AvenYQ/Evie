@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Launches the migration worker and checks its bundled path before desktop layers start.
+// oxlint-disable effecttsgo/node-builtin-import -- Launches the migration worker and checks its bundled path before desktop layers start.
 import { assertSafeEviePaths } from "./evieImportPaths.ts";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";

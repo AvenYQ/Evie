@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs in the migration worker (or synchronously in unit tests) on local SQLite files.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs in the migration worker (or synchronously in unit tests) on local SQLite files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

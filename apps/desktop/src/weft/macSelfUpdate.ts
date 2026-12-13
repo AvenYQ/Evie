@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Weft-only installer: runs a detached shell after the app quits, outside any Effect fiber.
-// @effect-diagnostics globalDate:off -- The backup name only needs wall time.
+// oxlint-disable effecttsgo/node-builtin-import -- Weft-only installer: runs a detached shell after the app quits, outside any Effect fiber.
+// oxlint-disable effecttsgo/global-date -- The backup name only needs wall time.
 // Weft: Evie is signed ad hoc and Squirrel.Mac only installs Developer ID builds, so on macOS
 // Evie installs its own updates. electron-updater still checks the feed; this module emits the
 // download-progress / update-downloaded events it would, so the update state machine is unchanged.

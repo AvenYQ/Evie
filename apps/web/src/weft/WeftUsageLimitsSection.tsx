@@ -1,9 +1,4 @@
-import type {
-  EnvironmentId,
-  ServerProvider,
-  UsageLimitSourceSnapshots,
-  UsageProviderKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
 import {
   enumerateDays,
   formatDayShort,
@@ -42,9 +37,6 @@ import {
 
 const HEATMAP_WEEKS = 14;
 const HEATMAP_DAYS = HEATMAP_WEEKS * 7;
-
-const EMPTY_PROVIDERS: readonly ServerProvider[] = [];
-const EMPTY_SOURCES: UsageLimitSourceSnapshots = [];
 
 // Stable identity caches so `useUsage` does not re-merge 14 weeks of usage on every re-render.
 let cachedHeatmapDay = "";
@@ -416,10 +408,10 @@ type WeftUsageLimitsProps = Omit<ThreadDetailsUsageInput, "contextWindow"> & {
 
 function WeftUsageLimitsContent({
   environmentId,
-  providerInstanceId = null,
-  model = null,
-  providers = EMPTY_PROVIDERS,
-  sources = EMPTY_SOURCES,
+  providerInstanceId,
+  model,
+  providers,
+  sources,
   now,
   todayKey,
 }: WeftUsageLimitsProps & { readonly now: number; readonly todayKey: string }) {
@@ -693,10 +685,10 @@ function WeftUsageLimitsContent({
  */
 export function WeftUsageLimitsSection({
   environmentId,
-  providerInstanceId = null,
-  model = null,
-  providers = EMPTY_PROVIDERS,
-  sources = EMPTY_SOURCES,
+  providerInstanceId,
+  model,
+  providers,
+  sources,
 }: WeftUsageLimitsProps) {
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);

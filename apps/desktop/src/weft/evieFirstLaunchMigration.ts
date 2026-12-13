@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pre-ready path checks and the import worker use synchronous filesystem operations.
+// oxlint-disable effecttsgo/node-builtin-import -- Pre-ready path checks and the import worker use synchronous filesystem operations.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

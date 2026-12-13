@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - File-based fixture tests for the Evie zh translation guard.
+// oxlint-disable effecttsgo/node-builtin-import -- File-based fixture tests for the Evie zh translation guard.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

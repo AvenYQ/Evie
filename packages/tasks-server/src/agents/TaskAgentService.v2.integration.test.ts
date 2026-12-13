@@ -491,6 +491,7 @@ function makeLayer(
     ),
     {
       databaseLayer: db,
+      settings: { providerInstances: { [instanceId]: { driver } } },
       ...(options.providerSessionIdleTimeoutMs === undefined
         ? {}
         : { providerSessionIdleTimeoutMs: options.providerSessionIdleTimeoutMs }),

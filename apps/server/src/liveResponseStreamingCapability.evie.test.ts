@@ -31,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { Headers } from "effect/http";
 import { RpcMessage, RpcServer } from "effect/rpc";
 import { describe, expect } from "vite-plus/test";
@@ -61,6 +62,7 @@ import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
@@ -370,7 +372,7 @@ describe("withEchoedDowngradedLiveStreaming patch protection", () => {
 });
 
 const layerUnusedConfigRpcServices = Layer.mergeAll(
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
@@ -386,7 +388,10 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
   Layer.mock(AnalyticsService.AnalyticsService)({}),
-  Layer.mock(AntigravityInstallation.AntigravityInstallation)({ managedDirectory: "/unused" }),
+  Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+    managedDirectory: "/unused",
+    supported: false,
+  }),
   Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
   Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
   Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
@@ -397,6 +402,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),
+  Layer.mock(AgentMcpServers.AgentMcpServers)({}),
+  FetchHttpClient.layer,
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
@@ -512,7 +519,9 @@ it.effect(
             layerUnusedConfigRpcServices,
             Layer.mock(ExternalLauncher.ExternalLauncher)({
               resolveAvailableEditors: () => Effect.succeed(["file-manager"] as const),
+              resolveSettledAvailableEditors: () => Effect.succeed(["file-manager"] as const),
               resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+              resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
             }),
             Layer.mock(ProviderRegistry.ProviderRegistry)({
               getProviders: Effect.succeed([]),
@@ -521,6 +530,7 @@ it.effect(
             Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
             Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
               resolveTargets: () => Effect.succeed([]),
+              resolveSettledTargets: () => Effect.succeed([]),
             }),
             Layer.mock(DirectEndpoints.DirectEndpoints)({
               resolveAvailable: () => Effect.succeed([]),
@@ -528,6 +538,7 @@ it.effect(
             }),
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
               scratchRoot: Effect.succeedNone,
+              settledScratchRoot: Effect.succeedNone,
               namedProjectsRoot: process.cwd(),
             }),
             Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -568,8 +579,11 @@ it.effect(
                   { discard: true },
                 );
               }
-              if (response._tag === "Exit" && response.exit._tag === "Success") {
-                return Queue.offer(unaryResults, response.exit.value).pipe(Effect.asVoid);
+              if (response._tag === "Exit") {
+                if (response.exit._tag === "Success") {
+                  return Queue.offer(unaryResults, response.exit.value).pipe(Effect.asVoid);
+                }
+                return Effect.die(response.exit.cause);
               }
               return Effect.void;
             },

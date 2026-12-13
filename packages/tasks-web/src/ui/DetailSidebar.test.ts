@@ -43,13 +43,16 @@ test("DetailSidebarSection falls back to opening after 300ms if contentReady nev
   try {
     await act(async () => {
       renderer = create(
-        createElement(DetailSidebarSection, {
-          title: "Description",
-          defaultOpen: false,
-          contentReady: false,
-          onWarm,
-          children: createElement("span", { "data-body": "true" }, "Body"),
-        }),
+        createElement(
+          DetailSidebarSection,
+          {
+            title: "Description",
+            defaultOpen: false,
+            contentReady: false,
+            onWarm,
+          },
+          createElement("span", { "data-body": "true" }, "Body"),
+        ),
       );
     });
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Low-level process/undici fetch dispatcher setup runs at CLI startup before the Effect graph loads.
+// oxlint-disable effecttsgo/node-builtin-import -- Low-level process/undici fetch dispatcher setup runs at CLI startup before the Effect graph loads.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";

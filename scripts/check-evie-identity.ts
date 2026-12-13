@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A read-only file check that CI and weft/sync.sh run.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A read-only file check that CI and weft/sync.sh run.
 // 只读守卫：合并上游 nightly 后确认 Evie 身份没退回官方（~/.t3、t3code://、com.t3tools.t3code），有回退就退出码 1。
 // 规则表、允许名单、已知缺口在 scripts/lib/evie-branding.ts；它不改任何文件。
 import * as NodePath from "node:path";

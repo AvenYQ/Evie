@@ -86,6 +86,8 @@ const RepositorySection = memo(function RepositorySection(props: {
     }),
   );
   const summary = repositorySectionSummary(status.data);
+  const expandable = props.showActions || props.removable;
+  const expanded = props.expanded && expandable;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
 
@@ -100,15 +102,20 @@ const RepositorySection = memo(function RepositorySection(props: {
         size="sm"
         variant="ghost"
         part="row"
-        aria-expanded={props.expanded}
-        aria-controls={props.expanded ? bodyId : undefined}
-        onClick={() => props.onToggle(props.sectionKey)}
+        {...(expandable
+          ? {
+              "aria-expanded": expanded,
+              "aria-controls": expanded ? bodyId : undefined,
+              onClick: () => props.onToggle(props.sectionKey),
+            }
+          : { render: <div /> })}
       >
         <ChevronRightIcon
           className={cn(
             THREAD_DETAILS_PANEL_CHEVRON_CLASS,
             "transition-transform duration-250 ease-drawer motion-reduce:transition-none",
-            props.expanded && "rotate-90",
+            expanded && "rotate-90",
+            !expandable && "invisible",
           )}
           aria-hidden
         />
@@ -129,28 +136,33 @@ const RepositorySection = memo(function RepositorySection(props: {
                 </span>
               ) : null}
               {summary.changedFiles > 0 ? (
-                <>
-                  <span className="text-diff-addition-foreground">
+                <span
+                  role="group"
+                  aria-label={gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`}
+                  className="flex items-baseline gap-2"
+                >
+                  <span aria-hidden="true" className="text-diff-addition-foreground">
                     +{formatDiffCount(summary.insertions)}
                   </span>
-                  <span className="text-diff-deletion-foreground">
+                  <span aria-hidden="true" className="text-diff-deletion-foreground">
                     -{formatDiffCount(summary.deletions)}
                   </span>
-                </>
+                </span>
               ) : null}
             </span>
           ) : null}
         </span>
       </ThreadDetailsControl>
-      {props.expanded ? (
+      {expanded ? (
         <div id={bodyId} data-weft-disclosure-body="" className="flex flex-col ps-4">
-          <GitActionsControl
-            target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
-            threadRef={props.threadRef}
-            owner={props.owner}
-            showActions={props.showActions}
-            showChanges={false}
-          />
+          {props.showActions ? (
+            <GitActionsControl
+              target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
+              threadRef={props.threadRef}
+              owner={props.owner}
+              showChanges={false}
+            />
+          ) : null}
           {props.removable ? (
             <ThreadDetailsControl
               size="sm"

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolve stored attachment filenames identically in the server and desktop importer.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolve stored attachment filenames identically in the server and desktop importer.
 import * as NodePath from "node:path";
 import * as Option from "effect/Option";
 import * as Mime from "effect/http/Mime";

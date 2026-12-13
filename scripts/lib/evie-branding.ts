@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Read-only file scan that CI and weft/sync.sh run, not app code.
+// oxlint-disable effecttsgo/node-builtin-import -- Read-only file scan that CI and weft/sync.sh run, not app code.
 // Evie 身份的唯一信源是 packages/shared/src/evieIdentity.ts；上游 nightly 无冲突合并会把它悄悄改回官方。
 // 两层扫：高危文件必须含 Evie 常量；自有目录不许出现官方字面量。允许名单与已知缺口紧跟着各自的数据表。
 // 身份与分叉边界由本文件与 scripts/lib/evie-governance.ts 联合执守，不通过时的修法直接打印在报错里。
@@ -152,7 +152,7 @@ export const EVIE_IDENTITY_FILES: ReadonlyArray<EvieIdentityFile> = [
     fix: identityFix("EVIE_CLI_COMMAND"),
   },
   {
-    path: "apps/desktop/src/backend/DesktopBackendRecovery.ts",
+    path: "apps/desktop/src/backend/DesktopBackendRecoveryDirectory.ts",
     requires: ["EVIE_BACKEND_RECOVERY_DIR_NAME"],
     forbids: ['"t3code-backend-recovery"'],
     fix: identityFix("EVIE_BACKEND_RECOVERY_DIR_NAME"),

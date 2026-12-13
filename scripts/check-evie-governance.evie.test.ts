@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixture tests for Evie structural governance checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixture tests for Evie structural governance checks.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

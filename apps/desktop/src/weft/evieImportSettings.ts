@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Prepare settings from the source file and private SQLite snapshot.
+// oxlint-disable effecttsgo/node-builtin-import -- Prepare settings from the source file and private SQLite snapshot.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

@@ -13,11 +13,11 @@ echo "==> 1/8 身份与结构治理守卫 (check-evie-identity + check-evie-gove
 node scripts/check-evie-identity.ts
 node scripts/check-evie-governance.ts
 
-echo "==> 2/8 Evie 主题、多语言词库与代码静态门禁 (build-themes + i18n-check + check-evie-zh + vp lint)"
+echo "==> 2/8 Evie 主题、多语言词库与代码静态门禁 (build-themes + i18n-check + check-evie-zh + effect-tsgo vp lint)"
 node "$REPO/weft/build-themes.mjs" --check
 node scripts/i18n-check.ts
 node "$REPO/weft/check-evie-zh.mjs"
-vp lint weft scripts/check-evie-identity.ts scripts/check-evie-governance.ts scripts/i18n-check.ts scripts/lib/evie-branding.ts scripts/lib/evie-governance.ts scripts/lib/evie-zh.ts scripts/lib/i18n-catalog-order.ts oxlint-plugin-t3code apps/desktop/src/weft apps/web/src/weft apps/web/src/product apps/web/src/sidebarSections apps/web/src/adaptiveSidebar apps/server/src/product packages/tasks-contracts packages/tasks-server packages/tasks-web
+effect-tsgo vp lint weft scripts/check-evie-identity.ts scripts/check-evie-governance.ts scripts/i18n-check.ts scripts/lib/evie-branding.ts scripts/lib/evie-governance.ts scripts/lib/evie-zh.ts scripts/lib/i18n-catalog-order.ts oxlint-plugin-t3code apps/desktop/src/weft apps/web/src/weft apps/web/src/product apps/web/src/sidebarSections apps/web/src/adaptiveSidebar apps/server/src/product packages/tasks-contracts packages/tasks-server packages/tasks-web
 
 echo "==> 3/8 Evie 回归用例 (.evie.test)"
 vp test run .evie.test
@@ -28,15 +28,14 @@ vp run --filter @t3tools/tasks-server test
 vp run --filter @t3tools/tasks-web test
 vp run --filter @t3tools/tasks-contracts --filter @t3tools/tasks-server --filter @t3tools/tasks-web typecheck
 
-echo "==> 5/8 Web 浏览器回归测试（src/weft + src/sidebarSections + src/adaptiveSidebar）与 Typecheck"
-(cd apps/web && vp test run src/weft src/sidebarSections src/adaptiveSidebar --retry 2 && vp run typecheck)
+echo "==> 5/8 Web 浏览器回归测试（src/weft + src/sidebarSections + src/adaptiveSidebar）"
+(cd apps/web && vp test run src/weft src/sidebarSections src/adaptiveSidebar --retry 2)
 
-echo "==> 6/8 Desktop 测试（src/weft + src/updates）与 Typecheck"
-(cd apps/desktop && vp test run src/weft src/updates && vp run typecheck)
+echo "==> 6/8 Desktop 测试（src/weft + src/updates）"
+(cd apps/desktop && vp test run src/weft src/updates)
 
-echo "==> 7/8 Server & Shared Typecheck"
-(cd apps/server && vp run typecheck)
-(cd packages/shared && vp run typecheck)
+echo "==> 7/8 全仓 Typecheck 与静态门禁 (effect-tsgo vp check)"
+effect-tsgo vp check --no-fmt apps/web apps/desktop apps/server packages/shared
 
 echo "==> 8/8 门禁完成"
 echo "✓ Evie 全部交付与发版门禁通过"

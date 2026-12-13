@@ -25,17 +25,20 @@ describe("LazyMarkdownEditor chunk failure handling", () => {
 
     function Harness() {
       const [ready, setReady] = useState(false);
-      return createElement(DetailSidebarSection, {
-        title: "Description",
-        defaultOpen: false,
-        contentReady: ready,
-        children: createElement(LazyMarkdownEditor, {
+      return createElement(
+        DetailSidebarSection,
+        {
+          title: "Description",
+          defaultOpen: false,
+          contentReady: ready,
+        },
+        createElement(LazyMarkdownEditor, {
           value: "Existing markdown",
           ariaLabel: "Task description",
           onChange,
           onReady: () => setReady(true),
         }),
-      });
+      );
     }
 
     try {

@@ -17,7 +17,9 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
+import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -147,6 +149,7 @@ it.effect(
             },
           }),
         }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("auto-pull-imported-environment"),
@@ -175,6 +178,7 @@ it.effect(
               autoPullStatusCalls += 1;
             }).pipe(Effect.andThen(Effect.never)),
         }),
+        Layer.mock(GitWorkflowService.GitWorkflowService)({}),
         Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(true) }),
         FileSystem.layerNoop({
           exists: (path) => Effect.succeed(path === markerPath && markerExists),

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The updater adapter uses real archive files and simulated Electron responses.
+// oxlint-disable effecttsgo/node-builtin-import -- The updater adapter uses real archive files and simulated Electron responses.
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";

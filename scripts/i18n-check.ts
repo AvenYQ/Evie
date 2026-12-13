@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot CI check; synchronous Node APIs keep it small.
 // Fails when a committed GT catalog drifts from the source: keys/values differ from `gt generate`,
 // OR top-level JSON key order drifts from canonical `gt generate` order (which `gt generate --check`
 // misses because `util.isDeepStrictEqual` ignores key order, causing cross-branch diff noise later).

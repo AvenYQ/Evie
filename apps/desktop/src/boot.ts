@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This guard must run before Node creates its compile cache.
+// oxlint-disable effecttsgo/node-builtin-import -- This guard must run before Node creates its compile cache.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { EVIE_HOME_DIRECTORY_NAME } from "@t3tools/shared/evieIdentity";

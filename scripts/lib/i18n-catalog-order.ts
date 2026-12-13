@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Pure catalog key-order and completeness checks used by scripts/i18n-check.ts.
 import * as NodeUtil from "node:util";
 
 export interface CatalogOrderIssue {

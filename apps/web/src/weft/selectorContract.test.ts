@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import alertDialogSrc from "../components/ui/alert-dialog.tsx?raw";
 import appRouteModalSrc from "../components/AppRouteModal.tsx?raw";
 import appSidebarLayoutSrc from "../components/AppSidebarLayout.tsx?raw";
+import chatComposerSrc from "../components/chat/ChatComposer.tsx?raw";
 import commandSrc from "../components/ui/command.tsx?raw";
 import composerBannerSrc from "../components/chat/ComposerBanner.tsx?raw";
 import composerBannerStackSrc from "../components/chat/ComposerBannerStack.tsx?raw";
@@ -94,9 +95,14 @@ const CONTRACTS: ReadonlyArray<{
     ],
   },
   {
+    file: "components/chat/ChatComposer.tsx",
+    source: chatComposerSrc,
+    tokens: ["data-chat-composer-main-surface"],
+  },
+  {
     file: "components/chat/ComposerSurface.tsx",
     source: composerSurfaceSrc,
-    tokens: ["data-chat-composer-main-surface"],
+    tokens: ['data-slot="composer-host"', "composerMainSurfaceClassName"],
   },
   {
     file: "components/ComposerPromptEditorTiptap.tsx",

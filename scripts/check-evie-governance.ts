@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Read-only Evie governance check run by weft/verify.sh.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Read-only Evie governance check run by weft/verify.sh.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

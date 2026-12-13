@@ -15,6 +15,15 @@ test("agent row isolates switch activation while preserving row and name navigat
       dedupe: ["react", "react-dom"],
       alias: {
         "~": NodeURL.fileURLToPath(new URL("../../../../apps/web/src", import.meta.url)),
+        "@pierre/words/core": NodeURL.fileURLToPath(
+          new URL("../../../../apps/web/node_modules/@pierre/words/dist/core.js", import.meta.url),
+        ),
+        "@pierre/words/wasm": NodeURL.fileURLToPath(
+          new URL(
+            "../../../../apps/web/node_modules/@pierre/words/dist/words.wasm.mjs",
+            import.meta.url,
+          ),
+        ),
         "@t3tools/client-runtime/environment": NodeURL.fileURLToPath(
           new URL("../../../../packages/client-runtime/src/environment/index.ts", import.meta.url),
         ),

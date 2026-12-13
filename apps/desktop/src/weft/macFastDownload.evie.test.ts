@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests real blockmap assembly and concurrent HTTP Range downloads on temp files.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests real blockmap assembly and concurrent HTTP Range downloads on temp files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

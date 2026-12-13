@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The guard's own test builds fixture repositories on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- The guard's own test builds fixture repositories on disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

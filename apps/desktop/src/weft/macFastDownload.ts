@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Weft-only macOS updater accelerator running outside Effect fibers.
-// @effect-diagnostics globalDate:off -- Progress rate sampling only needs wall-clock elapsed time.
-// @effect-diagnostics globalTimers:off -- Chunk timeout and retry backoff run in plain Promise workers outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- Weft-only macOS updater accelerator running outside Effect fibers.
+// oxlint-disable effecttsgo/global-date -- Progress rate sampling only needs wall-clock elapsed time.
+// oxlint-disable effecttsgo/global-timers -- Chunk timeout and retry backoff run in plain Promise workers outside Effect fibers.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

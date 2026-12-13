@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pre-ready filesystem checks and SQLite ownership run before desktop services exist.
+// oxlint-disable effecttsgo/node-builtin-import -- Pre-ready filesystem checks and SQLite ownership run before desktop services exist.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

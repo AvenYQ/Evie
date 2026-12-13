@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Read-only Bot & Evie Chinese translation completeness guard.
+// oxlint-disable effecttsgo/node-builtin-import -- Read-only Bot & Evie Chinese translation completeness guard.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
