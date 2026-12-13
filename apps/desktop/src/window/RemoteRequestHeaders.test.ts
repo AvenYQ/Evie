@@ -70,6 +70,26 @@ describe("RemoteRequestHeaders", () => {
     }
   });
 
+  it("preserves headers for Open-Meteo weather and geocoding requests", () => {
+    for (const url of [
+      "https://api.open-meteo.com/v1/forecast?latitude=32.0603&longitude=118.7969",
+      "https://API.OPEN-METEO.COM./v1/forecast?latitude=32.0603&longitude=118.7969",
+      "https://geocoding-api.open-meteo.com/v1/search?name=Nanjing",
+    ]) {
+      const headers = stripDesktopOriginHeaders(packagedPolicy, {
+        url,
+        webContentsId: 42,
+        frame: { parent: null },
+        requestHeaders: {
+          Origin: "t3code://app",
+          "Sec-Fetch-Site": "cross-site",
+          "Sec-Fetch-Mode": "cors",
+        },
+      });
+      assert.isUndefined(headers);
+    }
+  });
+
   it("never touches sandboxed iframes (Origin: null), subframes, or other webContents", () => {
     assert.isUndefined(
       stripDesktopOriginHeaders(packagedPolicy, {

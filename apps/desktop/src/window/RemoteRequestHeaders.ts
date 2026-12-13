@@ -4,6 +4,11 @@ import type * as Electron from "electron";
 
 // `*://` matches only http and https, so WebSocket schemes are listed separately.
 const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"];
+// Open-Meteo only returns `Access-Control-Allow-Origin` when `Origin` is present; stripping it breaks CORS in Electron.
+const PRESERVED_CORS_ORIGIN_HOSTNAMES = new Set([
+  "api.open-meteo.com",
+  "geocoding-api.open-meteo.com",
+]);
 
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
@@ -71,6 +76,9 @@ function hasExactDesktopOriginHeader(
 
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
   const hostname = normalizeHostname(url.hostname);
+  if (PRESERVED_CORS_ORIGIN_HOSTNAMES.has(hostname)) {
+    return true;
+  }
   if (
     policy.clerkFrontendApiHostname !== undefined &&
     hostname === normalizeHostname(policy.clerkFrontendApiHostname)

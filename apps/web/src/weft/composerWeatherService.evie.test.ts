@@ -10,10 +10,14 @@ import {
   fetchOpenMeteoWeather,
   filterPresetWeatherCities,
   geocodeWeatherCity,
+  getLiveWeatherSnapshot,
+  getLiveWeatherStatus,
   mapWmoCodeToScene,
+  refreshLiveWeather,
   resolveEffectiveAtmosphere,
   resolveHolidayOverride,
   searchWeatherCities,
+  setLiveWeatherSnapshotForTests,
   type LiveWeatherSnapshot,
 } from "./composerWeatherService";
 
@@ -233,5 +237,137 @@ describe("composerWeatherService", () => {
       "朝阳 (北京市 · 中国)",
       "朝阳 (辽宁省 · 中国)",
     ]);
+  });
+
+  it("clears stale weather when switching cities fails, surfaces fetch status, and ignores stale snapshots for another city", async () => {
+    const shanghaiCity = {
+      name: "上海",
+      latitude: 31.2304,
+      longitude: 121.4737,
+      source: "manual" as const,
+    };
+    const nanjingCity = {
+      name: "南京",
+      latitude: 32.0603,
+      longitude: 118.7969,
+      source: "manual" as const,
+    };
+    const shanghaiSnow: LiveWeatherSnapshot = {
+      cityName: "上海",
+      latitude: shanghaiCity.latitude,
+      longitude: shanghaiCity.longitude,
+      temperatureC: 2,
+      weatherCode: 73,
+      windSpeedKmh: 10,
+      isDay: true,
+      fetchedAt: 1_765_000_000_000,
+    };
+
+    // Rendering ignores a cached snapshot belonging to a different city.
+    const mismatched = resolveEffectiveAtmosphere(
+      {
+        ...DEFAULT_COMPOSER_ATMOSPHERE_CONFIG,
+        weatherMode: "auto",
+        holidayOverride: false,
+        city: nanjingCity,
+      },
+      shanghaiSnow,
+      new Date("2026-06-10T14:00:00"),
+    );
+    expect(mismatched.scene).toBe("clear");
+    expect(mismatched.weather).toBeNull();
+
+    // Switching from Shanghai to Nanjing when fetch fails clears Shanghai's stale snapshot and records error status.
+    setLiveWeatherSnapshotForTests(shanghaiSnow, "ok");
+    const failingFetch: typeof fetch = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    const failedSwitch = await refreshLiveWeather({
+      force: true,
+      cityOverride: nanjingCity,
+      fetchImpl: failingFetch,
+    });
+    expect(failedSwitch).toBeNull();
+    expect(getLiveWeatherSnapshot()).toBeNull();
+    expect(getLiveWeatherStatus()).toBe("error");
+
+    // Once Nanjing succeeds, snapshot & status update cleanly.
+    const rainyNanjingFetch: typeof fetch = async () =>
+      mockJsonResponse({
+        current: { temperature_2m: 8.3, weather_code: 61, is_day: 1, wind_speed_10m: 9.7 },
+      });
+    const refreshed = await refreshLiveWeather({
+      force: true,
+      cityOverride: nanjingCity,
+      fetchImpl: rainyNanjingFetch,
+    });
+    expect(refreshed).toMatchObject({
+      cityName: "南京",
+      temperatureC: 8,
+      weatherCode: 61,
+      isDay: true,
+    });
+    expect(getLiveWeatherStatus()).toBe("ok");
+
+    // A transient failure while refreshing the same city keeps the last same-city snapshot while marking status error.
+    const transientFail = await refreshLiveWeather({
+      force: true,
+      cityOverride: nanjingCity,
+      fetchImpl: failingFetch,
+    });
+    expect(transientFail?.cityName).toBe("南京");
+    expect(getLiveWeatherStatus()).toBe("error");
+
+    // Clean up module state for subsequent tests.
+    setLiveWeatherSnapshotForTests(null, "idle");
+  });
+
+  it("drops an older in-flight city refresh when a newer city switch completes first", async () => {
+    const shanghaiCity = {
+      name: "上海",
+      latitude: 31.2304,
+      longitude: 121.4737,
+      source: "manual" as const,
+    };
+    const nanjingCity = {
+      name: "南京",
+      latitude: 32.0603,
+      longitude: 118.7969,
+      source: "manual" as const,
+    };
+    setLiveWeatherSnapshotForTests(null, "idle");
+
+    let resolveShanghai!: (response: Response) => void;
+    const slowShanghaiFetch: typeof fetch = () =>
+      new Promise<Response>((resolve) => {
+        resolveShanghai = resolve;
+      });
+    const fastNanjingFetch: typeof fetch = async () =>
+      mockJsonResponse({
+        current: { temperature_2m: 9, weather_code: 61, is_day: 1, wind_speed_10m: 12 },
+      });
+
+    const shanghaiPromise = refreshLiveWeather({
+      force: true,
+      cityOverride: shanghaiCity,
+      fetchImpl: slowShanghaiFetch,
+    });
+    const nanjingResult = await refreshLiveWeather({
+      force: true,
+      cityOverride: nanjingCity,
+      fetchImpl: fastNanjingFetch,
+    });
+    expect(nanjingResult?.cityName).toBe("南京");
+
+    resolveShanghai(
+      mockJsonResponse({
+        current: { temperature_2m: 25, weather_code: 0, is_day: 1, wind_speed_10m: 5 },
+      }),
+    );
+    await shanghaiPromise;
+
+    expect(getLiveWeatherSnapshot()?.cityName).toBe("南京");
+    expect(getLiveWeatherStatus()).toBe("ok");
+    setLiveWeatherSnapshotForTests(null, "idle");
   });
 });

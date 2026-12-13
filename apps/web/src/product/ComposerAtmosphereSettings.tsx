@@ -7,6 +7,7 @@ import {
   LocateFixedIcon,
   MapPinIcon,
   PlayIcon,
+  RefreshCwIcon,
   SearchIcon,
   SquareIcon,
 } from "lucide-react";
@@ -47,10 +48,12 @@ import { ComposerAtmospherePreview } from "../weft/ComposerAtmospherePreview";
 import {
   detectCityByIp,
   filterPresetWeatherCities,
+  isMatchingWeatherCity,
   PRESET_WEATHER_CITIES,
   refreshLiveWeather,
   searchWeatherCities,
   useLiveWeatherSnapshot,
+  useLiveWeatherStatus,
   type WeatherCityCandidate,
 } from "../weft/composerWeatherService";
 
@@ -127,6 +130,7 @@ export function ComposerAtmosphereSettings() {
   const m = useMessages();
   const config = useComposerAtmosphereConfig();
   const weather = useLiveWeatherSnapshot();
+  const weatherStatus = useLiveWeatherStatus();
 
   const [cityPickerOpen, setCityPickerOpen] = useState(false);
   const [citySearch, setCitySearch] = useState("");
@@ -222,14 +226,29 @@ export function ComposerAtmosphereSettings() {
     setCityStatus("idle");
   };
 
-  const weatherSummary = weather
-    ? gt`Current: ${{ city: weather.cityName }} · ${{ temp: `${weather.temperatureC}°C` }}`
+  const handleRefreshWeather = async () => {
+    setCityStatus("busy");
+    await refreshLiveWeather({ force: true, cityOverride: config.city });
+    setCityStatus("idle");
+  };
+
+  const matchingWeather =
+    weather && (!config.city || isMatchingWeatherCity(weather, config.city)) ? weather : null;
+
+  const weatherSummary = matchingWeather
+    ? weatherStatus === "error"
+      ? gt`Current: ${{ city: matchingWeather.cityName }} · ${{ temp: `${matchingWeather.temperatureC}°C` }} (refresh failed)`
+      : gt`Current: ${{ city: matchingWeather.cityName }} · ${{ temp: `${matchingWeather.temperatureC}°C` }}`
     : config.city
-      ? gt`Selected city: ${{ city: config.city.name }}`
+      ? weatherStatus === "loading"
+        ? gt`Fetching live weather for ${{ city: config.city.name }}…`
+        : weatherStatus === "error"
+          ? gt`Could not fetch live weather for ${{ city: config.city.name }} (falling back to clear sky).`
+          : gt`Selected city: ${{ city: config.city.name }}`
       : gt`Choose any city manually or auto-detect without system location prompts.`;
 
   const quickCities = PRESET_WEATHER_CITIES.slice(0, 12);
-  const currentCityLabel = config.city?.name ?? weather?.cityName ?? null;
+  const currentCityLabel = config.city?.name ?? matchingWeather?.cityName ?? null;
 
   return (
     <SettingsSection title={gt`Composer atmosphere & glow`}>
@@ -467,6 +486,22 @@ export function ComposerAtmosphereSettings() {
                     </div>
                   </PopoverPopup>
                 </Popover>
+                {config.city ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={cityStatus === "busy" || weatherStatus === "loading"}
+                    onClick={() => void handleRefreshWeather()}
+                    aria-label={gt`Refresh live weather`}
+                  >
+                    <RefreshCwIcon
+                      className={cn(
+                        "size-3.5",
+                        (cityStatus === "busy" || weatherStatus === "loading") && "animate-spin",
+                      )}
+                    />
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
                   variant="ghost"

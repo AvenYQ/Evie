@@ -9406,7 +9406,13 @@
   "5c2ae8b79753523d": "Left filament",
   "808bbc62db96bb3f": "Monochrome",
   "138ba0249e07c4c8": "Soft palette tint",
+  "924e11a2ec317f81": ["現在：", ["city"], " · ", ["temp"], "（更新失敗）"],
   "5e885114f79c2687": ["Current: ", ["city"], " · ", ["temp"]],
+  "f5d559e061074b54": [["city"], " のリアルタイム天気を取得中…"],
+  "0e0b2aa3573dee1f": [
+    ["city"],
+    " のリアルタイム天気を取得できませんでした（晴天にフォールバック）。"
+  ],
   "bea2dde5a27e7a7f": ["Selected city: ", ["city"]],
   "ac80cb1421bc3322": "Choose any city manually or auto-detect without system location prompts.",
   "4df5252eabe20f4b": "Composer atmosphere & glow",
@@ -9424,6 +9430,7 @@
   "f62c326eed490d89": "Popular cities",
   "f8dde0572f303f4b": "Searching cities…",
   "786266f909f190db": "No matching cities found. Try another spelling.",
+  "f824f4f9ca8e83e4": "リアルタイム天気を更新",
   "e82b11e36299e0cd": "Auto-detect city",
   "598298f992cd9c50": "Holiday atmosphere overrides",
   "ec337065c7bb905b": "Automatically switch to winter snow for Winter Solstice & Christmas, warm filigree for Lunar New Year, and moonlight for Mid-Autumn.",

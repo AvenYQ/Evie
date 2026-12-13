@@ -9,6 +9,8 @@ import {
   updateComposerAtmosphereConfig,
 } from "./composerAtmosphereConfig";
 
+export type LiveWeatherFetchStatus = "idle" | "loading" | "ok" | "error";
+
 export interface LiveWeatherSnapshot {
   readonly cityName: string;
   readonly latitude: number;
@@ -515,23 +517,35 @@ export function mapWmoCodeToScene(
   return "clear";
 }
 
+export function isMatchingWeatherCity(
+  snapshot: Pick<LiveWeatherSnapshot, "latitude" | "longitude">,
+  city: Pick<ResolvedWeatherCity, "latitude" | "longitude">,
+): boolean {
+  return (
+    Math.abs(snapshot.latitude - city.latitude) < 0.05 &&
+    Math.abs(snapshot.longitude - city.longitude) < 0.05
+  );
+}
+
 export function resolveEffectiveAtmosphere(
   config: ComposerAtmosphereConfig,
   weather: LiveWeatherSnapshot | null,
   now: Date = new Date(),
 ): EffectiveAtmosphereState {
   const mode = normalizeWeatherMode(config.weatherMode);
+  const matchingWeather =
+    weather && (!config.city || isMatchingWeatherCity(weather, config.city)) ? weather : null;
 
   if (mode === "off") {
-    return { scene: "none", holiday: null, weather, windSpeedKmh: 0 };
+    return { scene: "none", holiday: null, weather: matchingWeather, windSpeedKmh: 0 };
   }
 
   if (mode !== "auto" && mode !== "holiday-only") {
     return {
       scene: mode,
       holiday: null,
-      weather,
-      windSpeedKmh: weather?.windSpeedKmh ?? 12,
+      weather: matchingWeather,
+      windSpeedKmh: matchingWeather?.windSpeedKmh ?? 12,
     };
   }
 
@@ -541,8 +555,8 @@ export function resolveEffectiveAtmosphere(
     return {
       scene: holidayHit?.scene ?? "none",
       holiday: holidayHit?.holiday ?? null,
-      weather,
-      windSpeedKmh: weather?.windSpeedKmh ?? 10,
+      weather: matchingWeather,
+      windSpeedKmh: matchingWeather?.windSpeedKmh ?? 10,
     };
   }
 
@@ -550,17 +564,22 @@ export function resolveEffectiveAtmosphere(
     return {
       scene: holidayHit.scene,
       holiday: holidayHit.holiday,
-      weather,
-      windSpeedKmh: weather?.windSpeedKmh ?? 10,
+      weather: matchingWeather,
+      windSpeedKmh: matchingWeather?.windSpeedKmh ?? 10,
     };
   }
 
-  if (weather) {
+  if (matchingWeather) {
     return {
-      scene: mapWmoCodeToScene(weather.weatherCode, weather.isDay, weather.windSpeedKmh, now),
+      scene: mapWmoCodeToScene(
+        matchingWeather.weatherCode,
+        matchingWeather.isDay,
+        matchingWeather.windSpeedKmh,
+        now,
+      ),
       holiday: null,
-      weather,
-      windSpeedKmh: weather.windSpeedKmh,
+      weather: matchingWeather,
+      windSpeedKmh: matchingWeather.windSpeedKmh,
     };
   }
 
@@ -617,6 +636,8 @@ function writeCachedWeather(snapshot: LiveWeatherSnapshot | null): void {
 }
 
 let cachedWeather: LiveWeatherSnapshot | null | undefined;
+let weatherFetchStatus: LiveWeatherFetchStatus = "idle";
+let refreshGeneration = 0;
 const weatherListeners = new Set<() => void>();
 let inflightRefresh: Promise<LiveWeatherSnapshot | null> | null = null;
 
@@ -633,6 +654,10 @@ export function getLiveWeatherSnapshot(): LiveWeatherSnapshot | null {
   return cachedWeather;
 }
 
+export function getLiveWeatherStatus(): LiveWeatherFetchStatus {
+  return weatherFetchStatus;
+}
+
 export function subscribeLiveWeather(listener: () => void): () => void {
   weatherListeners.add(listener);
   return () => {
@@ -644,8 +669,17 @@ export function useLiveWeatherSnapshot(): LiveWeatherSnapshot | null {
   return useSyncExternalStore(subscribeLiveWeather, getLiveWeatherSnapshot, () => null);
 }
 
-export function setLiveWeatherSnapshotForTests(snapshot: LiveWeatherSnapshot | null): void {
+export function useLiveWeatherStatus(): LiveWeatherFetchStatus {
+  return useSyncExternalStore(subscribeLiveWeather, getLiveWeatherStatus, () => "idle");
+}
+
+export function setLiveWeatherSnapshotForTests(
+  snapshot: LiveWeatherSnapshot | null,
+  status: LiveWeatherFetchStatus = snapshot ? "ok" : "idle",
+): void {
+  refreshGeneration += 1;
   cachedWeather = snapshot;
+  weatherFetchStatus = status;
   writeCachedWeather(snapshot);
   emitWeatherChange();
 }
@@ -880,10 +914,13 @@ export async function refreshLiveWeather(options?: {
     !options?.force &&
     existing &&
     targetCity &&
-    Math.abs(existing.latitude - targetCity.latitude) < 0.05 &&
-    Math.abs(existing.longitude - targetCity.longitude) < 0.05 &&
+    isMatchingWeatherCity(existing, targetCity) &&
     Date.now() - existing.fetchedAt < WEATHER_TTL_MS
   ) {
+    if (weatherFetchStatus !== "ok") {
+      weatherFetchStatus = "ok";
+      emitWeatherChange();
+    }
     return existing;
   }
 
@@ -891,18 +928,43 @@ export async function refreshLiveWeather(options?: {
     return inflightRefresh;
   }
 
+  const gen = ++refreshGeneration;
+  // Clear a previous city's snapshot immediately when switching cities so stale weather never leaks.
+  if (existing && targetCity && !isMatchingWeatherCity(existing, targetCity)) {
+    cachedWeather = null;
+    writeCachedWeather(null);
+  }
+  weatherFetchStatus = "loading";
+  emitWeatherChange();
+
   const run = (async () => {
     let city = targetCity;
     if (!city) {
       city = await detectCityByIp(fetchImpl);
-      if (!city) return existing;
+      if (gen !== refreshGeneration) return getLiveWeatherSnapshot();
+      if (!city) {
+        weatherFetchStatus = "error";
+        emitWeatherChange();
+        return getLiveWeatherSnapshot();
+      }
       updateComposerAtmosphereConfig({ city });
     }
 
     const next = await fetchOpenMeteoWeather(city, fetchImpl);
-    if (!next) return existing;
+    if (gen !== refreshGeneration) return getLiveWeatherSnapshot();
+    if (!next) {
+      const current = getLiveWeatherSnapshot();
+      if (current && !isMatchingWeatherCity(current, city)) {
+        cachedWeather = null;
+        writeCachedWeather(null);
+      }
+      weatherFetchStatus = "error";
+      emitWeatherChange();
+      return getLiveWeatherSnapshot();
+    }
 
     cachedWeather = next;
+    weatherFetchStatus = "ok";
     writeCachedWeather(next);
     emitWeatherChange();
     return next;
