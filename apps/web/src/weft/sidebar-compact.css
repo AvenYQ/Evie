@@ -1,5 +1,5 @@
-/* Weft: universal sidebar row unification, alignment grid, and multi-device badges.
-   Lives once in Weft source instead of being duplicated across every custom theme. */
+/* Weft: calm 3-tier sidebar typography, single permanent workspace divider,
+   equal-peer sticky device headers, stepped ownership indentation, and scroll-conditional chrome. */
 
 /* Unify all sidebar row hover/selected surfaces onto foreground opacity tokens
    across default, dark, and custom (--app-theme-sidebar-*) themes. */
@@ -9,7 +9,7 @@ html[data-theme-id] [data-app-sidebar] {
   --sidebar-row-selected: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
   --sidebar-row-active: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
   --weft-search-surface: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
-  --weft-sidebar-divider: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+  --weft-sidebar-divider: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
 }
 
 html.dark [data-app-sidebar],
@@ -18,46 +18,20 @@ html.dark[data-theme-id] [data-app-sidebar] {
   --sidebar-row-selected: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
   --sidebar-row-active: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
   --weft-search-surface: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+  --weft-sidebar-divider: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
 }
 
-/* The folder header names its computer whenever multiple computers are paired or mixed in the list. */
-button[data-sidebar-row^="folder:"][data-computer-name] {
-  &::after {
-    content: attr(data-computer-name);
-    order: 1;
-    flex: none;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--sidebar-foreground) 6.5%, transparent);
-    color: var(--sidebar-muted-foreground);
-    font-size: 10.5px;
-    font-weight: 500;
-    line-height: 1.35;
-    white-space: nowrap;
-  }
-  /* The count keeps a fixed column after the label, so counts line up whatever the computer is called. */
-  & > [data-folder-count] {
-    order: 2;
-    min-inline-size: 1.25rem;
-    margin-inline-start: 0;
-  }
-  /* Only a trailing icon moves past the label; an expanded row's last child is its name. */
-  & > svg:last-child {
-    order: 3;
-  }
-}
-
-/* Search field + New thread button (40px row pitch, 36px visible box, 8px radius, icon x24, text x38). */
+/* Search field + New thread button (36px row pitch, 32px visible box, 8px radius, icon x24, text x38). */
 [data-app-sidebar] [data-sidebar="group"]:has(input[type="search"][role="combobox"]) {
-  padding-block-end: 0;
+  padding-block-end: 2px;
 }
 
 [data-app-sidebar] [data-sidebar="group"] > div:has(> div input[type="search"][role="combobox"]) {
-  height: 40px;
+  height: 36px;
 }
 
 [data-app-sidebar] div.rounded-md:has(input[type="search"][role="combobox"]) {
-  height: 36px;
+  height: 32px;
   border-radius: 8px;
   padding-inline: 8px;
   gap: 6px;
@@ -77,8 +51,8 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 [data-app-sidebar]
   :where(div:has(> div input[type="search"][role="combobox"]) > div)
   > button[data-sidebar="menu-button"][data-size="icon"] {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
 }
 
@@ -88,78 +62,136 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 }
 
 [data-app-sidebar] input[type="search"] {
+  font-size: 13px;
   font-weight: 400;
 }
 
-/* Top fixed navigation (Tasks, Workers): 40px rows, 36px visible box, 0 gap, no bold jump. */
+/* Top fixed global navigation (In Progress, Todos, Completed, Bots):
+   compact 32px rows, bold 13px/600 labels (user-approved), quiet muted icons, T3 12px/400 counts. */
 [data-app-sidebar] [data-testid="sidebar-fixed-sections"] {
   padding-block: 0;
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu"] {
-  gap: 0;
+  gap: 1px;
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-item"] {
-  height: 40px;
+  height: 32px;
   display: flex;
   align-items: center;
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-button"] {
-  height: 36px;
-  border-radius: 8px;
+  height: 30px;
+  border-radius: 7px;
   padding-inline: 8px;
   gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--sidebar-foreground);
+
+  & svg {
+    color: var(--sidebar-muted-foreground);
+  }
+
+  &[data-active="true"] {
+    font-weight: 600;
+
+    & svg {
+      color: var(--sidebar-foreground);
+    }
+  }
+
+  & .tabular-nums {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--sidebar-muted-foreground);
+  }
 }
 
+/* Separate the single Bots block from the 3 global status views above when rendered in wide mode. */
 [data-app-sidebar]
-  :where([data-testid="sidebar-nav-section"])
-  [data-sidebar="menu-button"][data-active="true"] {
-  font-weight: 400;
+  [data-testid="sidebar-bots-slot"]:has([data-testid="sidebar-bots-container"])::before {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 7px 8px;
+  background: var(--weft-sidebar-divider);
 }
 
-/* Thread list container: 0 gap; spacing comes from 36px visible boxes centered in 40px rows. */
+/* Sole permanent 1px hairline separating top global sections from the device workspace tree. */
+[data-app-sidebar] [data-testid="sidebar-workspace-divider"] {
+  height: 1px;
+  margin: 7px 8px;
+  background: var(--weft-sidebar-divider);
+}
+
+/* Thread list container: clean vertical stack with zero extra section chrome. */
 [data-app-sidebar] [data-sidebar="group"] ul[role="presentation"] {
-  gap: 0;
+  gap: 1px;
 }
 
-/* Section headers ("Bots", "Projects", "Chats"): 40px row, 36px box, unified 14px/400 typography,
-   left-aligned label (x16) with trailing chevron, single 1px top divider (10px above, 6px below). */
+/* Equal-peer sticky device container headers (multi-device) and in-place "Projects" heading (single-device).
+   T1 Container tier: 13px / 600. Transparent at rest so theme gradients flow cleanly; solid surface + hairline only while stuck. */
+[data-app-sidebar] [data-sidebar-device-header] {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 30px;
+  background: transparent;
+  border-radius: 7px;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+
+  & [data-sidebar-section-label] {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
+  }
+
+  & [data-device-status-hint] {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    color: var(--sidebar-muted-foreground);
+  }
+
+  &[data-stuck="true"] {
+    background: var(--sidebar);
+    border-radius: 0;
+    box-shadow: 0 1px 0 var(--weft-sidebar-divider);
+  }
+}
+
+[data-app-sidebar] [data-sidebar-device-header="multi"]:not([data-device-first="true"]) {
+  margin-block-start: 14px;
+}
+
+/* Legacy section headers (flat mode "Chats" or populated Bots section): clean quiet header, no stray divider. */
 [data-app-sidebar] [data-weft-section] {
   margin-inline: 0;
-  height: 40px;
+  height: 32px;
   display: flex;
   align-items: center;
-  margin-block-end: 0;
-
-  &:first-child {
-    margin-block-start: 5px;
-  }
-
-  &:not(:first-child) {
-    margin-block-start: 13px;
-  }
+  margin-block: 4px 0;
 
   &::before {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    top: -5px;
-    height: 1px;
-    background: var(--weft-sidebar-divider);
-    pointer-events: none;
+    display: none;
   }
 
   & > button,
   & > [data-sidebar-section-label] {
-    height: 36px;
-    border-radius: 8px;
+    height: 30px;
+    border-radius: 7px;
     padding-inline: 8px;
     gap: 6px;
     background: transparent;
-    font-size: 0.875rem;
-    font-weight: 400;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
     color: var(--sidebar-foreground);
   }
 
@@ -173,65 +205,83 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Top fixed section header ("Bots"): shares the exact [data-weft-section] geometry without a
-   top divider under the search bar. */
 [data-app-sidebar] [data-testid="sidebar-fixed-sections"] [data-weft-section] {
-  margin-block-start: 0;
-
-  &::before {
-    display: none;
-  }
+  margin-block-start: 2px;
 }
 
-/* Flat mode: when the first list section ("Chats") immediately follows the top Bots slot without
-   pinned drag markers, match the 10px breathing room above its single divider. */
-[data-app-sidebar]
-  [data-testid="sidebar-fixed-sections"]
-  + [data-sidebar="group"]
-  ul[role="presentation"]
-  > [data-weft-section]:first-child {
-  margin-block-start: 11px;
-}
-
-/* Project folder rows: 40px row pitch, 36px visible box, 8px radius, 12px chevron x24, title x38. */
-[data-app-sidebar] [data-testid="sidebar-project-folder"] {
+/* Project folder & per-device Quick Chats rows (T2 Item tier: 13px / 400).
+   Single-device: chevron centered at x24, title at x38 (aligned with search & nav).
+   Multi-device: stepped +8px indent under device header (chevron at x32, title at x44). */
+[data-app-sidebar] [data-testid="sidebar-project-folder"],
+[data-app-sidebar] [data-testid="sidebar-chats-header"]:not([data-weft-section]) {
   margin-block-start: 0;
-  height: 40px;
+  height: 32px;
   display: flex;
   align-items: center;
 }
 
-[data-app-sidebar] [data-testid="sidebar-project-folder"] > button {
+[data-app-sidebar] [data-testid="sidebar-project-folder"] > button,
+[data-app-sidebar] [data-testid="sidebar-chats-header"]:not([data-weft-section]) > button {
   --project-header-gap: 8px;
-  height: 36px;
-  min-height: 36px;
-  border-radius: 8px;
+  height: 30px;
+  min-height: 30px;
+  border-radius: 7px;
   padding-inline: 10px 8px;
   column-gap: var(--project-header-gap);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+
+  & [data-project-name] {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 400;
+  }
 }
 
-/* Folder & Chats thread rows: 40px row pitch, 36px centered capsule, guide at x24, title x38. */
+/* Collapsed folder that contains the currently viewed thread keeps crisp medium title weight without leaking rows. */
+[data-app-sidebar]
+  button[data-sidebar-row^="folder:"][aria-expanded="false"][data-contains-active-thread="true"]
+  [data-project-name] {
+  font-weight: 500;
+}
+
+/* Stepped indentation under device headers in multi-device mode clearly conveys Device → Project → Thread ownership. */
+[data-app-sidebar]
+  ul[data-sidebar-device-mode="multi"]
+  :is(
+    [data-testid="sidebar-project-folder"],
+    [data-testid="sidebar-chats-header"]:not([data-weft-section])
+  )
+  > button {
+  --project-header-gap: 6px;
+  padding-inline: 18px 8px;
+}
+
+/* Folder & Quick Chats thread rows (T2 Item tier: 13px / 400, 32px pitch, 28px centered capsule).
+   Guide line sits directly under the owning folder's chevron (x24 single-device, x32 multi-device). */
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] {
-  /* Centered under the project row's leading chevron at x24 (8px group inset + 15.5px + 0.5px). */
   --weft-guide-x: 15.5px;
-  height: 40px;
-  min-height: 40px;
+  height: 32px;
+  min-height: 32px;
   position: relative;
   inline-size: 100%;
   box-sizing: border-box;
   margin-inline-start: 0;
   padding-block: 0;
   padding-inline: 30px 8px;
-  border-radius: 8px;
+  border-radius: 7px;
   font-size: 12px;
 
-  /* Weight-tier sidebar: titles one step below the project name; read ones recede further. */
   & [data-thread-title] {
     font-size: 13px;
+    line-height: 18px;
+    font-weight: 400;
   }
 
+  /* Two-tone ink hierarchy: read unselected threads use --sidebar-muted-foreground. */
   & [data-thread-title].font-normal {
-    color: color-mix(in srgb, var(--sidebar-foreground) 62%, transparent);
+    color: var(--sidebar-muted-foreground);
   }
 
   &:is(:hover, [aria-current]:not([aria-current="false"])) [data-thread-title] {
@@ -243,7 +293,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     display: none;
   }
 
-  /* Fallback highlight capsule: 36px tall (2px top/bottom inset), full row width. */
+  /* Fallback highlight capsule: 28px tall (2px top/bottom inset). */
   &:is(:hover, :focus-visible, [aria-current]:not([aria-current="false"])) {
     isolation: isolate;
     background: transparent;
@@ -253,7 +303,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
       position: absolute;
       inset: 2px 0 2px var(--weft-capsule-inset-left, var(--cf-cap-inset, 0px));
       z-index: -1;
-      border-radius: var(--weft-capsule-radius, var(--cf-r-md, 8px));
+      border-radius: var(--weft-capsule-radius, 7px);
       background: var(--project-thread-highlight, transparent);
       pointer-events: none;
     }
@@ -298,7 +348,6 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
       display: none;
     }
 
-    /* The native opacity classes distinguish the latest provider from history. */
     & > span[aria-hidden="true"].ml-auto:last-child :is(.opacity-35, .opacity-60) {
       inline-size: 11px;
       block-size: 11px;
@@ -315,22 +364,31 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* "Show N more" / "Show less" rows: 40px row pitch, 36px visible box, chevron x24, text x38. */
+[data-app-sidebar]
+  ul[data-sidebar-device-mode="multi"]
+  [data-sidebar-row][data-sidebar-parent^="folder:"] {
+  --weft-guide-x: 23.5px;
+  padding-inline: 36px 8px;
+}
+
+/* "Show N more" / "Show less" rows (T3 auxiliary: 12px / 400, aligned with folder chevron & title). */
 [data-app-sidebar] li:has(> [data-sidebar-row$=":more"]:not([data-sidebar-parent^="folder:"])) {
-  height: 40px;
+  height: 32px;
   display: flex;
   align-items: center;
 }
 
 [data-app-sidebar] [data-sidebar-row$=":more"][data-sidebar-parent] {
-  height: 40px;
-  min-height: 40px;
+  height: 32px;
+  min-height: 32px;
   inline-size: 100%;
   margin-inline-start: 0;
   padding-block: 0;
   padding-inline: 8px;
   gap: 6px;
-  border-radius: 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 400;
 
   &::before {
     display: none;
@@ -338,25 +396,33 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 }
 
 [data-app-sidebar]
-  [data-sidebar-row$=":more"][data-sidebar-parent]:not([data-sidebar-parent^="folder:"]) {
-  height: 36px;
-  min-height: 36px;
+  ul[data-sidebar-device-mode="multi"]
+  [data-sidebar-row$=":more"][data-sidebar-parent^="folder:"] {
+  padding-inline: 16px 8px;
+  gap: 4px;
 }
 
-/* Slim / settled thread rows: 40px row pitch, 36px visible box, 8px radius, favicon x24, title x38. */
+[data-app-sidebar]
+  [data-sidebar-row$=":more"][data-sidebar-parent]:not([data-sidebar-parent^="folder:"]) {
+  height: 30px;
+  min-height: 30px;
+}
+
+/* Slim / flat-mode thread rows (32px pitch, 30px visible box, 7px radius). */
 [data-app-sidebar] li[data-thread-item]:has(> [data-testid="sidebar-row-slim"]) {
-  height: 40px;
+  height: 32px;
   display: flex;
   align-items: center;
 }
 
 [data-app-sidebar] [data-testid="sidebar-row-slim"] {
-  height: 36px;
-  min-height: 36px;
+  height: 30px;
+  min-height: 30px;
   width: 100%;
-  border-radius: 8px;
+  border-radius: 7px;
   padding-inline: 8px;
   gap: 6px;
+  font-size: 13px;
 
   &[aria-current]:not([aria-current="false"]):not(:focus-visible) {
     box-shadow: none;
@@ -370,7 +436,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   color: var(--sidebar-foreground);
 }
 
-/* Bottom shelves (Working / Snoozed / Settled): 40px row pitch, 36px box, full-bleed top divider. */
+/* Legacy flat-mode shelves (Working / Snoozed / Settled). */
 [data-app-sidebar]
   :is(
     [data-testid="sidebar-working-header"],
@@ -378,7 +444,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     [data-testid="sidebar-settled-header"]
   ) {
   margin-inline: 0;
-  height: 40px;
+  height: 34px;
   display: flex;
   align-items: center;
 }
@@ -396,7 +462,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
     content: "";
     position: absolute;
     top: 0;
-    inset-inline: calc(var(--sidebar-content-inset) * -1);
+    inset-inline: 8px;
     height: 1px;
     background: var(--weft-sidebar-divider);
     pointer-events: none;
@@ -404,8 +470,8 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 }
 
 [data-app-sidebar] button[data-sidebar-row^="shelf:"] {
-  height: 36px;
-  border-radius: 8px;
+  height: 30px;
+  border-radius: 7px;
   padding-inline: 10px 8px;
   gap: 8px;
 
@@ -419,7 +485,15 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
   }
 }
 
-/* Bottom utility icon row: keep icon button size, preserve 8px radius. */
+/* Bottom utility toolbar: zero resting divider; show a 1px top hairline only when the list overflows below. */
+[data-app-sidebar] [data-sidebar="footer"] {
+  transition: box-shadow 140ms ease;
+}
+
+[data-app-sidebar][data-footer-overflow="true"] [data-sidebar="footer"] {
+  box-shadow: 0 -1px 0 var(--weft-sidebar-divider);
+}
+
 [data-app-sidebar] :where([data-sidebar="footer"]) [data-sidebar="menu"] {
   gap: 2px;
 }
@@ -431,7 +505,7 @@ button[data-sidebar-row^="folder:"][data-computer-name] {
 [data-app-sidebar]
   :where([data-sidebar="footer"])
   [data-sidebar="menu-button"]:not([data-size="icon"]) {
-  height: 36px;
+  height: 32px;
   padding-inline: 8px;
   gap: 6px;
 }

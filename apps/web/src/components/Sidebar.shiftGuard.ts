@@ -25,7 +25,13 @@ function readTops(list: HTMLElement) {
   // Include list.offsetTop so hiding the empty state above the list keeps bottom-aligned rows invariant.
   const listTop = list.offsetTop;
   for (const child of list.children) {
-    if (child instanceof HTMLElement) tops.set(child, listTop + child.offsetTop);
+    if (
+      child instanceof HTMLElement &&
+      !child.hasAttribute("data-weft-layer") &&
+      !child.hasAttribute("data-weft-curtain")
+    ) {
+      tops.set(child, listTop + child.offsetTop);
+    }
   }
   return tops;
 }

@@ -20,6 +20,7 @@ export type SidebarSectionId =
   | "working"
   | "snoozed"
   | "settled"
+  | `device:${string}`
   | `feature:${string}`;
 
 /** Open unless listed here: the three shelves start closed, as they do in the sidebar today. */

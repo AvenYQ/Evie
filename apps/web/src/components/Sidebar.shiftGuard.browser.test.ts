@@ -84,4 +84,34 @@ describe("sidebar shift guard", () => {
     await userEvent.click(list.button("B"));
     expect(list.pressed).toEqual(["A", "B"]);
   });
+
+  it("ignores weft overlay layers so filling an empty list stays clickable immediately", async () => {
+    await using screen = await render(null);
+    const list = document.createElement("ul");
+    list.style.cssText =
+      "position: relative; margin: 0; padding: 0; width: 200px; list-style: none";
+    const layer = document.createElement("li");
+    layer.dataset.weftLayer = "";
+    layer.setAttribute("aria-hidden", "true");
+    layer.inert = true;
+    list.append(layer);
+    screen.container.append(list);
+
+    const guard = createSidebarShiftGuard(list);
+    using _disposeGuard = { [Symbol.dispose]: () => guard.dispose() };
+    using _clock = manualClock();
+
+    const pressed: string[] = [];
+    const row = document.createElement("li");
+    row.style.height = "40px";
+    const button = document.createElement("button");
+    button.textContent = "Pane";
+    button.addEventListener("click", () => pressed.push("Pane"));
+    row.append(button);
+    list.append(row);
+    guard.update();
+
+    await userEvent.click(button);
+    expect(pressed).toEqual(["Pane"]);
+  });
 });

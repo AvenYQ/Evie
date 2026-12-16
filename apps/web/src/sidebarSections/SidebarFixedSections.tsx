@@ -68,10 +68,15 @@ export function SidebarFixedSections({ hidden = false }: SidebarFixedSectionsPro
         </div>
       ) : null}
       {HAS_SIDEBAR_SECTIONS ? (
-        <div data-testid="sidebar-bots-slot" className="[[data-sidebar-compact=false]_&]:pb-1">
+        <div data-testid="sidebar-bots-slot">
           <ProductSidebarSections placement="top" />
         </div>
       ) : null}
+      <div
+        aria-hidden
+        data-testid="sidebar-workspace-divider"
+        className="mx-2 my-1.5 h-px bg-sidebar-border"
+      />
     </SidebarGroup>
   );
 }

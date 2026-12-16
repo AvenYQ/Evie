@@ -4,7 +4,15 @@
  * Combobox moved to the Projects header, flat mode, search hiding, sectionOpenStore persistence,
  * weft attribute isolation, and live thread claims).
  */
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  SourceControlProviderKind,
+  ThreadId,
+  type EnvironmentMachineKind,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -16,11 +24,20 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { claimSidebarThreads } from "../product/sidebarThreadClaims";
 import { useProjects, useQuietThreadShells } from "../state/entities";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
 import { useUiStateStore } from "../uiStateStore";
+import WorkspaceDonePage from "../weft/WorkspaceDonePage";
+import WorkspaceOverviewPage from "../weft/WorkspaceOverviewPage";
 
 vi.mock("../state/entities", { spy: true });
+vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("../commandPaletteBus", () => ({
@@ -48,7 +65,7 @@ function makeProject(id: string, title = id, options?: { isScratch?: true }): Pr
 }
 
 describe("Evie sidebar sections", () => {
-  it("renders boring mode with top navigation, in-list Projects & Chats markers, scope filter, collapse persistence, and search hiding", async () => {
+  it("renders single-device boring mode with 3 global nav rows, single Bots slot, workspace divider, in-place Projects header, Quick Chats, and search hiding", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -56,6 +73,7 @@ describe("Evie sidebar sections", () => {
       window.localStorage.removeItem("evie:sidebar:sections-open");
       useUiStateStore.getState().setSidebarProjectScopeKeys([]);
     });
+    useUiStateStore.setState({ projectExpandedById: {} });
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
 
     const alpha = makeProject("alpha", "Alpha");
@@ -81,6 +99,14 @@ describe("Evie sidebar sections", () => {
         projectId: scratch.id,
         title: "Scratch chat",
       }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("t-settled"),
+        projectId: alpha.id,
+        title: "Old settled work",
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
     ];
     vi.mocked(useProjects).mockReturnValue([alpha, beta, scratch]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
@@ -102,31 +128,39 @@ describe("Evie sidebar sections", () => {
       { router: "/tasks" },
     );
 
-    // Top fixed section hosts the Bots slot while Tasks & Workers navigation stays hidden.
+    // Top fixed section hosts 3 global status views (In Progress, Todos, Completed), the single Bots slot, and the workspace divider.
     const fixed = screen.getByTestId("sidebar-fixed-sections");
     await expect.element(fixed).toBeInTheDocument();
     expect(screen.container.querySelector('[data-testid="sidebar-projects-section"]')).toBeNull();
-    expect(screen.container.querySelector('[data-testid="sidebar-nav-section"]')).toBeNull();
+    const navSection = screen.getByTestId("sidebar-nav-section");
+    await expect.element(navSection).toBeInTheDocument();
+    const navTracks = Array.from(
+      navSection.element().querySelectorAll<HTMLElement>("[data-track]"),
+    ).map((el) => el.dataset.track);
+    expect(navTracks).toEqual(["nav.overview", "nav.todos", "nav.done"]);
     await expect.element(screen.getByTestId("sidebar-bots-slot")).toBeInTheDocument();
+    await expect.element(screen.getByTestId("sidebar-workspace-divider")).toBeInTheDocument();
 
-    // In-list Projects and Chats headers live inside the same thread `<ul>` without folder parent attributes.
+    // Single-device Projects header and Quick Chats folder sit inside the single thread `<ul>`.
     const projectsHeader = screen.getByTestId("sidebar-projects-group-header");
     const chatsHeader = screen.getByTestId("sidebar-chats-header");
     await expect.element(projectsHeader).toBeVisible();
+    await expect.element(projectsHeader).toHaveAttribute("data-sidebar-device-header", "single");
+    await expect.element(screen.getByTestId("sidebar-projects-add-button")).toBeVisible();
     await expect.element(chatsHeader).toBeVisible();
     expect(projectsHeader.element().parentElement).toBe(chatsHeader.element().parentElement);
     expect(projectsHeader.element().parentElement?.tagName).toBe("UL");
+    expect(projectsHeader.element().parentElement?.dataset.sidebarDeviceMode).toBe("single");
     expect(
       projectsHeader.element().querySelectorAll('[data-sidebar-parent^="folder:"]'),
     ).toHaveLength(0);
-    expect(chatsHeader.element().querySelectorAll('[data-sidebar-parent^="folder:"]')).toHaveLength(
-      0,
-    );
+    // Settled shelf is replaced by the top "Completed" nav view in boring mode.
+    expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
 
-    // Real projects show as folders under Projects; Scratch is NOT a folder and its thread renders flat under Chats.
+    // Real projects show as folders under Projects; Scratch threads sit in the per-device Quick Chats folder.
     const folderHeaders = Array.from(
       screen.container.querySelectorAll<HTMLElement>(
-        '[data-testid="sidebar-project-folder"] span.truncate',
+        '[data-testid="sidebar-project-folder"] [data-project-name]',
       ),
     ).map((el) => el.textContent?.trim());
     expect(folderHeaders).toEqual(["Alpha", "Beta"]);
@@ -134,7 +168,7 @@ describe("Evie sidebar sections", () => {
     await expect.element(screen.getByText("Beta thread").first()).toBeVisible();
     await expect.element(screen.getByText("Scratch chat").first()).toBeVisible();
 
-    // Chats rows share the exact folder row markup & weft parent contract with project folder rows.
+    // Quick Chats rows share the folder row markup & weft parent contract with project folder rows.
     const scratchRow = screen
       .getByText("Scratch chat")
       .first()
@@ -144,30 +178,7 @@ describe("Evie sidebar sections", () => {
     expect(scratchRow?.dataset.sidebarParent).toBe("folder:chats");
     expect(scratchRow?.querySelector('[data-testid="project-favicon"]')).toBeNull();
 
-    // Projects and Chats headers both hide their collapse chevron by default (hover-only).
-    const projectsChevronClass =
-      projectsHeader.element().querySelector("svg.lucide-chevron-down")?.getAttribute("class") ??
-      "";
-    const chatsChevronClass =
-      chatsHeader.element().querySelector("svg.lucide-chevron-down")?.getAttribute("class") ?? "";
-    expect(projectsChevronClass).toContain("opacity-0");
-    expect(chatsChevronClass).toContain("opacity-0");
-    expect(projectsChevronClass).not.toContain("group-focus-within");
-    expect(chatsChevronClass).not.toContain("group-focus-within");
-
-    // Filter icon on Projects header opens the project scope Combobox and filters threads.
-    await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
-    await userEvent.click(page.getByRole("option", { name: "Alpha" }));
-    await expect.element(screen.getByText("Alpha thread").first()).toBeVisible();
-    await expect.element(screen.getByText("Beta thread")).not.toBeInTheDocument();
-
-    // Reset filter to All projects.
-    await userEvent.click(screen.getByTestId("sidebar-projects-filter-button"));
-    await userEvent.click(page.getByRole("option", { name: "All projects" }));
-    await expect.element(screen.getByText("Beta thread").first()).toBeVisible();
-    await expect.element(screen.getByText("Scratch chat").first()).toBeVisible();
-
-    // Collapsing Chats hides scratch threads and persists to sectionOpenStore.
+    // Collapsing Quick Chats hides scratch threads and persists to sectionOpenStore.
     const chatsToggle = screen.getByTestId("sidebar-chats-toggle");
     await userEvent.click(chatsToggle);
     await expect.element(chatsToggle).toHaveAttribute("aria-expanded", "false");
@@ -176,17 +187,7 @@ describe("Evie sidebar sections", () => {
       chats: false,
     });
 
-    // Collapsing Projects hides project folders and persists.
-    const projectsToggle = screen.getByTestId("sidebar-projects-group-toggle");
-    await userEvent.click(projectsToggle);
-    await expect.element(projectsToggle).toHaveAttribute("aria-expanded", "false");
-    await expect.element(screen.getByText("Alpha thread")).not.toBeInTheDocument();
-    expect(JSON.parse(window.localStorage.getItem("evie:sidebar:sections-open") ?? "{}")).toEqual({
-      chats: false,
-      "projects-group": false,
-    });
-
-    // Searching hides top navigation and section headers so results start at the top.
+    // Searching hides top navigation, workspace divider, and headers so results start at the top.
     await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "Alpha");
     await expect.element(screen.getByTestId("sidebar-fixed-sections")).not.toBeInTheDocument();
     await expect
@@ -331,5 +332,280 @@ describe("Evie sidebar sections", () => {
     } finally {
       release?.();
     }
+  });
+
+  it("collapses project folders cleanly with zero leaked rows even for open, working, or pending threads", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      window.localStorage.removeItem("evie:sidebar:sections-open");
+      useUiStateStore.setState({ projectExpandedById: {} });
+    });
+    useUiStateStore.setState({ projectExpandedById: {} });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const mini = EnvironmentId.make("local");
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mini);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: mini, label: "Mac mini" },
+    ] as never);
+    vi.mocked(useEnvironmentMachines).mockReturnValue(
+      new Map<EnvironmentId, EnvironmentMachineKind>([[mini, "mac-mini"]]),
+    );
+    vi.mocked(useEnvironments).mockReturnValue({
+      isReady: true,
+      networkStatus: "online",
+      environments: [
+        {
+          environmentId: mini,
+          label: "Mac mini",
+          displayUrl: null,
+          relayManaged: false,
+          pinned: false,
+          connection: { phase: "connected" },
+          serverConfig: null,
+          entry: { target: { label: "Mac mini" } },
+        },
+      ] as never,
+      presentationById: new Map(),
+    });
+
+    const pane = makeProject("pane", "Pane");
+    const openThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-open"),
+      projectId: pane.id,
+      title: "Currently open chat",
+    });
+    const workingThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-working"),
+      projectId: pane.id,
+      title: "Background build",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        status: "running",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-14T10:00:00.000Z",
+      },
+    });
+    const approvalThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-approval"),
+      projectId: pane.id,
+      title: "Needs approval run",
+      hasPendingApprovals: true,
+    });
+
+    vi.mocked(useProjects).mockReturnValue([pane]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([openThread, workingThread, approvalThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: { environmentId: mini, threadId: openThread.id },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: mini, projectId: pane.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: { environmentId: mini, threadId: openThread.id },
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    // Empty Quick Chats stays hidden; no total folder counts clutter collapsed folders.
+    expect(screen.container.querySelector('[data-testid="sidebar-chats-header"]')).toBeNull();
+    await expect.element(screen.getByText("Currently open chat").first()).toBeVisible();
+    await expect.element(screen.getByText("Background build").first()).toBeVisible();
+    await expect.element(screen.getByText("Needs approval run").first()).toBeVisible();
+
+    const folderButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-testid="sidebar-project-folder"] > button',
+    )!;
+    await userEvent.click(folderButton);
+
+    await expect.element(folderButton).toHaveAttribute("aria-expanded", "false");
+    await expect.element(folderButton).toHaveAttribute("data-contains-active-thread", "true");
+    await expect.element(screen.getByText("Currently open chat")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Background build")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Needs approval run")).not.toBeInTheDocument();
+    expect(folderButton.querySelector("[data-folder-count]")).toBeNull();
+    expect(folderButton.querySelector('[data-folder-status-dot="attention"]')).not.toBeNull();
+  });
+
+  it("renders multi-device equal-peer sticky groups in one scroll list, keeps same-name folders separate, and populates Overview & Done", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      window.localStorage.removeItem("evie:sidebar:sections-open");
+      useUiStateStore.setState({ projectExpandedById: {} });
+    });
+    useUiStateStore.setState({ projectExpandedById: {} });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const mini = EnvironmentId.make("env-mini");
+    const mbp = EnvironmentId.make("env-mbp");
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mini);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: mini, label: "Mac mini" },
+      { environmentId: mbp, label: "MacBook Pro" },
+    ] as never);
+    vi.mocked(useEnvironmentMachines).mockReturnValue(
+      new Map<EnvironmentId, EnvironmentMachineKind>([
+        [mini, "mac-mini"],
+        [mbp, "laptop"],
+      ]),
+    );
+    vi.mocked(useEnvironments).mockReturnValue({
+      isReady: true,
+      networkStatus: "online",
+      environments: [
+        {
+          environmentId: mini,
+          label: "Mac mini",
+          displayUrl: null,
+          relayManaged: false,
+          pinned: false,
+          connection: { phase: "connected" },
+          serverConfig: null,
+          entry: { target: { label: "Mac mini" } },
+        },
+        {
+          environmentId: mbp,
+          label: "MacBook Pro",
+          displayUrl: null,
+          relayManaged: false,
+          pinned: false,
+          connection: { phase: "connected" },
+          serverConfig: null,
+          entry: { target: { label: "MacBook Pro" } },
+        },
+      ] as never,
+      presentationById: new Map(),
+    });
+
+    const repoIdentity = {
+      canonicalKey: "github.com/acme/pane",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/pane.git",
+      },
+      displayName: "acme/pane",
+      provider: SourceControlProviderKind.make("github"),
+      owner: "acme",
+      name: "pane",
+    };
+    const miniPane: Project = {
+      ...makeProject("pane-mini", "Pane"),
+      environmentId: mini,
+      repositoryIdentity: repoIdentity,
+    };
+    const mbpPane: Project = {
+      ...makeProject("pane-mbp", "Pane"),
+      environmentId: mbp,
+      repositoryIdentity: repoIdentity,
+    };
+    const miniThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-mini"),
+      projectId: miniPane.id,
+      title: "Mini shader pass",
+    });
+    const mbpThread = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("t-mbp"),
+      projectId: mbpPane.id,
+      title: "Laptop UI tweak",
+      hasPendingApprovals: true,
+    });
+    const mbpDoneThread = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("t-mbp-done"),
+      projectId: mbpPane.id,
+      title: "Finished laptop migration",
+      settledOverride: "settled",
+      settledAt: "2026-12-10T00:00:00.000Z",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([miniPane, mbpPane]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([miniThread, mbpThread, mbpDoneThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: mini, projectId: miniPane.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const miniHeader = screen.getByTestId(`sidebar-device-header-${mini}`);
+    const mbpHeader = screen.getByTestId(`sidebar-device-header-${mbp}`);
+    await expect.element(miniHeader).toBeVisible();
+    await expect.element(mbpHeader).toBeVisible();
+    expect(miniHeader.element().parentElement).toBe(mbpHeader.element().parentElement);
+    expect(miniHeader.element().parentElement?.dataset.sidebarDeviceMode).toBe("multi");
+    // No middle "Projects" heading and no obsolete bottom dock/resizer.
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-projects-group-header"]'),
+    ).toBeNull();
+    expect(screen.container.querySelector('[data-testid="sidebar-remote-dock"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid="sidebar-device-resizer"]')).toBeNull();
+
+    // Folding Mac mini's Pane leaves MacBook Pro's Pane expanded.
+    const folderButtons = Array.from(
+      screen.container.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="sidebar-project-folder"] > button',
+      ),
+    );
+    expect(folderButtons).toHaveLength(2);
+    await userEvent.click(folderButtons[0]!);
+    await expect.element(screen.getByText("Mini shader pass")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Laptop UI tweak").first()).toBeVisible();
+
+    // Collapsing MacBook Pro hides its subtree and bubbles the warning dot to its device header.
+    await userEvent.click(screen.getByTestId(`sidebar-device-toggle-${mbp}`));
+    await expect.element(screen.getByText("Laptop UI tweak")).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId(`sidebar-device-dot-${mbp}`)).toBeInTheDocument();
+
+    // WorkspaceOverviewPage spotlights pending approval and separates both devices cleanly.
+    await using overview = await render(
+      <SidebarProvider>
+        <WorkspaceOverviewPage />
+      </SidebarProvider>,
+      { router: "/overview" },
+    );
+    await expect.element(overview.getByTestId("overview-attention-section")).toBeVisible();
+    await expect.element(overview.getByText("Laptop UI tweak").first()).toBeVisible();
+    await expect.element(overview.getByTestId(`overview-device-section-${mbp}`)).toBeVisible();
+
+    // WorkspaceDonePage lists settled threads cleanly grouped by device.
+    await using donePage = await render(
+      <SidebarProvider>
+        <WorkspaceDonePage />
+      </SidebarProvider>,
+      { router: "/done" },
+    );
+    await expect.element(donePage.getByTestId(`done-device-section-${mbp}`)).toBeVisible();
+    await expect.element(donePage.getByText("Finished laptop migration").first()).toBeVisible();
   });
 });

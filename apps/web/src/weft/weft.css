@@ -220,6 +220,7 @@ html.dark [data-weft-motion] {
 [data-weft-motion]
   > :is(
     [data-testid="sidebar-project-folder"],
+    [data-sidebar-device-header],
     [data-weft-section],
     [data-testid="sidebar-working-header"],
     [data-testid="sidebar-snoozed-header"],

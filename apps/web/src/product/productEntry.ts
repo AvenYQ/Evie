@@ -6,6 +6,7 @@ import { EVIE_PRODUCT_FLAGS, EVIE_PRODUCT_SURFACES } from "@t3tools/shared/produ
 import { TASKS_WEB_FEATURE } from "@t3tools/tasks-web/feature";
 
 import { EVIE_ASSIST_WEB_FEATURE } from "../weft/evieAssistFeature";
+import { EVIE_WORKSPACE_WEB_FEATURE } from "../weft/workspaceOverviewFeature";
 import { composeExperimentalWebFeatures } from "./WebProduct";
 
 /**
@@ -14,7 +15,7 @@ import { composeExperimentalWebFeatures } from "./WebProduct";
  * for `test/coreProductEntry.ts` so upstream tests see upstream defaults.
  */
 export const WEB_PRODUCT = composeExperimentalWebFeatures(
-  [TASKS_WEB_FEATURE, EVIE_ASSIST_WEB_FEATURE],
+  [EVIE_WORKSPACE_WEB_FEATURE, TASKS_WEB_FEATURE, EVIE_ASSIST_WEB_FEATURE],
   {
     flags: EVIE_PRODUCT_FLAGS,
     surfaces: EVIE_PRODUCT_SURFACES,

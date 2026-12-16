@@ -102,11 +102,13 @@
   display: none;
 }
 
-/* Hide project/thread groups in the slim rail so only the Bots rail stays visible and scrollable. */
+/* Hide project/thread groups, top nav links, and workspace divider in the slim rail so only the Bots rail stays visible and scrollable. */
 [data-sidebar-compact="true"]
   [data-app-sidebar]
   [data-slot="sidebar-content"]
-  > [data-sidebar="group"]:not([data-testid="sidebar-fixed-sections"]) {
+  > [data-sidebar="group"]:not([data-testid="sidebar-fixed-sections"]),
+[data-sidebar-compact="true"] [data-app-sidebar] [data-testid="sidebar-nav-section"],
+[data-sidebar-compact="true"] [data-app-sidebar] [data-testid="sidebar-workspace-divider"] {
   display: none;
 }
 
