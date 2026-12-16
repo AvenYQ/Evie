@@ -1,6 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Weft local multi-locale i18n catalog synced with runtime locale. */
-import { useSyncExternalStore } from "react";
-import { getI18nSnapshot, subscribeI18n } from "../i18n/runtime";
+import { useLocale } from "gt-react";
 
 export interface WeftMessages {
   readonly current: string;
@@ -326,6 +325,6 @@ function resolveWeftMessages(locale: string): WeftMessages {
 }
 
 export function useWeftMessages(): WeftMessages {
-  const { locale } = useSyncExternalStore(subscribeI18n, getI18nSnapshot);
+  const locale = useLocale();
   return resolveWeftMessages(locale);
 }

@@ -1,4 +1,4 @@
-import { mFallback, msg, n, ordinal, part, type useGT, type useMessages } from "gt-react";
+import { mSource, msg, n, ordinal, part, type useGT, type useMessages } from "gt-react";
 import { gtFallback } from "../i18n/gtFallback.ts";
 
 export type CalendarScheduleMode = "daily" | "weekly" | "monthly" | "custom";
@@ -122,7 +122,7 @@ export function calendarScheduleToCron(schedule: CalendarSchedule): string | nul
 export function describeCalendarSchedule(
   schedule: CalendarSchedule,
   gt: ReturnType<typeof useGT> = gtFallback,
-  m: ReturnType<typeof useMessages> = mFallback,
+  m: ReturnType<typeof useMessages> = mSource,
 ): string {
   const { time } = schedule;
   if (schedule.mode === "custom") {
@@ -145,7 +145,7 @@ export function describeCalendarSchedule(
 export function describeCron(
   cron: string,
   gt: ReturnType<typeof useGT> = gtFallback,
-  m: ReturnType<typeof useMessages> = mFallback,
+  m: ReturnType<typeof useMessages> = mSource,
 ): string {
   return describeCalendarSchedule(calendarScheduleFromCron(cron), gt, m);
 }

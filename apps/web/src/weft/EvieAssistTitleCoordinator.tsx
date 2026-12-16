@@ -3,7 +3,7 @@ import { needsTranslationForLocale } from "@t3tools/shared/evieAssistContracts";
 import { useEffect, useRef } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
-import { useThreadShells } from "../state/entities";
+import { useQuietThreadShells } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { requestEvieTranslation } from "./evieAssistClient";
@@ -28,7 +28,8 @@ export function EvieAssistTitleCoordinator() {
   const config = useEvieAssistConfig();
   const uiLanguage = useClientSettings((s) => s.language);
   const enabled = config.autoTranslateNewThreadTitle;
-  const shells = useThreadShells(enabled);
+  const allShells = useQuietThreadShells();
+  const shells = enabled ? allShells : [];
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });

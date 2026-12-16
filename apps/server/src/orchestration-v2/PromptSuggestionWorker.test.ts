@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -326,12 +327,14 @@ const makeWorkerHarness = (options: WorkerHarnessOptions = {}) =>
           Layer.succeed(
             TextGeneration.TextGeneration,
             TextGeneration.TextGeneration.of({
-              generateCommitMessage: () => Effect.die("unused"),
-              generatePrContent: () => Effect.die("unused"),
-              generateBranchName: () => Effect.die("unused"),
-              generateThreadTitle: () => Effect.die("unused"),
-              generateReviewGuide: () => Effect.die("unused"),
-              generateTranscriptionPostProcessing: () => Effect.die("unused"),
+              ...TextGenerationOperations.fromRunner("Test", (request) =>
+                Effect.fail(
+                  new TextGenerationError({
+                    operation: request.operation,
+                    detail: `Test runner does not handle ${request.operation}.`,
+                  }),
+                ),
+              ),
               generatePromptSuggestion: (input) =>
                 Ref.update(generationCalls, (current) => [...current, input]).pipe(
                   Effect.andThen(

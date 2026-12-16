@@ -18,7 +18,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -30,14 +30,8 @@ const makeTestLayer = () => {
   const database = SqlitePersistence.layerMemory;
   const runtime = ProviderReplayHarness.layerWithRegistry(
     { name: "sidebar-hidden-test", runtimePolicyOverride: { cwd: "/tmp" } },
-    // Nothing starts a provider turn here, so the registry only has to exist.
-    Layer.succeed(
-      ProviderAdapterRegistry.ProviderAdapterRegistryV2,
-      ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
-        get: () => Effect.die("unused adapter lookup"),
-        list: () => Effect.succeed([]),
-      }),
-    ),
+    // Nothing starts a provider turn here, so an empty adapter registry suffices.
+    ProviderAdapterRegistry.layerFromAdapters([]),
     { databaseLayer: database },
   );
   return Layer.mergeAll(ThreadManagementService.layer, ProjectStore.layer).pipe(

@@ -1,4 +1,4 @@
-import { mFallback, msg, type GT, type GTOptions } from "gt-react";
+import { mSource, msg, type GT, type GTOptions } from "gt-react";
 
 type MsgCallable = (...args: readonly unknown[]) => string;
 
@@ -11,6 +11,6 @@ export const gtFallback: GT = ((
   ...rest: readonly unknown[]
 ) =>
   Array.isArray(first)
-    ? mFallback((msg as unknown as MsgCallable)(first, ...rest))
+    ? mSource((msg as unknown as MsgCallable)(first, ...rest))
     : (strings: TemplateStringsArray, ...holes: readonly unknown[]) =>
-        mFallback((msg(first as GTOptions) as unknown as MsgCallable)(strings, ...holes))) as GT;
+        mSource((msg(first as GTOptions) as unknown as MsgCallable)(strings, ...holes))) as GT;

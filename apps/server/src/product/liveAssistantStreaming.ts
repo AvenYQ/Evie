@@ -1,10 +1,10 @@
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 
 // Each delivery persists cumulative text, so bound its cadence before event ingestion.
 const LIVE_ASSISTANT_INTERVAL_MS = 100;
 
 export function throttleLiveAssistantText(
-  event: ProviderAdapterV2Event,
+  event: ProviderAdapterEvent,
   text: string,
   now: number,
   previous: { readonly text: string; readonly at: number } | undefined,

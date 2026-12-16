@@ -1,6 +1,6 @@
 import type { NavigateOptions } from "@tanstack/react-router";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { getMessages, msg, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { createElement, useSyncExternalStore } from "react";
 
@@ -11,7 +11,6 @@ import { errorToastDescription } from "../components/errors/ErrorDetails";
 import { toastManager } from "../components/ui/toast";
 import { stackedThreadToast } from "../components/ui/toastHelpers";
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
-import { m } from "../i18n/messages";
 import { filterTerminalContextsWithText } from "../lib/terminalContext";
 import { WEB_PRODUCT } from "../product/productEntry";
 import type { ExperimentalWebComposerRecipient } from "../product/WebFeature";
@@ -201,6 +200,7 @@ async function sendComposerRecipientMessage(input: {
   readonly draftTarget: ComposerThreadTarget;
   readonly navigate: (options: NavigateOptions) => Promise<void>;
 }): Promise<boolean> {
+  const m = await getMessages();
   if (sendingThreads.has(input.sendKey)) {
     toastManager.add(
       stackedThreadToast({

@@ -5,8 +5,8 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { sameTaskStatus, type Bot, type TaskAgentRun } from "@t3tools/tasks-contracts/v1";
-import { msg, useMessages } from "gt-react";
-import { m, type MessageResolver } from "../../../../apps/web/src/i18n/messages.ts";
+import { mSource, msg, useMessages } from "gt-react";
+import type { MessageResolver } from "../../../../apps/web/src/i18n/messages.ts";
 import { useQuietThreadProjection } from "../../../../apps/web/src/state/entities.ts";
 import { readTasksWebAccess, readTasksWebClient } from "../environmentApi.ts";
 import { useBots } from "./botData.tsx";
@@ -135,7 +135,7 @@ export function buildBotCollaborations(
     readonly runs: ReadonlyArray<TaskAgentRun>;
     readonly projection: Pick<ThreadStructure, "turnItems" | "subagents"> | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<BotCollaborationItem> {
   const botsByAgentId = new Map<string, Bot>();
   const botsByThreadId = new Map<string, Bot>();

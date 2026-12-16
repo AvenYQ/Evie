@@ -87,8 +87,8 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 After a turn completes, the empty composer shows a predicted next message (tab complete). This is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
 
-- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
-- Claude and Codex 0.165+ use native cached requests against your plan's usage. Claude skips suggestions on the first turn and near usage limits, and open Claude threads pick up the setting after restarting.
+- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. On mobile, type a space in the empty composer to accept.
+- Claude and Codex 0.165+ use native cached requests against your plan's usage. Predictions never run tools, and open threads may need a restart to pick up a change to the setting.
 - Other providers (such as Antigravity, OpenCode, Cursor, Pi, and ACP agents)—and Codex when native sampling fails or times out—generate suggestions asynchronously using your configured text generation model.
 
 ## Edit an earlier prompt

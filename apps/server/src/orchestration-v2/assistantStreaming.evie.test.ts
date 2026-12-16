@@ -1,5 +1,5 @@
 import { MessageId, ProviderDriverKind, ThreadId, TurnItemId } from "@t3tools/contracts";
-import type { ProviderAdapterV2Event } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
@@ -13,7 +13,7 @@ function textSnapshot(
   kind: "message" | "assistant_message" | "reasoning",
   text: string,
   streaming = true,
-): ProviderAdapterV2Event {
+): ProviderAdapterEvent {
   if (kind === "message") {
     return {
       type: "message.updated",

@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useMessages } from "gt-react";
 
-import { orderItemsByPreferredIds, sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";
+import { orderItemsByPreferredIds, sortSidebarProjectGroups } from "../components/Sidebar.logic";
 import { useClientSettings } from "../hooks/useSettings";
 import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import {
@@ -171,7 +171,7 @@ export function useDeviceSeparatedProjectGroups(): readonly SidebarProjectSnapsh
     },
     resolve,
   );
-  return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
+  return sortSidebarProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
 }
 
 export function useSidebarDeviceSplit(): SidebarDeviceSplitModel {

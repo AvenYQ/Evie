@@ -55,11 +55,11 @@ import {
   rpcContributionScopes,
   ServerProduct,
 } from "../extensionApi.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -89,22 +89,22 @@ interface StartedTurn {
  */
 function makeWorkerAdapter(
   started: Ref.Ref<ReadonlyArray<StartedTurn>>,
-): ProviderAdapter.ProviderAdapterV2["Service"] {
+): ProviderAdapter.ProviderAdapter["Service"] {
   return {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
         const providerTurn = (
-          input: ProviderAdapter.ProviderAdapterV2TurnInput,
+          input: ProviderAdapter.ProviderAdapterTurnInput,
           id: ProviderTurnId,
           status: "running" | "completed",
           at: DateTime.Utc,
-        ): ProviderAdapter.ProviderAdapterV2Event => ({
+        ): ProviderAdapter.ProviderAdapterEvent => ({
           type: "provider_turn.updated",
           driver,
           providerTurn: {
@@ -130,7 +130,7 @@ function makeWorkerAdapter(
             status: "ready",
             cwd: sessionInput.runtimePolicy.cwd ?? "/tmp",
             model: sessionInput.modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,

@@ -1,7 +1,7 @@
-import type { SidebarThreadStatus, SidebarV2TopStatusKind } from "../components/Sidebar.logic";
+import type { SidebarThreadStatus, SidebarTopStatusKind } from "../components/Sidebar.logic";
 
 /** Upstream's kinds, plus worktree setup, which upstream's detailed row labels on its own. */
-export type ThreadTopStatusKind = SidebarV2TopStatusKind | "preparing";
+export type ThreadTopStatusKind = SidebarTopStatusKind | "preparing";
 
 /** The status a compact thread row or a bot row names, or null for none. */
 export function resolveSidebarV2TopStatus(input: {

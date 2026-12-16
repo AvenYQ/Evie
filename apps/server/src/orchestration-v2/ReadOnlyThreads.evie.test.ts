@@ -28,8 +28,8 @@ import {
   CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
   claudeMcpQueryOverrides,
   claudeRuntimeQueryPolicyForRuntimePolicy,
-} from "./Adapters/ClaudeAdapterV2.ts";
-import { buildCodexTurnStartParams } from "./Adapters/CodexAdapterV2.ts";
+} from "./Adapters/ClaudeAdapter.ts";
+import { buildCodexTurnStartParams } from "./Adapters/CodexAdapter.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import {
   isReadOnlyThread,

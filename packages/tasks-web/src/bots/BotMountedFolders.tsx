@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { FolderIcon, FolderPlusIcon, PlusIcon, XIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
 import {
   AuthOrchestrationOperateScope,
@@ -74,6 +74,7 @@ export function BotMountedFolders({
   readonly variant?: "studio" | "cockpit";
 }) {
   const gt = useGT();
+  const m = useMessages();
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -150,7 +151,7 @@ export function BotMountedFolders({
     });
     setSaving(false);
     if (result._tag === "Failure") {
-      reportProjectFailure(gt`Couldn't mount folder`, result);
+      reportProjectFailure(gt`Couldn't mount folder`, result, m);
       return;
     }
     listQuery.refresh();
@@ -185,7 +186,7 @@ export function BotMountedFolders({
     });
     setSaving(false);
     if (result._tag === "Failure") {
-      reportProjectFailure(gt`Couldn't remove mounted folder`, result);
+      reportProjectFailure(gt`Couldn't remove mounted folder`, result, m);
       return;
     }
     listQuery.refresh();
