@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState } from "react";
 
@@ -10,6 +10,7 @@ import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
+import { SidebarRowTrail } from "../../weft/SidebarRowTrail";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -147,17 +148,20 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         className={cn(
-          "flex h-8 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
+          "flex h-8 w-full cursor-pointer [&[draggable=true]]:cursor-grab items-center gap-1.5 rounded-(--control-radius) ps-2 pe-9 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70",
           dimmed && "opacity-70",
         )}
       >
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none",
-            collapsed && "-rotate-90",
-          )}
-        />
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <ChevronDownIcon
+            aria-hidden
+            strokeWidth={2}
+            className={cn(
+              "size-3 shrink-0 text-sidebar-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none",
+              collapsed && "-rotate-90",
+            )}
+          />
+        </span>
         <span
           data-project-name=""
           className={cn(
@@ -168,49 +172,45 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         >
           {group.displayName}
         </span>
-        {group.pinned ? (
-          <PinIcon
-            aria-label={gt`Pinned`}
-            role="img"
-            className="size-3 shrink-0 text-sidebar-muted-foreground"
-          />
-        ) : null}
-        {dot ? (
-          <span
-            data-folder-status-dot={dot}
-            className={cn(
-              "size-1.5 shrink-0 rounded-full group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible",
-              FOLDER_DOT_CLASS_NAME[dot],
-            )}
-          >
-            <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
-          </span>
-        ) : null}
+        {dot ? <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span> : null}
       </button>
-      {allowNewThread ? (
-        <span className="absolute inset-y-0 right-1.5 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
-          <SharedTooltipTrigger
-            render={
-              <Button
-                data-sidebar-action-for={rowId}
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt`New thread in ${{ project: group.displayName }}`}
-                onClick={() => props.onNewThread(group)}
-              />
-            }
-            label={
-              <>
-                <T>
-                  New thread in <Var>{group.displayName}</Var>
-                </T>
-              </>
-            }
-          >
-            <PlusIcon aria-hidden />
-          </SharedTooltipTrigger>
-        </span>
-      ) : null}
+      <SidebarRowTrail
+        groupName="project-folder"
+        rest={
+          dot ? (
+            <span
+              aria-hidden
+              data-folder-status-dot={dot}
+              className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}
+            />
+          ) : null
+        }
+        action={
+          allowNewThread ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  data-sidebar-action-for={rowId}
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  className="size-6"
+                  aria-label={gt`New thread in ${{ project: group.displayName }}`}
+                  onClick={() => props.onNewThread(group)}
+                />
+              }
+              label={
+                <>
+                  <T>
+                    New thread in <Var>{group.displayName}</Var>
+                  </T>
+                </>
+              }
+            >
+              <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+            </SharedTooltipTrigger>
+          ) : null
+        }
+      />
     </li>
   );
 });

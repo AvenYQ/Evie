@@ -447,7 +447,9 @@ describe("Evie sidebar sections", () => {
     await expect.element(screen.getByText("Background build")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Needs approval run")).not.toBeInTheDocument();
     expect(folderButton.querySelector("[data-folder-count]")).toBeNull();
-    expect(folderButton.querySelector('[data-folder-status-dot="attention"]')).not.toBeNull();
+    expect(
+      folderButton.parentElement?.querySelector('[data-folder-status-dot="attention"]'),
+    ).not.toBeNull();
   });
 
   it("renders multi-device equal-peer sticky groups in one scroll list, keeps same-name folders separate, and populates Overview & Done", async () => {

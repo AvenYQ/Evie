@@ -73,6 +73,7 @@ import {
   TooltipTrigger,
 } from "../../../../apps/web/src/components/ui/tooltip.tsx";
 import { SidebarHeaderIconButton } from "../../../../apps/web/src/components/sidebar/SidebarThreadHeader.tsx";
+import { SidebarRowTrail } from "../../../../apps/web/src/weft/SidebarRowTrail.tsx";
 import {
   readSidebarSectionsOpen,
   setSidebarSectionOpen,
@@ -336,26 +337,33 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
       <div
         data-testid="sidebar-bots-header"
         data-weft-section="sidebar-bots-header"
-        className="group/sidebar-section relative mx-0.5 flex h-7 items-center justify-between gap-1"
+        className="group/sidebar-section relative flex h-7 items-center"
       >
-        <span
-          data-sidebar-section-label=""
-          className="px-2 text-sm font-normal text-sidebar-foreground"
-        >
-          {gt`Bots`}
-        </span>
-        <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
-          <SidebarHeaderIconButton
-            data-testid="sidebar-bots-new-button"
-            data-track="bots.create"
-            label={gt`New bot`}
-            className="size-6"
-            disabled
-            onClick={() => {}}
-          >
-            <PlusIcon aria-hidden className="size-3.5" />
-          </SidebarHeaderIconButton>
+        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-sm font-semibold text-sidebar-foreground">
+          <BotIcon
+            aria-hidden
+            className="size-4 shrink-0 text-sidebar-muted-foreground"
+            strokeWidth={1.75}
+          />
+          <span data-sidebar-section-label="" className="min-w-0 truncate">
+            {gt`Bots`}
+          </span>
         </div>
+        <SidebarRowTrail
+          groupName="sidebar-section"
+          action={
+            <SidebarHeaderIconButton
+              data-testid="sidebar-bots-new-button"
+              data-track="bots.create"
+              label={gt`New bot`}
+              className="size-6"
+              disabled
+              onClick={() => {}}
+            >
+              <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+            </SidebarHeaderIconButton>
+          }
+        />
       </div>
       {open && rows > 0
         ? Array.from({ length: Math.min(rows, 5) }, (_, index) => (
@@ -396,14 +404,18 @@ function UnavailableComputerBots({ environmentId }: { readonly environmentId: En
       <div
         data-testid="sidebar-bots-header"
         data-weft-section="sidebar-bots-header"
-        className="group/sidebar-section relative mx-0.5 flex h-7 items-center gap-1"
+        className="group/sidebar-section relative flex h-7 items-center"
       >
-        <span
-          data-sidebar-section-label=""
-          className="px-2 text-sm font-normal text-sidebar-foreground"
-        >
-          {gt`Bots`}
-        </span>
+        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-sm font-semibold text-sidebar-foreground">
+          <BotIcon
+            aria-hidden
+            className="size-4 shrink-0 text-sidebar-muted-foreground"
+            strokeWidth={1.75}
+          />
+          <span data-sidebar-section-label="" className="min-w-0 truncate">
+            {gt`Bots`}
+          </span>
+        </div>
       </div>
       {connected ? (
         <div
@@ -516,6 +528,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   }
 
   const hasAnyBots = shown.length > 0;
+  const hasKnownBots = hasAnyBots || lists.some((list) => list.bots.length > 0);
   const hasSecondaryList =
     partitioned.groups.length > 0 || partitioned.ungrouped.length > 0 || creatingGroup !== null;
 
@@ -528,177 +541,169 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       <div
         data-testid="sidebar-bots-header"
         data-weft-section="sidebar-bots-header"
-        className="group/sidebar-section relative mx-0.5 flex h-7 items-center gap-1"
+        className="group/sidebar-section relative flex h-7 items-center"
       >
         <button
           type="button"
           data-testid="sidebar-bots-toggle"
-          aria-expanded={open}
+          aria-expanded={hasKnownBots ? open : undefined}
           onClick={() => {
+            if (!hasKnownBots) {
+              create();
+              return;
+            }
             if (open) {
               setCreatingGroup(null);
               setNewGroupName("");
             }
             toggle();
           }}
-          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg ps-2 pe-9 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
+          <BotIcon
+            aria-hidden
+            className="size-4 shrink-0 text-sidebar-muted-foreground transition-colors group-hover/sidebar-section:text-sidebar-foreground"
+            strokeWidth={1.75}
+          />
           <span data-sidebar-section-label="" className="min-w-0 truncate">
             {gt`Bots`}
           </span>
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              "size-3 shrink-0 opacity-0 transition-[transform,opacity] duration-250 ease-drawer motion-reduce:transition-none group-hover/sidebar-section:opacity-75 group-focus-visible/sidebar-section-toggle:opacity-75 pointer-coarse:opacity-75",
-              !open && "-rotate-90",
-            )}
-          />
-        </button>
-        <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
-          {open && hasAnyBots ? (
-            <SidebarHeaderIconButton
-              data-testid="sidebar-bots-new-group-button"
-              label={gt`New group`}
-              className="size-6 opacity-0 transition-opacity group-hover/sidebar-section:opacity-100 group-focus-within/sidebar-section:opacity-100"
-              onClick={() => startCreateGroup(null)}
-            >
-              <FolderPlusIcon aria-hidden className="size-3.5" />
-            </SidebarHeaderIconButton>
+          {hasKnownBots ? (
+            <ChevronDownIcon
+              aria-hidden
+              strokeWidth={2}
+              className={cn(
+                "size-3 shrink-0 text-sidebar-muted-foreground transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none",
+                open
+                  ? "opacity-0 group-hover/sidebar-section:opacity-75 group-focus-within/sidebar-section:opacity-75 pointer-coarse:opacity-65"
+                  : "-rotate-90 opacity-55 group-hover/sidebar-section:opacity-85",
+              )}
+            />
           ) : null}
-          <SidebarHeaderIconButton
-            data-testid="sidebar-bots-new-button"
-            data-track="bots.create"
-            label={gt`New bot`}
-            className="size-6"
-            disabled={!canWrite}
-            onClick={create}
-          >
-            <PlusIcon aria-hidden className="size-3.5" />
-          </SidebarHeaderIconButton>
-        </div>
+        </button>
+        <SidebarRowTrail
+          groupName="sidebar-section"
+          secondaryAction={
+            open && hasAnyBots ? (
+              <SidebarHeaderIconButton
+                data-testid="sidebar-bots-new-group-button"
+                label={gt`New group`}
+                className="size-6"
+                onClick={() => startCreateGroup(null)}
+              >
+                <FolderPlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+              </SidebarHeaderIconButton>
+            ) : null
+          }
+          action={
+            <SidebarHeaderIconButton
+              data-testid="sidebar-bots-new-button"
+              data-track="bots.create"
+              label={gt`New bot`}
+              className="size-6"
+              disabled={!canWrite}
+              onClick={create}
+            >
+              <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+            </SidebarHeaderIconButton>
+          }
+        />
       </div>
 
-      <BotsDisclosureBody open={open}>
-        <div className="flex flex-col gap-1.5 pt-0.5">
-          {partitioned.pinned.length > 0 ? (
-            <PinnedBotsStage
-              entries={partitioned.pinned}
-              organization={organization}
-              isActive={isActive}
-              onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
-              onSettings={(environmentId, bot) => {
-                void navigate(botPage(environmentId, { bot: bot.agent.id }));
-              }}
-              onStartCreateGroup={startCreateGroup}
-            />
-          ) : null}
-
-          {partitioned.pinned.length > 0 && hasSecondaryList ? (
-            <div aria-hidden className="mx-3 h-px bg-sidebar-border/50" />
-          ) : null}
-
-          {creatingGroup !== null ? (
-            <div
-              data-testid="sidebar-bots-create-group-row"
-              className="flex items-center gap-1.5 rounded-lg bg-sidebar-row-hover/60 px-2 py-1.5 ring-1 ring-inset ring-sidebar-border/70"
-            >
-              <FolderIcon aria-hidden className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
-              <input
-                autoFocus
-                value={newGroupName}
-                placeholder={gt`Group name...`}
-                aria-label={gt`Group name`}
-                onChange={(event) => setNewGroupName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commitNewGroup();
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    setCreatingGroup(null);
-                    setNewGroupName("");
-                  }
+      {hasKnownBots ? (
+        <BotsDisclosureBody open={open}>
+          <div className="flex flex-col gap-1.5 pt-0.5">
+            {partitioned.pinned.length > 0 ? (
+              <PinnedBotsStage
+                entries={partitioned.pinned}
+                organization={organization}
+                isActive={isActive}
+                onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+                onSettings={(environmentId, bot) => {
+                  void navigate(botPage(environmentId, { bot: bot.agent.id }));
                 }}
-                onBlur={commitNewGroup}
-                className="min-w-0 flex-1 bg-transparent text-xs text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground/70"
+                onStartCreateGroup={startCreateGroup}
               />
-            </div>
-          ) : null}
+            ) : null}
 
-          {partitioned.groups.map(({ group, items }) => (
-            <BotGroupBlock
-              key={group.id}
-              group={group}
-              entries={items}
-              organization={organization}
-              isActive={isActive}
-              onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
-              onSettings={(environmentId, bot) => {
-                void navigate(botPage(environmentId, { bot: bot.agent.id }));
-              }}
-              onStartCreateGroup={startCreateGroup}
-            />
-          ))}
+            {partitioned.pinned.length > 0 && hasSecondaryList ? (
+              <div aria-hidden className="mx-3 h-px bg-sidebar-border/50" />
+            ) : null}
 
-          {partitioned.ungrouped.length > 0 ? (
-            <ul className="flex flex-col gap-0.5">
-              {partitioned.ungrouped.map(({ environmentId, bot }) => (
-                <BotRow
-                  key={botOrderKey(environmentId, bot)}
-                  environmentId={environmentId}
-                  bot={bot}
-                  active={isActive(environmentId, bot)}
-                  organization={organization}
-                  onOpen={() => openBotChat(navigate, environmentId, bot)}
-                  onSettings={() => {
-                    void navigate(botPage(environmentId, { bot: bot.agent.id }));
-                  }}
-                  onStartCreateGroup={startCreateGroup}
+            {creatingGroup !== null ? (
+              <div
+                data-testid="sidebar-bots-create-group-row"
+                className="flex items-center gap-1.5 rounded-lg bg-sidebar-row-hover/60 px-2 py-1.5 ring-1 ring-inset ring-sidebar-border/70"
+              >
+                <FolderIcon
+                  aria-hidden
+                  className="size-3.5 shrink-0 text-sidebar-muted-foreground"
                 />
-              ))}
-            </ul>
-          ) : null}
-
-          {shown.length === 0 && lists.some((list) => list.bots.length > 0) ? (
-            <div className="px-3 py-1.5 text-xs text-sidebar-muted-foreground">
-              {gt`No bots in this project`}
-            </div>
-          ) : null}
-
-          {!hasAnyBots && !lists.some((list) => list.bots.length > 0) && canWrite ? (
-            <button
-              type="button"
-              data-testid="sidebar-bots-empty-cta"
-              onClick={create}
-              className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-dashed border-sidebar-border/80 bg-sidebar-row-hover/30 px-3 py-2.5 text-left transition-all duration-200 hover:border-sidebar-border hover:bg-sidebar-row-hover/70"
-            >
-              <BotAvatar
-                botId="evie-starter-bot"
-                appearance={{
-                  shape: "capsule",
-                  color: "coral",
-                  accessory: "none",
-                  avatarEngine: "openbot-fluffy",
-                  avatarIcon: "cat",
-                  avatarColor: "#D97757",
-                }}
-                size={30}
-                live
-                interactive
-              />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-sidebar-foreground">
-                  {gt`Create your first bot`}
-                </div>
-                <div className="truncate text-[11px] text-sidebar-muted-foreground">
-                  {gt`Custom avatar, soul & routines`}
-                </div>
+                <input
+                  autoFocus
+                  value={newGroupName}
+                  placeholder={gt`Group name...`}
+                  aria-label={gt`Group name`}
+                  onChange={(event) => setNewGroupName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      commitNewGroup();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      setCreatingGroup(null);
+                      setNewGroupName("");
+                    }
+                  }}
+                  onBlur={commitNewGroup}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground/70"
+                />
               </div>
-            </button>
-          ) : null}
-        </div>
-      </BotsDisclosureBody>
+            ) : null}
+
+            {partitioned.groups.map(({ group, items }) => (
+              <BotGroupBlock
+                key={group.id}
+                group={group}
+                entries={items}
+                organization={organization}
+                isActive={isActive}
+                onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+                onSettings={(environmentId, bot) => {
+                  void navigate(botPage(environmentId, { bot: bot.agent.id }));
+                }}
+                onStartCreateGroup={startCreateGroup}
+              />
+            ))}
+
+            {partitioned.ungrouped.length > 0 ? (
+              <ul className="flex flex-col gap-0.5">
+                {partitioned.ungrouped.map(({ environmentId, bot }) => (
+                  <BotRow
+                    key={botOrderKey(environmentId, bot)}
+                    environmentId={environmentId}
+                    bot={bot}
+                    active={isActive(environmentId, bot)}
+                    organization={organization}
+                    onOpen={() => openBotChat(navigate, environmentId, bot)}
+                    onSettings={() => {
+                      void navigate(botPage(environmentId, { bot: bot.agent.id }));
+                    }}
+                    onStartCreateGroup={startCreateGroup}
+                  />
+                ))}
+              </ul>
+            ) : null}
+
+            {shown.length === 0 && lists.some((list) => list.bots.length > 0) ? (
+              <div className="px-3 py-1.5 text-xs text-sidebar-muted-foreground">
+                {gt`No bots in this project`}
+              </div>
+            ) : null}
+          </div>
+        </BotsDisclosureBody>
+      ) : null}
     </div>
   );
 }

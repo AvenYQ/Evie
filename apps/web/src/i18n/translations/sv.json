@@ -6734,8 +6734,6 @@
   "935767d0924de315": "Group name...",
   "1d712cbfb1c36bc6": "Gruppnamn",
   "06c1a04130f6efb3": "No bots in this project",
-  "57ca0ae4126a5d70": "Create your first bot",
-  "5d8be7b72c70c44f": "Custom avatar, soul & routines",
   "0221865211b9d262": "Group options",
   "e383e5fef833243b": "Byt namn på grupp",
   "271a68d16e86b149": "Delete group",
@@ -22869,7 +22867,6 @@
   "ade891d044b9530c": "Till i morgon",
   "7737f15cc36390b8": ", behöver dig",
   "ed6d7d499e49f776": ", arbetar",
-  "5d951bbad16901a1": "Fäst",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
@@ -22913,6 +22910,7 @@
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
   "915c92ecde05b381": "Väntar",
+  "5d951bbad16901a1": "Fäst",
   "c44f94c59e5d5430": [
     [
       "count",

@@ -7507,8 +7507,6 @@
   "935767d0924de315": "Group name...",
   "1d712cbfb1c36bc6": "Nazwa grupy",
   "06c1a04130f6efb3": "No bots in this project",
-  "57ca0ae4126a5d70": "Create your first bot",
-  "5d8be7b72c70c44f": "Custom avatar, soul & routines",
   "0221865211b9d262": "Group options",
   "e383e5fef833243b": "Zmień nazwę grupy",
   "271a68d16e86b149": "Delete group",
@@ -24607,7 +24605,6 @@
   "ade891d044b9530c": "Do jutra",
   "7737f15cc36390b8": ", potrzebuje Ciebie",
   "ed6d7d499e49f776": ", pracuje",
-  "5d951bbad16901a1": "Przypięty",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
@@ -24653,6 +24650,7 @@
   "5b43574dce682f85": "Wystąpił błąd",
   "f923e3ed6cf7fd31": "Uśpij wątek",
   "915c92ecde05b381": "Oczekujące",
+  "5d951bbad16901a1": "Przypięty",
   "c44f94c59e5d5430": [
     [
       "count",

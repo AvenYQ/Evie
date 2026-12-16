@@ -6833,8 +6833,6 @@
   "935767d0924de315": "Group name...",
   "1d712cbfb1c36bc6": "Gruppenname",
   "06c1a04130f6efb3": "No bots in this project",
-  "57ca0ae4126a5d70": "Create your first bot",
-  "5d8be7b72c70c44f": "Custom avatar, soul & routines",
   "0221865211b9d262": "Group options",
   "e383e5fef833243b": "Gruppe umbenennen",
   "271a68d16e86b149": "Delete group",
@@ -23066,7 +23064,6 @@
   "ade891d044b9530c": "Bis morgen",
   "7737f15cc36390b8": ", braucht dich",
   "ed6d7d499e49f776": ", arbeitet",
-  "5d951bbad16901a1": "Angeheftet",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
@@ -23110,6 +23107,7 @@
   "5b43574dce682f85": "Fehler aufgetreten",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
   "915c92ecde05b381": "Ausstehend",
+  "5d951bbad16901a1": "Angeheftet",
   "c44f94c59e5d5430": [
     [
       "count",

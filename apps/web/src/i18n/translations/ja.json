@@ -6433,8 +6433,6 @@
   "935767d0924de315": "Group name...",
   "1d712cbfb1c36bc6": "グループ名",
   "06c1a04130f6efb3": "No bots in this project",
-  "57ca0ae4126a5d70": "Create your first bot",
-  "5d8be7b72c70c44f": "Custom avatar, soul & routines",
   "0221865211b9d262": "Group options",
   "e383e5fef833243b": "グループ名を変更",
   "271a68d16e86b149": "Delete group",
@@ -22037,7 +22035,6 @@
   "ade891d044b9530c": "明日まで",
   "7737f15cc36390b8": "、対応が必要",
   "ed6d7d499e49f776": "、作業中",
-  "5d951bbad16901a1": "ピン留め済み",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "プロバイダーの更新通知を閉じる",
   "3cef7762c22f5fb1": "プロバイダーのステータスが変わるまで非表示",
@@ -22080,6 +22077,7 @@
   "5b43574dce682f85": "エラーが発生しました",
   "f923e3ed6cf7fd31": "スレッドをスヌーズ",
   "915c92ecde05b381": "保留中",
+  "5d951bbad16901a1": "ピン留め済み",
   "c44f94c59e5d5430": [
     [
       "count",

@@ -264,6 +264,7 @@ import { createWeftSidebarIndicators } from "../weft/sidebarIndicators";
 import { createWeftSidebarListMotion } from "../weft/sidebarListMotion";
 import { useDeviceSeparatedProjectGroups, useSidebarDeviceSplit } from "../weft/sidebarDeviceSplit";
 import { SidebarDeviceGroupHeader } from "../weft/SidebarDeviceSplitPane";
+import { SidebarRowTrail } from "../weft/SidebarRowTrail";
 import { useWeftMessages } from "../weft/i18n";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import {
@@ -1599,7 +1600,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderGroups: boringSidebarEnabled
       ? deviceSplit.isSplit
         ? [
-            ...deviceSeparatedProjectGroups.filter((group) => !group.archived),
+            ...deviceSeparatedProjectGroups.filter((group) => group.pinned && !group.archived),
+            ...deviceSeparatedProjectGroups.filter((group) => !group.pinned && !group.archived),
             ...deviceSeparatedProjectGroups.filter((group) => group.archived),
           ].filter(
             (group) =>
@@ -4406,6 +4408,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       onToggle: () => void,
                       folderRowId: string,
                       dimmed = false,
+                      onNewScratchChat?: () => void,
                     ): ReactNode[] => {
                       if (scratchThreads.length === 0) return [];
                       const nodes: ReactNode[] = [
@@ -4424,21 +4427,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             aria-expanded={open}
                             onClick={onToggle}
                             className={cn(
-                              "flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                              "flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-(--control-radius) ps-2 pe-9 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                               dimmed && "opacity-70",
                             )}
                           >
-                            <ChevronDownIcon
-                              aria-hidden
-                              className={cn(
-                                "size-3 shrink-0 text-sidebar-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none",
-                                !open && "-rotate-90",
-                              )}
-                            />
+                            <span className="flex size-4 shrink-0 items-center justify-center">
+                              <ChevronDownIcon
+                                aria-hidden
+                                strokeWidth={2}
+                                className={cn(
+                                  "size-3 shrink-0 text-sidebar-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none",
+                                  !open && "-rotate-90",
+                                )}
+                              />
+                            </span>
                             <span className="min-w-0 flex-1 truncate text-sm text-sidebar-muted-foreground">
                               {weftMessages.sidebarChatsLabel}
                             </span>
                           </button>
+                          <SidebarRowTrail
+                            groupName="project-folder"
+                            action={
+                              !dimmed && onNewScratchChat ? (
+                                <SidebarHeaderIconButton
+                                  label={weftMessages.sidebarChatsLabel}
+                                  className="size-6"
+                                  onClick={onNewScratchChat}
+                                >
+                                  <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+                                </SidebarHeaderIconButton>
+                              ) : null
+                            }
+                          />
                         </li>,
                       ];
                       if (open) {
@@ -4626,6 +4646,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     () => toggleSectionOpen(scratchKey, !scratchOpen),
                                     `${CHATS_FOLDER_ROW_ID}:${envId}`,
                                     isOffline,
+                                    () => startNewChatOnDevice(envId),
                                   ),
                                 );
                               }

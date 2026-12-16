@@ -6661,8 +6661,6 @@
   "935767d0924de315": "Group name...",
   "1d712cbfb1c36bc6": "Group name",
   "06c1a04130f6efb3": "No bots in this project",
-  "57ca0ae4126a5d70": "Create your first bot",
-  "5d8be7b72c70c44f": "Custom avatar, soul & routines",
   "0221865211b9d262": "Group options",
   "e383e5fef833243b": "Rename group",
   "271a68d16e86b149": "Delete group",
@@ -22725,7 +22723,6 @@
   "ade891d044b9530c": "Until tomorrow",
   "7737f15cc36390b8": ", needs you",
   "ed6d7d499e49f776": ", working",
-  "5d951bbad16901a1": "Pinned",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
@@ -22769,6 +22766,7 @@
   "5b43574dce682f85": "Error occurred",
   "f923e3ed6cf7fd31": "Snooze thread",
   "915c92ecde05b381": "Pending",
+  "5d951bbad16901a1": "Pinned",
   "c44f94c59e5d5430": [
     [
       "count",

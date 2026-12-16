@@ -1,6 +1,6 @@
 /**
  * Which themes own Evie's brand touches. Everything Evie-specific (duck marks, greetings,
- * easter eggs, the platen typewriter) must check one of these instead of running everywhere.
+ * easter eggs) must check one of these instead of running everywhere.
  */
 export const EVIE_CRAFT_THEME_ID = "evie-craft";
 

@@ -6781,8 +6781,6 @@
   "935767d0924de315": "Group name...",
   "1d712cbfb1c36bc6": "Nombre del grupo",
   "06c1a04130f6efb3": "No bots in this project",
-  "57ca0ae4126a5d70": "Create your first bot",
-  "5d8be7b72c70c44f": "Custom avatar, soul & routines",
   "0221865211b9d262": "Group options",
   "e383e5fef833243b": "Renombrar grupo",
   "271a68d16e86b149": "Delete group",
@@ -22985,7 +22983,6 @@
   "ade891d044b9530c": "Hasta mañana",
   "7737f15cc36390b8": ", te necesita",
   "ed6d7d499e49f776": ", en curso",
-  "5d951bbad16901a1": "Fijados",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e2d530b6975f1016": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
@@ -23029,6 +23026,7 @@
   "5b43574dce682f85": "Se produjo un error",
   "f923e3ed6cf7fd31": "Posponer hilo",
   "915c92ecde05b381": "Pendiente",
+  "5d951bbad16901a1": "Fijados",
   "c44f94c59e5d5430": [
     [
       "count",

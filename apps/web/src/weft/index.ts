@@ -6,7 +6,6 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { startWeftBootScene } from "./bootScene";
 import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
 import { startComposerAtmosphere } from "./composerAtmosphere";
-import { startPlatenComposer } from "./platenComposer";
 import { startPromptSuggestionMotion } from "./promptSuggestionMotion";
 import { startSidebarRadar } from "./sidebarRadar";
 
@@ -20,7 +19,6 @@ if (pageRoot) {
     enabled: getClientSettings().animatedCaretEnabled,
   });
   const stopComposerAtmosphere = startComposerAtmosphere();
-  const stopPlatenComposer = startPlatenComposer();
   const stopPromptSuggestionMotion = startPromptSuggestionMotion();
   const stopSidebarRadar = startSidebarRadar();
   const unsubscribeCaretSettings = subscribeClientSettings(() => {
@@ -31,7 +29,6 @@ if (pageRoot) {
     stopBootScene();
     stopCometCaret();
     stopComposerAtmosphere();
-    stopPlatenComposer();
     stopPromptSuggestionMotion();
     stopSidebarRadar();
   });

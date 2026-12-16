@@ -85,7 +85,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-button"] {
   height: 30px;
   border-radius: 7px;
-  padding-inline: 8px;
+  padding-inline: 8px 10px;
   gap: 6px;
   font-size: 13px;
   line-height: 18px;
@@ -94,6 +94,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
 
   & svg {
     color: var(--sidebar-muted-foreground);
+    stroke-width: 1.75;
   }
 
   &[data-active="true"] {
@@ -111,14 +112,9 @@ html.dark[data-theme-id] [data-app-sidebar] {
   }
 }
 
-/* Separate the single Bots block from the 3 global status views above when rendered in wide mode. */
-[data-app-sidebar]
-  [data-testid="sidebar-bots-slot"]:has([data-testid="sidebar-bots-container"])::before {
-  content: "";
-  display: block;
-  height: 1px;
-  margin: 7px 8px;
-  background: var(--weft-sidebar-divider);
+/* Bots joins the top 4 global entries with zero redundant top divider; only the single workspace divider below remains. */
+[data-app-sidebar] [data-testid="sidebar-bots-slot"] {
+  margin-block-start: 1px;
 }
 
 /* Sole permanent 1px hairline separating top global sections from the device workspace tree. */
@@ -167,26 +163,27 @@ html.dark[data-theme-id] [data-app-sidebar] {
 }
 
 [data-app-sidebar] [data-sidebar-device-header="multi"]:not([data-device-first="true"]) {
-  margin-block-start: 14px;
+  margin-block-start: 12px;
 }
 
-/* Legacy section headers (flat mode "Chats" or populated Bots section): clean quiet header, no stray divider. */
+/* Legacy section headers (flat mode "Chats" or Bots row): aligned cleanly to Axis A/B with zero stray divider. */
 [data-app-sidebar] [data-weft-section] {
   margin-inline: 0;
   height: 32px;
   display: flex;
   align-items: center;
-  margin-block: 4px 0;
+  margin-block: 0;
 
   &::before {
     display: none;
   }
 
   & > button,
+  & > div:first-child,
   & > [data-sidebar-section-label] {
     height: 30px;
     border-radius: 7px;
-    padding-inline: 8px;
+    padding-inline: 8px 36px;
     gap: 6px;
     background: transparent;
     font-size: 13px;
@@ -206,12 +203,13 @@ html.dark[data-theme-id] [data-app-sidebar] {
 }
 
 [data-app-sidebar] [data-testid="sidebar-fixed-sections"] [data-weft-section] {
-  margin-block-start: 2px;
+  margin-block-start: 0;
 }
 
 /* Project folder & per-device Quick Chats rows (T2 Item tier: 13px / 400).
-   Single-device: chevron centered at x24, title at x38 (aligned with search & nav).
-   Multi-device: stepped +8px indent under device header (chevron at x32, title at x44). */
+   Swiss-grid two-axis alignment across single & multi-device:
+   Axis A (x16): 16px chevron box (chevron center x24). Axis B (x38): title, flush with top nav labels.
+   Trailing 36px reserved for the unified 24x24 SidebarRowTrail slot so hover never causes reflow. */
 [data-app-sidebar] [data-testid="sidebar-project-folder"],
 [data-app-sidebar] [data-testid="sidebar-chats-header"]:not([data-weft-section]) {
   margin-block-start: 0;
@@ -222,11 +220,11 @@ html.dark[data-theme-id] [data-app-sidebar] {
 
 [data-app-sidebar] [data-testid="sidebar-project-folder"] > button,
 [data-app-sidebar] [data-testid="sidebar-chats-header"]:not([data-weft-section]) > button {
-  --project-header-gap: 8px;
+  --project-header-gap: 6px;
   height: 30px;
   min-height: 30px;
   border-radius: 7px;
-  padding-inline: 10px 8px;
+  padding-inline: 8px 36px;
   column-gap: var(--project-header-gap);
   font-size: 13px;
   line-height: 18px;
@@ -246,20 +244,8 @@ html.dark[data-theme-id] [data-app-sidebar] {
   font-weight: 500;
 }
 
-/* Stepped indentation under device headers in multi-device mode clearly conveys Device → Project → Thread ownership. */
-[data-app-sidebar]
-  ul[data-sidebar-device-mode="multi"]
-  :is(
-    [data-testid="sidebar-project-folder"],
-    [data-testid="sidebar-chats-header"]:not([data-weft-section])
-  )
-  > button {
-  --project-header-gap: 6px;
-  padding-inline: 18px 8px;
-}
-
 /* Folder & Quick Chats thread rows (T2 Item tier: 13px / 400, 32px pitch, 28px centered capsule).
-   Guide line sits directly under the owning folder's chevron (x24 single-device, x32 multi-device). */
+   Guide line sits directly under the owning folder's chevron center (x24 = 15.5px inside 8px list). */
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] {
   --weft-guide-x: 15.5px;
   height: 32px;
@@ -364,14 +350,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
   }
 }
 
-[data-app-sidebar]
-  ul[data-sidebar-device-mode="multi"]
-  [data-sidebar-row][data-sidebar-parent^="folder:"] {
-  --weft-guide-x: 23.5px;
-  padding-inline: 36px 8px;
-}
-
-/* "Show N more" / "Show less" rows (T3 auxiliary: 12px / 400, aligned with folder chevron & title). */
+/* "Show N more" / "Show less" rows (T3 auxiliary: 12px / 400, aligned cleanly with Axis B). */
 [data-app-sidebar] li:has(> [data-sidebar-row$=":more"]:not([data-sidebar-parent^="folder:"])) {
   height: 32px;
   display: flex;
@@ -384,7 +363,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
   inline-size: 100%;
   margin-inline-start: 0;
   padding-block: 0;
-  padding-inline: 8px;
+  padding-inline: 8px 10px;
   gap: 6px;
   border-radius: 7px;
   font-size: 12px;
@@ -393,13 +372,6 @@ html.dark[data-theme-id] [data-app-sidebar] {
   &::before {
     display: none;
   }
-}
-
-[data-app-sidebar]
-  ul[data-sidebar-device-mode="multi"]
-  [data-sidebar-row$=":more"][data-sidebar-parent^="folder:"] {
-  padding-inline: 16px 8px;
-  gap: 4px;
 }
 
 [data-app-sidebar]
