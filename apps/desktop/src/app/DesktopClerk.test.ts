@@ -431,7 +431,7 @@ describe("DesktopClerk", () => {
       // Clerk OAuth callbacks on the app scheme never trigger a channel-switch prompt.
       listeners.get("second-instance")!(
         {},
-        ["nightly", "t3code://app/?__clerk_oauth_attempt=abc"],
+        ["nightly", `${EVIE_PROTOCOL_SCHEME}://app/?__clerk_oauth_attempt=abc`],
         "/tmp",
         nightly,
       );
@@ -448,6 +448,7 @@ describe("DesktopClerk", () => {
       yield* Effect.promise(() => errorShown.promise);
       yield* Effect.yieldNow;
       assert.equal(relaunch.mock.calls.length, 0);
+      NodeFS.mkdirSync(clerkStateDir, { recursive: true });
       NodeFS.writeFileSync(nightly.execPath, "", { mode: 0o755 });
 
       // Confirm relaunches into the requested channel and keeps the guard set while shutting down.

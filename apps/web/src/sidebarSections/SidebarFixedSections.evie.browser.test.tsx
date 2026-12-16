@@ -17,9 +17,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { openCommandPalette } from "../commandPaletteBus";
+import { DraftHeroHeadline } from "../components/chat/DraftHeroHeadline";
 import Sidebar from "../components/Sidebar";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { TooltipProvider } from "../components/ui/tooltip";
+import { DraftId } from "../composerDraftStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { claimSidebarThreads } from "../product/sidebarThreadClaims";
@@ -39,6 +45,7 @@ import WorkspaceOverviewPage from "../weft/WorkspaceOverviewPage";
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useScratchProject", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
@@ -539,6 +546,20 @@ describe("Evie sidebar sections", () => {
       settledAt: "2026-12-10T00:00:00.000Z",
     });
 
+    const openScratchProject = vi.fn().mockResolvedValue(null);
+    const startScratchThread = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useScratchProject).mockReturnValue({
+      scratchWorkspaceRootFor: (environmentId) =>
+        environmentId === mini
+          ? "/Users/mini/.evie/scratch"
+          : environmentId === mbp
+            ? "/Users/mbp/.evie/scratch"
+            : null,
+      scratchEnvironmentId: () => mini,
+      resolveScratchEnvironmentFor: (preferred) => preferred ?? mini,
+      openScratchProject,
+      startScratchThread,
+    });
     vi.mocked(useProjects).mockReturnValue([miniPane, mbpPane]);
     vi.mocked(useQuietThreadShells).mockReturnValue([miniThread, mbpThread, mbpDoneThread]);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
@@ -562,6 +583,12 @@ describe("Evie sidebar sections", () => {
     const mbpHeader = screen.getByTestId(`sidebar-device-header-${mbp}`);
     await expect.element(miniHeader).toBeVisible();
     await expect.element(mbpHeader).toBeVisible();
+
+    // Clicking `+` on a device header opens a new no-project (scratch) chat locked to that device.
+    await userEvent.click(screen.getByTestId(`sidebar-device-new-chat-${mini}`));
+    await userEvent.click(screen.getByTestId(`sidebar-device-new-chat-${mbp}`));
+    expect(startScratchThread).toHaveBeenNthCalledWith(1, mini);
+    expect(startScratchThread).toHaveBeenNthCalledWith(2, mbp);
     expect(miniHeader.element().parentElement).toBe(mbpHeader.element().parentElement);
     expect(miniHeader.element().parentElement?.dataset.sidebarDeviceMode).toBe("multi");
     // No middle "Projects" heading and no obsolete bottom dock/resizer.
@@ -607,5 +634,48 @@ describe("Evie sidebar sections", () => {
     );
     await expect.element(donePage.getByTestId(`done-device-section-${mbp}`)).toBeVisible();
     await expect.element(donePage.getByText("Finished laptop migration").first()).toBeVisible();
+
+    // DraftHeroHeadline on MacBook Pro scopes its dropdown strictly to MacBook Pro + No project + Add project.
+    const mbpPrint: Project = {
+      ...makeProject("print-mbp", "3D Print"),
+      environmentId: mbp,
+    };
+    const miniOnly: Project = {
+      ...makeProject("mini-only", "Mini Only"),
+      environmentId: mini,
+    };
+    vi.mocked(useProjects).mockReturnValue([miniPane, miniOnly, mbpPane, mbpPrint]);
+    vi.mocked(openCommandPalette).mockClear();
+    const draftId = DraftId.make("draft-mbp-scoped");
+    await using _hero = await render(
+      <TooltipProvider>
+        <DraftHeroHeadline
+          draftId={draftId}
+          activeProjectRef={scopeProjectRef(mbp, mbpPrint.id)}
+          activeProjectTitle={mbpPrint.title}
+        />
+      </TooltipProvider>,
+    );
+    const pickerTrigger = page.getByRole("combobox", { name: "3D Print" });
+    await expect.element(pickerTrigger).toBeVisible();
+    await userEvent.click(pickerTrigger);
+    await expect.element(page.getByRole("option", { name: "No project" })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "3D Print" })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "Pane" })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "Mini Only" })).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("option", { name: "No project" }));
+    await vi.waitFor(() => {
+      expect(openScratchProject).toHaveBeenCalledWith(mbp);
+    });
+
+    await userEvent.click(pickerTrigger);
+    await userEvent.click(page.getByRole("option", { name: "Add project" }));
+    expect(openCommandPalette).toHaveBeenCalledWith({
+      open: "add-project",
+      draftId,
+      environmentId: mbp,
+    });
   });
 });

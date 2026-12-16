@@ -27,6 +27,7 @@ export interface WeftMessages {
   readonly noProjectsOnDevice: string;
   readonly sidebarSingleProjectsHeading: string;
   readonly sidebarAddProject: string;
+  readonly sidebarNewChatOnDevice: (deviceLabel: string) => string;
   readonly sidebarPinnedLabel: string;
   readonly sidebarChatsLabel: string;
   readonly sidebarSnoozedLabel: string;
@@ -118,6 +119,7 @@ const EN_MESSAGES: WeftMessages = {
   noProjectsOnDevice: "No active projects",
   sidebarSingleProjectsHeading: "Projects",
   sidebarAddProject: "Add project",
+  sidebarNewChatOnDevice: (deviceLabel) => `New chat on ${deviceLabel}`,
   sidebarPinnedLabel: "Pinned",
   sidebarChatsLabel: "Quick Chats",
   sidebarSnoozedLabel: "Snoozed",
@@ -209,6 +211,7 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     noProjectsOnDevice: "暂无项目",
     sidebarSingleProjectsHeading: "项目",
     sidebarAddProject: "添加项目",
+    sidebarNewChatOnDevice: (deviceLabel) => `在 ${deviceLabel} 上新建对话`,
     sidebarPinnedLabel: "置顶",
     sidebarChatsLabel: "临时对话",
     sidebarSnoozedLabel: "已延后",

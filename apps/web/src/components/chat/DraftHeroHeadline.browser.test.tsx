@@ -107,3 +107,47 @@ it("lays a right-to-left project name out right to left in the project tooltip",
   });
   expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
 });
+
+it("lists No project alongside existing projects in the draft project picker and switches cleanly", async () => {
+  const scratchProjectId = ProjectId.make("project-scratch-picker");
+  const extraProjectId = ProjectId.make("project-pane-picker");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [
+      { id: scratchProjectId, title: "scratch" },
+      { id: extraProjectId, title: "Pane" },
+    ],
+    scratchWorkspaceRoot: "/workspace/scratch",
+  });
+  using _scratchRpc = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
+    Effect.succeed({ projectId: scratchProjectId }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const draftId = DraftId.make("draft-picker-no-project-option");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, scratchProjectId), draftId);
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const trigger = page.getByRole("combobox", { name: "No project" });
+  await expect.element(trigger).toBeVisible();
+  await userEvent.click(trigger);
+
+  await expect.element(page.getByRole("option", { name: "No project" })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "Pane" })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+
+  await userEvent.click(page.getByRole("option", { name: "Pane" }));
+  await expect.element(page.getByRole("combobox", { name: "Pane" })).toBeVisible();
+
+  // Switching back to No project from inside the dropdown returns to the scratch draft.
+  await userEvent.click(page.getByRole("combobox", { name: "Pane" }));
+  await userEvent.click(page.getByRole("option", { name: "No project" }));
+  await expect.element(page.getByRole("combobox", { name: "No project" })).toBeVisible();
+});

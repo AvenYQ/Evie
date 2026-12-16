@@ -664,8 +664,11 @@ function OpenCommandPaletteDialog(props: {
   }
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
+  const [addProjectPreferredEnvironmentId] = useState<EnvironmentId | null>(() =>
+    props.openIntent?.kind === "add-project" ? (props.openIntent.environmentId ?? null) : null,
+  );
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
-    null,
+    addProjectPreferredEnvironmentId,
   );
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
@@ -1503,6 +1506,7 @@ function OpenCommandPaletteDialog(props: {
   const addProjectEntry = resolveAddProjectEntry(
     addProjectEnvironmentOptions,
     defaultAddProjectEnvironmentId,
+    addProjectPreferredEnvironmentId,
   );
 
   const openAddProjectFlow = () => {

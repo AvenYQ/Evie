@@ -10,12 +10,17 @@ vi.spyOn(navigator, "languages", "get").mockReturnValue([DEFAULT_LOCALE]);
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
   const testing = await import("gt-react/testing");
+  testing.initializeGT({ defaultLocale: DEFAULT_LOCALE });
   const sourceGT = await testing.getGT();
   return {
     ...gt,
     useGT: () => sourceGT,
     useMessages: () => gt.mSource,
     useLocale: () => DEFAULT_LOCALE,
+    getLocale: () => DEFAULT_LOCALE,
+    setLocale: async () => {},
+    onLocaleChange: () => () => {},
+    getMessages: async () => gt.mSource,
     T: ({ children }: { children?: ReactNode }) => children ?? null,
     Var: ({ children }: { children?: ReactNode }) => children ?? null,
     GTProvider: ({ children }: { children?: ReactNode }) => children ?? null,

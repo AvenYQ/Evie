@@ -44,12 +44,16 @@ export function SidebarDeviceGroupHeader(props: {
   readonly isFirst: boolean;
   readonly expanded: boolean;
   readonly onToggle?: () => void;
+  /** Single-device header action: opens the Add project flow. */
   readonly onAddProject?: () => void;
+  /** Multi-device header action: starts a new conversation scoped to this device. */
+  readonly onNewChat?: () => void;
   readonly hiddenThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly testId?: string;
 }) {
   const t = useWeftMessages();
-  const { mode, device, isFirst, expanded, onToggle, onAddProject, hiddenThreads } = props;
+  const { mode, device, isFirst, expanded, onToggle, onAddProject, onNewChat, hiddenThreads } =
+    props;
   const isOffline = device?.status === "offline";
   const statusHint =
     mode === "multi" && device
@@ -156,12 +160,12 @@ export function SidebarDeviceGroupHeader(props: {
         ) : null}
       </button>
       <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
-        {!isOffline && onAddProject ? (
+        {!isOffline && onNewChat ? (
           <SidebarHeaderIconButton
-            data-testid={`sidebar-device-add-${device.environmentId}`}
-            label={t.sidebarAddProject}
+            data-testid={`sidebar-device-new-chat-${device.environmentId}`}
+            label={t.sidebarNewChatOnDevice(device.label)}
             className="size-6"
-            onClick={onAddProject}
+            onClick={onNewChat}
           >
             <PlusIcon aria-hidden className="size-3.5" />
           </SidebarHeaderIconButton>

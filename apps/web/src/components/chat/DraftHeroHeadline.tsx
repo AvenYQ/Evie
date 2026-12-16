@@ -11,7 +11,7 @@ import {
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
+import { FolderPlusIcon, ListTreeIcon, MessageSquareDashedIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -64,8 +64,10 @@ import { TriageDraftHero } from "./TriageDraftHero";
 import { EvieEmptyGreeting } from "~/weft/EvieEmptyGreeting";
 import { useIsEvieTheme } from "~/weft/useIsEvieTheme";
 import { useEvieComposerProjectSlot } from "~/weft/evieComposerProjectSlot";
+import { useDeviceSeparatedProjectGroups } from "~/weft/sidebarDeviceSplit";
 import { createPortal } from "react-dom";
 
+const NO_PROJECT_VALUE = "no-project";
 const ADD_PROJECT_VALUE = "add-project";
 
 const EMPTY_STRING_LIST: readonly string[] = [];
@@ -104,17 +106,31 @@ export function DraftHeroHeadline({
   const sendsToGroup =
     environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
       ?.serverConfig?.settings.threadGroupsEnabled === true;
-  const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const openAddProject = () =>
+    openCommandPalette({
+      open: "add-project",
+      draftId,
+      ...(activeProjectRef ? { environmentId: activeProjectRef.environmentId } : {}),
+    });
+  const { resolveScratchEnvironmentFor, scratchWorkspaceRootFor, openScratchProject } =
+    useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const allProjectGroups = useSortedProjectGroups(environmentLabelById);
+  const deviceSeparatedProjectGroups = useDeviceSeparatedProjectGroups();
+  const projectGroups =
+    activeProjectRef === null
+      ? allProjectGroups
+      : deviceSeparatedProjectGroups.filter(
+          (group) => group.environmentId === activeProjectRef.environmentId,
+        );
   const pickableGroups = pickableProjectGroups(projectGroups);
-  const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
+  const showProjectEnvironments =
+    activeProjectRef === null && projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
       (environment) =>
@@ -137,7 +153,6 @@ export function DraftHeroHeadline({
   const canChooseProject = pickableGroups.some((group) =>
     group.memberProjects.some(isPickableProjectMember),
   );
-  const shouldShowProjectMenu = canChooseProject;
   const activeProject =
     activeProjectRef === null
       ? null
@@ -147,13 +162,17 @@ export function DraftHeroHeadline({
             project.id === activeProjectRef.projectId,
         ) ?? null);
   const resolvedProjectTitle = activeProject
-    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    ? (activeProjectGroup?.displayName ??
+      resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
     : activeProjectTitle;
-  const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
+  const scratchTargetEnvironmentId = resolveScratchEnvironmentFor(
+    activeProjectRef?.environmentId ?? null,
+  );
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
+  const shouldShowProjectMenu = canChooseProject || isScratchDraft || scratchWorkspaceRoot !== null;
 
   // The picker can change the draft's target while the no-project home is
   // still being opened; a stale continuation must not retarget it again. Picking
@@ -205,6 +224,10 @@ export function DraftHeroHeadline({
       environmentMachineById={environmentMachineById}
       keybindings={keybindings}
       scratchWorkspaceRootFor={scratchWorkspaceRootFor}
+      canStartScratch={scratchWorkspaceRoot !== null}
+      onSelectNoProject={() => {
+        void startScratch();
+      }}
       onSelectProject={selectProject}
       onOpenAddProject={openAddProject}
     />
@@ -311,7 +334,7 @@ export function DraftHeroHeadline({
   );
 }
 
-function DraftHeroProjectPicker({
+export function DraftHeroProjectPicker({
   pickableGroups,
   activeProjectRef,
   activeProjectKey,
@@ -322,6 +345,8 @@ function DraftHeroProjectPicker({
   environmentMachineById,
   keybindings,
   scratchWorkspaceRootFor,
+  canStartScratch,
+  onSelectNoProject,
   onSelectProject,
   onOpenAddProject,
 }: {
@@ -335,12 +360,15 @@ function DraftHeroProjectPicker({
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly scratchWorkspaceRootFor: (environmentId: EnvironmentId) => string | null;
+  readonly canStartScratch: boolean;
+  readonly onSelectNoProject: () => void;
   readonly onSelectProject: (project: SidebarProjectPickerEntry["targetProject"]) => void;
   readonly onOpenAddProject: () => void;
 }) {
   const gt = useGT();
+  const noProjectLabel = gt`No project`;
   const triggerLabel = isScratchDraft
-    ? gt`No project`
+    ? noProjectLabel
     : (resolvedProjectTitle ?? gt`Choose a project`);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
@@ -368,10 +396,16 @@ function DraftHeroProjectPicker({
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
-    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
-    : activeProjectKey.length > 0
-      ? [activeProjectKey]
-      : EMPTY_STRING_LIST;
+    ? [
+        ...(canStartScratch ? [NO_PROJECT_VALUE] : []),
+        ...menuEntries.map(({ group }) => group.projectKey),
+        ADD_PROJECT_VALUE,
+      ]
+    : isScratchDraft && canStartScratch
+      ? [NO_PROJECT_VALUE]
+      : activeProjectKey.length > 0
+        ? [activeProjectKey]
+        : EMPTY_STRING_LIST;
 
   // Pinning from a row keeps rows in place while the picker is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
@@ -382,6 +416,9 @@ function DraftHeroProjectPicker({
       ? orderedKeys
       : orderedKeys.filter((key) => {
           if (key === ADD_PROJECT_VALUE) return false;
+          if (key === NO_PROJECT_VALUE) {
+            return baseFilter.contains(noProjectLabel.normalize("NFC"), pickerSearch);
+          }
           const entry = projectEntryByKey.get(key);
           return (
             entry !== undefined &&
@@ -391,9 +428,15 @@ function DraftHeroProjectPicker({
   const labelForKey = (key: string) =>
     key === ADD_PROJECT_VALUE
       ? gt`Add project`
-      : (projectEntryByKey.get(key)?.group.displayName ?? key);
+      : key === NO_PROJECT_VALUE
+        ? noProjectLabel
+        : (projectEntryByKey.get(key)?.group.displayName ?? key);
   const selectedKey =
-    activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey) ? activeProjectKey : null;
+    isScratchDraft && canStartScratch && orderedKeys.includes(NO_PROJECT_VALUE)
+      ? NO_PROJECT_VALUE
+      : activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey)
+        ? activeProjectKey
+        : null;
   const initialSelectedIndex =
     hasPopupContent && selectedKey !== null ? orderedKeys.indexOf(selectedKey) : -1;
   const pinShortcutLabel = hasPopupContent
@@ -406,6 +449,10 @@ function DraftHeroProjectPicker({
     combobox.clearHighlight();
     if (key === ADD_PROJECT_VALUE) {
       onOpenAddProject();
+      return;
+    }
+    if (key === NO_PROJECT_VALUE) {
+      if (!isScratchDraft) onSelectNoProject();
       return;
     }
     const entry = projectEntryByKey.get(key);
@@ -513,6 +560,8 @@ function DraftHeroProjectPicker({
               >
                 {key === ADD_PROJECT_VALUE ? (
                   <FolderPlusIcon className="size-4 shrink-0" />
+                ) : key === NO_PROJECT_VALUE ? (
+                  <MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />
                 ) : entry ? (
                   <ProjectFavicon
                     project={entry.group}

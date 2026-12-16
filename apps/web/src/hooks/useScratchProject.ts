@@ -62,6 +62,13 @@ export function createScratchProjectActions(input: {
     return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
   };
 
+  // Prefer the explicitly targeted device when it offers a scratch root (e.g. a remote draft);
+  // otherwise fall back to the default primary-first resolution.
+  const resolveScratchEnvironmentFor = (preferred: EnvironmentId | null): EnvironmentId | null => {
+    if (preferred !== null && scratchWorkspaceRootFor(preferred) !== null) return preferred;
+    return scratchEnvironmentId(preferred);
+  };
+
   const openScratchProject = async (
     environmentId: EnvironmentId,
     failureTitle?: string,
@@ -89,7 +96,13 @@ export function createScratchProjectActions(input: {
     }
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  return {
+    scratchWorkspaceRootFor,
+    scratchEnvironmentId,
+    resolveScratchEnvironmentFor,
+    openScratchProject,
+    startScratchThread,
+  };
 }
 
 export function useScratchProject() {

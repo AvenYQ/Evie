@@ -17,6 +17,9 @@ async function loadModules(context: { onTestFinished: (fn: () => Promise<void>) 
     resolve: {
       dedupe: ["react", "react-dom"],
       alias: {
+        "gt-react": NodeURL.fileURLToPath(
+          new URL("../../node_modules/gt-react/dist/index.client.mjs", import.meta.url),
+        ),
         "@t3tools/contracts": NodeURL.fileURLToPath(
           new URL("../../../../packages/contracts/src/index.ts", import.meta.url),
         ),
@@ -42,7 +45,7 @@ async function loadModules(context: { onTestFinished: (fn: () => Promise<void>) 
     // port and no client dependency optimizer writing the shared cache.
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true },
-    ssr: { noExternal: ["@base-ui/react"], external: ["lucide"] },
+    ssr: { noExternal: ["@base-ui/react", "gt-react"], external: ["lucide"] },
   });
   context.onTestFinished(() => vite.close());
   const publicWebSource = NodeURL.fileURLToPath(

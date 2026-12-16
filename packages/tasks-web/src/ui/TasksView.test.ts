@@ -84,6 +84,9 @@ test("the rendered table preserves global order and exposes accessible isolated 
     resolve: {
       dedupe: ["react", "react-dom"],
       alias: {
+        "gt-react": NodeURL.fileURLToPath(
+          new URL("../../node_modules/gt-react/dist/index.client.mjs", import.meta.url),
+        ),
         "@t3tools/contracts": NodeURL.fileURLToPath(
           new URL("../../../../packages/contracts/src/index.ts", import.meta.url),
         ),
@@ -107,7 +110,7 @@ test("the rendered table preserves global order and exposes accessible isolated 
     // port and no client dependency optimizer writing the shared cache.
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true },
-    ssr: { noExternal: ["@base-ui/react"], external: ["lucide"] },
+    ssr: { noExternal: ["@base-ui/react", "gt-react"], external: ["lucide"] },
   });
   context.onTestFinished(() => vite.close());
   const { TasksView, TaskReorderHandle } = (await vite.ssrLoadModule("/src/ui/TasksView.tsx")) as {

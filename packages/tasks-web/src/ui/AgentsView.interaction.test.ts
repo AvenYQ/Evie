@@ -14,6 +14,9 @@ test("agent row isolates switch activation while preserving row and name navigat
     resolve: {
       dedupe: ["react", "react-dom"],
       alias: {
+        "gt-react": NodeURL.fileURLToPath(
+          new URL("../../node_modules/gt-react/dist/index.client.mjs", import.meta.url),
+        ),
         "~": NodeURL.fileURLToPath(new URL("../../../../apps/web/src", import.meta.url)),
         "@pierre/words/core": NodeURL.fileURLToPath(
           new URL("../../../../apps/web/node_modules/@pierre/words/dist/core.js", import.meta.url),
@@ -36,7 +39,7 @@ test("agent row isolates switch activation while preserving row and name navigat
     // port and no client dependency optimizer writing the shared cache.
     server: { middlewareMode: true, ws: false },
     optimizeDeps: { noDiscovery: true },
-    ssr: { noExternal: ["@base-ui/react"], external: ["lucide"] },
+    ssr: { noExternal: ["@base-ui/react", "gt-react"], external: ["lucide"] },
   });
   context.onTestFinished(() => vite.close());
 

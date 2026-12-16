@@ -57,11 +57,11 @@ import {
   rpcContributionScopes,
   ServerProduct,
 } from "../../../../apps/server/src/extensionApi.ts";
-import { CodexProviderCapabilitiesV2 } from "../../../../apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../../../apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../../../../apps/server/src/orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectStore from "../../../../apps/server/src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../../../apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../../../../apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../../apps/server/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "../../../../apps/server/src/orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../../../apps/server/src/persistence/Sqlite.ts";
 import * as ServerSettings from "../../../../apps/server/src/serverSettings.ts";
@@ -108,7 +108,7 @@ interface ScriptedTurnRecord {
   readonly instanceId: ProviderInstanceId;
   readonly threadId: ThreadId;
   readonly text: string;
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
 
 type TurnBehavior =
@@ -149,24 +149,24 @@ function makeScriptedAdapter(input: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly turns: Ref.Ref<ReadonlyArray<ScriptedTurnRecord>>;
-  readonly decide: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => TurnBehavior;
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+  readonly decide: (turn: ProviderAdapter.ProviderAdapterTurnInput) => TurnBehavior;
+}): ProviderAdapter.ProviderAdapter["Service"] {
   const { instanceId, driver, turns, decide } = input;
   return {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
         const providerTurn = (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           id: ProviderTurnId,
           status: "running" | "completed" | "failed",
           at: DateTime.Utc,
-        ): ProviderAdapter.ProviderAdapterV2Event => ({
+        ): ProviderAdapter.ProviderAdapterEvent => ({
           type: "provider_turn.updated",
           driver,
           providerTurn: {
@@ -192,7 +192,7 @@ function makeScriptedAdapter(input: {
             status: "ready",
             cwd: sessionInput.runtimePolicy.cwd ?? "/tmp",
             model: sessionInput.modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -313,7 +313,7 @@ function makeTestStack(input: {
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly decide?: (
     instanceId: ProviderInstanceId,
-    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turn: ProviderAdapter.ProviderAdapterTurnInput,
   ) => TurnBehavior;
 }) {
   const providers = input.providers ?? [

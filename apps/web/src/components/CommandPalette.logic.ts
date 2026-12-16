@@ -96,6 +96,8 @@ export type CommandPaletteOpenIntent =
       readonly kind: "add-project";
       /** The draft a project is being picked for; one with user content moves to it. */
       readonly draftId?: DraftId;
+      /** Pre-selects this connected environment instead of prompting to pick a computer. */
+      readonly environmentId?: EnvironmentId;
     }
   | {
       readonly kind: "search";
@@ -122,7 +124,11 @@ export type CommandPaletteUiAction =
       readonly query: string;
       readonly linkedThreads?: CommandPaletteLinkedThreads;
     }
-  | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
+  | {
+      readonly _tag: "OpenAddProject";
+      readonly draftId?: DraftId;
+      readonly environmentId?: EnvironmentId;
+    }
   | { readonly _tag: "OpenNewThreadIn" }
   | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
@@ -186,6 +192,7 @@ export function reduceCommandPaletteUiState(
       return openWithIntent({
         kind: "add-project",
         ...(action.draftId ? { draftId: action.draftId } : {}),
+        ...(action.environmentId ? { environmentId: action.environmentId } : {}),
       });
     case "OpenWorkspaceFolder":
       return openWithIntent({ kind: "change-workspace-folder", target: action.target });
@@ -205,8 +212,15 @@ export type AddProjectEntry =
 export function resolveAddProjectEntry(
   options: ReadonlyArray<Pick<AddProjectEnvironmentOption, "environmentId">>,
   defaultEnvironmentId: EnvironmentId | null,
+  preferredEnvironmentId?: EnvironmentId | null,
 ): AddProjectEntry {
   if (options.length === 0) return { kind: "connect-environment" };
+  if (
+    preferredEnvironmentId != null &&
+    options.some((option) => option.environmentId === preferredEnvironmentId)
+  ) {
+    return { kind: "choose-source", environmentId: preferredEnvironmentId };
+  }
   if (options.length > 1 || defaultEnvironmentId === null) return { kind: "choose-environment" };
   return { kind: "choose-source", environmentId: defaultEnvironmentId };
 }

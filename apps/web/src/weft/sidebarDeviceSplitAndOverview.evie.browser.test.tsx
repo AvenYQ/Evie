@@ -24,6 +24,7 @@ function DeviceHeaderHarness(props: {
   readonly mode: "single" | "multi";
   readonly devices: ReadonlyArray<SidebarSplitDevice>;
   readonly threads: ReadonlyArray<ReturnType<typeof makeThreadFixture>>;
+  readonly onNewChat?: (environmentId: EnvironmentId) => void;
 }) {
   const [openByDevice, setOpenByDevice] = useState<Readonly<Record<string, boolean>>>({});
 
@@ -61,7 +62,7 @@ function DeviceHeaderHarness(props: {
                           [device.environmentId]: !expanded,
                         }))
                       }
-                      onAddProject={() => {}}
+                      onNewChat={() => props.onNewChat?.(device.environmentId)}
                       hiddenThreads={deviceThreads}
                     />
                     {expanded ? (
@@ -129,8 +130,14 @@ describe("Evie equal-peer device headers, Done archive, and Todos page (zero-moc
       hasPendingApprovals: true,
     });
 
+    const startedOn: EnvironmentId[] = [];
     await using screen = await render(
-      <DeviceHeaderHarness mode="multi" devices={[mini, mbp, vps]} threads={[pendingMbpThread]} />,
+      <DeviceHeaderHarness
+        mode="multi"
+        devices={[mini, mbp, vps]}
+        threads={[pendingMbpThread]}
+        onNewChat={(environmentId) => startedOn.push(environmentId)}
+      />,
     );
 
     const miniHeader = screen.getByTestId(`sidebar-device-header-${mini.environmentId}`);
@@ -145,18 +152,21 @@ describe("Evie equal-peer device headers, Done archive, and Todos page (zero-moc
     // Online devices stay visually quiet with zero green status dots.
     expect(miniHeader.element().querySelector(".bg-success")).toBeNull();
     expect(mbpHeader.element().querySelector(".bg-success")).toBeNull();
-    await expect
-      .element(screen.getByTestId(`sidebar-device-add-${mini.environmentId}`))
-      .toBeVisible();
-    await expect
-      .element(screen.getByTestId(`sidebar-device-add-${mbp.environmentId}`))
-      .toBeVisible();
+    const miniNewChat = screen.getByTestId(`sidebar-device-new-chat-${mini.environmentId}`);
+    const mbpNewChat = screen.getByTestId(`sidebar-device-new-chat-${mbp.environmentId}`);
+    await expect.element(miniNewChat).toBeVisible();
+    await expect.element(mbpNewChat).toBeVisible();
+    await userEvent.click(miniNewChat);
+    await userEvent.click(mbpNewChat);
+    expect(startedOn).toEqual([mini.environmentId, mbp.environmentId]);
 
-    // Offline devices default collapsed, show "Offline", and hide the `+` add-project action.
+    // Offline devices default collapsed, show "Offline", and hide the `+` new-chat action.
     await expect.element(vpsHeader).toHaveAttribute("data-device-offline", "true");
     expect(vpsHeader.element().textContent).toMatch(/Offline|离线/);
     expect(
-      screen.container.querySelector(`[data-testid="sidebar-device-add-${vps.environmentId}"]`),
+      screen.container.querySelector(
+        `[data-testid="sidebar-device-new-chat-${vps.environmentId}"]`,
+      ),
     ).toBeNull();
     expect(
       screen.container.querySelector(`[data-testid="device-body-${vps.environmentId}"]`),

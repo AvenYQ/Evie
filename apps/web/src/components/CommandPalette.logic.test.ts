@@ -31,6 +31,15 @@ describe("reduceCommandPaletteUiState", () => {
       openIntent: { kind: "add-project" },
       session: 3,
     });
+    state = reduceCommandPaletteUiState(state, {
+      _tag: "OpenAddProject",
+      environmentId: EnvironmentId.make("remote"),
+    });
+    expect(state).toMatchObject({
+      mode: "command",
+      openIntent: { kind: "add-project", environmentId: EnvironmentId.make("remote") },
+      session: 4,
+    });
   });
 });
 
@@ -44,6 +53,16 @@ describe("resolveAddProjectEntry", () => {
     ).toEqual({ kind: "choose-environment" });
     expect(resolveAddProjectEntry([{ environmentId: local }], null)).toEqual({
       kind: "choose-environment",
+    });
+  });
+
+  it("jumps straight to source selection when a connected preferred device is supplied", () => {
+    expect(
+      resolveAddProjectEntry([{ environmentId: local }, { environmentId: remote }], local, remote),
+    ).toEqual({ kind: "choose-source", environmentId: remote });
+    expect(resolveAddProjectEntry([{ environmentId: local }], local, remote)).toEqual({
+      kind: "choose-source",
+      environmentId: local,
     });
   });
 });

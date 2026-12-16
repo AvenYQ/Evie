@@ -1192,7 +1192,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const deviceSplit = useSidebarDeviceSplit();
   const deviceSeparatedProjectGroups = useDeviceSeparatedProjectGroups();
   const isScratchGroup = useIsScratchProjectGroup();
-  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
   const [sectionOpenById, setSectionOpenById] = useState<Readonly<Record<string, boolean>>>(() =>
     readSidebarSectionsOpen(),
   );
@@ -1293,6 +1293,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const openAddProjectCommandPalette = useStableCallback(() => {
     if (isMobile) setOpenMobile(false);
     openCommandPalette({ open: "add-project" });
+  });
+  const openAddProjectForDevice = useStableCallback((environmentId: EnvironmentId) => {
+    if (isMobile) setOpenMobile(false);
+    openCommandPalette({ open: "add-project", environmentId });
+  });
+  const startNewChatOnDevice = useStableCallback((environmentId: EnvironmentId) => {
+    if (isMobile) setOpenMobile(false);
+    if (scratchWorkspaceRootFor(environmentId) !== null) {
+      void startScratchThread(environmentId);
+      return;
+    }
+    const firstDeviceProject = deviceSeparatedProjectGroups.find(
+      (group) =>
+        group.environmentId === environmentId &&
+        !isScratchGroup(group) &&
+        group.memberProjects.some((member) => member.archivedAt == null),
+    );
+    const targetMember = firstDeviceProject?.memberProjects.find(
+      (member) => member.archivedAt == null,
+    );
+    if (targetMember) {
+      void handleNewThread(scopeProjectRef(targetMember.environmentId, targetMember.id));
+      return;
+    }
+    openAddProjectForDevice(environmentId);
   });
   const routeThreadRef = resolveActiveThreadRouteRef(
     routeTarget,
@@ -4557,7 +4582,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 isFirst={deviceIndex === 0}
                                 expanded={deviceOpen}
                                 onToggle={() => toggleSectionOpen(deviceKey, !deviceOpen)}
-                                onAddProject={openAddProjectCommandPalette}
+                                onNewChat={() => startNewChatOnDevice(envId)}
                                 hiddenThreads={deviceAllThreads}
                               />,
                             );
@@ -4575,7 +4600,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     <li key={`device-empty:${envId}`} className="list-none">
                                       <button
                                         type="button"
-                                        onClick={openAddProjectCommandPalette}
+                                        onClick={() => openAddProjectForDevice(envId)}
                                         className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-4 text-left text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                                       >
                                         <PlusIcon aria-hidden className="size-3 shrink-0" />

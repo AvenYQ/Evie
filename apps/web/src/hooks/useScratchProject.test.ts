@@ -40,3 +40,15 @@ describe("scratchEnvironmentId", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
   });
 });
+
+describe("resolveScratchEnvironmentFor", () => {
+  it("keeps the explicitly targeted device when it offers a scratch workspace", () => {
+    expect(actions(local, "/local/scratch").resolveScratchEnvironmentFor(remote)).toBe(remote);
+    expect(actions(local, "/local/scratch").resolveScratchEnvironmentFor(local)).toBe(local);
+  });
+
+  it("falls back to the primary environment when the preferred device has no scratch root or is null", () => {
+    expect(actions(local, "/local/scratch", null).resolveScratchEnvironmentFor(remote)).toBe(local);
+    expect(actions(local, "/local/scratch").resolveScratchEnvironmentFor(null)).toBe(local);
+  });
+});
