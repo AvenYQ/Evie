@@ -451,4 +451,69 @@ describe("composerAtmosphere", () => {
       expect(darkRain.meanLuminance).toBeGreaterThan(lightRain.meanLuminance + 30);
     });
   });
+
+  it("renders evie-craft snow glass seamlessly to the top edge without a 22px horizontal seam", async () => {
+    using fixture = createAtmosphereFixture();
+    document.documentElement.setAttribute("data-theme-id", "evie-craft");
+    fixture.mainSurface.style.borderRadius = "14px";
+    updateComposerAtmosphereConfig({ weatherMode: "snow", timeOverrideHour: 15.4 });
+
+    const glass = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]")!;
+    const hasTopStripFrost = () => {
+      const ctx = glass.getContext("2d");
+      if (!ctx || glass.width === 0 || glass.height === 0) return false;
+      const dpr = Math.max(1, glass.width / Math.max(1, fixture.mainSurface.clientWidth));
+      const xStart = Math.floor(glass.width * 0.72);
+      const yLimit = Math.max(1, Math.floor(14 * dpr));
+      const data = ctx.getImageData(xStart, 0, glass.width - xStart, yLimit).data;
+      for (let i = 3; i < data.length; i += 4) {
+        if ((data[i] ?? 0) > 8) return true;
+      }
+      return false;
+    };
+
+    await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(glass)).toBe(true);
+      expect(hasTopStripFrost()).toBe(true);
+    });
+  });
+
+  it("clamps the docked floor canvas inside the chat canvas so it never overflows into a second scrollbar", async () => {
+    using fixture = createAtmosphereFixture();
+    // Simulate a docked composer inside [data-chat-column] with 20px bottom clearance (no context strip).
+    fixture.contextStrip.remove();
+    fixture.overlay.style.position = "absolute";
+    fixture.overlay.style.insetInline = "0";
+    fixture.overlay.style.bottom = "0";
+    fixture.overlay.style.paddingBottom = "20px";
+    fixture.shell.style.paddingTop = "0";
+
+    const column = document.createElement("div");
+    column.style.position = "relative";
+    column.style.width = "800px";
+    column.style.height = "320px";
+    column.style.overflowX = "hidden";
+
+    const canvas = document.createElement("div");
+    canvas.dataset.chatCanvas = "";
+    canvas.style.position = "relative";
+    canvas.style.height = "100%";
+    canvas.appendChild(fixture.overlay);
+    column.appendChild(canvas);
+    document.body.appendChild(column);
+
+    try {
+      updateComposerAtmosphereConfig({ weatherMode: "clear", timeOverrideHour: 12.5 });
+      const floor = fixture.shell.querySelector<HTMLCanvasElement>("[data-weft-atmo-floor]")!;
+      await vi.waitFor(() => {
+        expect(hasNonTransparentPixels(floor)).toBe(true);
+        const floorRect = floor.getBoundingClientRect();
+        const canvasRect = canvas.getBoundingClientRect();
+        expect(floorRect.bottom).toBeLessThanOrEqual(canvasRect.bottom + 0.5);
+        expect(column.scrollHeight).toBeLessThanOrEqual(column.clientHeight);
+      });
+    } finally {
+      column.remove();
+    }
+  });
 });

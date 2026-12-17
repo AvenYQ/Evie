@@ -522,7 +522,7 @@ class ComposerAtmosphereInstance {
     const radiusRaw = Number.parseFloat(
       window.getComputedStyle(this.innerHost).borderTopLeftRadius,
     );
-    const cardRadius = Number.isFinite(radiusRaw) ? radiusRaw : this.geom.isCraft ? 6 : 22;
+    const cardRadius = Number.isFinite(radiusRaw) ? radiusRaw : this.geom.isCraft ? 14 : 22;
 
     const outerW = Math.max(0, cardW + bezelOut * 2 + OUTER_PAD_X * 2);
     const outerH = OUTER_CANVAS_H;
@@ -605,13 +605,14 @@ class ComposerAtmosphereInstance {
 
       const padLeft = Math.max(0, Math.min(168, Math.floor(winLeftAbs - containerLeft)));
       const padRight = Math.max(0, Math.min(168, Math.floor(containerRight - winRightAbs)));
-      const availBelow = Math.max(28, containerBottom - (winBottomAbs - 8));
+      // Clamp strictly inside containerBottom so the floor canvas never pushes an ancestor into vertical overflow.
+      const spaceBelowWindow = Math.max(0, Math.floor(containerBottom - winBottomAbs));
 
       floorWinW = Math.max(0, Math.round(roofRect.width + bezelOut * 2));
       floorWinL = padLeft;
       floorW = Math.max(1, Math.round(floorWinW + padLeft + padRight));
-      floorH = Math.max(52, Math.min(180, Math.ceil(availBelow + floorWinBot)));
-      floorContainerBottom = Math.min(floorH, floorWinBot - 8 + availBelow);
+      floorH = Math.max(floorWinBot, Math.min(180, floorWinBot + spaceBelowWindow));
+      floorContainerBottom = floorH;
 
       this.floorCanvas.style.left = `${Math.round(relLeft - padLeft)}px`;
       this.floorCanvas.style.top = `${Math.round(relBot - floorWinBot)}px`;
@@ -626,7 +627,7 @@ class ComposerAtmosphereInstance {
       this.floorCanvas.height = targetFloorPxH;
     }
 
-    const topSafe = this.geom.isCraft && this.innerHost === this.surface ? 22 : 0;
+    const topSafe = 0;
     this.geom = {
       ...this.geom,
       dpr,
