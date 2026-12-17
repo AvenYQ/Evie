@@ -265,7 +265,8 @@ const prepareInstall = (() => {
   // Timing out a caller cannot cancel Squirrel. Even a replacement ZIP must wait its turn.
   return Effect.fn("ElectronUpdater.prepareInstall")(
     function* () {
-      if (!(autoUpdater instanceof MacUpdater)) return;
+      // Weft: Evie unpacks its own macOS updates in downloadMacUpdate; Squirrel.Mac is never configured.
+      if (isWeftMacSelfUpdate || !(autoUpdater instanceof MacUpdater)) return;
       if (!current && inFlight) yield* Deferred.await(inFlight).pipe(Effect.ignore);
       yield* Deferred.await(current ?? start());
     },
