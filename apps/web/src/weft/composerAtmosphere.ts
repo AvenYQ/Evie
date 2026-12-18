@@ -23,6 +23,7 @@ import {
 } from "./themeTokens";
 import {
   OUTER_CANVAS_H,
+  OUTER_OVERLAP_BELOW,
   OUTER_PAD_X,
   traceRoundedRect,
   WindowPaneRenderer,
@@ -33,6 +34,7 @@ import {
 const SURFACE_SELECTOR = '[data-chat-composer-main-surface="true"]';
 const STACK_SELECTOR = '[data-chat-composer-stack="true"]';
 const SHELL_SELECTOR = '[data-slot="composer-shell"]';
+const HOST_SELECTOR = '[data-slot="composer-host"]';
 const OVERLAY_SELECTOR = '[data-chat-composer-overlay="true"]';
 const CANVAS_SELECTOR = "[data-chat-canvas]";
 const RUNNING_ACTION_SELECTOR =
@@ -513,19 +515,61 @@ class ComposerAtmosphereInstance {
     this.syncFloorActiveAttribute();
   }
 
+  private resolveBezelOut(): { readonly bezelOut: number; readonly host: HTMLElement | null } {
+    if (this.geom.isDoubleBezel && this.roofHost === this.surface) {
+      return { bezelOut: 6, host: null };
+    }
+    const host = this.roofHost.closest<HTMLElement>(HOST_SELECTOR);
+    if (!host) return { bezelOut: 0, host: null };
+    const hostStyle = window.getComputedStyle(host);
+    const padTop = Math.round(Number.parseFloat(hostStyle.paddingTop) || 0);
+    const padLeft = Math.round(Number.parseFloat(hostStyle.paddingLeft) || 0);
+    const padRight = Math.round(Number.parseFloat(hostStyle.paddingRight) || 0);
+    const padBottom = Math.round(Number.parseFloat(hostStyle.paddingBottom) || 0);
+    if (padTop <= 0 || padTop !== padLeft || padTop !== padRight || padTop !== padBottom) {
+      return { bezelOut: 0, host };
+    }
+    const hostRect = host.getBoundingClientRect();
+    const roofRect = this.roofHost.getBoundingClientRect();
+    if (
+      hostRect.width > 0 &&
+      roofRect.width > 0 &&
+      Math.abs(roofRect.top - hostRect.top - padTop) > 1.5
+    ) {
+      return { bezelOut: 0, host };
+    }
+    return { bezelOut: padTop, host };
+  }
+
   private syncDimensions(): void {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const bezelOut = this.geom.isDoubleBezel && this.roofHost === this.surface ? 6 : 0;
+    const { bezelOut, host: cradleHost } = this.resolveBezelOut();
 
     const cardW = Math.max(0, Math.round(this.innerHost.clientWidth));
     const cardH = Math.max(0, Math.round(this.innerHost.clientHeight));
     const radiusRaw = Number.parseFloat(
       window.getComputedStyle(this.innerHost).borderTopLeftRadius,
     );
-    const cardRadius = Number.isFinite(radiusRaw) ? radiusRaw : this.geom.isCraft ? 14 : 22;
+    let cardRadius = Number.isFinite(radiusRaw) ? radiusRaw : this.geom.isCraft ? 14 : 22;
+    if (bezelOut > 0 && cardRadius <= 0 && cradleHost) {
+      const hostRadius = Number.parseFloat(window.getComputedStyle(cradleHost).borderTopLeftRadius);
+      if (Number.isFinite(hostRadius) && hostRadius > bezelOut) {
+        cardRadius = hostRadius - bezelOut;
+      }
+    }
 
     const outerW = Math.max(0, cardW + bezelOut * 2 + OUTER_PAD_X * 2);
     const outerH = OUTER_CANVAS_H;
+
+    // Keep Plane 1 & Plane 2 bezel CSS offsets locked to the resolved bezelOut (single source of truth).
+    this.outerCanvas.style.left = `${-(OUTER_PAD_X + bezelOut)}px`;
+    this.outerCanvas.style.width = `calc(100% + ${(OUTER_PAD_X + bezelOut) * 2}px)`;
+    this.outerCanvas.style.bottom = `calc(100% - ${OUTER_OVERLAP_BELOW - bezelOut}px)`;
+
+    this.bezelCanvas.style.inset = `${-bezelOut}px`;
+    this.bezelCanvas.style.width = `calc(100% + ${bezelOut * 2}px)`;
+    this.bezelCanvas.style.height = `calc(100% + ${bezelOut * 2}px)`;
+    this.bezelCanvas.style.borderRadius = `${Math.max(0, cardRadius + bezelOut)}px`;
 
     // Resize Plane 1 canvas
     const targetOuterPxW = Math.max(1, Math.round(outerW * dpr));

@@ -161,6 +161,15 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   bottom: calc(100% - 18px);
 }
 
+/* Shift sky canvas 4px outward on evie-craft to hug its 4px recessed hardware cradle ([data-slot="composer-host"]). */
+html[data-weft][data-theme-id="evie-craft"]
+  [data-slot="composer-host"]:has([data-chat-composer-main-surface])
+  .weft-atmo-sky-canvas {
+  left: -38px;
+  width: calc(100% + 76px);
+  bottom: calc(100% - 20px);
+}
+
 /* ===== Plane 2: Transparent Glass Surface & Solid Bezel Ring ===== */
 
 .weft-atmo-glass-canvas,
@@ -192,6 +201,16 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   width: calc(100% + 12px);
   height: calc(100% + 12px);
   border-radius: 28px;
+}
+
+/* Expand bezel canvas 4px outward on evie-craft to hug its 4px recessed hardware cradle. */
+html[data-weft][data-theme-id="evie-craft"]
+  [data-slot="composer-host"]:has([data-chat-composer-main-surface])
+  .weft-atmo-inner-canvas {
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  border-radius: var(--cf-r-cradle, 18px);
 }
 
 /* ===== Plane 3: Indoor Floor / Desk Projection (behind composer bezel) ===== */

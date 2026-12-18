@@ -1,4 +1,5 @@
 import "../index.css";
+import evieCraftSkinCss from "../../../../weft/themes/evie-craft/skin.css?raw";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { startComposerAtmosphere } from "./composerAtmosphere";
 import {
@@ -6,6 +7,7 @@ import {
   updateComposerAtmosphereConfig,
 } from "./composerAtmosphereConfig";
 import { setLiveWeatherSnapshotForTests } from "./composerWeatherService";
+import { OUTER_SKY_ABOVE } from "./windowPaneRenderer";
 
 function createAtmosphereFixture(options?: { readonly centered?: boolean }): {
   readonly overlay: HTMLDivElement;
@@ -475,6 +477,47 @@ describe("composerAtmosphere", () => {
     await vi.waitFor(() => {
       expect(hasNonTransparentPixels(glass)).toBe(true);
       expect(hasTopStripFrost()).toBe(true);
+    });
+  });
+
+  it("aligns evie-craft snow ridge and bezel ring onto the outer 4px hardware cradle rim (not trapped inside the groove)", async () => {
+    using fixture = createAtmosphereFixture();
+    const style = document.createElement("style");
+    style.textContent = evieCraftSkinCss;
+    document.head.appendChild(style);
+    using _cleanup = { [Symbol.dispose]: () => style.remove() };
+
+    document.documentElement.setAttribute("data-theme-id", "evie-craft");
+    fixture.mainSurface.style.width = "100%";
+    updateComposerAtmosphereConfig({ weatherMode: "snow", timeOverrideHour: 15.4 });
+
+    const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]")!;
+    const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]")!;
+
+    await vi.waitFor(() => {
+      expect(sky.style.left).toBe("-38px");
+      expect(sky.style.bottom).toBe("calc(100% - 20px)");
+      expect(inner.style.inset).toBe("-4px");
+      expect(inner.style.borderRadius).toBe("18px");
+    });
+
+    // Snow ridge baseline (OUTER_SKY_ABOVE inside sky canvas) must land flush on the outer cradle top edge.
+    const hostRect = fixture.host.getBoundingClientRect();
+    const skyRect = sky.getBoundingClientRect();
+    const innerRect = inner.getBoundingClientRect();
+    expect(Math.abs(skyRect.top + OUTER_SKY_ABOVE - hostRect.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(innerRect.top - hostRect.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(innerRect.left - hostRect.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(innerRect.right - hostRect.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs(innerRect.bottom - hostRect.bottom)).toBeLessThanOrEqual(1);
+
+    // Switching to a theme without cradle padding resets bezelOut back to 0 cleanly.
+    style.remove();
+    document.documentElement.setAttribute("data-theme-id", "dune-halftone");
+    await vi.waitFor(() => {
+      expect(sky.style.left).toBe("-34px");
+      expect(sky.style.bottom).toBe("calc(100% - 24px)");
+      expect(inner.style.inset).toBe("0px");
     });
   });
 
