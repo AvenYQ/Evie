@@ -29,7 +29,7 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { claimSidebarThreads } from "../product/sidebarThreadClaims";
-import { useProjects, useQuietThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import {
   useEnvironmentIdentities,
   useEnvironmentMachines,
@@ -683,5 +683,77 @@ describe("Evie sidebar sections", () => {
       draftId,
       environmentId: mbp,
     });
+  });
+
+  it("keeps unpinned non-archived project folders visible after all their threads are settled while hiding empty archived projects", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      window.localStorage.removeItem("evie:sidebar:sections-open");
+      useUiStateStore.setState({ projectExpandedById: {} });
+    });
+    useUiStateStore.setState({ projectExpandedById: {} });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const mini = EnvironmentId.make("env-mini");
+    const mbp = EnvironmentId.make("env-mbp");
+    const miniActiveProject: Project = {
+      ...makeProject("proj-keep-mini", "Pane"),
+      environmentId: mini,
+    };
+    const mbpActiveProject: Project = {
+      ...makeProject("proj-keep-mbp", "DeepSeek Harness"),
+      environmentId: mbp,
+    };
+    const archivedProject: Project = {
+      ...makeProject("proj-archived", "Old Archive"),
+      environmentId: mini,
+      archivedAt: "2026-12-01T00:00:00.000Z",
+    };
+    const settledThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-all-done"),
+      projectId: miniActiveProject.id,
+      title: "Already finished thread",
+      settledOverride: "settled",
+      settledAt: "2026-12-18T00:00:00.000Z",
+    });
+
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [mini, { cwd: "/Users/mini", providers: [] } as never],
+        [mbp, { cwd: "/Users/mbp", providers: [] } as never],
+      ]),
+    );
+    vi.mocked(useProjects).mockReturnValue([miniActiveProject, mbpActiveProject, archivedProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([settledThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: mini, projectId: miniActiveProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/overview" },
+    );
+
+    const folderHeaders = Array.from(
+      screen.container.querySelectorAll<HTMLElement>(
+        '[data-testid="sidebar-project-folder"] [data-project-name]',
+      ),
+    ).map((el) => el.textContent?.trim());
+    // Unpinned non-archived projects stay visible across devices with zero settled threads listed under them;
+    // explicitly archived projects with no active threads stay hidden.
+    expect(folderHeaders).toEqual(["Pane", "DeepSeek Harness"]);
+    await expect.element(screen.getByText("Already finished thread")).not.toBeInTheDocument();
   });
 });

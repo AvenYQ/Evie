@@ -1618,8 +1618,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ).filter((group) => !isScratchGroup(group))
       : null,
     scratchProjectRefKeys,
-    keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    // Evie keeps every non-archived project folder visible even after all its threads are
+    // settled, so projects stay accessible as persistent shared-memory workspaces for new tasks.
+    keepEmptyFolders: (group) => scopedProjectGroups.length > 0 || !group.archived,
     projectsGroupOpen,
     chatsOpen,
   });
