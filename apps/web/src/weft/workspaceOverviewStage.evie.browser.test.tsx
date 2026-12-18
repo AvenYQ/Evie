@@ -1,0 +1,219 @@
+/**
+ * Zero-mock browser regression tests for Evie's Overview Command Center:
+ * layout persistence, multi-theme CSS contracts (evie-craft, evie, dune-*),
+ * semantic status glyphs, and zero AI-template tropes (no colored left stripes).
+ */
+import "../index.css";
+import "./overview-stage.css";
+import "./sidebar-compact.css";
+import "./weft.css";
+import evieCraftSkinCss from "../../../../weft/themes/evie-craft/skin.css?raw";
+import evieSkinCss from "../../../../weft/themes/evie/skin.css?raw";
+import duneShellCss from "../../../../weft/themes/partials/dune-shell.css?raw";
+import { describe, expect, it } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../test/render";
+import { SidebarProvider } from "../components/ui/sidebar";
+import { OverviewStatusGlyph } from "./OverviewStatusGlyph";
+import WorkspaceOverviewPage from "./WorkspaceOverviewPage";
+
+function mountThemeSkin(themeId: string, css: string, dark = false): Disposable {
+  const style = document.createElement("style");
+  style.dataset.testOverviewThemeSkin = themeId;
+  style.textContent = css;
+  document.head.appendChild(style);
+  document.documentElement.setAttribute("data-theme-id", themeId);
+  document.documentElement.classList.toggle("dark", dark);
+  return {
+    [Symbol.dispose]() {
+      style.remove();
+      document.documentElement.removeAttribute("data-theme-id");
+      document.documentElement.classList.remove("dark");
+    },
+  };
+}
+
+describe("Evie Overview Command Center (zero-mock)", () => {
+  it("renders All/Needs-you/In-progress tabs without duplicate Done, persists layout, and keeps a single header + well sibling", async () => {
+    window.localStorage.removeItem("evie:overview-layout:v2");
+
+    await using screen = await render(
+      <SidebarProvider>
+        <WorkspaceOverviewPage />
+      </SidebarProvider>,
+      { router: "/overview" },
+    );
+
+    const pageRoot = screen.getByTestId("workspace-overview-page").element();
+    const header = pageRoot.querySelector("header");
+    expect(header).not.toBeNull();
+    // Single direct sibling after header so evie-craft's `header + *` L0 recessed well frames all layouts.
+    const well = header?.nextElementSibling as HTMLElement | null;
+    expect(well?.hasAttribute("data-weft-overview-well")).toBe(true);
+    expect(well?.nextElementSibling).toBeNull();
+    // Completed stays in the left sidebar only — never duplicated in Overview's header.
+    expect(screen.container.querySelector('[data-testid="overview-bucket-done"]')).toBeNull();
+
+    const allTab = screen.getByTestId("overview-bucket-all");
+    const needsYouTab = screen.getByTestId("overview-bucket-needs-you");
+    const workingTab = screen.getByTestId("overview-bucket-working");
+    const splitTab = screen.getByTestId("overview-layout-split");
+    const streamTab = screen.getByTestId("overview-layout-stream");
+    const projectsTab = screen.getByTestId("overview-layout-projects");
+
+    await expect.element(allTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(needsYouTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(workingTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(splitTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByTestId("overview-empty-state")).toBeVisible();
+
+    await userEvent.click(needsYouTab);
+    await expect.element(needsYouTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(allTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(screen.getByTestId("overview-empty-state")).toBeVisible();
+
+    await userEvent.click(workingTab);
+    await expect.element(workingTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(needsYouTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(screen.getByTestId("overview-empty-state")).toBeVisible();
+
+    await userEvent.click(streamTab);
+    await expect.element(streamTab).toHaveAttribute("aria-selected", "true");
+    expect(window.localStorage.getItem("evie:overview-layout:v2")).toBe("stream");
+
+    await userEvent.click(projectsTab);
+    await expect.element(projectsTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(workingTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(screen.getByTestId("overview-projects-layout")).toBeVisible();
+    expect(window.localStorage.getItem("evie:overview-layout:v2")).toBe("projects");
+
+    // Clicking a bucket tab from All Projects restores the previous queue layout (stream).
+    await userEvent.click(allTab);
+    await expect.element(allTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(streamTab).toHaveAttribute("aria-selected", "true");
+
+    window.localStorage.removeItem("evie:overview-layout:v2");
+  });
+
+  it("adapts Overview stage surfaces cleanly across evie-craft, evie, and dune-* without left accent stripes", async () => {
+    const overviewShellFixture = (
+      <div data-slot="sidebar-inset" style={{ height: 480 }}>
+        <div data-weft-overview-page="">
+          <header className="h-[var(--workspace-topbar-height)]" />
+          <div data-weft-overview-well="">
+            <aside data-weft-overview-rail="" className="border-r border-border">
+              <div
+                data-weft-overview-row=""
+                data-selected="true"
+                className="rounded-lg px-2.5 py-2"
+              >
+                Active Row
+              </div>
+              <div
+                data-weft-overview-row=""
+                data-selected="false"
+                className="rounded-lg px-2.5 py-2"
+              >
+                Idle Row
+              </div>
+            </aside>
+            <section data-weft-overview-stage="">
+              <div data-weft-overview-stage-header="">Header</div>
+              <div data-chat-workspace-layout="">Chat Stage</div>
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+
+    // 1. evie-craft: embedded ChatView keeps L0 var(--background) instead of L1 var(--sidebar), zero left border.
+    {
+      using _craft = mountThemeSkin(
+        "evie-craft",
+        `:root { --app-theme-canvas: rgb(236, 236, 235); --app-theme-sidebar: rgb(244, 244, 243); }\n${evieCraftSkinCss}`,
+      );
+      await using screen = await render(overviewShellFixture);
+      const chatLayout = screen.container.querySelector<HTMLElement>(
+        "[data-chat-workspace-layout]",
+      )!;
+      expect(window.getComputedStyle(chatLayout).backgroundColor).toBe("rgb(236, 236, 235)");
+
+      const activeRow = screen.container.querySelector<HTMLElement>(
+        '[data-weft-overview-row][data-selected="true"]',
+      )!;
+      expect(window.getComputedStyle(activeRow).borderLeftWidth).toBe("0px");
+    }
+
+    // 2. evie sticker theme: active row wears the 9px lime beak corner; inactive row does not.
+    {
+      using _evie = mountThemeSkin(
+        "evie",
+        `:root { --evie-lime: rgb(189, 247, 43); }\n${evieSkinCss}`,
+      );
+      await using screen = await render(overviewShellFixture);
+      const activeAfter = window.getComputedStyle(
+        screen.container.querySelector('[data-weft-overview-row][data-selected="true"]')!,
+        "::after",
+      );
+      expect(activeAfter.width).toBe("9px");
+      expect(activeAfter.height).toBe("9px");
+      expect(activeAfter.backgroundColor).toBe("rgb(189, 247, 43)");
+
+      const idleAfter = window.getComputedStyle(
+        screen.container.querySelector('[data-weft-overview-row][data-selected="false"]')!,
+        "::after",
+      );
+      expect(idleAfter.content).toBe("none");
+    }
+
+    // 3. dune-* atmospheric themes: well renders fixed tide canvas, rail frosts, stage stays transparent.
+    {
+      using _dune = mountThemeSkin(
+        "dune-halftone",
+        `:root { --tide-paper: rgba(245, 240, 230, 0.85); --tide-scene: linear-gradient(180deg, #dde4ee, #e8e0d5); --tide-glass-tint: rgb(250, 248, 244); --glass-blur: 16px; }\n${duneShellCss}`,
+      );
+      await using screen = await render(overviewShellFixture);
+      const well = screen.container.querySelector<HTMLElement>("[data-weft-overview-well]")!;
+      expect(window.getComputedStyle(well).backgroundAttachment).toContain("fixed");
+
+      const rail = screen.container.querySelector<HTMLElement>("[data-weft-overview-rail]")!;
+      expect(window.getComputedStyle(rail).backdropFilter).toContain("blur(");
+
+      const stageHeader = screen.container.querySelector<HTMLElement>(
+        "[data-weft-overview-stage-header]",
+      )!;
+      expect(window.getComputedStyle(stageHeader).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+
+      const chatLayout = screen.container.querySelector<HTMLElement>(
+        "[data-chat-workspace-layout]",
+      )!;
+      expect(window.getComputedStyle(chatLayout).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    }
+  });
+
+  it("renders aligned 14px semantic status glyphs across all five urgency states", async () => {
+    await using screen = await render(
+      <div className="flex items-center gap-2">
+        <OverviewStatusGlyph urgency="approval" />
+        <OverviewStatusGlyph urgency="working" />
+        <OverviewStatusGlyph urgency="failed" />
+        <OverviewStatusGlyph urgency="unread" />
+        <OverviewStatusGlyph urgency="idle" />
+      </div>,
+    );
+
+    for (const kind of ["attention", "working", "failed", "unread", "idle"] as const) {
+      const glyph = screen.container.querySelector<HTMLElement>(
+        `[data-weft-overview-glyph="${kind}"]`,
+      );
+      expect(glyph).not.toBeNull();
+      const rect = glyph!.getBoundingClientRect();
+      expect(Math.round(rect.width)).toBe(14);
+      expect(Math.round(rect.height)).toBe(14);
+    }
+
+    expect(screen.container.querySelector("[data-weft-overview-pulse]")).not.toBeNull();
+    expect(screen.container.querySelector("[data-weft-overview-spinner]")).not.toBeNull();
+  });
+});

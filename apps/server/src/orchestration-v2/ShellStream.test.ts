@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import {
+  EnvironmentId,
   OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
   ProjectId,
   ProviderInstanceId,
@@ -401,6 +402,29 @@ describe("omitOlderSettledShells", () => {
         { projectId: "project-a", count: 1 },
         { projectId: "project-b", count: 1 },
       ],
+    });
+  });
+
+  it("does not let remote-delegated settled threads consume the 25-thread user settled budget", () => {
+    const remoteDelegated = Array.from({ length: 25 }, (_, index) =>
+      row(`remote-${index}`, index / 100, {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("env-remote"),
+          threadId: ThreadId.make(`parent-${index}`),
+          title: "Remote parent",
+        },
+      }),
+    );
+    const userSettled = Array.from({ length: 27 }, (_, index) => row(`user-${index}`, 10 + index));
+    const result = omit([...remoteDelegated, ...userSettled]);
+    const keptUserIds = result.threads
+      .filter((thread) => thread.id.startsWith("user-"))
+      .map((thread) => thread.id);
+    expect(keptUserIds).toEqual(userSettled.slice(0, 25).map((thread) => thread.id));
+    expect(result.olderSettled).toEqual({
+      before: DateTime.formatIso(DateTime.makeUnsafe(100 * DAY - 34 * DAY)),
+      asOfSequence: 7,
+      counts: [{ projectId: "project-a", count: 2 }],
     });
   });
 

@@ -39,6 +39,9 @@ export interface WeftMessages {
   readonly doneEmptyDesc: string;
   readonly doneRestoreAction: string;
   readonly doneCount: (count: number) => string;
+  readonly doneLoadMore: (count: number) => string;
+  readonly doneLoadingMore: string;
+  readonly doneLoadFailedRetry: string;
   // Workspace Overview (/overview)
   readonly overviewNavLabel: string;
   readonly overviewTitle: string;
@@ -57,6 +60,7 @@ export interface WeftMessages {
   readonly overviewSummaryAttention: (count: number) => string;
   readonly overviewSummaryWorking: (count: number) => string;
   readonly overviewSummaryUnread: (count: number) => string;
+  readonly overviewSummaryOpen: (count: number) => string;
   readonly overviewSummaryQuiet: string;
   readonly overviewAllQuietTitle: string;
   readonly overviewAllQuietDesc: string;
@@ -70,6 +74,64 @@ export interface WeftMessages {
   readonly overviewNoActiveInProject: string;
   readonly overviewScratchProject: string;
   readonly overviewThreadCount: (count: number) => string;
+  readonly overviewLayoutSplit: string;
+  readonly overviewLayoutStream: string;
+  readonly overviewLayoutProjects: string;
+  readonly overviewBucketAll: string;
+  readonly overviewBucketNeedsYou: string;
+  readonly overviewBucketWorking: string;
+  readonly overviewAllProjectsFilter: string;
+  readonly overviewAllProvidersFilter: string;
+  readonly overviewOtherProvider: string;
+  readonly overviewClearFilters: string;
+  readonly overviewNeedsYouEmptyTitle: string;
+  readonly overviewNeedsYouEmptyDesc: string;
+  readonly overviewWorkingEmptyTitle: string;
+  readonly overviewWorkingEmptyDesc: string;
+  readonly overviewGoToNeedsYou: string;
+  readonly overviewGoToWorking: (count: number) => string;
+  readonly overviewGroupAttention: string;
+  readonly overviewGroupWorking: string;
+  readonly overviewGroupDone: string;
+  readonly overviewGroupOpen: string;
+  readonly overviewActionStop: string;
+  readonly overviewActionSettle: string;
+  readonly overviewActionOpenFull: string;
+  readonly overviewActionOpenSplit: string;
+  readonly overviewActionSend: string;
+  readonly overviewSteerMode: string;
+  readonly overviewQueueMode: string;
+  readonly overviewQuickInputWorking: string;
+  readonly overviewQuickInputQueue: string;
+  readonly overviewQuickInputIdle: string;
+  readonly overviewSubagentCount: (count: number) => string;
+  readonly overviewKeyHint: string;
+  readonly overviewMultiQuestionInSplit: string;
+  readonly overviewActSubagentApproval: string;
+  readonly overviewActSubagentInput: string;
+  readonly overviewActRateLimited: string;
+  readonly overviewActRunFailed: string;
+  readonly overviewActAwaitingApproval: string;
+  readonly overviewActAwaitingInput: string;
+  readonly overviewActGuestRequest: string;
+  readonly overviewActSubagentsWorking: (count: number) => string;
+  readonly overviewActWaitingDelegated: string;
+  readonly overviewActWorking: string;
+  readonly overviewActPlanReady: string;
+  readonly overviewActFinishedTurn: string;
+  readonly overviewActRunningCmd: (cmd: string) => string;
+  readonly overviewActEditingFile: (name: string) => string;
+  readonly overviewActSearchingPattern: (pattern: string) => string;
+  readonly overviewActSearchingWorkspace: string;
+  readonly overviewActSearchingWebQuery: (query: string) => string;
+  readonly overviewActSearchingWeb: string;
+  readonly overviewActSubagentProgress: (title: string) => string;
+  readonly overviewActRunningTool: (tool: string) => string;
+  readonly overviewActThinking: string;
+  readonly overviewAgeNow: string;
+  readonly overviewAgeMinutes: (count: number) => string;
+  readonly overviewAgeHours: (count: number) => string;
+  readonly overviewAgeDays: (count: number) => string;
   // Workspace Todos (/todos)
   readonly todosNavLabel: string;
   readonly todosTitle: string;
@@ -130,6 +192,9 @@ const EN_MESSAGES: WeftMessages = {
   doneEmptyDesc: "Threads you settle across any device will show up here for easy reference.",
   doneRestoreAction: "Move back",
   doneCount: (count) => `${count} completed`,
+  doneLoadMore: (count) => `Show ${count} more`,
+  doneLoadingMore: "Loading older threads…",
+  doneLoadFailedRetry: "Could not load older threads. Retry",
   overviewNavLabel: "In Progress",
   overviewTitle: "In Progress",
   overviewFilterActive: "Active",
@@ -147,9 +212,10 @@ const EN_MESSAGES: WeftMessages = {
   overviewSummaryAttention: (count) => `${count} awaiting`,
   overviewSummaryWorking: (count) => `${count} working`,
   overviewSummaryUnread: (count) => `${count} done`,
+  overviewSummaryOpen: (count) => `${count} open`,
   overviewSummaryQuiet: "All quiet",
   overviewAllQuietTitle: "Everything is quiet",
-  overviewAllQuietDesc: "No threads are currently running or waiting for you across your devices.",
+  overviewAllQuietDesc: "Nothing waiting on you or running across your devices right now.",
   overviewNoAttentionTitle: "Nothing waiting on you",
   overviewNoAttentionDesc: "No approvals, questions, or unread failures right now.",
   overviewViewAllProjects: "View all projects",
@@ -160,6 +226,64 @@ const EN_MESSAGES: WeftMessages = {
   overviewNoActiveInProject: "No active threads",
   overviewScratchProject: "Quick Chats",
   overviewThreadCount: (count) => `${count} ${count === 1 ? "thread" : "threads"}`,
+  overviewLayoutSplit: "Split Inbox",
+  overviewLayoutStream: "Focused Stream",
+  overviewLayoutProjects: "All Projects",
+  overviewBucketAll: "All",
+  overviewBucketNeedsYou: "Needs you",
+  overviewBucketWorking: "In progress",
+  overviewAllProjectsFilter: "All projects",
+  overviewAllProvidersFilter: "All",
+  overviewOtherProvider: "Other",
+  overviewClearFilters: "Clear filter",
+  overviewNeedsYouEmptyTitle: "Inbox zero",
+  overviewNeedsYouEmptyDesc: "Nothing waiting on you right now across your devices.",
+  overviewWorkingEmptyTitle: "No agents running",
+  overviewWorkingEmptyDesc: "Threads actively running in the background will appear here.",
+  overviewGoToNeedsYou: "View Needs you",
+  overviewGoToWorking: (count) => `View ${count} running`,
+  overviewGroupAttention: "Needs action",
+  overviewGroupWorking: "In progress",
+  overviewGroupDone: "Just finished",
+  overviewGroupOpen: "Open",
+  overviewActionStop: "Stop",
+  overviewActionSettle: "Done",
+  overviewActionOpenFull: "Full view",
+  overviewActionOpenSplit: "Open in split",
+  overviewActionSend: "Send",
+  overviewSteerMode: "Steer",
+  overviewQueueMode: "Queue",
+  overviewQuickInputWorking: "Steer mid-turn…",
+  overviewQuickInputQueue: "Queue next instruction…",
+  overviewQuickInputIdle: "Follow up without leaving overview…",
+  overviewSubagentCount: (count) => `${count} subagent${count === 1 ? "" : "s"}`,
+  overviewKeyHint: "↑ ↓ switch · E done",
+  overviewMultiQuestionInSplit: "Answer full prompt in split view",
+  overviewActSubagentApproval: "Subagent awaiting approval",
+  overviewActSubagentInput: "Subagent awaiting your reply",
+  overviewActRateLimited: "Rate limited, waiting to resume",
+  overviewActRunFailed: "Run interrupted with an error",
+  overviewActAwaitingApproval: "Waiting for approval to continue",
+  overviewActAwaitingInput: "Waiting for your decision",
+  overviewActGuestRequest: "Guest message waiting for review",
+  overviewActSubagentsWorking: (count) => `${count} subagent${count === 1 ? "" : "s"} working`,
+  overviewActWaitingDelegated: "Waiting for delegated work",
+  overviewActWorking: "Working on current turn",
+  overviewActPlanReady: "Plan ready for review",
+  overviewActFinishedTurn: "Finished latest turn",
+  overviewActRunningCmd: (cmd) => `Running ${cmd}`,
+  overviewActEditingFile: (name) => `Editing ${name}`,
+  overviewActSearchingPattern: (pattern) => `Searching ${pattern}`,
+  overviewActSearchingWorkspace: "Searching workspace",
+  overviewActSearchingWebQuery: (query) => `Searching web: ${query}`,
+  overviewActSearchingWeb: "Searching the web",
+  overviewActSubagentProgress: (title) => `Subagent · ${title}`,
+  overviewActRunningTool: (tool) => `Running ${tool}`,
+  overviewActThinking: "Thinking…",
+  overviewAgeNow: "now",
+  overviewAgeMinutes: (count) => `${count}m`,
+  overviewAgeHours: (count) => `${count}h`,
+  overviewAgeDays: (count) => `${count}d`,
   todosNavLabel: "Todos",
   todosTitle: "Todos",
   todosPlaceholder: "Add a todo… press Enter to save",
@@ -222,6 +346,9 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     doneEmptyDesc: "你在各台设备上标记完成的对话会归档到这里，不占用侧边栏空间。",
     doneRestoreAction: "移回进行中",
     doneCount: (count) => `${count} 条已完成`,
+    doneLoadMore: (count) => `加载更多（还有 ${count} 条）`,
+    doneLoadingMore: "正在加载更早记录…",
+    doneLoadFailedRetry: "加载更早记录失败，点击重试",
     overviewNavLabel: "进行中",
     overviewTitle: "进行中",
     overviewFilterActive: "进行中",
@@ -239,9 +366,10 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     overviewSummaryAttention: (count) => `${count} 待处理`,
     overviewSummaryWorking: (count) => `${count} 运行中`,
     overviewSummaryUnread: (count) => `${count} 新完成`,
+    overviewSummaryOpen: (count) => `${count} 待收尾`,
     overviewSummaryQuiet: "全部空闲",
     overviewAllQuietTitle: "所有项目当前都很安静",
-    overviewAllQuietDesc: "目前各台设备上没有正在运行或等待你确认的会话。",
+    overviewAllQuietDesc: "目前各台设备上没有待处理或运行中的任务。",
     overviewNoAttentionTitle: "暂无待你处理的事项",
     overviewNoAttentionDesc: "当前没有待审批、待回复或未读失败的会话。",
     overviewViewAllProjects: "查看全部项目",
@@ -252,6 +380,64 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     overviewNoActiveInProject: "当前无进行中会话",
     overviewScratchProject: "临时对话",
     overviewThreadCount: (count) => `${count} 条会话`,
+    overviewLayoutSplit: "焦点分屏",
+    overviewLayoutStream: "单栏专注流",
+    overviewLayoutProjects: "全部项目",
+    overviewBucketAll: "全部",
+    overviewBucketNeedsYou: "待我处理",
+    overviewBucketWorking: "运行中",
+    overviewAllProjectsFilter: "全部项目",
+    overviewAllProvidersFilter: "全部",
+    overviewOtherProvider: "其他",
+    overviewClearFilters: "清除筛选",
+    overviewNeedsYouEmptyTitle: "待处理已清空",
+    overviewNeedsYouEmptyDesc: "各台设备上目前没有等你审批、回复或验收的对话。",
+    overviewWorkingEmptyTitle: "当前没有运行中的任务",
+    overviewWorkingEmptyDesc: "后台正在并行执行的会话会安静列在这里，跑完后自动回到待我处理。",
+    overviewGoToNeedsYou: "查看待我处理",
+    overviewGoToWorking: (count) => `查看 ${count} 个运行中`,
+    overviewGroupAttention: "等待处理",
+    overviewGroupWorking: "正在进行",
+    overviewGroupDone: "刚刚完成",
+    overviewGroupOpen: "待收尾",
+    overviewActionStop: "停止",
+    overviewActionSettle: "完成",
+    overviewActionOpenFull: "全屏",
+    overviewActionOpenSplit: "分屏查看",
+    overviewActionSend: "发送",
+    overviewSteerMode: "插话",
+    overviewQueueMode: "排队",
+    overviewQuickInputWorking: "中途插话，实时纠偏当前执行…",
+    overviewQuickInputQueue: "加入排队，本轮结束后自动执行…",
+    overviewQuickInputIdle: "直接追问，无需离开总览…",
+    overviewSubagentCount: (count) => `${count} 子智能体`,
+    overviewKeyHint: "↑ ↓ 切换 · E 完成",
+    overviewMultiQuestionInSplit: "在分屏中完成多题回复",
+    overviewActSubagentApproval: "子智能体等待审批放行",
+    overviewActSubagentInput: "子智能体等待你的回复",
+    overviewActRateLimited: "触发速率限制，等待恢复",
+    overviewActRunFailed: "本轮执行受阻",
+    overviewActAwaitingApproval: "等待批准继续执行",
+    overviewActAwaitingInput: "等待你选择或补充说明",
+    overviewActGuestRequest: "收到待确认的访客消息",
+    overviewActSubagentsWorking: (count) => `${count} 个子智能体并行协作中`,
+    overviewActWaitingDelegated: "等待子任务结果返回",
+    overviewActWorking: "正在执行当前任务",
+    overviewActPlanReady: "已生成执行计划，待确认",
+    overviewActFinishedTurn: "已完成本轮输出",
+    overviewActRunningCmd: (cmd) => `运行 ${cmd}`,
+    overviewActEditingFile: (name) => `编辑 ${name}`,
+    overviewActSearchingPattern: (pattern) => `搜索 ${pattern}`,
+    overviewActSearchingWorkspace: "检索工作区文件",
+    overviewActSearchingWebQuery: (query) => `联网检索 ${query}`,
+    overviewActSearchingWeb: "联网检索资料",
+    overviewActSubagentProgress: (title) => `子智能体 · ${title}`,
+    overviewActRunningTool: (tool) => `调用 ${tool}`,
+    overviewActThinking: "正在思考规划…",
+    overviewAgeNow: "刚刚",
+    overviewAgeMinutes: (count) => `${count}分`,
+    overviewAgeHours: (count) => `${count}时`,
+    overviewAgeDays: (count) => `${count}天`,
     todosNavLabel: "待办",
     todosTitle: "待办",
     todosPlaceholder: "记下一条待办，回车直接保存…",
@@ -316,7 +502,7 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
   },
 };
 
-function resolveWeftMessages(locale: string): WeftMessages {
+export function resolveWeftMessages(locale: string): WeftMessages {
   const exact = CATALOG[locale];
   if (exact) return exact;
   const base = locale.split("-")[0];

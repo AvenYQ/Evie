@@ -1,15 +1,21 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { secondTick } from "@t3tools/client-runtime/clock";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
-  CheckCircle2Icon,
+  CheckIcon,
   ChevronDownIcon,
+  Columns2Icon,
+  FolderIcon,
+  LayoutGridIcon,
   MessageSquareIcon,
   PlusIcon,
+  Rows3Icon,
+  XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
 import { ProjectFavicon } from "../components/ProjectFavicon";
@@ -19,6 +25,8 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useThreadActions } from "../hooks/useThreadActions";
+import { isEditableFocused } from "../lib/editableFocus";
 import { cn } from "../lib/utils";
 import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import { useClaimedSidebarThreadKeys } from "../product/sidebarThreadClaims";
@@ -27,19 +35,37 @@ import {
   useProjects,
   useQuietThreadShells,
   useServerConfigs,
+  useThreadProjection,
 } from "../state/entities";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { threadEnvironment } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useUiStateStore } from "../uiStateStore";
-import { useWeftMessages, type WeftMessages } from "./i18n";
+import { useWeftMessages } from "./i18n";
+import { OverviewInlinePanel } from "./OverviewInlinePanel";
+import { OverviewStagePane } from "./OverviewStagePane";
+import { OverviewStatusGlyph } from "./OverviewStatusGlyph";
 import { useSidebarDeviceSplit, type SidebarDeviceConnectionStatus } from "./sidebarDeviceSplit";
 import {
   buildWorkspaceOverviewSnapshot,
-  type OverviewFilterMode,
+  canRowQuickSettle,
+  canStageSettle,
+  extractProjectionLiveSummary,
+  extractShellActivityLine,
+  formatCompactAge,
+  formatElapsedClock,
+  isAttentionUrgency,
+  resolveOverviewSelectionKey,
+  resolveSelectionAfterRemoval,
+  type OverviewLayoutMode,
   type OverviewProjectCard,
+  type OverviewQueueBucket,
+  type OverviewSelectionState,
   type OverviewThreadItem,
-  type OverviewThreadUrgency,
 } from "./workspaceOverview.logic";
 
-const MAX_THREADS_PER_CARD = 4;
+const LAYOUT_STORAGE_KEY = "evie:overview-layout:v2";
+const MAX_THREADS_PER_PROJECT_CARD = 5;
 
 const CONNECTION_DOT_CLASS: Readonly<Record<SidebarDeviceConnectionStatus, string>> = {
   online: "bg-success/80",
@@ -48,86 +74,314 @@ const CONNECTION_DOT_CLASS: Readonly<Record<SidebarDeviceConnectionStatus, strin
   offline: "bg-muted-foreground/45",
 };
 
-function urgencyLabel(urgency: OverviewThreadUrgency, t: WeftMessages): string {
-  switch (urgency) {
-    case "approval":
-      return t.overviewStatusApproval;
-    case "input":
-      return t.overviewStatusInput;
-    case "request":
-      return t.overviewStatusRequest;
-    case "failed":
-      return t.overviewStatusFailed;
-    case "working":
-      return t.overviewStatusWorking;
-    case "unread":
-      return t.overviewStatusUnread;
-    case "idle":
-      return t.overviewStatusIdle;
+const noopSubscribe = () => () => {};
+
+function readInitialLayoutMode(): OverviewLayoutMode {
+  if (typeof window === "undefined") return "split";
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    if (raw === "split" || raw === "stream" || raw === "projects") return raw;
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  return "split";
+}
+
+function writeLayoutMode(mode: OverviewLayoutMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LAYOUT_STORAGE_KEY, mode);
+  } catch {
+    // Ignore restricted storage environments.
   }
 }
 
-function urgencyDotClass(urgency: OverviewThreadUrgency): string {
-  switch (urgency) {
-    case "approval":
-    case "input":
-    case "request":
-      return "bg-warning ring-2 ring-warning/25";
-    case "failed":
-      return "bg-error";
-    case "working":
-      return "bg-info animate-pulse";
-    case "unread":
-      return "bg-success";
-    case "idle":
-      return "bg-muted-foreground/35";
-  }
+function useLiveSecondMs(active: boolean, fallbackMs: number): number {
+  const tickMs = useSyncExternalStore(
+    active ? secondTick.subscribe : noopSubscribe,
+    active ? secondTick.getSnapshot : () => fallbackMs,
+    () => fallbackMs,
+  );
+  return active ? tickMs : fallbackMs;
 }
 
-function formatCompactAge(timestampMs: number, nowMs: number, isZh: boolean): string {
-  if (!(timestampMs > 0)) return "";
-  const deltaSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
-  if (deltaSec < 60) return isZh ? "刚刚" : "just now";
-  const mins = Math.floor(deltaSec / 60);
-  if (mins < 60) return isZh ? `${mins} 分钟前` : `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return isZh ? `${hours} 小时前` : `${hours}h`;
-  const days = Math.floor(hours / 24);
-  return isZh ? `${days} 天前` : `${days}d`;
+/**
+ * Only subscribes to live projection details when the thread is either on the local primary device
+ * (already kept alive by runningThreadKeepAliveAtom) or actively selected/expanded, preventing
+ * unnecessary remote-environment traffic for unselected background rows.
+ */
+function useOverviewRowActivityLine(item: OverviewThreadItem, subscribeLive: boolean): string {
+  const t = useWeftMessages();
+  const ref = subscribeLive ? scopeThreadRef(item.thread.environmentId, item.thread.id) : null;
+  const projectionState = useThreadProjection(ref);
+  const live = extractProjectionLiveSummary(projectionState?.projection ?? null, item.urgency, t);
+  if (live?.verb) return live.verb;
+  return extractShellActivityLine(item.thread, item.urgency, t);
 }
 
-function formatWorkingDuration(startedAt: string | null, nowMs: number): string | null {
-  if (!startedAt) return null;
-  const startedMs = Date.parse(startedAt);
-  if (Number.isNaN(startedMs)) return null;
-  const deltaSec = Math.max(0, Math.floor((nowMs - startedMs) / 1000));
-  if (deltaSec < 60) return "<1m";
-  const mins = Math.floor(deltaSec / 60);
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+function OverviewRailRow(props: {
+  readonly item: OverviewThreadItem;
+  readonly selected: boolean;
+  readonly nowMs: number;
+  readonly showDeviceName: boolean;
+  readonly onSelect: (item: OverviewThreadItem) => void;
+  readonly onStop: (item: OverviewThreadItem) => void;
+  readonly onSettle: (item: OverviewThreadItem) => void;
+}) {
+  const { item, selected, nowMs, showDeviceName, onSelect, onStop, onSettle } = props;
+  const t = useWeftMessages();
+  const canOperate = useEnvironmentScope(item.thread.environmentId, AuthOrchestrationOperateScope);
+  const activityLine = useOverviewRowActivityLine(
+    item,
+    selected || (item.device.primary && item.urgency === "working"),
+  );
+
+  const timeLabel =
+    item.urgency === "working"
+      ? formatElapsedClock(item.workingStartedAt, nowMs)
+      : item.urgency === "unread" || item.urgency === "idle" || item.urgency === "failed"
+        ? formatCompactAge(item.sortTimestampMs, nowMs, t)
+        : null;
+
+  const projectLabel = item.project
+    ? item.project.isScratch
+      ? t.overviewScratchProject
+      : item.project.title
+    : t.overviewScratchProject;
+  const subagentCount = item.thread.runningSubagentCount ?? 0;
+
+  const hasQuickAction =
+    canOperate && (item.urgency === "working" || canRowQuickSettle(item.urgency));
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid={`overview-rail-row-${item.key}`}
+      data-weft-overview-row=""
+      data-selected={selected ? "true" : "false"}
+      aria-current={selected ? "true" : undefined}
+      onClick={() => onSelect(item)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect(item);
+        }
+      }}
+      className={cn(
+        "group/rail relative flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors outline-none",
+        "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/60",
+        selected ? "bg-foreground/[0.08]" : "hover:bg-foreground/[0.045]",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <OverviewStatusGlyph urgency={item.urgency} />
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate text-sm leading-snug",
+            item.urgency === "idle" && !selected
+              ? "font-normal text-foreground/85"
+              : "font-medium text-foreground",
+          )}
+        >
+          {item.thread.title}
+        </span>
+        {timeLabel ? (
+          <span
+            className={cn(
+              "shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/75 transition-opacity",
+              hasQuickAction && "group-hover/rail:opacity-0 group-focus-within/rail:opacity-0",
+            )}
+          >
+            {timeLabel}
+          </span>
+        ) : null}
+      </div>
+
+      {activityLine ? (
+        <div className="truncate pl-5.5 text-xs text-muted-foreground">{activityLine}</div>
+      ) : null}
+
+      <div className="flex min-w-0 items-center gap-1.5 pl-5.5 text-2xs text-muted-foreground/75">
+        <span className="truncate">{projectLabel}</span>
+        {showDeviceName ? (
+          <>
+            <span aria-hidden className="opacity-40">
+              ·
+            </span>
+            <span className="truncate">{item.device.label}</span>
+          </>
+        ) : null}
+        {subagentCount > 0 ? (
+          <>
+            <span aria-hidden className="opacity-40">
+              ·
+            </span>
+            <span className="shrink-0 tabular-nums">{t.overviewSubagentCount(subagentCount)}</span>
+          </>
+        ) : null}
+      </div>
+
+      {hasQuickAction ? (
+        <button
+          type="button"
+          data-testid={`overview-rail-quick-${item.key}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (item.urgency === "working") onStop(item);
+            else onSettle(item);
+          }}
+          className={cn(
+            "pointer-events-none absolute top-1.5 right-2 cursor-pointer rounded-md border border-border/85 bg-card px-2 py-0.5 text-2xs font-medium text-foreground opacity-0 shadow-2xs transition-opacity",
+            "group-hover/rail:pointer-events-auto group-hover/rail:opacity-100 group-focus-within/rail:pointer-events-auto group-focus-within/rail:opacity-100",
+            item.urgency === "working"
+              ? "hover:border-destructive/40 hover:text-destructive"
+              : "hover:bg-muted",
+          )}
+        >
+          {item.urgency === "working" ? t.overviewActionStop : t.overviewActionSettle}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function OverviewStreamRow(props: {
+  readonly item: OverviewThreadItem;
+  readonly expanded: boolean;
+  readonly nowMs: number;
+  readonly showDeviceName: boolean;
+  readonly onToggleExpand: (key: string) => void;
+  readonly onOpenInSplit: (item: OverviewThreadItem) => void;
+  readonly onOpenFull: (item: OverviewThreadItem) => void;
+  readonly onStop: (item: OverviewThreadItem) => void;
+  readonly onSettle: (item: OverviewThreadItem) => void;
+}) {
+  const {
+    item,
+    expanded,
+    nowMs,
+    showDeviceName,
+    onToggleExpand,
+    onOpenInSplit,
+    onOpenFull,
+    onStop,
+    onSettle,
+  } = props;
+  const t = useWeftMessages();
+  const canOperate = useEnvironmentScope(item.thread.environmentId, AuthOrchestrationOperateScope);
+  const activityLine = useOverviewRowActivityLine(
+    item,
+    expanded || (item.device.primary && item.urgency === "working"),
+  );
+  const timeLabel =
+    item.urgency === "working"
+      ? formatElapsedClock(item.workingStartedAt, nowMs)
+      : item.urgency === "unread" || item.urgency === "idle" || item.urgency === "failed"
+        ? formatCompactAge(item.sortTimestampMs, nowMs, t)
+        : null;
+  const projectLabel = item.project
+    ? item.project.isScratch
+      ? t.overviewScratchProject
+      : item.project.title
+    : t.overviewScratchProject;
+
+  return (
+    <div
+      data-testid={`overview-stream-item-${item.key}`}
+      className="border-b border-border/50 last:border-b-0"
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => onToggleExpand(item.key)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onToggleExpand(item.key);
+          }
+        }}
+        className="group/srow flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-foreground/[0.035] focus-visible:bg-foreground/[0.045] focus-visible:outline-none"
+      >
+        <OverviewStatusGlyph urgency={item.urgency} />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-sm leading-snug font-medium text-foreground">
+            {item.thread.title}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">
+            {projectLabel}
+            {showDeviceName ? ` · ${item.device.label}` : ""}
+            {activityLine ? ` · ${activityLine}` : ""}
+          </span>
+        </div>
+        {timeLabel ? (
+          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/80">
+            {timeLabel}
+          </span>
+        ) : null}
+        {canRowQuickSettle(item.urgency) && canOperate ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onSettle(item);
+            }}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            <CheckIcon className="size-3" aria-hidden />
+            {t.overviewActionSettle}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label={t.overviewActionOpenFull}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenFull(item);
+          }}
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+        >
+          <ArrowUpRightIcon className="size-3.5" aria-hidden />
+        </button>
+      </div>
+
+      {expanded ? (
+        <OverviewInlinePanel
+          item={item}
+          onOpenInSplit={onOpenInSplit}
+          onOpenFull={onOpenFull}
+          onStop={onStop}
+          onSettle={onSettle}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function OverviewProjectCardView(props: {
   readonly card: OverviewProjectCard;
   readonly nowMs: number;
-  readonly isZh: boolean;
-  readonly onOpenThread: (item: OverviewThreadItem) => void;
+  readonly onOpenInSplit: (item: OverviewThreadItem) => void;
+  readonly onOpenFull: (item: OverviewThreadItem) => void;
+  readonly onSettle: (item: OverviewThreadItem) => void;
   readonly onNewThread: (card: OverviewProjectCard) => void;
 }) {
   const t = useWeftMessages();
   const [expanded, setExpanded] = useState(false);
-  const { card, nowMs, isZh } = props;
-  const visibleThreads = expanded ? card.threads : card.threads.slice(0, MAX_THREADS_PER_CARD);
-  const hiddenCount = Math.max(0, card.threads.length - MAX_THREADS_PER_CARD);
+  const { card, nowMs } = props;
+  const canOperate = useEnvironmentScope(card.device.environmentId, AuthOrchestrationOperateScope);
+  const visibleThreads = expanded
+    ? card.threads
+    : card.threads.slice(0, MAX_THREADS_PER_PROJECT_CARD);
+  const hiddenCount = Math.max(0, card.threads.length - MAX_THREADS_PER_PROJECT_CARD);
 
   return (
     <article
       data-testid={`overview-project-card-${card.key}`}
-      className="flex flex-col overflow-hidden rounded-xl border border-border/75 bg-card/55 transition-colors hover:border-border"
+      className="flex flex-col overflow-hidden rounded-xl border border-border/75 bg-card/70 transition-colors hover:border-border"
     >
-      <div className="flex items-center gap-2.5 border-b border-border/45 px-4 py-3">
+      <div className="flex items-center gap-2.5 border-b border-border/45 px-4 py-2.5">
         <span className="flex size-5 shrink-0 items-center justify-center">
           {card.project.isScratch ? (
             <MessageSquareIcon className="size-3.5 text-muted-foreground" aria-hidden />
@@ -166,7 +420,7 @@ function OverviewProjectCardView(props: {
             type="button"
             aria-label={`${t.overviewNewThread}: ${card.project.title}`}
             onClick={() => props.onNewThread(card)}
-            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
           >
             <PlusIcon className="size-3.5" aria-hidden />
           </button>
@@ -176,46 +430,62 @@ function OverviewProjectCardView(props: {
       {visibleThreads.length > 0 ? (
         <ul className="divide-y divide-border/35">
           {visibleThreads.map((item) => {
-            const workingDur =
+            const elapsed =
               item.urgency === "working"
-                ? formatWorkingDuration(item.workingStartedAt, nowMs)
-                : null;
-            const trailingMeta =
-              item.urgency === "working"
-                ? workingDur
-                  ? `${t.overviewStatusWorking} · ${workingDur}`
-                  : t.overviewStatusWorking
-                : item.urgency === "idle"
-                  ? formatCompactAge(item.sortTimestampMs, nowMs, isZh)
-                  : urgencyLabel(item.urgency, t);
+                ? formatElapsedClock(item.workingStartedAt, nowMs)
+                : formatCompactAge(item.sortTimestampMs, nowMs, t);
+            const fallbackLine = extractShellActivityLine(item.thread, item.urgency, t);
             return (
-              <li key={item.key}>
+              <li
+                key={item.key}
+                className="group/row flex items-center gap-1 pr-2 transition-colors hover:bg-foreground/[0.04]"
+              >
                 <button
                   type="button"
-                  onClick={() => props.onOpenThread(item)}
-                  className="group/row flex w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-accent/45 focus-visible:bg-accent/45 focus-visible:outline-none"
+                  onClick={() => props.onOpenInSplit(item)}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-2 pr-1 pl-4 text-left focus-visible:outline-none"
                 >
-                  <span
-                    aria-hidden
-                    className={cn("size-1.5 shrink-0 rounded-full", urgencyDotClass(item.urgency))}
-                  />
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate text-sm",
-                      item.urgency === "idle"
-                        ? "text-muted-foreground"
-                        : "font-medium text-foreground",
-                    )}
+                  <OverviewStatusGlyph urgency={item.urgency} />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span
+                      className={cn(
+                        "truncate text-sm leading-snug",
+                        item.urgency === "idle"
+                          ? "text-muted-foreground group-hover/row:text-foreground"
+                          : "font-medium text-foreground",
+                      )}
+                    >
+                      {item.thread.title}
+                    </span>
+                    {fallbackLine ? (
+                      <span className="truncate text-2xs text-muted-foreground/80">
+                        {fallbackLine}
+                      </span>
+                    ) : null}
+                  </div>
+                  {elapsed ? (
+                    <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+                      {elapsed}
+                    </span>
+                  ) : null}
+                </button>
+                {canRowQuickSettle(item.urgency) && canOperate ? (
+                  <button
+                    type="button"
+                    aria-label={t.overviewActionSettle}
+                    onClick={() => props.onSettle(item)}
+                    className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground"
                   >
-                    {item.thread.title}
-                  </span>
-                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {trailingMeta}
-                  </span>
-                  <ArrowUpRightIcon
-                    aria-hidden
-                    className="size-3.5 shrink-0 text-muted-foreground/60 opacity-0 transition-opacity group-hover/row:opacity-100"
-                  />
+                    <CheckIcon className="size-3.5" aria-hidden />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label={t.overviewActionOpenFull}
+                  onClick={() => props.onOpenFull(item)}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/60 opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 hover:bg-foreground/[0.07] hover:text-foreground"
+                >
+                  <ArrowUpRightIcon aria-hidden className="size-3.5" />
                 </button>
               </li>
             );
@@ -231,7 +501,7 @@ function OverviewProjectCardView(props: {
         <button
           type="button"
           onClick={() => setExpanded((value) => !value)}
-          className="flex items-center justify-center gap-1 border-t border-border/40 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent/35 hover:text-foreground cursor-pointer"
+          className="flex cursor-pointer items-center justify-center gap-1 border-t border-border/40 py-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.035] hover:text-foreground"
         >
           <ChevronDownIcon
             aria-hidden
@@ -246,15 +516,37 @@ function OverviewProjectCardView(props: {
 
 export default function WorkspaceOverviewPage() {
   const t = useWeftMessages();
-  const isZh = t.overviewTitle === "进行中总览";
   const navigate = useNavigate();
   const { handleNewThread } = useHandleNewThread();
+  const { settleThread } = useThreadActions();
+  const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+
   const nowIso = useNowMinute();
   const parsedNowMs = Date.parse(nowIso);
-  const nowMs = Number.isNaN(parsedNowMs) ? 0 : parsedNowMs;
+  const minuteNowMs = Number.isNaN(parsedNowMs) ? 0 : parsedNowMs;
 
-  const [filter, setFilter] = useState<OverviewFilterMode>("active");
+  const [layout, setLayout] = useState<OverviewLayoutMode>(readInitialLayoutMode);
+  const [lastQueueLayout, setLastQueueLayout] = useState<"split" | "stream">(() => {
+    const initial = readInitialLayoutMode();
+    return initial === "stream" ? "stream" : "split";
+  });
+  const [bucket, setBucket] = useState<OverviewQueueBucket>("all");
   const [deviceFilter, setDeviceFilter] = useState<EnvironmentId | "all">("all");
+  const [projectFilter, setProjectFilter] = useState<string | null>(null);
+  const [providerFilter, setProviderFilter] = useState<string | null>(null);
+  const [selection, setSelection] = useState<OverviewSelectionState | null>(null);
+  const [activeStageKey, setActiveStageKey] = useState<string | null>(null);
+  const [sessionReviewedKeys, setSessionReviewedKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [expandedStreamKeys, setExpandedStreamKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [manuallyCollapsedKeys, setManuallyCollapsedKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const deviceSplit = useSidebarDeviceSplit();
   const allProjects = useProjects();
@@ -279,12 +571,140 @@ export default function WorkspaceOverviewPage() {
     delegatedUnderParent,
     claimedThreadKeys,
     localLastVisitedAtById,
-    filter,
+    filter: layout === "projects" ? "all-projects" : "active",
     deviceFilter: effectiveDeviceFilter,
+    bucket,
+    projectFilter,
+    providerFilter,
+    retainedReviewedKeys: sessionReviewedKeys,
+    pinnedNeedsYouKey: layout === "split" && bucket === "needs-you" ? activeStageKey : null,
+    scratchProjectLabel: t.overviewScratchProject,
+    otherProviderLabel: t.overviewOtherProvider,
     nowIso,
   });
 
-  const openThread = (item: OverviewThreadItem) => {
+  // Retain threads seen as "Just finished" during this Overview visit so ThreadVisitWatermark
+  // does not vanish them the instant Split Inbox opens them before the user reviews & marks Done.
+  const reviewedKeysChanged =
+    snapshot.nextReviewedKeys.length !== sessionReviewedKeys.size ||
+    snapshot.nextReviewedKeys.some((key) => !sessionReviewedKeys.has(key));
+  if (reviewedKeysChanged) {
+    setSessionReviewedKeys(new Set(snapshot.nextReviewedKeys));
+  }
+
+  const liveNowMs = useLiveSecondMs(snapshot.counts.working > 0, minuteNowMs);
+
+  const setLayoutMode = (next: OverviewLayoutMode) => {
+    setLayout(next);
+    writeLayoutMode(next);
+    if (next === "split" || next === "stream") {
+      setLastQueueLayout(next);
+    }
+  };
+
+  const selectBucket = (next: OverviewQueueBucket) => {
+    setBucket(next);
+    setSelection(null);
+    setActiveStageKey(null);
+    if (layout === "projects") {
+      setLayout(lastQueueLayout);
+      writeLayoutMode(lastQueueLayout);
+    }
+  };
+
+  const visibleQueueItems = snapshot.orderedQueueItems;
+
+  const effectiveSelection: OverviewSelectionState | null =
+    selection ?? (activeStageKey !== null ? { key: activeStageKey, followAttention: false } : null);
+
+  const resolvedSelectedKey = resolveOverviewSelectionKey({
+    selection: effectiveSelection,
+    attentionItems: snapshot.attentionItems,
+    orderedItems: visibleQueueItems,
+  });
+
+  // Track the currently displayed Split Inbox thread so replying/approving keeps it in front of
+  // the user instead of teleporting away when its status changes to working.
+  const nextActiveStageKey = layout === "split" ? resolvedSelectedKey : null;
+  if (nextActiveStageKey !== activeStageKey) {
+    setActiveStageKey(nextActiveStageKey);
+  }
+
+  const selectedItem = resolvedSelectedKey
+    ? (visibleQueueItems.find((item) => item.key === resolvedSelectedKey) ?? null)
+    : null;
+
+  const handleSettleItem = (item: OverviewThreadItem) => {
+    const nextSelection = resolveSelectionAfterRemoval({
+      removedKey: item.key,
+      currentSelectedKey: resolvedSelectedKey,
+      orderedItems: visibleQueueItems,
+    });
+    setSelection(nextSelection);
+    if (activeStageKey === item.key) {
+      setActiveStageKey(nextSelection?.key ?? null);
+    }
+    void settleThread(scopeThreadRef(item.thread.environmentId, item.thread.id));
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for Split Inbox keyboard navigation and quick settle
+  useEffect(() => {
+    if (layout !== "split" || visibleQueueItems.length === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableFocused()) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest('[role="listbox"], [role="menu"], [role="dialog"], [aria-modal="true"]')
+      ) {
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (visibleQueueItems.length <= 1) return;
+        const currentIndex = visibleQueueItems.findIndex(
+          (item) => item.key === resolvedSelectedKey,
+        );
+        const nextIndex =
+          event.key === "ArrowDown"
+            ? (currentIndex + 1) % visibleQueueItems.length
+            : (currentIndex - 1 + visibleQueueItems.length) % visibleQueueItems.length;
+        const nextItem = visibleQueueItems[nextIndex];
+        if (!nextItem) return;
+        event.preventDefault();
+        setSelection({
+          key: nextItem.key,
+          followAttention: false,
+          index: nextIndex,
+        });
+        return;
+      }
+      if (!event.repeat && (event.key === "e" || event.key === "E")) {
+        if (
+          !selectedItem ||
+          !canStageSettle(selectedItem.urgency) ||
+          !readEnvironmentScope(selectedItem.thread.environmentId, AuthOrchestrationOperateScope)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        const nextSelection = resolveSelectionAfterRemoval({
+          removedKey: selectedItem.key,
+          currentSelectedKey: resolvedSelectedKey,
+          orderedItems: visibleQueueItems,
+        });
+        setSelection(nextSelection);
+        setActiveStageKey(nextSelection?.key ?? null);
+        void settleThread(
+          scopeThreadRef(selectedItem.thread.environmentId, selectedItem.thread.id),
+        );
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [layout, resolvedSelectedKey, selectedItem, settleThread, visibleQueueItems]);
+
+  const openFullThread = (item: OverviewThreadItem) => {
     void navigate({
       to: "/$environmentId/$threadId",
       params: {
@@ -294,316 +714,694 @@ export default function WorkspaceOverviewPage() {
     });
   };
 
+  const openInSplit = (item: OverviewThreadItem) => {
+    if (item.urgency === "idle") {
+      openFullThread(item);
+      return;
+    }
+    const nextBucket: OverviewQueueBucket =
+      bucket === "working" && item.urgency !== "working"
+        ? "all"
+        : bucket === "needs-you" && item.urgency === "working"
+          ? "all"
+          : bucket;
+    setBucket(nextBucket);
+    setSelection({
+      key: item.key,
+      followAttention: false,
+    });
+    setActiveStageKey(item.key);
+    setLayoutMode("split");
+  };
+
+  const handleStopItem = (item: OverviewThreadItem) => {
+    void interruptTurn({
+      environmentId: item.thread.environmentId,
+      input: { threadId: item.thread.id },
+    });
+  };
+
   const startThreadInCard = (card: OverviewProjectCard) => {
     void handleNewThread(scopeProjectRef(card.project.environmentId, card.project.id));
   };
 
-  const summaryParts: Array<{
-    readonly key: string;
-    readonly label: string;
-    readonly dot?: string;
-  }> = [];
-  if (snapshot.counts.attention > 0) {
-    summaryParts.push({
-      key: "attention",
-      label: t.overviewSummaryAttention(snapshot.counts.attention),
-      dot: "bg-warning",
-    });
-  }
-  if (snapshot.counts.working > 0) {
-    summaryParts.push({
-      key: "working",
-      label: t.overviewSummaryWorking(snapshot.counts.working),
-      dot: "bg-info",
-    });
-  }
-  if (snapshot.counts.unread > 0) {
-    summaryParts.push({
-      key: "unread",
-      label: t.overviewSummaryUnread(snapshot.counts.unread),
-      dot: "bg-success",
-    });
-  }
+  const toggleStreamExpanded = (key: string, defaultOpen: boolean) => {
+    const currentlyOpen = defaultOpen
+      ? !manuallyCollapsedKeys.has(key)
+      : expandedStreamKeys.has(key);
+    if (defaultOpen) {
+      setManuallyCollapsedKeys((prev) => {
+        const next = new Set(prev);
+        if (currentlyOpen) next.add(key);
+        else next.delete(key);
+        return next;
+      });
+    } else {
+      setExpandedStreamKeys((prev) => {
+        const next = new Set(prev);
+        if (currentlyOpen) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    }
+  };
 
-  const showEmpty =
-    (filter === "active" && snapshot.deviceSections.length === 0) ||
-    (filter === "attention" && snapshot.attentionItems.length === 0);
+  const queueGroups = (
+    bucket === "working"
+      ? [
+          {
+            key: "working",
+            title: t.overviewGroupWorking,
+            items: snapshot.workingItems,
+            totalCount: snapshot.workingItems.length,
+          },
+        ]
+      : bucket === "needs-you"
+        ? [
+            {
+              key: "attention",
+              title: t.overviewGroupAttention,
+              items: snapshot.attentionItems,
+              totalCount: snapshot.attentionItems.length,
+            },
+            {
+              key: "done",
+              title: t.overviewGroupDone,
+              items: snapshot.unreadItems,
+              totalCount: snapshot.unreadItems.length,
+            },
+            {
+              key: "working",
+              title: t.overviewGroupWorking,
+              items: snapshot.pinnedWorkingItem ? [snapshot.pinnedWorkingItem] : [],
+              totalCount: snapshot.pinnedWorkingItem ? 1 : 0,
+            },
+          ]
+        : [
+            {
+              key: "attention",
+              title: t.overviewGroupAttention,
+              items: snapshot.attentionItems,
+              totalCount: snapshot.attentionItems.length,
+            },
+            {
+              key: "done",
+              title: t.overviewGroupDone,
+              items: snapshot.unreadItems,
+              totalCount: snapshot.unreadItems.length,
+            },
+            {
+              key: "working",
+              title: t.overviewGroupWorking,
+              items: snapshot.workingItems,
+              totalCount: snapshot.workingItems.length,
+            },
+          ]
+  ).filter((group) => group.items.length > 0);
+
+  const isQueueEmpty = layout !== "projects" && visibleQueueItems.length === 0;
+  const hasActiveNarrowing =
+    effectiveDeviceFilter !== "all" || projectFilter !== null || providerFilter !== null;
+
+  const projectOptions = snapshot.projectFilterOptions;
+  const projectTitleCounts = new Map<string, number>();
+  for (const option of projectOptions) {
+    projectTitleCounts.set(option.title, (projectTitleCounts.get(option.title) ?? 0) + 1);
+  }
+  const hasSelectedProjectInOptions =
+    projectFilter !== null && projectOptions.some((option) => option.key === projectFilter);
+  const showProjectFilter = projectOptions.length > 1 || projectFilter !== null;
+  const showProviderFilter = snapshot.providerFilterOptions.length > 0;
+  const showFilterStrip =
+    deviceSplit.allDevices.length > 1 || showProjectFilter || showProviderFilter;
+
+  const clearNarrowingFilters = () => {
+    setDeviceFilter("all");
+    setProjectFilter(null);
+    setProviderFilter(null);
+    setSelection(null);
+    setActiveStageKey(null);
+  };
+
+  const bucketTotalForDevicePillAll =
+    layout === "projects"
+      ? snapshot.counts.totalOpen
+      : bucket === "working"
+        ? snapshot.counts.working
+        : bucket === "needs-you"
+          ? snapshot.counts.needsYou
+          : snapshot.counts.totalActive;
+
+  const bucketCountForDevice = (environmentId: EnvironmentId): number => {
+    if (layout === "projects") return snapshot.openCountByDeviceId[environmentId] ?? 0;
+    if (bucket === "working") return snapshot.workingCountByDeviceId[environmentId] ?? 0;
+    if (bucket === "needs-you") return snapshot.needsYouCountByDeviceId[environmentId] ?? 0;
+    return snapshot.activeCountByDeviceId[environmentId] ?? 0;
+  };
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none isolate">
       <div
         data-testid="workspace-overview-page"
+        data-weft-overview-page=""
         className="flex min-h-0 min-w-0 flex-1 flex-col text-foreground"
       >
         <WorkspacePageHeader
           electron={isElectron}
-          className="justify-between gap-3 border-b border-border/60"
+          className="justify-between gap-2 border-b border-border/60"
         >
-          <div className="flex min-w-0 items-center gap-3 [-webkit-app-region:no-drag]">
-            <h1 className="truncate text-sm font-medium text-foreground">{t.overviewTitle}</h1>
-            <div className="hidden items-center gap-2.5 text-xs text-muted-foreground sm:flex">
-              {summaryParts.length > 0 ? (
-                summaryParts.map((part) => (
-                  <span key={part.key} className="inline-flex items-center gap-1.5 tabular-nums">
-                    {part.dot ? (
-                      <span aria-hidden className={cn("size-1.5 rounded-full", part.dot)} />
-                    ) : null}
-                    {part.label}
-                  </span>
-                ))
-              ) : (
-                <span className="text-muted-foreground/75">{t.overviewSummaryQuiet}</span>
-              )}
-            </div>
+          <div
+            role="tablist"
+            aria-label={t.overviewTitle}
+            className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [-webkit-app-region:no-drag]"
+          >
+            {(
+              [
+                ["all", t.overviewBucketAll, snapshot.counts.totalActive, null],
+                [
+                  "needs-you",
+                  t.overviewBucketNeedsYou,
+                  snapshot.counts.needsYou,
+                  snapshot.counts.attention > 0 ? "bg-warning" : null,
+                ],
+                [
+                  "working",
+                  t.overviewBucketWorking,
+                  snapshot.counts.working,
+                  snapshot.counts.working > 0 ? "bg-info animate-pulse" : null,
+                ],
+              ] as const
+            ).map(([id, label, count, dotClass]) => {
+              const selected = layout !== "projects" && bucket === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-testid={`overview-bucket-${id}`}
+                  onClick={() => selectBucket(id)}
+                  className={cn(
+                    "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs whitespace-nowrap transition-colors sm:px-2.5",
+                    selected
+                      ? "bg-foreground/[0.08] font-semibold text-foreground"
+                      : "font-medium text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                  )}
+                >
+                  {dotClass ? (
+                    <span aria-hidden className={cn("size-1.5 rounded-full", dotClass)} />
+                  ) : null}
+                  <span>{label}</span>
+                  {count > 0 ? (
+                    <span className="font-mono text-2xs font-normal tabular-nums opacity-65">
+                      {count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
 
           <div
             role="tablist"
-            aria-label={t.overviewTitle}
-            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5 [-webkit-app-region:no-drag]"
+            aria-label={t.overviewLayoutSplit}
+            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5 [-webkit-app-region:no-drag]"
           >
             {(
               [
-                ["active", t.overviewFilterActive],
-                ["attention", t.overviewFilterAttention],
-                ["all-projects", t.overviewFilterAllProjects],
+                ["split", t.overviewLayoutSplit, Columns2Icon],
+                ["stream", t.overviewLayoutStream, Rows3Icon],
+                ["projects", t.overviewLayoutProjects, LayoutGridIcon],
               ] as const
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                role="tab"
-                aria-selected={filter === mode}
-                data-testid={`overview-filter-${mode}`}
-                onClick={() => setFilter(mode)}
-                className={cn(
-                  "cursor-pointer rounded-md px-2.5 py-1 text-xs transition-colors",
-                  filter === mode
-                    ? "bg-background font-medium text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([mode, label, Icon]) => {
+              const activeLayout = layout === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeLayout}
+                  aria-label={label}
+                  data-testid={`overview-layout-${mode}`}
+                  onClick={() => setLayoutMode(mode)}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center justify-center rounded-md px-2 py-1 text-xs whitespace-nowrap transition-colors sm:px-2.5",
+                    activeLayout
+                      ? "bg-card font-medium text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Icon aria-hidden className="size-3.5 sm:hidden" />
+                  <span className="hidden sm:inline">{label}</span>
+                </button>
+              );
+            })}
           </div>
         </WorkspacePageHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 scrollbar-gutter-both sm:px-8">
-          <div className="mx-auto flex w-full max-w-5xl flex-col gap-7">
-            {deviceSplit.allDevices.length > 1 ? (
-              <div
-                data-testid="overview-device-filter-bar"
-                className="flex flex-wrap items-center gap-1.5"
-              >
-                <button
-                  type="button"
-                  onClick={() => setDeviceFilter("all")}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors",
-                    effectiveDeviceFilter === "all"
-                      ? "border-foreground/20 bg-accent font-medium text-foreground"
-                      : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:text-foreground",
-                  )}
-                >
-                  {t.overviewAllDevices}
-                </button>
-                {deviceSplit.allDevices.map((device) => (
-                  <button
-                    key={device.environmentId}
-                    type="button"
-                    data-testid={`overview-device-pill-${device.environmentId}`}
-                    onClick={() => setDeviceFilter(device.environmentId)}
-                    className={cn(
-                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors",
-                      effectiveDeviceFilter === device.environmentId
-                        ? "border-foreground/20 bg-accent font-medium text-foreground"
-                        : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:text-foreground",
-                    )}
+        {/* Single direct child of header so evie-craft's `header + *` L0 well cleanly frames every layout */}
+        <div
+          data-weft-overview-well=""
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          {showFilterStrip ? (
+            <div
+              data-testid="overview-filter-strip"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 px-4 py-1.5"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {deviceSplit.allDevices.length > 1 ? (
+                  <nav
+                    data-testid="overview-device-filter-bar"
+                    aria-label={t.overviewAllDevices}
+                    className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
                   >
-                    <EnvironmentMachineIcon kind={device.machine} className="size-3.5 opacity-75" />
-                    <span>{device.label}</span>
-                    <span
-                      aria-hidden
-                      className={cn("size-1.5 rounded-full", CONNECTION_DOT_CLASS[device.status])}
-                    />
-                  </button>
-                ))}
-              </div>
-            ) : null}
+                    <button
+                      type="button"
+                      data-testid="overview-device-pill-all"
+                      aria-pressed={effectiveDeviceFilter === "all"}
+                      onClick={() => {
+                        setDeviceFilter("all");
+                        setProjectFilter(null);
+                        setSelection(null);
+                        setActiveStageKey(null);
+                      }}
+                      className={cn(
+                        "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors",
+                        effectiveDeviceFilter === "all"
+                          ? "bg-foreground/[0.08] font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                      )}
+                    >
+                      <span>{t.overviewAllDevices}</span>
+                      {bucketTotalForDevicePillAll > 0 ? (
+                        <span className="font-mono text-2xs tabular-nums opacity-65">
+                          {bucketTotalForDevicePillAll}
+                        </span>
+                      ) : null}
+                    </button>
+                    {deviceSplit.allDevices.map((device) => {
+                      const count = bucketCountForDevice(device.environmentId);
+                      const active = effectiveDeviceFilter === device.environmentId;
+                      return (
+                        <button
+                          key={device.environmentId}
+                          type="button"
+                          data-testid={`overview-device-pill-${device.environmentId}`}
+                          aria-pressed={active}
+                          onClick={() => {
+                            setDeviceFilter(device.environmentId);
+                            if (
+                              projectFilter !== null &&
+                              !projectFilter.startsWith(`${device.environmentId}:`)
+                            ) {
+                              setProjectFilter(null);
+                            }
+                            setSelection(null);
+                            setActiveStageKey(null);
+                          }}
+                          className={cn(
+                            "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors",
+                            active
+                              ? "bg-foreground/[0.08] font-medium text-foreground"
+                              : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                          )}
+                        >
+                          {device.status !== "online" ? (
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                CONNECTION_DOT_CLASS[device.status],
+                              )}
+                            />
+                          ) : null}
+                          <span>{device.label}</span>
+                          {count > 0 ? (
+                            <span className="font-mono text-2xs tabular-nums opacity-65">
+                              {count}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                ) : null}
 
-            {filter !== "all-projects" && snapshot.attentionItems.length > 0 ? (
-              <section
-                data-testid="overview-attention-section"
-                aria-label={t.overviewNeedsAttention}
-                className="flex flex-col gap-2.5"
-              >
-                <div className="flex items-center gap-2 px-0.5">
-                  <span aria-hidden className="size-2 rounded-full bg-warning" />
-                  <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
-                    {t.overviewNeedsAttention}
-                  </h2>
-                  <span className="text-xs tabular-nums text-muted-foreground/70">
-                    {snapshot.attentionItems.length}
-                  </span>
-                </div>
-                <ul className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/80 bg-card/65">
-                  {snapshot.attentionItems.map((item) => (
-                    <li key={item.key}>
+                {showProjectFilter ? (
+                  <div className="inline-flex items-center gap-1">
+                    <label className="relative inline-flex items-center">
+                      <FolderIcon
+                        aria-hidden
+                        className="pointer-events-none absolute left-2 size-3 text-muted-foreground/80"
+                      />
+                      <select
+                        data-testid="overview-project-filter"
+                        aria-label={t.overviewAllProjectsFilter}
+                        value={projectFilter ?? ""}
+                        onChange={(event) => {
+                          setProjectFilter(event.target.value ? event.target.value : null);
+                          setSelection(null);
+                          setActiveStageKey(null);
+                        }}
+                        className={cn(
+                          "h-6.5 max-w-48 cursor-pointer appearance-none rounded-md border border-transparent bg-transparent pr-6 pl-6.5 text-xs outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:border-ring",
+                          projectFilter !== null
+                            ? "bg-foreground/[0.08] font-medium text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <option value="">{t.overviewAllProjectsFilter}</option>
+                        {projectFilter !== null && !hasSelectedProjectInOptions ? (
+                          <option value={projectFilter}>
+                            {projects.find(
+                              (project) =>
+                                `${project.environmentId}:${project.id}` === projectFilter,
+                            )?.title ?? projectFilter}
+                          </option>
+                        ) : null}
+                        {projectOptions.map((option) => {
+                          const disambiguate =
+                            (projectTitleCounts.get(option.title) ?? 0) > 1 && option.deviceLabel;
+                          const label = disambiguate
+                            ? `${option.title} · ${option.deviceLabel}`
+                            : option.title;
+                          return (
+                            <option key={option.key} value={option.key}>
+                              {option.count > 0 ? `${label} (${option.count})` : label}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <ChevronDownIcon
+                        aria-hidden
+                        className="pointer-events-none absolute right-1.5 size-3 text-muted-foreground/75"
+                      />
+                    </label>
+                    {projectFilter !== null ? (
                       <button
                         type="button"
-                        onClick={() => openThread(item)}
-                        className="group/attn flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/45 focus-visible:bg-accent/45 focus-visible:outline-none"
+                        aria-label={t.overviewClearFilters}
+                        onClick={() => {
+                          setProjectFilter(null);
+                          setSelection(null);
+                          setActiveStageKey(null);
+                        }}
+                        className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
                       >
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "size-2 shrink-0 rounded-full",
-                            urgencyDotClass(item.urgency),
-                          )}
-                        />
-                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {item.thread.title}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                            <span>
-                              {item.project
-                                ? item.project.isScratch
-                                  ? t.overviewScratchProject
-                                  : item.project.title
-                                : t.overviewScratchProject}
-                            </span>
-                            {deviceSplit.isSplit ? (
-                              <>
-                                <span aria-hidden className="opacity-45">
-                                  ·
-                                </span>
-                                <span className="inline-flex items-center gap-1">
-                                  <EnvironmentMachineIcon
-                                    kind={item.device.machine}
-                                    className="size-3 opacity-70"
-                                  />
-                                  {item.device.label}
-                                </span>
-                              </>
-                            ) : null}
-                            <span aria-hidden className="opacity-45">
-                              ·
-                            </span>
-                            <span>{formatCompactAge(item.sortTimestampMs, nowMs, isZh)}</span>
-                          </div>
-                        </div>
-                        <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                          {urgencyLabel(item.urgency, t)}
-                        </span>
-                        <ArrowUpRightIcon
-                          aria-hidden
-                          className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform group-hover/attn:translate-x-0.5 group-hover/attn:-translate-y-0.5"
-                        />
+                        <XIcon className="size-3" aria-hidden />
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
 
-            {showEmpty ? (
-              <div
-                data-testid="overview-empty-state"
-                className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border/75 px-6 py-16 text-center"
-              >
-                <div className="flex size-10 items-center justify-center rounded-full bg-muted/70 text-muted-foreground">
-                  {filter === "attention" ? (
-                    <CheckCircle2Icon className="size-5" aria-hidden />
-                  ) : (
-                    <ActivityIcon className="size-5" aria-hidden />
-                  )}
-                </div>
-                <div className="flex flex-col gap-1">
-                  <p className="text-sm font-medium text-foreground">
-                    {filter === "attention" ? t.overviewNoAttentionTitle : t.overviewAllQuietTitle}
-                  </p>
-                  <p className="max-w-sm text-xs text-muted-foreground">
-                    {filter === "attention" ? t.overviewNoAttentionDesc : t.overviewAllQuietDesc}
-                  </p>
-                </div>
-                <div className="mt-1 flex items-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setFilter("all-projects")}>
-                    {t.overviewViewAllProjects}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => void navigate({ to: "/$", params: { _splat: "todos" } })}
+              {showProviderFilter ? (
+                <nav
+                  data-testid="overview-provider-filter-bar"
+                  aria-label={t.overviewAllProvidersFilter}
+                  className="flex shrink-0 items-center gap-0.5 overflow-x-auto"
+                >
+                  <button
+                    type="button"
+                    data-testid="overview-provider-pill-all"
+                    aria-pressed={providerFilter === null}
+                    onClick={() => {
+                      setProviderFilter(null);
+                      setSelection(null);
+                      setActiveStageKey(null);
+                    }}
+                    className={cn(
+                      "cursor-pointer rounded-md px-2 py-0.5 text-2xs transition-colors",
+                      providerFilter === null
+                        ? "bg-foreground/[0.08] font-medium text-foreground"
+                        : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                    )}
                   >
-                    {t.overviewOpenTodos}
-                  </Button>
+                    {t.overviewAllProvidersFilter}
+                  </button>
+                  {snapshot.providerFilterOptions.map((provider) => {
+                    const active = providerFilter === provider.id;
+                    return (
+                      <button
+                        key={provider.id}
+                        type="button"
+                        data-testid={`overview-provider-pill-${provider.id}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setProviderFilter(active ? null : provider.id);
+                          setSelection(null);
+                          setActiveStageKey(null);
+                        }}
+                        className={cn(
+                          "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
+                          active
+                            ? "bg-foreground/[0.08] font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                        )}
+                      >
+                        <span>{provider.label}</span>
+                        <span className="font-mono tabular-nums opacity-65">{provider.count}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            {isQueueEmpty ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-12 scrollbar-gutter-both">
+                <div
+                  data-testid="overview-empty-state"
+                  className="flex w-full max-w-md flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border/75 px-6 py-14 text-center"
+                >
+                  <div className="flex size-10 items-center justify-center rounded-full bg-muted/70 text-muted-foreground">
+                    <ActivityIcon className="size-5" aria-hidden />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <p className="text-sm font-medium text-foreground">
+                      {bucket === "working"
+                        ? t.overviewWorkingEmptyTitle
+                        : bucket === "needs-you"
+                          ? t.overviewNeedsYouEmptyTitle
+                          : t.overviewAllQuietTitle}
+                    </p>
+                    <p className="max-w-sm text-xs text-muted-foreground">
+                      {bucket === "working"
+                        ? t.overviewWorkingEmptyDesc
+                        : bucket === "needs-you"
+                          ? t.overviewNeedsYouEmptyDesc
+                          : t.overviewAllQuietDesc}
+                    </p>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                    {hasActiveNarrowing ? (
+                      <Button size="sm" variant="outline" onClick={clearNarrowingFilters}>
+                        {t.overviewClearFilters}
+                      </Button>
+                    ) : null}
+                    {bucket === "needs-you" && snapshot.counts.working > 0 ? (
+                      <Button size="sm" variant="outline" onClick={() => selectBucket("working")}>
+                        {t.overviewGoToWorking(snapshot.counts.working)}
+                      </Button>
+                    ) : null}
+                    {bucket === "working" && snapshot.counts.needsYou > 0 ? (
+                      <Button size="sm" variant="outline" onClick={() => selectBucket("needs-you")}>
+                        {t.overviewGoToNeedsYou}
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="outline" onClick={() => setLayoutMode("projects")}>
+                      {t.overviewViewAllProjects}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void navigate({ to: "/$", params: { _splat: "todos" } })}
+                    >
+                      {t.overviewOpenTodos}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : layout === "split" ? (
+              <div
+                data-testid="overview-split-layout"
+                className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+              >
+                <aside
+                  data-testid="overview-inbox-rail"
+                  data-weft-overview-rail=""
+                  aria-label={t.overviewTitle}
+                  className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-border/70 px-2 py-3 md:w-76 md:border-r lg:w-82"
+                >
+                  {queueGroups.map((group) => (
+                    <section key={group.key} className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between px-2.5 pb-0.5 text-2xs font-medium text-muted-foreground/75">
+                        <span>{group.title}</span>
+                        <span className="font-mono tabular-nums">{group.totalCount}</span>
+                      </div>
+                      <div className="flex flex-col gap-0.5">
+                        {group.items.map((item) => (
+                          <OverviewRailRow
+                            key={item.key}
+                            item={item}
+                            selected={item.key === resolvedSelectedKey}
+                            nowMs={liveNowMs}
+                            showDeviceName={deviceSplit.isSplit}
+                            onSelect={(clicked) => {
+                              const idx = visibleQueueItems.findIndex(
+                                (candidate) => candidate.key === clicked.key,
+                              );
+                              setSelection({
+                                key: clicked.key,
+                                followAttention: false,
+                                ...(idx >= 0 ? { index: idx } : {}),
+                              });
+                              if (
+                                typeof window !== "undefined" &&
+                                typeof window.matchMedia === "function" &&
+                                !window.matchMedia("(min-width: 768px)").matches
+                              ) {
+                                openFullThread(clicked);
+                              }
+                            }}
+                            onStop={handleStopItem}
+                            onSettle={handleSettleItem}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                  {visibleQueueItems.length > 0 ? (
+                    <div className="mt-auto hidden px-2.5 pt-2 text-2xs text-muted-foreground/55 md:block">
+                      {bucket === "working" ? "↑ ↓" : t.overviewKeyHint}
+                    </div>
+                  ) : null}
+                </aside>
+
+                <div className="hidden min-h-0 min-w-0 flex-1 md:flex">
+                  {selectedItem ? (
+                    <OverviewStagePane
+                      item={selectedItem}
+                      showDeviceName={deviceSplit.isSplit}
+                      onOpenFull={openFullThread}
+                      onStop={handleStopItem}
+                      onSettle={handleSettleItem}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ) : layout === "stream" ? (
+              <div
+                data-testid="overview-stream-layout"
+                className="min-h-0 flex-1 overflow-y-auto px-5 py-6 scrollbar-gutter-both sm:px-8"
+              >
+                <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+                  {queueGroups.map((group) => (
+                    <section key={group.key} className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between px-0.5 text-xs font-medium text-muted-foreground/80">
+                        <span>{group.title}</span>
+                        <span className="font-mono tabular-nums">{group.totalCount}</span>
+                      </div>
+                      <div className="overflow-hidden rounded-xl border border-border/80 bg-card/80">
+                        {group.items.map((item) => {
+                          const defaultOpen = isAttentionUrgency(item.urgency);
+                          const expanded = defaultOpen
+                            ? !manuallyCollapsedKeys.has(item.key)
+                            : expandedStreamKeys.has(item.key);
+                          return (
+                            <OverviewStreamRow
+                              key={item.key}
+                              item={item}
+                              expanded={expanded}
+                              nowMs={liveNowMs}
+                              showDeviceName={deviceSplit.isSplit}
+                              onToggleExpand={(k) => toggleStreamExpanded(k, defaultOpen)}
+                              onOpenInSplit={openInSplit}
+                              onOpenFull={openFullThread}
+                              onStop={handleStopItem}
+                              onSettle={handleSettleItem}
+                            />
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ))}
                 </div>
               </div>
             ) : (
-              <div className="flex flex-col gap-7">
-                {snapshot.deviceSections.map((section) => {
-                  const statusLabel =
-                    section.device.status === "offline"
-                      ? t.deviceOffline
-                      : section.device.status === "connecting"
-                        ? t.deviceConnecting
-                        : section.device.status === "outdated"
-                          ? t.deviceOutdated
-                          : null;
-                  return (
-                    <section
-                      key={section.device.environmentId}
-                      data-testid={`overview-device-section-${section.device.environmentId}`}
-                      className="flex flex-col gap-3"
-                    >
-                      <div className="flex items-center gap-2 px-0.5">
-                        <EnvironmentMachineIcon
-                          kind={section.device.machine}
-                          className="size-3.5 text-muted-foreground"
-                        />
-                        <h2 className="text-xs font-medium text-muted-foreground">
-                          {section.device.label}
-                        </h2>
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "size-1.5 rounded-full",
-                            CONNECTION_DOT_CLASS[section.device.status],
-                          )}
-                        />
-                        {statusLabel ? (
-                          <span className="text-2xs text-muted-foreground/75">{statusLabel}</span>
-                        ) : null}
-                        {section.device.primary && deviceSplit.isSplit ? (
-                          <span className="text-2xs text-muted-foreground/65">
-                            {t.primaryDeviceBadge}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {section.projectCards.length > 0 ? (
-                        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-                          {section.projectCards.map((card) => (
-                            <OverviewProjectCardView
-                              key={card.key}
-                              card={card}
-                              nowMs={nowMs}
-                              isZh={isZh}
-                              onOpenThread={openThread}
-                              onNewThread={startThreadInCard}
+              <div
+                data-testid="overview-projects-layout"
+                className="min-h-0 flex-1 overflow-y-auto px-5 py-6 scrollbar-gutter-both sm:px-8"
+              >
+                <div className="mx-auto flex w-full max-w-5xl flex-col gap-7">
+                  {snapshot.deviceSections.map((section) => {
+                    const statusLabel =
+                      section.device.status === "offline"
+                        ? t.deviceOffline
+                        : section.device.status === "connecting"
+                          ? t.deviceConnecting
+                          : section.device.status === "outdated"
+                            ? t.deviceOutdated
+                            : null;
+                    return (
+                      <section
+                        key={section.device.environmentId}
+                        data-testid={`overview-device-section-${section.device.environmentId}`}
+                        className="flex flex-col gap-3"
+                      >
+                        <div className="flex items-center gap-2 px-0.5">
+                          <EnvironmentMachineIcon
+                            kind={section.device.machine}
+                            className="size-3.5 text-muted-foreground"
+                          />
+                          <h2 className="text-xs font-medium text-muted-foreground">
+                            {section.device.label}
+                          </h2>
+                          {section.device.status !== "online" ? (
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                CONNECTION_DOT_CLASS[section.device.status],
+                              )}
                             />
-                          ))}
+                          ) : null}
+                          {statusLabel ? (
+                            <span className="text-2xs text-muted-foreground/75">{statusLabel}</span>
+                          ) : null}
+                          {section.device.primary && deviceSplit.isSplit ? (
+                            <span className="text-2xs text-muted-foreground/65">
+                              {t.primaryDeviceBadge}
+                            </span>
+                          ) : null}
                         </div>
-                      ) : (
-                        <p className="px-1 text-xs text-muted-foreground/75">
-                          {t.noProjectsOnDevice}
-                        </p>
-                      )}
-                    </section>
-                  );
-                })}
+
+                        {section.projectCards.length > 0 ? (
+                          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+                            {section.projectCards.map((card) => (
+                              <OverviewProjectCardView
+                                key={card.key}
+                                card={card}
+                                nowMs={liveNowMs}
+                                onOpenInSplit={openInSplit}
+                                onOpenFull={openFullThread}
+                                onSettle={handleSettleItem}
+                                onNewThread={startThreadInCard}
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="px-1 text-xs text-muted-foreground/75">
+                            {t.noProjectsOnDevice}
+                          </p>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

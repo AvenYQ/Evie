@@ -1,10 +1,14 @@
 import {
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   SourceControlProviderKind,
   ThreadId,
+  TurnItemId,
   type EnvironmentMachineKind,
+  type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -19,11 +23,24 @@ import {
   toggleEvieTodo,
   updateEvieTodo,
 } from "./evieTodoStore";
+import { resolveWeftMessages } from "./i18n";
 import { resolveSidebarDeviceSplit } from "./sidebarDeviceSplit";
 import {
   buildWorkspaceOverviewSnapshot,
+  canRowQuickSettle,
+  canStageSettle,
   classifyOverviewThread,
   computeOverviewNavCounts,
+  extractProjectionLiveSummary,
+  extractShellActivityLine,
+  formatCompactAge,
+  formatElapsedClock,
+  resolveDoneThreadTimestamp,
+  resolveOverviewProvider,
+  resolveOverviewSelectionKey,
+  resolveSelectionAfterRemoval,
+  sortDoneThreads,
+  type OverviewThreadItem,
 } from "./workspaceOverview.logic";
 
 function makeProject(
@@ -245,7 +262,16 @@ describe("workspaceOverview.logic", () => {
       localLastVisitedAtById: {},
       nowIso: "2026-12-14T10:05:00.000Z",
     });
-    expect(navCounts).toEqual({ attention: 1, working: 1, unread: 0, totalActive: 2 });
+    expect(navCounts).toEqual({
+      attention: 1,
+      working: 1,
+      unread: 0,
+      open: 1,
+      needsYou: 1,
+      totalActive: 2,
+      totalOpen: 3,
+    });
+    expect(navCounts.totalActive).toBe(navCounts.needsYou + navCounts.working);
 
     const activeSnapshot = buildWorkspaceOverviewSnapshot({
       devices,
@@ -285,5 +311,664 @@ describe("workspaceOverview.logic", () => {
     expect(allProjectsSnapshot.deviceSections[0]!.projectCards.map((c) => c.project.title)).toEqual(
       ["Pane", "Docs"],
     );
+    expect(activeSnapshot.idleItems.map((i) => i.thread.id)).toEqual([idleThread.id]);
+    // Stale already-read idle threads are excluded from Needs you and All active queues.
+    expect(activeSnapshot.needsYouItems.map((i) => i.thread.id)).toEqual([approvalThread.id]);
+    expect(activeSnapshot.workingItems.map((i) => i.thread.id)).toEqual([workingThread.id]);
+    // Default bucket ("all") shows needs-you followed by running tasks, matching sidebar badge count.
+    expect(activeSnapshot.orderedQueueItems.map((i) => i.thread.id)).toEqual([
+      approvalThread.id,
+      workingThread.id,
+    ]);
+    expect(activeSnapshot.activeCountByDeviceId).toEqual({
+      [mini]: 1,
+      [mbp]: 1,
+    });
+    expect(activeSnapshot.openCountByDeviceId).toEqual({
+      [mini]: 2,
+      [mbp]: 1,
+    });
+    expect(activeSnapshot.needsYouCountByDeviceId).toEqual({
+      [mini]: 1,
+      [mbp]: 0,
+    });
+    expect(activeSnapshot.workingCountByDeviceId).toEqual({
+      [mini]: 0,
+      [mbp]: 1,
+    });
+
+    const needsYouBucketSnapshot = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [miniPane, mbpPane, miniIdle],
+      threads: allThreads,
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: claimed,
+      localLastVisitedAtById: {},
+      filter: "active",
+      bucket: "needs-you",
+      deviceFilter: "all",
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(needsYouBucketSnapshot.orderedQueueItems.map((i) => i.thread.id)).toEqual([
+      approvalThread.id,
+    ]);
+
+    const workingBucketSnapshot = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [miniPane, mbpPane, miniIdle],
+      threads: allThreads,
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: claimed,
+      localLastVisitedAtById: {},
+      filter: "active",
+      bucket: "working",
+      deviceFilter: "all",
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(workingBucketSnapshot.orderedQueueItems.map((i) => i.thread.id)).toEqual([
+      workingThread.id,
+    ]);
+  });
+
+  it("retains reviewed unseen completions until settled and pins a replied Needs-you thread while running", () => {
+    const mini = EnvironmentId.make("env-mini");
+    const devices = resolveSidebarDeviceSplit({
+      environments: [
+        { environmentId: mini, label: "Mac mini", connection: { phase: "connected" } as never },
+      ],
+      primaryEnvironmentId: mini,
+      machineById: new Map<EnvironmentId, EnvironmentMachineKind>([[mini, "mac-mini"]]),
+      projects: [],
+      threads: [],
+    }).allDevices;
+    const proj = makeProject("env-mini", "p-1", "Evie");
+
+    const finishedThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-finished"),
+      projectId: proj.id,
+      title: "Finished run",
+      lastVisitedAt: "2026-12-14T09:50:00.000Z",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        status: "completed",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-14T10:00:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-fin"),
+        status: "completed",
+        requestedAt: "2026-12-14T09:50:00.000Z",
+        startedAt: "2026-12-14T09:50:01.000Z",
+        completedAt: "2026-12-14T10:00:00.000Z",
+        assistantMessageId: MessageId.make("msg-fin"),
+      },
+    });
+    const finishedKey = `${mini}:${finishedThread.id}`;
+
+    // 1. Before visiting, finishedThread is unread and reported in nextReviewedKeys.
+    const initial = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [proj],
+      threads: [finishedThread],
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: new Set(),
+      localLastVisitedAtById: {},
+      filter: "active",
+      bucket: "all",
+      deviceFilter: "all",
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(initial.unreadItems.map((i) => i.thread.id)).toEqual([finishedThread.id]);
+    expect(initial.nextReviewedKeys).toEqual([finishedKey]);
+
+    // 2. After Split Inbox opens it and ThreadVisitWatermark marks it visited, retaining it in
+    // sessionReviewedKeys keeps it visible in unreadItems so the user can review and mark Done.
+    const visitedFinishedThread = {
+      ...finishedThread,
+      lastVisitedAt: "2026-12-14T10:01:00.000Z",
+    };
+    const afterVisit = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [proj],
+      threads: [visitedFinishedThread],
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: new Set(),
+      localLastVisitedAtById: { [finishedKey]: "2026-12-14T10:01:00.000Z" },
+      filter: "active",
+      bucket: "all",
+      deviceFilter: "all",
+      retainedReviewedKeys: new Set(initial.nextReviewedKeys),
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(afterVisit.unreadItems.map((i) => i.thread.id)).toEqual([finishedThread.id]);
+    expect(afterVisit.orderedQueueItems.map((i) => i.thread.id)).toEqual([finishedThread.id]);
+
+    // 3. On a fresh Overview visit (empty retainedReviewedKeys), the already-visited thread is gone.
+    const freshVisit = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [proj],
+      threads: [visitedFinishedThread],
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: new Set(),
+      localLastVisitedAtById: { [finishedKey]: "2026-12-14T10:01:00.000Z" },
+      filter: "active",
+      bucket: "all",
+      deviceFilter: "all",
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(freshVisit.orderedQueueItems).toEqual([]);
+
+    // 4. In Needs-you bucket, replying to the focused thread turns it into working, yet pinning its
+    // key keeps it in orderedQueueItems so the right-hand stage never teleports away.
+    const nowWorking = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-replied"),
+      projectId: proj.id,
+      title: "Replied thread",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        status: "running",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-14T10:02:00.000Z",
+      },
+    });
+    const otherApproval = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-other"),
+      projectId: proj.id,
+      title: "Other approval",
+      hasPendingApprovals: true,
+    });
+    const repliedKey = `${mini}:${nowWorking.id}`;
+    const pinnedSnapshot = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [proj],
+      threads: [nowWorking, otherApproval],
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: new Set(),
+      localLastVisitedAtById: {},
+      filter: "active",
+      bucket: "needs-you",
+      deviceFilter: "all",
+      pinnedNeedsYouKey: repliedKey,
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(pinnedSnapshot.pinnedWorkingItem?.key).toBe(repliedKey);
+    expect(pinnedSnapshot.orderedQueueItems.map((i) => i.key)).toEqual([
+      `${mini}:${otherApproval.id}`,
+      repliedKey,
+    ]);
+    expect(pinnedSnapshot.counts.needsYou).toBe(1);
+    expect(pinnedSnapshot.counts.working).toBe(1);
+    expect(pinnedSnapshot.counts.totalActive).toBe(2);
+  });
+
+  it("normalizes provider families and builds honest cross-filter project/provider options", () => {
+    const mini = EnvironmentId.make("env-mini");
+    const devices = resolveSidebarDeviceSplit({
+      environments: [
+        { environmentId: mini, label: "Mac mini", connection: { phase: "connected" } as never },
+      ],
+      primaryEnvironmentId: mini,
+      machineById: new Map<EnvironmentId, EnvironmentMachineKind>([[mini, "mac-mini"]]),
+      projects: [],
+      threads: [],
+    }).allDevices;
+
+    const projAlpha = makeProject("env-mini", "p-alpha", "Alpha");
+    const projBeta = makeProject("env-mini", "p-beta", "Beta");
+
+    const tClaudeAlpha = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-claude-a"),
+      projectId: projAlpha.id,
+      title: "Claude on Alpha",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      hasPendingApprovals: true,
+    });
+    const tCodexAlpha = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-codex-a"),
+      projectId: projAlpha.id,
+      title: "Codex on Alpha",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      hasPendingApprovals: true,
+    });
+    const tCodexBeta = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-codex-b"),
+      projectId: projBeta.id,
+      title: "Codex on Beta",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      hasPendingApprovals: true,
+    });
+    const tAntigravityBeta = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-agy-b"),
+      projectId: projBeta.id,
+      title: "Antigravity on Beta",
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      hasPendingApprovals: true,
+    });
+
+    expect(resolveOverviewProvider(tClaudeAlpha)).toEqual({ id: "claude", label: "Claude" });
+    expect(resolveOverviewProvider(tCodexAlpha)).toEqual({ id: "codex", label: "Codex" });
+    expect(resolveOverviewProvider(tAntigravityBeta)).toEqual({
+      id: "antigravity",
+      label: "Antigravity",
+    });
+    expect(
+      resolveOverviewProvider({
+        providerInstanceId: ProviderInstanceId.make("pi-cli"),
+        runtime: null,
+      }),
+    ).toEqual({ id: "pi", label: "Pi" });
+    expect(
+      resolveOverviewProvider({
+        providerInstanceId: ProviderInstanceId.make("myCustom_agent"),
+        runtime: null,
+      }),
+    ).toEqual({ id: "mycustom_agent", label: "My Custom Agent" });
+
+    const allThreads = [tClaudeAlpha, tCodexAlpha, tCodexBeta, tAntigravityBeta];
+
+    // Filtering by provider=codex narrows rows while keeping both projects visible in project options
+    // and keeping all providers visible in provider options.
+    const byProvider = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [projAlpha, projBeta],
+      threads: allThreads,
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: new Set(),
+      localLastVisitedAtById: {},
+      filter: "active",
+      bucket: "needs-you",
+      deviceFilter: "all",
+      providerFilter: "codex",
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(byProvider.orderedQueueItems.map((i) => i.thread.id)).toEqual([
+      tCodexAlpha.id,
+      tCodexBeta.id,
+    ]);
+    expect(byProvider.projectFilterOptions.map((o) => [o.title, o.count])).toEqual([
+      ["Alpha", 1],
+      ["Beta", 1],
+    ]);
+    expect(byProvider.providerFilterOptions.map((o) => [o.id, o.count])).toEqual([
+      ["codex", 2],
+      ["antigravity", 1],
+      ["claude", 1],
+    ]);
+
+    // Filtering by project=Alpha narrows provider counts to Alpha's two providers (Claude + Codex).
+    const byProject = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [projAlpha, projBeta],
+      threads: allThreads,
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: new Set(),
+      localLastVisitedAtById: {},
+      filter: "active",
+      bucket: "needs-you",
+      deviceFilter: "all",
+      projectFilter: `${mini}:${projAlpha.id}`,
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(byProject.orderedQueueItems.map((i) => i.thread.id)).toEqual([
+      tClaudeAlpha.id,
+      tCodexAlpha.id,
+    ]);
+    expect(byProject.providerFilterOptions.map((o) => [o.id, o.count])).toEqual([
+      ["claude", 1],
+      ["codex", 1],
+    ]);
+  });
+
+  it("exposes settle eligibility and advances selection to immediate neighbor on settle", () => {
+    expect(canRowQuickSettle("unread")).toBe(true);
+    expect(canRowQuickSettle("idle")).toBe(true);
+    expect(canRowQuickSettle("failed")).toBe(true);
+    expect(canRowQuickSettle("working")).toBe(false);
+    expect(canRowQuickSettle("approval")).toBe(false);
+    expect(canStageSettle("working")).toBe(false);
+    expect(canStageSettle("idle")).toBe(true);
+    expect(canStageSettle("failed")).toBe(true);
+    expect(canStageSettle("approval")).toBe(true);
+
+    const mini = EnvironmentId.make("env-mini");
+    const device = {
+      environmentId: mini,
+      label: "Mac mini",
+      machine: "mac-mini" as const,
+      primary: true,
+      status: "online" as const,
+    };
+    const mk = (id: string, urgency: OverviewThreadItem["urgency"]): OverviewThreadItem => ({
+      key: `${mini}:${id}`,
+      thread: makeThreadFixture({
+        environmentId: mini,
+        id: ThreadId.make(id),
+        projectId: ProjectId.make("p-1"),
+        title: id,
+      }),
+      urgency,
+      project: null,
+      device,
+      workingStartedAt: null,
+      sortTimestampMs: 1000,
+    });
+    const workA = mk("work-a", "working");
+    const idleB = mk("idle-b", "idle");
+    const idleC = mk("idle-c", "idle");
+    const orderedItems = [workA, idleB, idleC];
+
+    // Settling a middle item advances to its next neighbor instead of jumping to queue head.
+    expect(
+      resolveSelectionAfterRemoval({
+        removedKey: idleB.key,
+        currentSelectedKey: idleB.key,
+        orderedItems,
+      }),
+    ).toEqual({ key: idleC.key, followAttention: false, index: 1 });
+
+    // Settling the last item steps back to the previous neighbor.
+    expect(
+      resolveSelectionAfterRemoval({
+        removedKey: idleC.key,
+        currentSelectedKey: idleC.key,
+        orderedItems,
+      }),
+    ).toEqual({ key: idleB.key, followAttention: false, index: 1 });
+
+    // Settling a non-selected item leaves current focus untouched.
+    expect(
+      resolveSelectionAfterRemoval({
+        removedKey: idleC.key,
+        currentSelectedKey: workA.key,
+        orderedItems,
+      }),
+    ).toBeNull();
+  });
+
+  it("derives split-inbox selection with attention auto-advance and working-focus preservation", () => {
+    const mini = EnvironmentId.make("env-mini");
+    const device = {
+      environmentId: mini,
+      label: "Mac mini",
+      machine: "mac-mini" as const,
+      primary: true,
+      status: "online" as const,
+    };
+    const mkItem = (id: string, urgency: OverviewThreadItem["urgency"]): OverviewThreadItem => ({
+      key: `${mini}:${id}`,
+      thread: makeThreadFixture({
+        environmentId: mini,
+        id: ThreadId.make(id),
+        projectId: ProjectId.make("p-1"),
+        title: id,
+      }),
+      urgency,
+      project: null,
+      device,
+      workingStartedAt: null,
+      sortTimestampMs: 1000,
+    });
+
+    const attA = mkItem("att-a", "approval");
+    const attB = mkItem("att-b", "input");
+    const workC = mkItem("work-c", "working");
+    const doneD = mkItem("done-d", "unread");
+
+    // Empty queue → null.
+    expect(
+      resolveOverviewSelectionKey({ selection: null, attentionItems: [], orderedItems: [] }),
+    ).toBeNull();
+
+    // Default (no explicit pick) picks top of ordered queue.
+    expect(
+      resolveOverviewSelectionKey({
+        selection: null,
+        attentionItems: [attA, attB],
+        orderedItems: [attA, attB, workC],
+      }),
+    ).toBe(attA.key);
+
+    // Explicit attention pick stays put while still awaiting.
+    expect(
+      resolveOverviewSelectionKey({
+        selection: { key: attB.key, followAttention: true },
+        attentionItems: [attA, attB],
+        orderedItems: [attA, attB, workC],
+      }),
+    ).toBe(attB.key);
+
+    // Replying/approving the open thread moves it to working inside orderedItems,
+    // and selection stays locked on it instead of yanking the user away.
+    expect(
+      resolveOverviewSelectionKey({
+        selection: { key: attB.key, followAttention: true },
+        attentionItems: [attA],
+        orderedItems: [attA, workC, attB],
+      }),
+    ).toBe(attB.key);
+
+    // Once the open thread actually leaves orderedItems (e.g. settled), fall back to queue head.
+    expect(
+      resolveOverviewSelectionKey({
+        selection: { key: attB.key, followAttention: true },
+        attentionItems: [],
+        orderedItems: [workC, doneD],
+      }),
+    ).toBe(workC.key);
+
+    // Explicit focus on a working item is NOT yanked when a new approval arrives on top.
+    expect(
+      resolveOverviewSelectionKey({
+        selection: { key: workC.key, followAttention: false },
+        attentionItems: [attA],
+        orderedItems: [attA, workC, doneD],
+      }),
+    ).toBe(workC.key);
+
+    // When the focused item leaves the bucket (e.g. user replied and it moved to working),
+    // advance to the item now occupying its former slot index instead of jumping back to index 0.
+    const idleE = mkItem("idle-e", "idle");
+    const idleF = mkItem("idle-f", "idle");
+    expect(
+      resolveOverviewSelectionKey({
+        selection: { key: doneD.key, followAttention: false, index: 1 },
+        attentionItems: [],
+        orderedItems: [workC, idleE, idleF],
+      }),
+    ).toBe(idleE.key);
+
+    // When the focused last item leaves the bucket, clamp to the new last item.
+    expect(
+      resolveOverviewSelectionKey({
+        selection: { key: idleF.key, followAttention: false, index: 2 },
+        attentionItems: [],
+        orderedItems: [workC, idleE],
+      }),
+    ).toBe(idleE.key);
+  });
+
+  it("formats elapsed clocks and compact ages accurately in EN and ZH", () => {
+    const en = resolveWeftMessages("en");
+    const zh = resolveWeftMessages("zh");
+    const baseMs = Date.parse("2026-12-14T10:00:00.000Z");
+
+    expect(formatElapsedClock(null, baseMs)).toBeNull();
+    expect(formatElapsedClock("not-a-date", baseMs)).toBeNull();
+    expect(formatElapsedClock("2026-12-14T10:00:05.000Z", baseMs)).toBe("00:00");
+    expect(formatElapsedClock("2026-12-14T09:55:28.000Z", baseMs)).toBe("04:32");
+    expect(formatElapsedClock("2026-12-14T08:57:51.000Z", baseMs)).toBe("1:02:09");
+
+    expect(formatCompactAge(0, baseMs, en)).toBe("");
+    expect(formatCompactAge(baseMs - 20_000, baseMs, en)).toBe("now");
+    expect(formatCompactAge(baseMs - 20_000, baseMs, zh)).toBe("刚刚");
+    expect(formatCompactAge(baseMs - 5 * 60_000, baseMs, en)).toBe("5m");
+    expect(formatCompactAge(baseMs - 5 * 60_000, baseMs, zh)).toBe("5分");
+    expect(formatCompactAge(baseMs - 3 * 3_600_000, baseMs, en)).toBe("3h");
+    expect(formatCompactAge(baseMs - 3 * 3_600_000, baseMs, zh)).toBe("3时");
+    expect(formatCompactAge(baseMs - 2 * 86_400_000, baseMs, en)).toBe("2d");
+    expect(formatCompactAge(baseMs - 2 * 86_400_000, baseMs, zh)).toBe("2天");
+  });
+
+  it("extracts localized shell activity lines across urgency and goal/subagent signals", () => {
+    const en = resolveWeftMessages("en");
+    const zh = resolveWeftMessages("zh");
+    const mini = EnvironmentId.make("env-mini");
+
+    const subApproval = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-sub-app"),
+      projectId: ProjectId.make("p-1"),
+      pendingSubagentRequest: "approval",
+    });
+    expect(extractShellActivityLine(subApproval, "approval", en)).toBe(
+      "Subagent awaiting approval",
+    );
+    expect(extractShellActivityLine(subApproval, "approval", zh)).toBe("子智能体等待审批放行");
+
+    const goalWorking = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-goal"),
+      projectId: ProjectId.make("p-1"),
+      goal: { objective: "Verify `overview` multi-theme CSS", status: "active" },
+    });
+    expect(extractShellActivityLine(goalWorking, "working", en)).toBe(
+      "Verify overview multi-theme CSS",
+    );
+
+    const swarmWorking = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-swarm"),
+      projectId: ProjectId.make("p-1"),
+      runningSubagentCount: 3,
+    });
+    expect(extractShellActivityLine(swarmWorking, "working", en)).toBe("3 subagents working");
+    expect(extractShellActivityLine(swarmWorking, "working", zh)).toBe("3 个子智能体并行协作中");
+
+    const planUnread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-plan"),
+      projectId: ProjectId.make("p-1"),
+      hasActionableProposedPlan: true,
+    });
+    expect(extractShellActivityLine(planUnread, "unread", zh)).toBe("已生成执行计划，待确认");
+  });
+
+  it("extracts projection live verbs, latest assistant text, and diff totals", () => {
+    const en = resolveWeftMessages("en");
+    const runId = RunId.make("run-1");
+    const baseProjection = {
+      thread: makeThreadFixture({
+        environmentId: EnvironmentId.make("env-mini"),
+        id: ThreadId.make("t-live"),
+        projectId: ProjectId.make("p-1"),
+      }),
+      runs: [{ id: runId }],
+      turnItems: [
+        {
+          id: TurnItemId.make("i-1"),
+          runId,
+          type: "assistant_message",
+          text: "Checked all six themes and verified the CSS cascade.",
+          streaming: false,
+        },
+        {
+          id: TurnItemId.make("i-2"),
+          runId,
+          type: "file_change",
+          fileName: "apps/web/src/weft/WorkspaceOverviewPage.tsx",
+          additions: 42,
+          deletions: 7,
+        },
+        {
+          id: TurnItemId.make("i-3"),
+          runId,
+          type: "command_execution",
+          input: "vp test run src/weft/workspaceOverview.evie.test.ts",
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const workingSummary = extractProjectionLiveSummary(baseProjection, "working", en);
+    expect(workingSummary).toEqual({
+      verb: "Running vp test run src/weft/workspaceOverview.evie.test.ts",
+      latestAssistantText: "Checked all six themes and verified the CSS cascade.",
+      diffAdditions: 42,
+      diffDeletions: 7,
+      hasDiff: true,
+    });
+
+    const unreadSummary = extractProjectionLiveSummary(baseProjection, "unread", en);
+    expect(unreadSummary?.verb).toBe("Checked all six themes and verified the CSS cascade.");
+  });
+
+  it("sorts completed threads by real last task activity instead of manual click-to-settle order", () => {
+    const mini = EnvironmentId.make("env-mini");
+    const oldChatSettledLast = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-nov25"),
+      projectId: ProjectId.make("p-1"),
+      title: "Nov 25 old thread settled last",
+      createdAt: "2026-11-25T07:36:00.000Z",
+      updatedAt: "2026-12-18T06:37:41.000Z",
+      settledOverride: "settled",
+      settledAt: "2026-12-18T06:37:41.000Z",
+      latestRun: {
+        runId: RunId.make("run-old"),
+        status: "completed",
+        requestedAt: "2026-11-25T13:40:00.000Z",
+        startedAt: "2026-11-25T13:40:01.000Z",
+        completedAt: "2026-11-25T13:42:36.000Z",
+        assistantMessageId: MessageId.make("msg-old"),
+      },
+    });
+    const todayChatSettledFirst = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-dec18"),
+      projectId: ProjectId.make("p-1"),
+      title: "Dec 18 recent thread settled first",
+      createdAt: "2026-12-18T01:45:00.000Z",
+      updatedAt: "2026-12-18T06:37:20.000Z",
+      settledOverride: "settled",
+      settledAt: "2026-12-18T06:37:20.000Z",
+      latestRun: {
+        runId: RunId.make("run-new"),
+        status: "completed",
+        requestedAt: "2026-12-18T04:30:00.000Z",
+        startedAt: "2026-12-18T04:30:01.000Z",
+        completedAt: "2026-12-18T04:35:08.000Z",
+        assistantMessageId: MessageId.make("msg-new"),
+      },
+    });
+    const emptyOldChat = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-empty-nov20"),
+      projectId: ProjectId.make("p-1"),
+      title: "Empty Nov 20 chat settled today",
+      createdAt: "2026-11-20T09:00:00.000Z",
+      updatedAt: "2026-12-18T06:37:50.000Z",
+      settledOverride: "settled",
+      settledAt: "2026-12-18T06:37:50.000Z",
+    });
+
+    expect(resolveDoneThreadTimestamp(todayChatSettledFirst)).toBe("2026-12-18T04:35:08.000Z");
+    expect(resolveDoneThreadTimestamp(oldChatSettledLast)).toBe("2026-11-25T13:42:36.000Z");
+    expect(resolveDoneThreadTimestamp(emptyOldChat)).toBe("2026-11-20T09:00:00.000Z");
+
+    expect(
+      sortDoneThreads([emptyOldChat, oldChatSettledLast, todayChatSettledFirst]).map((t) => t.id),
+    ).toEqual([todayChatSettledFirst.id, oldChatSettledLast.id, emptyOldChat.id]);
   });
 });

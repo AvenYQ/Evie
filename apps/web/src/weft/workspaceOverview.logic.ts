@@ -5,7 +5,7 @@ import {
   resolveThreadListRowStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
 import {
   filterSidebarV2VisibleThreads,
@@ -14,7 +14,37 @@ import {
 } from "../components/Sidebar.logic";
 import { isSidebarThreadClaimed } from "../product/sidebarThreadClaims";
 import type { Project } from "../types";
+import type { WeftMessages } from "./i18n";
 import type { SidebarSplitDevice } from "./sidebarDeviceSplit";
+
+export type OverviewActivityMessages = Pick<
+  WeftMessages,
+  | "overviewActSubagentApproval"
+  | "overviewActSubagentInput"
+  | "overviewActRateLimited"
+  | "overviewActRunFailed"
+  | "overviewActAwaitingApproval"
+  | "overviewActAwaitingInput"
+  | "overviewActGuestRequest"
+  | "overviewActSubagentsWorking"
+  | "overviewActWaitingDelegated"
+  | "overviewActWorking"
+  | "overviewActPlanReady"
+  | "overviewActFinishedTurn"
+  | "overviewActRunningCmd"
+  | "overviewActEditingFile"
+  | "overviewActSearchingPattern"
+  | "overviewActSearchingWorkspace"
+  | "overviewActSearchingWebQuery"
+  | "overviewActSearchingWeb"
+  | "overviewActSubagentProgress"
+  | "overviewActRunningTool"
+  | "overviewActThinking"
+  | "overviewAgeNow"
+  | "overviewAgeMinutes"
+  | "overviewAgeHours"
+  | "overviewAgeDays"
+>;
 
 export type OverviewThreadUrgency =
   | "approval"
@@ -27,11 +57,31 @@ export type OverviewThreadUrgency =
 
 export type OverviewFilterMode = "active" | "attention" | "all-projects";
 
+export type OverviewLayoutMode = "split" | "stream" | "projects";
+
+export type OverviewQueueBucket = "all" | "needs-you" | "working";
+
+export interface OverviewProjectFilterOption {
+  readonly key: string;
+  readonly title: string;
+  readonly deviceLabel: string;
+  readonly count: number;
+}
+
+export interface OverviewProviderFilterOption {
+  readonly id: string;
+  readonly label: string;
+  readonly count: number;
+}
+
 export interface OverviewStatusCounts {
   readonly attention: number;
   readonly working: number;
   readonly unread: number;
+  readonly open: number;
+  readonly needsYou: number;
   readonly totalActive: number;
+  readonly totalOpen: number;
 }
 
 export interface OverviewThreadItem {
@@ -62,7 +112,31 @@ export interface OverviewDeviceSection {
 export interface WorkspaceOverviewSnapshot {
   readonly counts: OverviewStatusCounts;
   readonly attentionItems: ReadonlyArray<OverviewThreadItem>;
+  readonly workingItems: ReadonlyArray<OverviewThreadItem>;
+  readonly unreadItems: ReadonlyArray<OverviewThreadItem>;
+  readonly idleItems: ReadonlyArray<OverviewThreadItem>;
+  /** Unsettled threads awaiting human attention or unseen-completion review (excludes idle and working). */
+  readonly needsYouItems: ReadonlyArray<OverviewThreadItem>;
+  /** Currently selected thread kept visible in Needs-you after transitioning to working so the stage never jumps away. */
+  readonly pinnedWorkingItem: OverviewThreadItem | null;
+  /** Keys that should stay in sessionReviewedKeys so ThreadVisitWatermark doesn't vanish an unread thread mid-review. */
+  readonly nextReviewedKeys: ReadonlyArray<string>;
+  readonly orderedQueueItems: ReadonlyArray<OverviewThreadItem>;
+  readonly activeCountByDeviceId: Readonly<Record<string, number>>;
+  readonly openCountByDeviceId: Readonly<Record<string, number>>;
+  readonly needsYouCountByDeviceId: Readonly<Record<string, number>>;
+  readonly workingCountByDeviceId: Readonly<Record<string, number>>;
+  readonly projectFilterOptions: ReadonlyArray<OverviewProjectFilterOption>;
+  readonly providerFilterOptions: ReadonlyArray<OverviewProviderFilterOption>;
   readonly deviceSections: ReadonlyArray<OverviewDeviceSection>;
+}
+
+export interface OverviewLiveSummary {
+  readonly verb: string;
+  readonly latestAssistantText: string | null;
+  readonly diffAdditions: number;
+  readonly diffDeletions: number;
+  readonly hasDiff: boolean;
 }
 
 const URGENCY_RANK: Readonly<Record<OverviewThreadUrgency, number>> = {
@@ -83,6 +157,16 @@ export function isAttentionUrgency(urgency: OverviewThreadUrgency): boolean {
 
 export function isActiveUrgency(urgency: OverviewThreadUrgency): boolean {
   return urgency !== "idle";
+}
+
+/** Row-level hover quick-settle applies to finished, read, or failed items (avoiding accidental settles on live approvals). */
+export function canRowQuickSettle(urgency: OverviewThreadUrgency): boolean {
+  return urgency === "unread" || urgency === "idle" || urgency === "failed";
+}
+
+/** Stage header, inline panel, and keyboard triage allow settling any non-working thread. */
+export function canStageSettle(urgency: OverviewThreadUrgency): boolean {
+  return urgency !== "working";
 }
 
 export function classifyOverviewThread(
@@ -118,24 +202,130 @@ export function classifyOverviewThread(
   }
 }
 
+/** Canonical provider family key + short label for cross-device Overview filtering. */
+export function resolveOverviewProvider(
+  thread: Pick<EnvironmentThreadShell, "providerInstanceId" | "runtime">,
+  fallbackLabel = "",
+): { readonly id: string; readonly label: string } {
+  const raw = (thread.runtime?.providerName ?? thread.providerInstanceId ?? "").trim();
+  const lower = raw.toLowerCase();
+  if (lower.includes("claude")) return { id: "claude", label: "Claude" };
+  if (lower.includes("codex")) return { id: "codex", label: "Codex" };
+  if (lower.includes("antigravity")) return { id: "antigravity", label: "Antigravity" };
+  if (lower.includes("cursor")) return { id: "cursor", label: "Cursor" };
+  if (lower.includes("opencode")) return { id: "opencode", label: "OpenCode" };
+  if (lower.includes("kiro")) return { id: "kiro", label: "Kiro" };
+  if (lower.includes("grok")) return { id: "grok", label: "Grok Build" };
+  if (lower === "pi" || lower.startsWith("pi-") || lower.startsWith("pi_")) {
+    return { id: "pi", label: "Pi" };
+  }
+  if (!raw) return { id: "other", label: fallbackLabel };
+  const label = raw
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return { id: lower, label };
+}
+
 function emptyCounts(): OverviewStatusCounts {
-  return { attention: 0, working: 0, unread: 0, totalActive: 0 };
+  return {
+    attention: 0,
+    working: 0,
+    unread: 0,
+    open: 0,
+    needsYou: 0,
+    totalActive: 0,
+    totalOpen: 0,
+  };
 }
 
 function addUrgencyToCounts(
-  counts: { attention: number; working: number; unread: number; totalActive: number },
+  counts: {
+    attention: number;
+    working: number;
+    unread: number;
+    open: number;
+    needsYou: number;
+    totalActive: number;
+    totalOpen: number;
+  },
   urgency: OverviewThreadUrgency,
 ): void {
+  counts.totalOpen += 1;
   if (isAttentionUrgency(urgency)) {
     counts.attention += 1;
+    counts.needsYou += 1;
     counts.totalActive += 1;
   } else if (urgency === "working") {
     counts.working += 1;
     counts.totalActive += 1;
   } else if (urgency === "unread") {
     counts.unread += 1;
+    counts.needsYou += 1;
     counts.totalActive += 1;
+  } else {
+    counts.open += 1;
   }
+}
+
+/**
+ * Returns a settled thread's real last task activity timestamp (latest user message or run),
+ * falling back to createdAt rather than settledAt/updatedAt so manually settling an old
+ * thread today never stamps it as today or floats it above recent work.
+ */
+export function resolveDoneThreadTimestamp(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "latestUserMessageAt" | "latestRun" | "createdAt" | "settledAt" | "updatedAt"
+  >,
+): string | null {
+  let latest: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  for (const candidate of [
+    thread.latestUserMessageAt,
+    thread.latestRun?.requestedAt,
+    thread.latestRun?.startedAt,
+    thread.latestRun?.completedAt,
+  ]) {
+    if (candidate == null) continue;
+    const parsed = Date.parse(candidate);
+    if (!Number.isNaN(parsed) && parsed > latestMs) {
+      latest = candidate;
+      latestMs = parsed;
+    }
+  }
+  if (latest !== null) return latest;
+  for (const fallback of [thread.createdAt, thread.settledAt, thread.updatedAt]) {
+    if (fallback != null && !Number.isNaN(Date.parse(fallback))) return fallback;
+  }
+  return null;
+}
+
+export function sortDoneThreads<
+  T extends Pick<
+    EnvironmentThreadShell,
+    "id" | "latestUserMessageAt" | "latestRun" | "createdAt" | "settledAt" | "updatedAt"
+  >,
+>(threads: ReadonlyArray<T>): T[] {
+  return threads
+    .map((thread) => {
+      const activityTs = resolveDoneThreadTimestamp(thread);
+      const activityMs = activityTs === null ? 0 : Date.parse(activityTs);
+      const settledMs = thread.settledAt != null ? Date.parse(thread.settledAt) : 0;
+      return {
+        thread,
+        activityMs: Number.isNaN(activityMs) ? 0 : activityMs,
+        settledMs: Number.isNaN(settledMs) ? 0 : settledMs,
+      };
+    })
+    .toSorted(
+      (left, right) =>
+        right.activityMs - left.activityMs ||
+        right.settledMs - left.settledMs ||
+        (left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0),
+    )
+    .map(({ thread }) => thread);
 }
 
 function threadSortMs(thread: EnvironmentThreadShell): number {
@@ -166,7 +356,15 @@ export function computeOverviewNavCounts(input: {
 }): OverviewStatusCounts {
   const now = input.nowIso ?? new Date().toISOString();
   const visible = filterSidebarV2VisibleThreads(input.threads, null, input.delegatedUnderParent);
-  const counts = { attention: 0, working: 0, unread: 0, totalActive: 0 };
+  const counts = {
+    attention: 0,
+    working: 0,
+    unread: 0,
+    open: 0,
+    needsYou: 0,
+    totalActive: 0,
+    totalOpen: 0,
+  };
   for (const thread of visible) {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     if (isSidebarThreadClaimed(input.claimedThreadKeys, thread.environmentId, key)) continue;
@@ -187,9 +385,26 @@ export function buildWorkspaceOverviewSnapshot(input: {
   readonly localLastVisitedAtById: Readonly<Record<string, string>>;
   readonly filter: OverviewFilterMode;
   readonly deviceFilter: EnvironmentId | "all";
+  readonly bucket?: OverviewQueueBucket;
+  readonly projectFilter?: string | null;
+  readonly providerFilter?: string | null;
+  /** Unsettled keys previously seen as unread in this Overview mount so viewing them in Split Inbox doesn't vanish them before settling. */
+  readonly retainedReviewedKeys?: ReadonlySet<string>;
+  /** Currently viewed thread key pinned inside the Needs-you bucket even after the user replies and it starts working. */
+  readonly pinnedNeedsYouKey?: string | null;
+  readonly scratchProjectLabel?: string;
+  readonly otherProviderLabel?: string;
   readonly nowIso?: string;
 }): WorkspaceOverviewSnapshot {
   const now = input.nowIso ?? new Date().toISOString();
+  const activeBucket = input.bucket ?? "all";
+  const projectFilter = input.projectFilter ?? null;
+  const providerFilter = input.providerFilter ?? null;
+  const retainedReviewedKeys = input.retainedReviewedKeys;
+  const pinnedNeedsYouKey = activeBucket === "needs-you" ? (input.pinnedNeedsYouKey ?? null) : null;
+  const scratchLabel = input.scratchProjectLabel ?? "Quick Chats";
+  const otherProviderLabel = input.otherProviderLabel ?? "";
+
   const deviceById = new Map(
     input.devices.map((device) => [device.environmentId, device] as const),
   );
@@ -209,21 +424,109 @@ export function buildWorkspaceOverviewSnapshot(input: {
     return true;
   });
 
-  const globalCounts = { attention: 0, working: 0, unread: 0, totalActive: 0 };
+  const globalCounts = {
+    attention: 0,
+    working: 0,
+    unread: 0,
+    open: 0,
+    needsYou: 0,
+    totalActive: 0,
+    totalOpen: 0,
+  };
+  const activeCountByDeviceId: Record<string, number> = {};
+  const openCountByDeviceId: Record<string, number> = {};
+  const needsYouCountByDeviceId: Record<string, number> = {};
+  const workingCountByDeviceId: Record<string, number> = {};
+  for (const device of input.devices) {
+    activeCountByDeviceId[device.environmentId] = 0;
+    openCountByDeviceId[device.environmentId] = 0;
+    needsYouCountByDeviceId[device.environmentId] = 0;
+    workingCountByDeviceId[device.environmentId] = 0;
+  }
+
+  const projectCountsForMenu = new Map<
+    string,
+    { title: string; deviceLabel: string; count: number }
+  >();
+  const providerCountsForMenu = new Map<string, { label: string; count: number }>();
+
   const itemsByProjectKey = new Map<string, OverviewThreadItem[]>();
   const attentionItems: OverviewThreadItem[] = [];
+  const workingItems: OverviewThreadItem[] = [];
+  const unreadItems: OverviewThreadItem[] = [];
+  const idleItems: OverviewThreadItem[] = [];
+  const nextReviewedKeys: string[] = [];
+  let pinnedWorkingItem: OverviewThreadItem | null = null;
 
   for (const thread of visibleThreads) {
     const device = deviceById.get(thread.environmentId);
     if (!device) continue;
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-    const urgency = classifyOverviewThread(thread, input.localLastVisitedAtById);
+    const rawUrgency = classifyOverviewThread(thread, input.localLastVisitedAtById);
+    const retainedAsUnread = rawUrgency === "idle" && retainedReviewedKeys?.has(key) === true;
+    const urgency: OverviewThreadUrgency = retainedAsUnread ? "unread" : rawUrgency;
+    if (rawUrgency === "unread" || retainedAsUnread) {
+      nextReviewedKeys.push(key);
+    }
+    const provider = resolveOverviewProvider(thread, otherProviderLabel);
+    const projectKey = `${thread.environmentId}:${thread.projectId}`;
+    const project = projectByKey.get(projectKey) ?? null;
+
     addUrgencyToCounts(globalCounts, urgency);
+    openCountByDeviceId[thread.environmentId] =
+      (openCountByDeviceId[thread.environmentId] ?? 0) + 1;
+    if (urgency === "working") {
+      workingCountByDeviceId[thread.environmentId] =
+        (workingCountByDeviceId[thread.environmentId] ?? 0) + 1;
+    } else if (isAttentionUrgency(urgency) || urgency === "unread") {
+      needsYouCountByDeviceId[thread.environmentId] =
+        (needsYouCountByDeviceId[thread.environmentId] ?? 0) + 1;
+    }
+    if (isActiveUrgency(urgency)) {
+      activeCountByDeviceId[thread.environmentId] =
+        (activeCountByDeviceId[thread.environmentId] ?? 0) + 1;
+    }
 
     if (input.deviceFilter !== "all" && thread.environmentId !== input.deviceFilter) continue;
 
-    const projectKey = `${thread.environmentId}:${thread.projectId}`;
-    const project = projectByKey.get(projectKey) ?? null;
+    const isPinnedWorking =
+      pinnedNeedsYouKey !== null && key === pinnedNeedsYouKey && urgency === "working";
+    const matchesBucket =
+      input.filter === "all-projects" ||
+      (activeBucket === "all"
+        ? isActiveUrgency(urgency)
+        : activeBucket === "working"
+          ? urgency === "working"
+          : isAttentionUrgency(urgency) || urgency === "unread" || isPinnedWorking);
+
+    if (matchesBucket) {
+      // Honest cross-filter counts: project counts apply providerFilter (not projectFilter);
+      // provider counts apply projectFilter (not providerFilter).
+      if (providerFilter === null || provider.id === providerFilter) {
+        const prev = projectCountsForMenu.get(projectKey);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          projectCountsForMenu.set(projectKey, {
+            title: project ? (project.isScratch ? scratchLabel : project.title) : scratchLabel,
+            deviceLabel: device.label,
+            count: 1,
+          });
+        }
+      }
+      if (projectFilter === null || projectKey === projectFilter) {
+        const prev = providerCountsForMenu.get(provider.id);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          providerCountsForMenu.set(provider.id, { label: provider.label, count: 1 });
+        }
+      }
+    }
+
+    if (projectFilter !== null && projectKey !== projectFilter) continue;
+    if (providerFilter !== null && provider.id !== providerFilter) continue;
+
     const item: OverviewThreadItem = {
       key,
       thread,
@@ -236,6 +539,15 @@ export function buildWorkspaceOverviewSnapshot(input: {
 
     if (isAttentionUrgency(urgency)) {
       attentionItems.push(item);
+    } else if (urgency === "working") {
+      workingItems.push(item);
+      if (isPinnedWorking) {
+        pinnedWorkingItem = item;
+      }
+    } else if (urgency === "unread") {
+      unreadItems.push(item);
+    } else {
+      idleItems.push(item);
     }
 
     const bucket = itemsByProjectKey.get(projectKey);
@@ -244,6 +556,37 @@ export function buildWorkspaceOverviewSnapshot(input: {
   }
 
   attentionItems.sort(compareOverviewItems);
+  workingItems.sort(compareOverviewItems);
+  unreadItems.sort(compareOverviewItems);
+  idleItems.sort(compareOverviewItems);
+
+  const needsYouItems: ReadonlyArray<OverviewThreadItem> = [...attentionItems, ...unreadItems];
+
+  const orderedQueueItems: ReadonlyArray<OverviewThreadItem> =
+    input.filter === "attention"
+      ? attentionItems
+      : activeBucket === "working"
+        ? workingItems
+        : activeBucket === "needs-you"
+          ? pinnedWorkingItem
+            ? [...needsYouItems, pinnedWorkingItem]
+            : needsYouItems
+          : [...attentionItems, ...unreadItems, ...workingItems];
+
+  const projectFilterOptions: ReadonlyArray<OverviewProjectFilterOption> = [
+    ...projectCountsForMenu.entries(),
+  ]
+    .map(([key, value]) => ({ key, ...value }))
+    .toSorted((left, right) => right.count - left.count || left.title.localeCompare(right.title));
+
+  const providerFilterOptions: ReadonlyArray<OverviewProviderFilterOption> =
+    providerCountsForMenu.size > 1 || providerFilter !== null
+      ? [...providerCountsForMenu.entries()]
+          .map(([id, value]) => ({ id, ...value }))
+          .toSorted(
+            (left, right) => right.count - left.count || left.label.localeCompare(right.label),
+          )
+      : [];
 
   const activeDevices =
     input.deviceFilter === "all"
@@ -253,9 +596,20 @@ export function buildWorkspaceOverviewSnapshot(input: {
   const deviceSections: OverviewDeviceSection[] = [];
   for (const device of activeDevices) {
     const deviceProjects = input.projects.filter(
-      (project) => project.environmentId === device.environmentId && project.archivedAt == null,
+      (project) =>
+        project.environmentId === device.environmentId &&
+        project.archivedAt == null &&
+        (projectFilter === null || `${project.environmentId}:${project.id}` === projectFilter),
     );
-    const deviceCounts = { attention: 0, working: 0, unread: 0, totalActive: 0 };
+    const deviceCounts = {
+      attention: 0,
+      working: 0,
+      unread: 0,
+      open: 0,
+      needsYou: 0,
+      totalActive: 0,
+      totalOpen: 0,
+    };
     const projectCards: OverviewProjectCard[] = [];
 
     for (const project of deviceProjects) {
@@ -263,7 +617,15 @@ export function buildWorkspaceOverviewSnapshot(input: {
       const allProjectItems = (itemsByProjectKey.get(projectKey) ?? []).toSorted(
         compareOverviewItems,
       );
-      const cardCounts = { attention: 0, working: 0, unread: 0, totalActive: 0 };
+      const cardCounts = {
+        attention: 0,
+        working: 0,
+        unread: 0,
+        open: 0,
+        needsYou: 0,
+        totalActive: 0,
+        totalOpen: 0,
+      };
       for (const item of allProjectItems) {
         addUrgencyToCounts(cardCounts, item.urgency);
         addUrgencyToCounts(deviceCounts, item.urgency);
@@ -278,7 +640,9 @@ export function buildWorkspaceOverviewSnapshot(input: {
 
       const keepCard =
         input.filter === "all-projects"
-          ? !project.isScratch || allProjectItems.length > 0
+          ? providerFilter !== null
+            ? allProjectItems.length > 0
+            : !project.isScratch || allProjectItems.length > 0
           : shownItems.length > 0;
       if (!keepCard) continue;
 
@@ -309,10 +673,10 @@ export function buildWorkspaceOverviewSnapshot(input: {
       return left.project.title.localeCompare(right.project.title);
     });
 
-    if (projectCards.length > 0 || input.filter === "all-projects") {
+    if (projectCards.length > 0 || (input.filter === "all-projects" && projectFilter === null)) {
       deviceSections.push({
         device,
-        counts: deviceCounts.totalActive > 0 ? deviceCounts : emptyCounts(),
+        counts: deviceCounts.totalOpen > 0 ? deviceCounts : emptyCounts(),
         projectCards,
       });
     }
@@ -321,6 +685,309 @@ export function buildWorkspaceOverviewSnapshot(input: {
   return {
     counts: globalCounts,
     attentionItems,
+    workingItems,
+    unreadItems,
+    idleItems,
+    needsYouItems,
+    pinnedWorkingItem,
+    nextReviewedKeys,
+    orderedQueueItems,
+    activeCountByDeviceId,
+    openCountByDeviceId,
+    needsYouCountByDeviceId,
+    workingCountByDeviceId,
+    projectFilterOptions,
+    providerFilterOptions,
     deviceSections,
+  };
+}
+
+export interface OverviewSelectionState {
+  readonly key: string;
+  readonly followAttention: boolean;
+  /** Former slot index in the rendered queue so removing/replying advances to its immediate neighbor. */
+  readonly index?: number;
+}
+
+/**
+ * Derives the focused Split Inbox key: keeps the user's open thread rock-solid while
+ * it remains in the visible queue (never yanking away when they approve or reply and it
+ * begins running), and advances to its former slot's immediate neighbor once it actually
+ * leaves the queue (e.g. explicitly settled).
+ */
+export function resolveOverviewSelectionKey(input: {
+  readonly selection: OverviewSelectionState | null;
+  readonly attentionItems: ReadonlyArray<OverviewThreadItem>;
+  readonly orderedItems: ReadonlyArray<OverviewThreadItem>;
+}): string | null {
+  const { selection, orderedItems } = input;
+  if (orderedItems.length === 0) return null;
+  if (selection === null) {
+    return orderedItems[0]!.key;
+  }
+
+  if (orderedItems.some((item) => item.key === selection.key)) {
+    return selection.key;
+  }
+
+  if (selection.index !== undefined) {
+    const clamped = Math.max(0, Math.min(selection.index, orderedItems.length - 1));
+    return orderedItems[clamped]!.key;
+  }
+
+  return orderedItems[0]!.key;
+}
+
+/**
+ * Computes the next Split Inbox selection after removing (e.g. settling) a thread,
+ * advancing to its immediate neighbor rather than jumping back to the top of the list.
+ */
+export function resolveSelectionAfterRemoval(input: {
+  readonly removedKey: string;
+  readonly currentSelectedKey: string | null;
+  readonly orderedItems: ReadonlyArray<OverviewThreadItem>;
+}): OverviewSelectionState | null {
+  if (input.currentSelectedKey !== input.removedKey) return null;
+  const index = input.orderedItems.findIndex((item) => item.key === input.removedKey);
+  if (index < 0) return null;
+  const next = input.orderedItems[index + 1] ?? input.orderedItems[index - 1] ?? null;
+  if (!next) return null;
+  const nextIndex = index + 1 < input.orderedItems.length ? index : Math.max(0, index - 1);
+  return {
+    key: next.key,
+    followAttention: isAttentionUrgency(next.urgency),
+    index: nextIndex,
+  };
+}
+
+function compactSingleLine(raw: string, maxLen = 84): string {
+  const normalized = raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[#>*_~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (normalized.length <= maxLen) return normalized;
+  return `${normalized.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function shortFileBase(fileName: string): string {
+  const trimmed = fileName.trim();
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+export function formatElapsedClock(startedAt: string | null, nowMs: number): string | null {
+  if (!startedAt) return null;
+  const startedMs = Date.parse(startedAt);
+  if (Number.isNaN(startedMs)) return null;
+  const totalSec = Math.max(0, Math.floor((nowMs - startedMs) / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export function formatCompactAge(
+  timestampMs: number,
+  nowMs: number,
+  messages: Pick<
+    OverviewActivityMessages,
+    "overviewAgeNow" | "overviewAgeMinutes" | "overviewAgeHours" | "overviewAgeDays"
+  >,
+): string {
+  if (!(timestampMs > 0)) return "";
+  const deltaSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+  if (deltaSec < 60) return messages.overviewAgeNow;
+  const mins = Math.floor(deltaSec / 60);
+  if (mins < 60) return messages.overviewAgeMinutes(mins);
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return messages.overviewAgeHours(hours);
+  const days = Math.floor(hours / 24);
+  return messages.overviewAgeDays(days);
+}
+
+export function extractShellActivityLine(
+  thread: EnvironmentThreadShell,
+  urgency: OverviewThreadUrgency,
+  messages: OverviewActivityMessages,
+): string {
+  if (thread.pendingSubagentRequest === "approval") {
+    return messages.overviewActSubagentApproval;
+  }
+  if (thread.pendingSubagentRequest === "user_input") {
+    return messages.overviewActSubagentInput;
+  }
+  if (urgency === "failed") {
+    const err = thread.runtime?.lastError?.trim();
+    if (err) return compactSingleLine(err, 72);
+    if (thread.runtime?.usageLimitResetAt || thread.limitRecovery) {
+      return messages.overviewActRateLimited;
+    }
+    return messages.overviewActRunFailed;
+  }
+  if (urgency === "approval") {
+    return messages.overviewActAwaitingApproval;
+  }
+  if (urgency === "input") {
+    return messages.overviewActAwaitingInput;
+  }
+  if (urgency === "request") {
+    return messages.overviewActGuestRequest;
+  }
+  if (urgency === "working") {
+    if ((thread.runningSubagentCount ?? 0) > 0) {
+      return messages.overviewActSubagentsWorking(thread.runningSubagentCount!);
+    }
+    if (thread.blockedOnThreadWait) {
+      return messages.overviewActWaitingDelegated;
+    }
+    if (thread.goal?.objective?.trim()) {
+      return compactSingleLine(thread.goal.objective, 72);
+    }
+    return messages.overviewActWorking;
+  }
+  if (urgency === "unread") {
+    if (thread.hasActionableProposedPlan) {
+      return messages.overviewActPlanReady;
+    }
+    return messages.overviewActFinishedTurn;
+  }
+  return "";
+}
+
+export function extractProjectionLiveSummary(
+  projection: OrchestrationV2ThreadProjection | null,
+  urgency: OverviewThreadUrgency,
+  messages: OverviewActivityMessages,
+): OverviewLiveSummary | null {
+  if (!projection) return null;
+
+  const items = projection.turnItems;
+  let latestAssistantText: string | null = null;
+  let liveVerb: string | null = null;
+  let diffAdditions = 0;
+  let diffDeletions = 0;
+  let hasDiff = false;
+
+  // Prefer the latest checkpoint's authoritative totals; otherwise sum file_change items in the latest run.
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]!;
+    if (item.type === "checkpoint") {
+      if (item.filesTotal) {
+        diffAdditions = item.filesTotal.additions;
+        diffDeletions = item.filesTotal.deletions;
+        hasDiff = diffAdditions > 0 || diffDeletions > 0;
+        break;
+      }
+      if (item.files.length > 0) {
+        let add = 0;
+        let del = 0;
+        for (const f of item.files) {
+          add += f.additions;
+          del += f.deletions;
+        }
+        diffAdditions = add;
+        diffDeletions = del;
+        hasDiff = add > 0 || del > 0;
+        break;
+      }
+    }
+  }
+
+  const latestRunId = projection.runs.at(-1)?.id ?? null;
+  if (!hasDiff && latestRunId !== null) {
+    let add = 0;
+    let del = 0;
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i]!;
+      if (item.runId !== latestRunId) continue;
+      if (item.type === "file_change") {
+        add += item.additions ?? 0;
+        del += item.deletions ?? 0;
+      }
+    }
+    if (add > 0 || del > 0) {
+      diffAdditions = add;
+      diffDeletions = del;
+      hasDiff = true;
+    }
+  }
+
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]!;
+    if (latestAssistantText === null && item.type === "assistant_message" && item.text.trim()) {
+      latestAssistantText = compactSingleLine(item.text, 120);
+    }
+
+    if (liveVerb !== null) continue;
+
+    if (urgency === "approval" && item.type === "approval_request" && item.status !== "completed") {
+      const detail = item.prompt?.trim() || item.reason?.trim();
+      if (detail) {
+        liveVerb = compactSingleLine(detail, 68);
+        continue;
+      }
+    }
+
+    if (urgency === "input" && item.type === "user_input_request" && item.status !== "completed") {
+      const firstQuestion = item.questions[0]?.question?.trim();
+      if (firstQuestion) {
+        liveVerb = compactSingleLine(firstQuestion, 68);
+        continue;
+      }
+    }
+
+    if (urgency === "failed" && item.type === "error" && item.failure.message.trim()) {
+      liveVerb = compactSingleLine(item.failure.message, 68);
+      continue;
+    }
+
+    if (urgency === "working") {
+      if (item.type === "command_execution" && item.input.trim()) {
+        liveVerb = messages.overviewActRunningCmd(compactSingleLine(item.input, 52));
+      } else if (item.type === "file_change") {
+        liveVerb = messages.overviewActEditingFile(shortFileBase(item.fileName));
+      } else if (item.type === "file_search") {
+        const pat = item.pattern ? compactSingleLine(item.pattern, 36) : "";
+        liveVerb = pat
+          ? messages.overviewActSearchingPattern(pat)
+          : messages.overviewActSearchingWorkspace;
+      } else if (item.type === "web_search") {
+        const query = item.patterns?.[0] ? compactSingleLine(item.patterns[0], 36) : "";
+        liveVerb = query
+          ? messages.overviewActSearchingWebQuery(query)
+          : messages.overviewActSearchingWeb;
+      } else if (item.type === "subagent") {
+        const subTitle = item.title?.trim() || item.progress?.trim();
+        if (subTitle) {
+          liveVerb = messages.overviewActSubagentProgress(compactSingleLine(subTitle, 44));
+        }
+      } else if (item.type === "dynamic_tool" && item.toolName) {
+        liveVerb = messages.overviewActRunningTool(compactSingleLine(item.toolName, 44));
+      } else if (item.type === "reasoning" && item.streaming) {
+        liveVerb = messages.overviewActThinking;
+      } else if (item.type === "assistant_message" && item.streaming && item.text.trim()) {
+        liveVerb = compactSingleLine(item.text, 68);
+      }
+    }
+  }
+
+  if (liveVerb === null && urgency === "unread" && latestAssistantText !== null) {
+    liveVerb = compactSingleLine(latestAssistantText, 72);
+  }
+
+  if (liveVerb === null && latestAssistantText === null && !hasDiff) return null;
+
+  return {
+    verb: liveVerb ?? "",
+    latestAssistantText,
+    diffAdditions,
+    diffDeletions,
+    hasDiff,
   };
 }

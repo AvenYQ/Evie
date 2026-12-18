@@ -616,16 +616,20 @@ describe("Evie sidebar sections", () => {
     await expect.element(screen.getByText("Laptop UI tweak")).not.toBeInTheDocument();
     await expect.element(screen.getByTestId(`sidebar-device-dot-${mbp}`)).toBeInTheDocument();
 
-    // WorkspaceOverviewPage spotlights pending approval and separates both devices cleanly.
+    // WorkspaceOverviewPage spotlights pending approval in Split Inbox and separates devices cleanly in All Projects.
+    window.localStorage.removeItem("evie:overview-layout:v2");
     await using overview = await render(
       <SidebarProvider>
         <WorkspaceOverviewPage />
       </SidebarProvider>,
       { router: "/overview" },
     );
-    await expect.element(overview.getByTestId("overview-attention-section")).toBeVisible();
+    await expect.element(overview.getByTestId("overview-split-layout")).toBeVisible();
     await expect.element(overview.getByText("Laptop UI tweak").first()).toBeVisible();
+    await expect.element(overview.getByTestId(`overview-device-pill-${mbp}`)).toBeVisible();
+    await userEvent.click(overview.getByTestId("overview-layout-projects"));
     await expect.element(overview.getByTestId(`overview-device-section-${mbp}`)).toBeVisible();
+    window.localStorage.removeItem("evie:overview-layout:v2");
 
     // WorkspaceDonePage lists settled threads cleanly grouped by device.
     await using donePage = await render(

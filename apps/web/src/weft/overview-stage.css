@@ -1,0 +1,110 @@
+/* Overview Command Center — multi-theme native adaptation (evie-craft, evie, dune-*, stock T3).
+ * Strict discipline: zero colored left stripes, zero tinted alert cards, 100% theme tokens. */
+
+@keyframes weft-overview-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes weft-overview-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+[data-weft-overview-spinner] {
+  animation: weft-overview-spin 2.2s linear infinite;
+}
+
+[data-weft-overview-pulse] {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: weft-overview-breathe 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-weft-overview-spinner],
+  [data-weft-overview-pulse] {
+    animation: none !important;
+  }
+}
+
+/* ===== 1. Evie 工艺 (evie-craft): keep embedded ChatView inside the L0 recessed well ===== */
+/* evie-craft sets `[data-chat-workspace-layout] { background: var(--sidebar) !important; }`
+ * to unify a standalone ChatView's topbar with L1. Inside Overview's L0 well, the header is
+ * already rendered above the well, so the embedded stage must stay on the L0 canvas. */
+html[data-theme-id="evie-craft"] [data-weft-overview-stage] [data-chat-workspace-layout] {
+  background: var(--background) !important;
+}
+
+html[data-theme-id="evie-craft"] [data-weft-overview-rail] {
+  background: color-mix(in srgb, var(--sidebar) 46%, var(--background));
+}
+
+/* ===== 2. Dune atmospheric themes (halftone / dunes / garden / plotter-tide) ===== */
+/* Let the atmospheric --tide-scene canvas breathe beneath translucent frosted panes. */
+html[data-theme-id^="dune-"] [data-weft-overview-page] > header {
+  background: var(--tide-paper, var(--background)) !important;
+  border-bottom-color: var(--tide-edge, var(--border)) !important;
+}
+
+html[data-theme-id^="dune-"] [data-weft-overview-well] {
+  background:
+    linear-gradient(
+      90deg,
+      transparent 13%,
+      var(--tide-paper, var(--background)) 33%,
+      var(--tide-paper, var(--background)) 75%,
+      transparent 95%
+    ),
+    var(--tide-scene, none);
+  background-size: 100vw 100vh;
+  background-position: left top;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+html[data-theme-id^="dune-"] [data-weft-overview-rail] {
+  background: color-mix(
+    in srgb,
+    var(--tide-glass-tint, var(--card)) var(--glass-opacity, 52%),
+    transparent
+  );
+  border-right-color: var(--tide-edge, var(--border));
+  backdrop-filter: blur(calc(var(--glass-blur, 15px) * 0.55)) saturate(1.18);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 15px) * 0.55)) saturate(1.18);
+}
+
+html[data-theme-id^="dune-"] [data-weft-overview-stage] [data-chat-workspace-layout],
+html[data-theme-id^="dune-"] [data-weft-overview-stage-header] {
+  background: transparent !important;
+}
+
+html[data-theme-id^="dune-"] [data-weft-overview-stage-header] {
+  border-bottom-color: var(--tide-edge, var(--border));
+}
+
+/* ===== 3. Evie sticker theme: subtle lime beak corner on the active overview queue row ===== */
+html[data-theme-id="evie"] [data-weft-overview-row][data-selected="true"] {
+  position: relative;
+  overflow: hidden;
+}
+
+html[data-theme-id="evie"] [data-weft-overview-row][data-selected="true"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  background: var(--evie-lime, #bdf72b);
+  border-radius: 9px 0 0 0;
+  pointer-events: none;
+}
