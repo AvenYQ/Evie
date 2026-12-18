@@ -29,6 +29,9 @@ import {
   EvieAssistRpcGroup,
   type EvieEnhancePromptInput,
   type EvieTranslateInput,
+  type EvieTriageInput,
+  type EvieTriagePriority,
+  type EvieTriageResult,
   needsTranslationForLocale,
   redactSensitiveContext,
 } from "@t3tools/shared/evieAssistContracts";
@@ -56,6 +59,8 @@ import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   buildEviePromptEnhancePrompt,
   buildEvieTranslationPrompt,
+  buildEvieTriagePrompt,
+  parseEvieTriageResponse,
   sanitizeEvieGeneratedText,
 } from "./evieAssistPrompts.ts";
 
@@ -144,6 +149,77 @@ class BoundedTranslationCache {
 }
 
 const serverTranslationCache = new BoundedTranslationCache();
+
+class BoundedTriageCache {
+  private readonly entries = new Map<string, EvieTriageResult>();
+  private readonly inFlight = new Map<
+    string,
+    Deferred.Deferred<EvieTriageResult, EvieAssistError>
+  >();
+
+  get(key: string): EvieTriageResult | undefined {
+    const value = this.entries.get(key);
+    if (value === undefined) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+
+  set(key: string, value: EvieTriageResult): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    this.entries.set(key, value);
+    while (this.entries.size > MAX_SERVER_TRANSLATION_CACHE_ENTRIES) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  getInFlight(key: string): Deferred.Deferred<EvieTriageResult, EvieAssistError> | undefined {
+    return this.inFlight.get(key);
+  }
+
+  setInFlight(key: string, deferred: Deferred.Deferred<EvieTriageResult, EvieAssistError>): void {
+    this.inFlight.set(key, deferred);
+  }
+
+  deleteInFlight(key: string): void {
+    this.inFlight.delete(key);
+  }
+}
+
+const serverTriageCache = new BoundedTriageCache();
+
+function defaultFallbackTriagePriority(urgency: EvieTriageInput["urgency"]): EvieTriagePriority {
+  if (
+    urgency === "approval" ||
+    urgency === "input" ||
+    urgency === "request" ||
+    urgency === "failed"
+  ) {
+    return "high";
+  }
+  if (urgency === "unread" || urgency === "working") {
+    return "medium";
+  }
+  return "low";
+}
+
+function hashTriageKey(input: EvieTriageInput): string {
+  const payload = JSON.stringify({
+    t: input.threadTitle,
+    p: input.projectTitle ?? "",
+    a: input.providerLabel ?? "",
+    u: input.urgency,
+    s: input.activitySummary ?? "",
+    o: input.latestAssistantExcerpt ?? "",
+    d: input.diffSummary ?? "",
+    r: input.learnedRules ?? [],
+    c: input.recentCorrections ?? [],
+    l: (input.targetLocale ?? "zh").toLowerCase(),
+  });
+  return `triage:${NodeCrypto.createHash("sha256").update(payload).digest("hex")}`;
+}
 
 interface UnhealthyGeneratorEntry {
   readonly until: number;
@@ -1108,6 +1184,98 @@ export const benchmarkAssistModels = Effect.fn("EvieAssist.benchmark")(function*
   return { enhance, translate } satisfies EvieAssistBenchmarkResult;
 });
 
+export const triageThread = Effect.fn("EvieAssist.triageThread")(function* (
+  input: EvieTriageInput,
+) {
+  const sanitizedInput: EvieTriageInput = {
+    ...input,
+    threadTitle: truncateSafe(redactSensitiveContext(input.threadTitle.trim()), 200),
+    ...(input.projectTitle
+      ? { projectTitle: truncateSafe(redactSensitiveContext(input.projectTitle.trim()), 120) }
+      : {}),
+    ...(input.providerLabel ? { providerLabel: truncateSafe(input.providerLabel.trim(), 60) } : {}),
+    ...(input.activitySummary
+      ? { activitySummary: truncateSafe(redactSensitiveContext(input.activitySummary.trim()), 320) }
+      : {}),
+    ...(input.latestAssistantExcerpt
+      ? {
+          latestAssistantExcerpt: truncateSafe(
+            redactSensitiveContext(input.latestAssistantExcerpt.trim()),
+            900,
+          ),
+        }
+      : {}),
+    ...(input.diffSummary
+      ? { diffSummary: truncateSafe(redactSensitiveContext(input.diffSummary.trim()), 300) }
+      : {}),
+    ...(input.learnedRules
+      ? {
+          learnedRules: input.learnedRules
+            .map((rule) => truncateSafe(redactSensitiveContext(rule.trim()), 160))
+            .filter(Boolean)
+            .slice(0, 12),
+        }
+      : {}),
+    ...(input.recentCorrections
+      ? {
+          recentCorrections: input.recentCorrections
+            .map((entry) => truncateSafe(redactSensitiveContext(entry.trim()), 160))
+            .filter(Boolean)
+            .slice(0, 10),
+        }
+      : {}),
+  };
+
+  const cacheKey = hashTriageKey(sanitizedInput);
+  const cached = serverTriageCache.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const pending = serverTriageCache.getInFlight(cacheKey);
+  if (pending !== undefined) {
+    return yield* Deferred.await(pending);
+  }
+
+  const deferred = yield* Deferred.make<EvieTriageResult, EvieAssistError>();
+  serverTriageCache.setInFlight(cacheKey, deferred);
+
+  const fallbackPriority = defaultFallbackTriagePriority(sanitizedInput.urgency);
+  let settled = false;
+
+  return yield* runTextGenerationPrompt({
+    prompt: buildEvieTriagePrompt(sanitizedInput),
+    projectId: sanitizedInput.projectId,
+    purpose: "translate",
+    explicitSelection: sanitizedInput.modelSelection,
+  }).pipe(
+    Effect.map((generated) => parseEvieTriageResponse(generated.transcription, fallbackPriority)),
+    Effect.onExit((exit) =>
+      Effect.gen(function* () {
+        settled = true;
+        serverTriageCache.deleteInFlight(cacheKey);
+        if (Exit.isSuccess(exit)) {
+          serverTriageCache.set(cacheKey, exit.value);
+          yield* Deferred.succeed(deferred, exit.value).pipe(Effect.ignore);
+          return;
+        }
+        const error = toAssistError(Cause.squash(exit.cause), "Triage scoring failed.");
+        yield* Deferred.fail(deferred, error).pipe(Effect.ignore);
+      }),
+    ),
+    Effect.ensuring(
+      Effect.suspend(() => {
+        if (settled) return Effect.void;
+        serverTriageCache.deleteInFlight(cacheKey);
+        return Deferred.fail(
+          deferred,
+          new EvieAssistError({ message: "Triage scoring cancelled.", code: "cancelled" }),
+        ).pipe(Effect.ignore);
+      }),
+    ),
+  );
+});
+
 const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
   id: "evie-assist-rpc-v1",
   ownerId: EVIE_ASSIST_FEATURE_ID,
@@ -1118,12 +1286,14 @@ const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [EVIE_ASSIST_RPC_METHODS.enhancePrompt]: AuthOrchestrationOperateScope,
     [EVIE_ASSIST_RPC_METHODS.translate]: AuthOrchestrationReadScope,
     [EVIE_ASSIST_RPC_METHODS.benchmark]: AuthOrchestrationReadScope,
+    [EVIE_ASSIST_RPC_METHODS.triage]: AuthOrchestrationReadScope,
   },
   handlers: () =>
     EvieAssistRpcGroup.toLayer({
       [EVIE_ASSIST_RPC_METHODS.enhancePrompt]: (payload) => enhancePrompt(payload),
       [EVIE_ASSIST_RPC_METHODS.translate]: (payload) => translateText(payload),
       [EVIE_ASSIST_RPC_METHODS.benchmark]: (payload) => benchmarkAssistModels(payload),
+      [EVIE_ASSIST_RPC_METHODS.triage]: (payload) => triageThread(payload),
     }),
 });
 

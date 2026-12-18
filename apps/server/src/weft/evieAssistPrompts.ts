@@ -1,4 +1,9 @@
-import type { EvieTranslateKind } from "@t3tools/shared/evieAssistContracts";
+import type {
+  EvieTranslateKind,
+  EvieTriageInput,
+  EvieTriagePriority,
+  EvieTriageResult,
+} from "@t3tools/shared/evieAssistContracts";
 
 export interface PromptEnhanceContextBlock {
   readonly projectRules?: { readonly fileName: string; readonly content: string } | undefined;
@@ -148,4 +153,142 @@ export function sanitizeEvieGeneratedText(
     text = text.replace(/[。．.]+$/u, "").trim();
   }
   return text;
+}
+
+/**
+ * Builds a compact prompt for Overview's background triage scorer.
+ * Assigns only high / medium / low (never urgent) plus a one-line decision headline & reason.
+ */
+export function buildEvieTriagePrompt(input: EvieTriageInput): string {
+  const languageName = resolveLocaleLanguageName(input.targetLocale?.trim() || "zh");
+  const lines: string[] = [
+    "You triage active AI coding-agent threads in a developer's decision inbox.",
+    "Evaluate the thread and classify its priority as strictly one of: high, medium, or low.",
+    "Rules:",
+    "- Never output 'urgent'. Only use high, medium, or low.",
+    "- high: blocking approval, security/deploy/release impact, runtime failure, core user question, or matches a user high-priority preference.",
+    "- medium: completed task awaiting review, meaningful code changes, or normal follow-up.",
+    "- low: routine background work, minor exploration, or matches a user low-priority / demoted preference.",
+    `- Write 'headline' (<= 28 Chinese chars or <= 60 Latin chars: the single concrete decision or outcome) and 'reason' (<= 24 Chinese chars or <= 52 Latin chars: brief rationale) in ${languageName}.`,
+    "- Never use em dashes in headline or reason.",
+    "- If <user_triage_preferences> or <recent_user_corrections> are present, honor them closely.",
+    "",
+    "<thread>",
+    `title: ${input.threadTitle}`,
+    `status: ${input.urgency}`,
+  ];
+
+  if (input.projectTitle?.trim()) {
+    lines.push(`project: ${input.projectTitle.trim()}`);
+  }
+  if (input.providerLabel?.trim()) {
+    lines.push(`agent: ${input.providerLabel.trim()}`);
+  }
+  if (input.diffSummary?.trim()) {
+    lines.push(`diff: ${input.diffSummary.trim()}`);
+  }
+  if (input.activitySummary?.trim()) {
+    lines.push(`activity: ${input.activitySummary.trim()}`);
+  }
+  if (input.latestAssistantExcerpt?.trim()) {
+    lines.push(`latest_output: ${input.latestAssistantExcerpt.trim()}`);
+  }
+  lines.push("</thread>");
+
+  const rules = (input.learnedRules ?? [])
+    .map((rule) => rule.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+  if (rules.length > 0) {
+    lines.push("", "<user_triage_preferences>");
+    for (const rule of rules) {
+      lines.push(`- ${rule}`);
+    }
+    lines.push("</user_triage_preferences>");
+  }
+
+  const corrections = (input.recentCorrections ?? [])
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .slice(0, 10);
+  if (corrections.length > 0) {
+    lines.push("", "<recent_user_corrections>");
+    for (const entry of corrections) {
+      lines.push(`- ${entry}`);
+    }
+    lines.push("</recent_user_corrections>");
+  }
+
+  lines.push(
+    "",
+    'Output format: return ONLY a JSON object {"transcription": "<compact JSON string>"} where the value of "transcription" is a valid JSON string of the shape {"priority":"high"|"medium"|"low","headline":"...","reason":"..."}. No Markdown fences or commentary.',
+  );
+
+  return lines.join("\n");
+}
+
+function normalizeTriagePriority(raw: unknown, fallback: EvieTriagePriority): EvieTriagePriority {
+  if (typeof raw !== "string") return fallback;
+  const lower = raw.trim().toLowerCase();
+  if (lower === "high" || lower === "urgent" || lower === "p1" || lower === "p0") return "high";
+  if (lower === "medium" || lower === "med" || lower === "normal" || lower === "p2") {
+    return "medium";
+  }
+  if (lower === "low" || lower === "p3" || lower === "p4") return "low";
+  return fallback;
+}
+
+function cleanTriageLine(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.replace(/\r?\n/g, " ").replace(/—/g, " - ").replace(/\s+/g, " ").trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+/** Parses model output from `buildEvieTriagePrompt`, falling back gracefully if malformed. */
+export function parseEvieTriageResponse(
+  raw: string,
+  fallbackPriority: EvieTriagePriority,
+): EvieTriageResult {
+  const trimmed = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  const tryParseObject = (candidate: string): Record<string, unknown> | null => {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore parse failures and try substring extraction below.
+    }
+    return null;
+  };
+
+  let record = tryParseObject(trimmed);
+  if (!record) {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      record = tryParseObject(trimmed.slice(start, end + 1));
+    }
+  }
+
+  if (!record) {
+    const inferred = normalizeTriagePriority(trimmed, fallbackPriority);
+    return {
+      priority: inferred,
+      headline: "",
+      reason: "",
+    };
+  }
+
+  return {
+    priority: normalizeTriagePriority(record.priority, fallbackPriority),
+    headline: cleanTriageLine(record.headline, 72),
+    reason: cleanTriageLine(record.reason, 84),
+  };
 }

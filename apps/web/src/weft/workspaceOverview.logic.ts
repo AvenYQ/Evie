@@ -339,7 +339,16 @@ function threadSortMs(thread: EnvironmentThreadShell): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function compareOverviewItems(left: OverviewThreadItem, right: OverviewThreadItem): number {
+function compareOverviewItems(
+  left: OverviewThreadItem,
+  right: OverviewThreadItem,
+  priorityScoreByKey?: Readonly<Record<string, number>>,
+): number {
+  if (priorityScoreByKey) {
+    const leftScore = priorityScoreByKey[left.key] ?? 0;
+    const rightScore = priorityScoreByKey[right.key] ?? 0;
+    if (leftScore !== rightScore) return rightScore - leftScore;
+  }
   const rankDiff = URGENCY_RANK[left.urgency] - URGENCY_RANK[right.urgency];
   if (rankDiff !== 0) return rankDiff;
   const timeDiff = right.sortTimestampMs - left.sortTimestampMs;
@@ -392,6 +401,8 @@ export function buildWorkspaceOverviewSnapshot(input: {
   readonly retainedReviewedKeys?: ReadonlySet<string>;
   /** Currently viewed thread key pinned inside the Needs-you bucket even after the user replies and it starts working. */
   readonly pinnedNeedsYouKey?: string | null;
+  /** Optional resolved 4-level priority scores keyed by scoped thread key (higher sorts earlier within each group). */
+  readonly priorityScoreByKey?: Readonly<Record<string, number>>;
   readonly scratchProjectLabel?: string;
   readonly otherProviderLabel?: string;
   readonly nowIso?: string;
@@ -555,10 +566,13 @@ export function buildWorkspaceOverviewSnapshot(input: {
     else itemsByProjectKey.set(projectKey, [item]);
   }
 
-  attentionItems.sort(compareOverviewItems);
-  workingItems.sort(compareOverviewItems);
-  unreadItems.sort(compareOverviewItems);
-  idleItems.sort(compareOverviewItems);
+  const sortComparator = (left: OverviewThreadItem, right: OverviewThreadItem) =>
+    compareOverviewItems(left, right, input.priorityScoreByKey);
+
+  attentionItems.sort(sortComparator);
+  workingItems.sort(sortComparator);
+  unreadItems.sort(sortComparator);
+  idleItems.sort(sortComparator);
 
   const needsYouItems: ReadonlyArray<OverviewThreadItem> = [...attentionItems, ...unreadItems];
 
@@ -614,9 +628,7 @@ export function buildWorkspaceOverviewSnapshot(input: {
 
     for (const project of deviceProjects) {
       const projectKey = `${project.environmentId}:${project.id}`;
-      const allProjectItems = (itemsByProjectKey.get(projectKey) ?? []).toSorted(
-        compareOverviewItems,
-      );
+      const allProjectItems = (itemsByProjectKey.get(projectKey) ?? []).toSorted(sortComparator);
       const cardCounts = {
         attention: 0,
         working: 0,

@@ -43,9 +43,24 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useUiStateStore } from "../uiStateStore";
 import { useWeftMessages } from "./i18n";
 import { OverviewInlinePanel } from "./OverviewInlinePanel";
-import { OverviewStagePane } from "./OverviewStagePane";
+import { OverviewPriorityPicker, OverviewProviderIcon } from "./OverviewPriorityGlyph";
+import { OverviewStagePane, type OverviewStageViewMode } from "./OverviewStagePane";
 import { OverviewStatusGlyph } from "./OverviewStatusGlyph";
+import { OverviewTriageMemoryPopover } from "./OverviewTriageMemoryPopover";
+import {
+  resolveOverviewThreadPriority,
+  type OverviewAiPriorityLevel,
+  type OverviewPriorityLevel,
+  type ResolvedThreadPriority,
+} from "./overviewTriage.logic";
+import {
+  addOverviewTriageRule,
+  clearManualThreadPriority,
+  setManualThreadPriority,
+  useOverviewTriageState,
+} from "./overviewTriageStore";
 import { useSidebarDeviceSplit, type SidebarDeviceConnectionStatus } from "./sidebarDeviceSplit";
+import { useOverviewAutoTriage } from "./useOverviewAutoTriage";
 import {
   buildWorkspaceOverviewSnapshot,
   canRowQuickSettle,
@@ -55,6 +70,7 @@ import {
   formatCompactAge,
   formatElapsedClock,
   isAttentionUrgency,
+  resolveOverviewProvider,
   resolveOverviewSelectionKey,
   resolveSelectionAfterRemoval,
   type OverviewLayoutMode,
@@ -65,7 +81,9 @@ import {
 } from "./workspaceOverview.logic";
 
 const LAYOUT_STORAGE_KEY = "evie:overview-layout:v2";
+const STAGE_MODE_STORAGE_KEY = "evie:overview-stage-mode:v1";
 const MAX_THREADS_PER_PROJECT_CARD = 5;
+const SNOOZE_DURATION_MS = 60 * 60 * 1000;
 
 const CONNECTION_DOT_CLASS: Readonly<Record<SidebarDeviceConnectionStatus, string>> = {
   online: "bg-success/80",
@@ -96,6 +114,26 @@ function writeLayoutMode(mode: OverviewLayoutMode): void {
   }
 }
 
+function readInitialStageMode(): OverviewStageViewMode {
+  if (typeof window === "undefined") return "card";
+  try {
+    const raw = window.localStorage.getItem(STAGE_MODE_STORAGE_KEY);
+    if (raw === "card" || raw === "chat") return raw;
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  return "card";
+}
+
+function writeStageMode(mode: OverviewStageViewMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(STAGE_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
+
 function useLiveSecondMs(active: boolean, fallbackMs: number): number {
   const tickMs = useSyncExternalStore(
     active ? secondTick.subscribe : noopSubscribe,
@@ -121,20 +159,42 @@ function useOverviewRowActivityLine(item: OverviewThreadItem, subscribeLive: boo
 
 function OverviewRailRow(props: {
   readonly item: OverviewThreadItem;
+  readonly priority: ResolvedThreadPriority;
+  readonly scoring: boolean;
   readonly selected: boolean;
   readonly nowMs: number;
   readonly showDeviceName: boolean;
   readonly onSelect: (item: OverviewThreadItem) => void;
   readonly onStop: (item: OverviewThreadItem) => void;
   readonly onSettle: (item: OverviewThreadItem) => void;
+  readonly onSelectPriority: (item: OverviewThreadItem, level: OverviewPriorityLevel) => void;
+  readonly onResetPriority: (item: OverviewThreadItem) => void;
+  readonly onRememberProjectLevel: (
+    item: OverviewThreadItem,
+    level: OverviewAiPriorityLevel,
+  ) => void;
 }) {
-  const { item, selected, nowMs, showDeviceName, onSelect, onStop, onSettle } = props;
+  const {
+    item,
+    priority,
+    scoring,
+    selected,
+    nowMs,
+    showDeviceName,
+    onSelect,
+    onStop,
+    onSettle,
+    onSelectPriority,
+    onResetPriority,
+    onRememberProjectLevel,
+  } = props;
   const t = useWeftMessages();
   const canOperate = useEnvironmentScope(item.thread.environmentId, AuthOrchestrationOperateScope);
   const activityLine = useOverviewRowActivityLine(
     item,
     selected || (item.device.primary && item.urgency === "working"),
   );
+  const subtitleLine = priority.headline || activityLine;
 
   const timeLabel =
     item.urgency === "working"
@@ -143,11 +203,13 @@ function OverviewRailRow(props: {
         ? formatCompactAge(item.sortTimestampMs, nowMs, t)
         : null;
 
+  const provider = resolveOverviewProvider(item.thread, t.overviewOtherProvider);
   const projectLabel = item.project
     ? item.project.isScratch
       ? t.overviewScratchProject
       : item.project.title
     : t.overviewScratchProject;
+  const canRememberProject = item.project !== null && !item.project.isScratch;
   const subagentCount = item.thread.runningSubagentCount ?? 0;
 
   const hasQuickAction =
@@ -174,7 +236,7 @@ function OverviewRailRow(props: {
         selected ? "bg-foreground/[0.08]" : "hover:bg-foreground/[0.045]",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1.5">
         <OverviewStatusGlyph urgency={item.urgency} />
         <span
           className={cn(
@@ -186,23 +248,33 @@ function OverviewRailRow(props: {
         >
           {item.thread.title}
         </span>
+        <OverviewPriorityPicker
+          priority={priority}
+          variant="icon"
+          projectTitle={canRememberProject ? projectLabel : null}
+          scoring={scoring}
+          testId={`overview-rail-priority-${item.key}`}
+          onSelectLevel={(level) => onSelectPriority(item, level)}
+          onResetAuto={() => onResetPriority(item)}
+          onRememberProjectLevel={(level) => onRememberProjectLevel(item, level)}
+        />
         {timeLabel ? (
-          <span
-            className={cn(
-              "shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/75 transition-opacity",
-              hasQuickAction && "group-hover/rail:opacity-0 group-focus-within/rail:opacity-0",
-            )}
-          >
+          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/75">
             {timeLabel}
           </span>
         ) : null}
       </div>
 
-      {activityLine ? (
-        <div className="truncate pl-5.5 text-xs text-muted-foreground">{activityLine}</div>
+      {subtitleLine ? (
+        <div className="truncate pl-5 text-xs text-muted-foreground">{subtitleLine}</div>
       ) : null}
 
-      <div className="flex min-w-0 items-center gap-1.5 pl-5.5 text-2xs text-muted-foreground/75">
+      <div className="flex min-w-0 items-center gap-1.5 pl-5 text-2xs text-muted-foreground/75">
+        <OverviewProviderIcon
+          providerId={provider.id}
+          label={provider.label}
+          className="scale-85 opacity-85"
+        />
         <span className="truncate">{projectLabel}</span>
         {showDeviceName ? (
           <>
@@ -232,7 +304,7 @@ function OverviewRailRow(props: {
             else onSettle(item);
           }}
           className={cn(
-            "pointer-events-none absolute top-1.5 right-2 cursor-pointer rounded-md border border-border/85 bg-card px-2 py-0.5 text-2xs font-medium text-foreground opacity-0 shadow-2xs transition-opacity",
+            "pointer-events-none absolute right-2 bottom-1.5 cursor-pointer rounded-md border border-border/85 bg-card px-2 py-0.5 text-2xs font-medium text-foreground opacity-0 shadow-2xs transition-opacity",
             "group-hover/rail:pointer-events-auto group-hover/rail:opacity-100 group-focus-within/rail:pointer-events-auto group-focus-within/rail:opacity-100",
             item.urgency === "working"
               ? "hover:border-destructive/40 hover:text-destructive"
@@ -246,8 +318,14 @@ function OverviewRailRow(props: {
   );
 }
 
+/**
+ * Dream / Linear-inspired high-density 4-column single-row table entry for Focused Stream:
+ * [Status + Provider Icon + Project] | [Bold Title + 1-line summary] | [4-bar Priority + Actions] | [Time]
+ */
 function OverviewStreamRow(props: {
   readonly item: OverviewThreadItem;
+  readonly priority: ResolvedThreadPriority;
+  readonly scoring: boolean;
   readonly expanded: boolean;
   readonly nowMs: number;
   readonly showDeviceName: boolean;
@@ -256,9 +334,17 @@ function OverviewStreamRow(props: {
   readonly onOpenFull: (item: OverviewThreadItem) => void;
   readonly onStop: (item: OverviewThreadItem) => void;
   readonly onSettle: (item: OverviewThreadItem) => void;
+  readonly onSelectPriority: (item: OverviewThreadItem, level: OverviewPriorityLevel) => void;
+  readonly onResetPriority: (item: OverviewThreadItem) => void;
+  readonly onRememberProjectLevel: (
+    item: OverviewThreadItem,
+    level: OverviewAiPriorityLevel,
+  ) => void;
 }) {
   const {
     item,
+    priority,
+    scoring,
     expanded,
     nowMs,
     showDeviceName,
@@ -267,6 +353,9 @@ function OverviewStreamRow(props: {
     onOpenFull,
     onStop,
     onSettle,
+    onSelectPriority,
+    onResetPriority,
+    onRememberProjectLevel,
   } = props;
   const t = useWeftMessages();
   const canOperate = useEnvironmentScope(item.thread.environmentId, AuthOrchestrationOperateScope);
@@ -274,17 +363,20 @@ function OverviewStreamRow(props: {
     item,
     expanded || (item.device.primary && item.urgency === "working"),
   );
+  const summaryLine = priority.headline || activityLine;
   const timeLabel =
     item.urgency === "working"
       ? formatElapsedClock(item.workingStartedAt, nowMs)
       : item.urgency === "unread" || item.urgency === "idle" || item.urgency === "failed"
         ? formatCompactAge(item.sortTimestampMs, nowMs, t)
         : null;
+  const provider = resolveOverviewProvider(item.thread, t.overviewOtherProvider);
   const projectLabel = item.project
     ? item.project.isScratch
       ? t.overviewScratchProject
       : item.project.title
     : t.overviewScratchProject;
+  const canRememberProject = item.project !== null && !item.project.isScratch;
 
   return (
     <div
@@ -302,48 +394,76 @@ function OverviewStreamRow(props: {
             onToggleExpand(item.key);
           }
         }}
-        className="group/srow flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-foreground/[0.035] focus-visible:bg-foreground/[0.045] focus-visible:outline-none"
+        className="group/srow flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-foreground/[0.035] focus-visible:bg-foreground/[0.045] focus-visible:outline-none"
       >
-        <OverviewStatusGlyph urgency={item.urgency} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm leading-snug font-medium text-foreground">
+        {/* Column 1: Fixed-width Agent + Project */}
+        <div className="flex w-36 shrink-0 items-center gap-2 sm:w-44">
+          <OverviewStatusGlyph urgency={item.urgency} />
+          <OverviewProviderIcon providerId={provider.id} label={provider.label} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-xs font-medium text-foreground/85">{projectLabel}</span>
+            {showDeviceName ? (
+              <span className="truncate text-3xs text-muted-foreground/75">
+                {item.device.label}
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Column 2: Single-line Bold Title + Muted Summary */}
+        <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
+          <span className="max-w-[55%] shrink-0 truncate text-sm leading-snug font-medium text-foreground">
             {item.thread.title}
           </span>
-          <span className="truncate text-xs text-muted-foreground">
-            {projectLabel}
-            {showDeviceName ? ` · ${item.device.label}` : ""}
-            {activityLine ? ` · ${activityLine}` : ""}
-          </span>
+          {summaryLine ? (
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+              {summaryLine}
+            </span>
+          ) : null}
         </div>
-        {timeLabel ? (
-          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/80">
-            {timeLabel}
-          </span>
-        ) : null}
-        {canRowQuickSettle(item.urgency) && canOperate ? (
+
+        {/* Column 3: Interactive 4-bar Priority + Quick Actions */}
+        <div className="flex shrink-0 items-center gap-1">
+          <OverviewPriorityPicker
+            priority={priority}
+            variant="icon"
+            projectTitle={canRememberProject ? projectLabel : null}
+            scoring={scoring}
+            testId={`overview-stream-priority-${item.key}`}
+            onSelectLevel={(level) => onSelectPriority(item, level)}
+            onResetAuto={() => onResetPriority(item)}
+            onRememberProjectLevel={(level) => onRememberProjectLevel(item, level)}
+          />
+          {canRowQuickSettle(item.urgency) && canOperate ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onSettle(item);
+              }}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-2xs font-medium text-foreground opacity-0 transition-opacity group-hover/srow:opacity-100 focus-visible:opacity-100 hover:bg-muted"
+            >
+              <CheckIcon className="size-3" aria-hidden />
+              {t.overviewActionSettle}
+            </button>
+          ) : null}
           <button
             type="button"
+            aria-label={t.overviewActionOpenFull}
             onClick={(event) => {
               event.stopPropagation();
-              onSettle(item);
+              onOpenFull(item);
             }}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
+            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
           >
-            <CheckIcon className="size-3" aria-hidden />
-            {t.overviewActionSettle}
+            <ArrowUpRightIcon className="size-3.5" aria-hidden />
           </button>
-        ) : null}
-        <button
-          type="button"
-          aria-label={t.overviewActionOpenFull}
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpenFull(item);
-          }}
-          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-        >
-          <ArrowUpRightIcon className="size-3.5" aria-hidden />
-        </button>
+        </div>
+
+        {/* Column 4: Right-aligned tabular time */}
+        <div className="w-12 shrink-0 text-right font-mono text-2xs tabular-nums text-muted-foreground/80">
+          {timeLabel ?? ""}
+        </div>
       </div>
 
       {expanded ? (
@@ -518,7 +638,7 @@ export default function WorkspaceOverviewPage() {
   const t = useWeftMessages();
   const navigate = useNavigate();
   const { handleNewThread } = useHandleNewThread();
-  const { settleThread } = useThreadActions();
+  const { settleThread, snoozeThread } = useThreadActions();
   const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
@@ -528,6 +648,7 @@ export default function WorkspaceOverviewPage() {
   const minuteNowMs = Number.isNaN(parsedNowMs) ? 0 : parsedNowMs;
 
   const [layout, setLayout] = useState<OverviewLayoutMode>(readInitialLayoutMode);
+  const [stageMode, setStageMode] = useState<OverviewStageViewMode>(readInitialStageMode);
   const [lastQueueLayout, setLastQueueLayout] = useState<"split" | "stream">(() => {
     const initial = readInitialLayoutMode();
     return initial === "stream" ? "stream" : "split";
@@ -548,6 +669,7 @@ export default function WorkspaceOverviewPage() {
     () => new Set(),
   );
 
+  const triageState = useOverviewTriageState();
   const deviceSplit = useSidebarDeviceSplit();
   const allProjects = useProjects();
   const serverConfigs = useServerConfigs();
@@ -564,7 +686,9 @@ export default function WorkspaceOverviewPage() {
       ? deviceFilter
       : "all";
 
-  const snapshot = buildWorkspaceOverviewSnapshot({
+  // First pass computes baseline items; resolve each item's 4-level priority (manual > keyword > AI > project > default)
+  // so every group sorts strictly by priority before urgency and recency.
+  const baseSnapshot = buildWorkspaceOverviewSnapshot({
     devices: deviceSplit.allDevices,
     projects,
     threads,
@@ -581,6 +705,58 @@ export default function WorkspaceOverviewPage() {
     scratchProjectLabel: t.overviewScratchProject,
     otherProviderLabel: t.overviewOtherProvider,
     nowIso,
+  });
+
+  const priorityByKey = new Map<string, ResolvedThreadPriority>();
+  const priorityScoreByKey: Record<string, number> = {};
+  for (const item of [
+    ...baseSnapshot.attentionItems,
+    ...baseSnapshot.unreadItems,
+    ...baseSnapshot.workingItems,
+    ...baseSnapshot.idleItems,
+  ]) {
+    const projectKey = `${item.thread.environmentId}:${item.thread.projectId}`;
+    const projectTitle = item.project
+      ? item.project.isScratch
+        ? t.overviewScratchProject
+        : item.project.title
+      : t.overviewScratchProject;
+    const resolved = resolveOverviewThreadPriority({
+      key: item.key,
+      urgency: item.urgency,
+      threadTitle: item.thread.title,
+      projectKey,
+      projectTitle,
+      activityHint: extractShellActivityLine(item.thread, item.urgency, t),
+      state: triageState,
+    });
+    priorityByKey.set(item.key, resolved);
+    priorityScoreByKey[item.key] = resolved.score;
+  }
+
+  const snapshot = buildWorkspaceOverviewSnapshot({
+    devices: deviceSplit.allDevices,
+    projects,
+    threads,
+    delegatedUnderParent,
+    claimedThreadKeys,
+    localLastVisitedAtById,
+    filter: layout === "projects" ? "all-projects" : "active",
+    deviceFilter: effectiveDeviceFilter,
+    bucket,
+    projectFilter,
+    providerFilter,
+    retainedReviewedKeys: sessionReviewedKeys,
+    pinnedNeedsYouKey: layout === "split" && bucket === "needs-you" ? activeStageKey : null,
+    priorityScoreByKey,
+    scratchProjectLabel: t.overviewScratchProject,
+    otherProviderLabel: t.overviewOtherProvider,
+    nowIso,
+  });
+
+  const autoTriage = useOverviewAutoTriage({
+    items: snapshot.orderedQueueItems,
+    triageState,
   });
 
   // Retain threads seen as "Just finished" during this Overview visit so ThreadVisitWatermark
@@ -600,6 +776,11 @@ export default function WorkspaceOverviewPage() {
     if (next === "split" || next === "stream") {
       setLastQueueLayout(next);
     }
+  };
+
+  const handleStageModeChange = (next: OverviewStageViewMode) => {
+    setStageMode(next);
+    writeStageMode(next);
   };
 
   const selectBucket = (next: OverviewQueueBucket) => {
@@ -634,6 +815,57 @@ export default function WorkspaceOverviewPage() {
     ? (visibleQueueItems.find((item) => item.key === resolvedSelectedKey) ?? null)
     : null;
 
+  const getPriorityForItem = (item: OverviewThreadItem): ResolvedThreadPriority => {
+    const cached = priorityByKey.get(item.key);
+    if (cached) return cached;
+    const projectKey = `${item.thread.environmentId}:${item.thread.projectId}`;
+    const projectTitle = item.project
+      ? item.project.isScratch
+        ? t.overviewScratchProject
+        : item.project.title
+      : t.overviewScratchProject;
+    return resolveOverviewThreadPriority({
+      key: item.key,
+      urgency: item.urgency,
+      threadTitle: item.thread.title,
+      projectKey,
+      projectTitle,
+      state: triageState,
+    });
+  };
+
+  const handleSelectPriority = (item: OverviewThreadItem, level: OverviewPriorityLevel) => {
+    const currentPriority = getPriorityForItem(item);
+    const provider = resolveOverviewProvider(item.thread, t.overviewOtherProvider);
+    const projectKey = `${item.thread.environmentId}:${item.thread.projectId}`;
+    const projectTitle = item.project ? (item.project.isScratch ? "" : item.project.title) : "";
+    setManualThreadPriority({
+      threadKey: item.key,
+      level,
+      previousLevel: currentPriority.level,
+      threadTitle: item.thread.title,
+      projectKey,
+      projectTitle,
+      providerId: provider.id,
+      urgency: item.urgency,
+    });
+  };
+
+  const handleResetPriority = (item: OverviewThreadItem) => {
+    clearManualThreadPriority(item.key);
+  };
+
+  const handleRememberProjectLevel = (item: OverviewThreadItem, level: OverviewAiPriorityLevel) => {
+    if (!item.project || item.project.isScratch) return;
+    addOverviewTriageRule({
+      kind: "project",
+      label: item.project.title,
+      projectKey: `${item.thread.environmentId}:${item.thread.projectId}`,
+      projectTitle: item.project.title,
+      targetLevel: level,
+    });
+  };
+
   const handleSettleItem = (item: OverviewThreadItem) => {
     const nextSelection = resolveSelectionAfterRemoval({
       removedKey: item.key,
@@ -647,7 +879,21 @@ export default function WorkspaceOverviewPage() {
     void settleThread(scopeThreadRef(item.thread.environmentId, item.thread.id));
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for Split Inbox keyboard navigation and quick settle
+  const handleSnoozeItem = (item: OverviewThreadItem) => {
+    const nextSelection = resolveSelectionAfterRemoval({
+      removedKey: item.key,
+      currentSelectedKey: resolvedSelectedKey,
+      orderedItems: visibleQueueItems,
+    });
+    setSelection(nextSelection);
+    if (activeStageKey === item.key) {
+      setActiveStageKey(nextSelection?.key ?? null);
+    }
+    const snoozedUntil = new Date((liveNowMs || minuteNowMs) + SNOOZE_DURATION_MS).toISOString();
+    void snoozeThread(scopeThreadRef(item.thread.environmentId, item.thread.id), snoozedUntil);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for Split Inbox keyboard navigation, quick settle, and card/chat toggle
   useEffect(() => {
     if (layout !== "split" || visibleQueueItems.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -676,6 +922,15 @@ export default function WorkspaceOverviewPage() {
           key: nextItem.key,
           followAttention: false,
           index: nextIndex,
+        });
+        return;
+      }
+      if (!event.repeat && (event.key === "c" || event.key === "C")) {
+        event.preventDefault();
+        setStageMode((prev) => {
+          const next = prev === "card" ? "chat" : "card";
+          writeStageMode(next);
+          return next;
         });
         return;
       }
@@ -922,40 +1177,49 @@ export default function WorkspaceOverviewPage() {
             })}
           </div>
 
-          <div
-            role="tablist"
-            aria-label={t.overviewLayoutSplit}
-            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5 [-webkit-app-region:no-drag]"
-          >
-            {(
-              [
-                ["split", t.overviewLayoutSplit, Columns2Icon],
-                ["stream", t.overviewLayoutStream, Rows3Icon],
-                ["projects", t.overviewLayoutProjects, LayoutGridIcon],
-              ] as const
-            ).map(([mode, label, Icon]) => {
-              const activeLayout = layout === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeLayout}
-                  aria-label={label}
-                  data-testid={`overview-layout-${mode}`}
-                  onClick={() => setLayoutMode(mode)}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center justify-center rounded-md px-2 py-1 text-xs whitespace-nowrap transition-colors sm:px-2.5",
-                    activeLayout
-                      ? "bg-card font-medium text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Icon aria-hidden className="size-3.5 sm:hidden" />
-                  <span className="hidden sm:inline">{label}</span>
-                </button>
-              );
-            })}
+          <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+            <OverviewTriageMemoryPopover
+              state={triageState}
+              hasFastModel={autoTriage.hasFastModel}
+              scoringCount={autoTriage.scoringKeys.size}
+              onRescore={autoTriage.triggerManualRescore}
+            />
+
+            <div
+              role="tablist"
+              aria-label={t.overviewLayoutSplit}
+              className="flex shrink-0 items-center gap-0.5 rounded-lg bg-foreground/[0.05] p-0.5"
+            >
+              {(
+                [
+                  ["split", t.overviewLayoutSplit, Columns2Icon],
+                  ["stream", t.overviewLayoutStream, Rows3Icon],
+                  ["projects", t.overviewLayoutProjects, LayoutGridIcon],
+                ] as const
+              ).map(([mode, label, Icon]) => {
+                const activeLayout = layout === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeLayout}
+                    aria-label={label}
+                    data-testid={`overview-layout-${mode}`}
+                    onClick={() => setLayoutMode(mode)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center justify-center rounded-md px-2 py-1 text-xs whitespace-nowrap transition-colors sm:px-2.5",
+                      activeLayout
+                        ? "bg-card font-medium text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Icon aria-hidden className="size-3.5 sm:hidden" />
+                    <span className="hidden sm:inline">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </WorkspacePageHeader>
 
@@ -1120,7 +1384,7 @@ export default function WorkspaceOverviewPage() {
                 <nav
                   data-testid="overview-provider-filter-bar"
                   aria-label={t.overviewAllProvidersFilter}
-                  className="flex shrink-0 items-center gap-0.5 overflow-x-auto"
+                  className="flex shrink-0 items-center gap-1 overflow-x-auto"
                 >
                   <button
                     type="button"
@@ -1154,12 +1418,17 @@ export default function WorkspaceOverviewPage() {
                           setActiveStageKey(null);
                         }}
                         className={cn(
-                          "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
+                          "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-2xs transition-colors",
                           active
                             ? "bg-foreground/[0.08] font-medium text-foreground"
                             : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
                         )}
                       >
+                        <OverviewProviderIcon
+                          providerId={provider.id}
+                          label={provider.label}
+                          className="scale-90"
+                        />
                         <span>{provider.label}</span>
                         <span className="font-mono tabular-nums opacity-65">{provider.count}</span>
                       </button>
@@ -1247,6 +1516,8 @@ export default function WorkspaceOverviewPage() {
                           <OverviewRailRow
                             key={item.key}
                             item={item}
+                            priority={getPriorityForItem(item)}
+                            scoring={autoTriage.scoringKeys.has(item.key)}
                             selected={item.key === resolvedSelectedKey}
                             nowMs={liveNowMs}
                             showDeviceName={deviceSplit.isSplit}
@@ -1269,6 +1540,9 @@ export default function WorkspaceOverviewPage() {
                             }}
                             onStop={handleStopItem}
                             onSettle={handleSettleItem}
+                            onSelectPriority={handleSelectPriority}
+                            onResetPriority={handleResetPriority}
+                            onRememberProjectLevel={handleRememberProjectLevel}
                           />
                         ))}
                       </div>
@@ -1276,7 +1550,7 @@ export default function WorkspaceOverviewPage() {
                   ))}
                   {visibleQueueItems.length > 0 ? (
                     <div className="mt-auto hidden px-2.5 pt-2 text-2xs text-muted-foreground/55 md:block">
-                      {bucket === "working" ? "↑ ↓" : t.overviewKeyHint}
+                      {bucket === "working" ? "↑ ↓ · C" : t.overviewKeyHintEnhanced}
                     </div>
                   ) : null}
                 </aside>
@@ -1285,10 +1559,21 @@ export default function WorkspaceOverviewPage() {
                   {selectedItem ? (
                     <OverviewStagePane
                       item={selectedItem}
+                      priority={getPriorityForItem(selectedItem)}
+                      scoring={autoTriage.scoringKeys.has(selectedItem.key)}
+                      nowMs={liveNowMs}
+                      stageMode={stageMode}
                       showDeviceName={deviceSplit.isSplit}
+                      onStageModeChange={handleStageModeChange}
                       onOpenFull={openFullThread}
                       onStop={handleStopItem}
                       onSettle={handleSettleItem}
+                      onSnooze={handleSnoozeItem}
+                      onSelectPriority={(level) => handleSelectPriority(selectedItem, level)}
+                      onResetPriority={() => handleResetPriority(selectedItem)}
+                      onRememberProjectLevel={(level) =>
+                        handleRememberProjectLevel(selectedItem, level)
+                      }
                     />
                   ) : null}
                 </div>
@@ -1298,7 +1583,7 @@ export default function WorkspaceOverviewPage() {
                 data-testid="overview-stream-layout"
                 className="min-h-0 flex-1 overflow-y-auto px-5 py-6 scrollbar-gutter-both sm:px-8"
               >
-                <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+                <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
                   {queueGroups.map((group) => (
                     <section key={group.key} className="flex flex-col gap-2">
                       <div className="flex items-center justify-between px-0.5 text-xs font-medium text-muted-foreground/80">
@@ -1306,6 +1591,14 @@ export default function WorkspaceOverviewPage() {
                         <span className="font-mono tabular-nums">{group.totalCount}</span>
                       </div>
                       <div className="overflow-hidden rounded-xl border border-border/80 bg-card/80">
+                        <div className="hidden items-center gap-3 border-b border-border/50 px-3.5 py-1.5 text-2xs font-medium text-muted-foreground/65 sm:flex">
+                          <span className="w-44 shrink-0">{t.overviewStreamColAgent}</span>
+                          <span className="min-w-0 flex-1">{t.overviewStreamColTask}</span>
+                          <span className="shrink-0 pr-8">{t.overviewStreamColPriority}</span>
+                          <span className="w-12 shrink-0 text-right">
+                            {t.overviewStreamColTime}
+                          </span>
+                        </div>
                         {group.items.map((item) => {
                           const defaultOpen = isAttentionUrgency(item.urgency);
                           const expanded = defaultOpen
@@ -1315,6 +1608,8 @@ export default function WorkspaceOverviewPage() {
                             <OverviewStreamRow
                               key={item.key}
                               item={item}
+                              priority={getPriorityForItem(item)}
+                              scoring={autoTriage.scoringKeys.has(item.key)}
                               expanded={expanded}
                               nowMs={liveNowMs}
                               showDeviceName={deviceSplit.isSplit}
@@ -1323,6 +1618,9 @@ export default function WorkspaceOverviewPage() {
                               onOpenFull={openFullThread}
                               onStop={handleStopItem}
                               onSettle={handleSettleItem}
+                              onSelectPriority={handleSelectPriority}
+                              onResetPriority={handleResetPriority}
+                              onRememberProjectLevel={handleRememberProjectLevel}
                             />
                           );
                         })}

@@ -8,6 +8,8 @@ import {
   type EvieEnhancePromptResult,
   type EvieTranslateInput,
   type EvieTranslateResult,
+  type EvieTriageInput,
+  type EvieTriageResult,
   needsTranslationForLocale,
 } from "@t3tools/shared/evieAssistContracts";
 import { useSyncExternalStore } from "react";
@@ -39,6 +41,10 @@ export interface EvieAssistTransport {
     environmentId: EnvironmentId,
     input: EvieAssistBenchmarkInput,
   ) => Promise<EvieAssistBenchmarkResult>;
+  readonly triage?: (
+    environmentId: EnvironmentId,
+    input: EvieTriageInput,
+  ) => Promise<EvieTriageResult>;
 }
 
 const defaultTransport: EvieAssistTransport = {
@@ -62,6 +68,13 @@ const defaultTransport: EvieAssistTransport = {
       EvieAssistRpcGroup,
       (client) => client[EVIE_ASSIST_RPC_METHODS.benchmark](input),
       { method: EVIE_ASSIST_RPC_METHODS.benchmark, input },
+    ),
+  triage: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.triage](input),
+      { method: EVIE_ASSIST_RPC_METHODS.triage, input },
     ),
 };
 
@@ -327,4 +340,45 @@ export async function requestEvieTranslation(
 
   inFlightTranslations.set(key, promise);
   return promise;
+}
+
+/**
+ * Returns true when a fast direct HTTP Text Generator (e.g. Google AI Studio Flash-Lite)
+ * is ready on this environment or the connected primary environment, or a test transport
+ * is explicitly mounted — allowing zero-CLI-overhead background triage scoring.
+ */
+export function hasFastDirectAssistGenerator(environmentId: EnvironmentId): boolean {
+  if (activeTransport !== defaultTransport && activeTransport.triage !== undefined) {
+    return true;
+  }
+  if (hasEnabledTextGenerator(environmentId)) return true;
+  const primaryId = readPrimaryEnvironmentId();
+  if (!primaryId || primaryId === environmentId) return false;
+  const primaryEnv = readEnvironment(primaryId);
+  return primaryEnv?.connection.phase === "connected" && hasEnabledTextGenerator(primaryId);
+}
+
+export async function requestEvieTriage(
+  environmentId: EnvironmentId,
+  input: EvieTriageInput,
+): Promise<EvieTriageResult> {
+  const runner = activeTransport.triage ?? defaultTransport.triage;
+  if (!runner) {
+    throw new Error("Triage transport is unavailable.");
+  }
+  const sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
+    environmentId,
+    input.modelSelection,
+  );
+  const { targetEnvironmentId, borrowedPrimary } = resolveFastAssistExecutionEnvironment(
+    environmentId,
+    sanitizedSelection,
+  );
+  const { modelSelection: _ignored, projectId, ...rest } = input;
+  const payload: EvieTriageInput = {
+    ...rest,
+    ...(borrowedPrimary ? {} : { projectId }),
+    ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
+  };
+  return runner(targetEnvironmentId, payload);
 }

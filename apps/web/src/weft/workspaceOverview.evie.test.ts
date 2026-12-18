@@ -24,6 +24,21 @@ import {
   updateEvieTodo,
 } from "./evieTodoStore";
 import { resolveWeftMessages } from "./i18n";
+import {
+  buildTriageFingerprint,
+  buildTriagePromptMemory,
+  extractDecisionCardModel,
+  resolveOverviewThreadPriority,
+} from "./overviewTriage.logic";
+import {
+  addOverviewTriageRule,
+  clearLearnedTriageMemory,
+  clearManualThreadPriority,
+  getOverviewTriageState,
+  resetOverviewTriageStateForTests,
+  saveAiTriageResult,
+  setManualThreadPriority,
+} from "./overviewTriageStore";
 import { resolveSidebarDeviceSplit } from "./sidebarDeviceSplit";
 import {
   buildWorkspaceOverviewSnapshot,
@@ -970,5 +985,315 @@ describe("workspaceOverview.logic", () => {
     expect(
       sortDoneThreads([emptyOldChat, oldChatSettledLast, todayChatSettledFirst]).map((t) => t.id),
     ).toEqual([todayChatSettledFirst.id, oldChatSettledLast.id, emptyOldChat.id]);
+  });
+
+  it("enforces manual > keyword > AI > learned-project > default priority precedence and sorts queue accordingly", () => {
+    resetOverviewTriageStateForTests();
+    const mini = EnvironmentId.make("env-mini");
+    const devices = resolveSidebarDeviceSplit({
+      environments: [
+        { environmentId: mini, label: "Mac mini", connection: { phase: "connected" } as never },
+      ],
+      primaryEnvironmentId: mini,
+      machineById: new Map<EnvironmentId, EnvironmentMachineKind>([[mini, "mac-mini"]]),
+      projects: [],
+      threads: [],
+    }).allDevices;
+    const projEvie = makeProject("env-mini", "p-evie", "Evie");
+    const projLab = makeProject("env-mini", "p-lab", "Lab");
+    const evieProjectKey = `${mini}:${projEvie.id}`;
+    const labProjectKey = `${mini}:${projLab.id}`;
+
+    const tA = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-a"),
+      projectId: projEvie.id,
+      title: "Routine UI tweak",
+      lastVisitedAt: "2026-12-14T09:00:00.000Z",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        status: "completed",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-14T10:00:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-a"),
+        status: "completed",
+        requestedAt: "2026-12-14T09:50:00.000Z",
+        startedAt: "2026-12-14T09:50:01.000Z",
+        completedAt: "2026-12-14T10:00:00.000Z",
+        assistantMessageId: MessageId.make("msg-a"),
+      },
+    });
+    const tB = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-b"),
+      projectId: projEvie.id,
+      title: "Hotfix release crash",
+      lastVisitedAt: "2026-12-14T09:00:00.000Z",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        status: "completed",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-14T09:55:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-b"),
+        status: "completed",
+        requestedAt: "2026-12-14T09:50:00.000Z",
+        startedAt: "2026-12-14T09:50:01.000Z",
+        completedAt: "2026-12-14T09:55:00.000Z",
+        assistantMessageId: MessageId.make("msg-b"),
+      },
+    });
+    const tC = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-c"),
+      projectId: projLab.id,
+      title: "Background experiment",
+      lastVisitedAt: "2026-12-14T09:00:00.000Z",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerName: "claudeAgent",
+        status: "completed",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-14T10:02:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-c"),
+        status: "completed",
+        requestedAt: "2026-12-14T09:50:00.000Z",
+        startedAt: "2026-12-14T09:50:01.000Z",
+        completedAt: "2026-12-14T10:02:00.000Z",
+        assistantMessageId: MessageId.make("msg-c"),
+      },
+    });
+
+    const keyA = `${mini}:${tA.id}`;
+    const keyB = `${mini}:${tB.id}`;
+    const keyC = `${mini}:${tC.id}`;
+
+    // 1. Add a keyword rule for "hotfix, release" -> high.
+    addOverviewTriageRule({
+      kind: "keyword",
+      label: "hotfix, release",
+      pattern: "hotfix, release",
+      targetLevel: "high",
+    });
+
+    // 2. Save AI score for tC -> low, and for tA -> medium with a distilled headline.
+    saveAiTriageResult({
+      threadKey: keyC,
+      level: "low",
+      headline: "Exploration benchmark complete",
+      reason: "Routine lab experiment",
+      fingerprint: buildTriageFingerprint({
+        urgency: "unread",
+        latestRunId: "run-c",
+        updatedAt: tC.updatedAt,
+        rulesRevision: 1,
+      }),
+    });
+    saveAiTriageResult({
+      threadKey: keyA,
+      level: "medium",
+      headline: "Ready to review header padding",
+      reason: "Minor visual tweak",
+      fingerprint: buildTriageFingerprint({
+        urgency: "unread",
+        latestRunId: "run-a",
+        updatedAt: tA.updatedAt,
+        rulesRevision: 1,
+      }),
+    });
+
+    // 3. User promotes two distinct threads in Evie to urgent/high -> synthesizes learned project rule!
+    setManualThreadPriority({
+      threadKey: keyA,
+      level: "urgent",
+      previousLevel: "medium",
+      threadTitle: tA.title,
+      projectKey: evieProjectKey,
+      projectTitle: "Evie",
+      providerId: "codex",
+      urgency: "unread",
+    });
+    setManualThreadPriority({
+      threadKey: `${mini}:other-evie-thread`,
+      level: "high",
+      previousLevel: "medium",
+      threadTitle: "Another Evie task",
+      projectKey: evieProjectKey,
+      projectTitle: "Evie",
+      providerId: "codex",
+      urgency: "unread",
+    });
+
+    const state = getOverviewTriageState();
+    expect(
+      state.rules.some(
+        (rule) =>
+          rule.kind === "project" &&
+          rule.source === "learned" &&
+          rule.projectKey === evieProjectKey &&
+          rule.targetLevel === "high",
+      ),
+    ).toBe(true);
+
+    // Manual urgent overrides AI for tA while keeping AI's distilled headline.
+    const resolvedA = resolveOverviewThreadPriority({
+      key: keyA,
+      urgency: "unread",
+      threadTitle: tA.title,
+      projectKey: evieProjectKey,
+      projectTitle: "Evie",
+      state,
+    });
+    expect(resolvedA).toMatchObject({
+      level: "urgent",
+      score: 9,
+      source: "user",
+      headline: "Ready to review header padding",
+    });
+
+    // Keyword rule elevates tB to high.
+    const resolvedB = resolveOverviewThreadPriority({
+      key: keyB,
+      urgency: "unread",
+      threadTitle: tB.title,
+      projectKey: evieProjectKey,
+      projectTitle: "Evie",
+      state,
+    });
+    expect(resolvedB).toMatchObject({ level: "high", score: 7, source: "rule" });
+
+    // AI score demotes tC to low.
+    const resolvedC = resolveOverviewThreadPriority({
+      key: keyC,
+      urgency: "unread",
+      threadTitle: tC.title,
+      projectKey: labProjectKey,
+      projectTitle: "Lab",
+      state,
+    });
+    expect(resolvedC).toMatchObject({ level: "low", score: 2, source: "ai" });
+
+    // Clearing manual priority falls back to AI/rule seamlessly.
+    clearManualThreadPriority(keyA);
+    expect(
+      resolveOverviewThreadPriority({
+        key: keyA,
+        urgency: "unread",
+        threadTitle: tA.title,
+        projectKey: evieProjectKey,
+        projectTitle: "Evie",
+        state: getOverviewTriageState(),
+      }).source,
+    ).toBe("ai");
+
+    // Snapshot sorts by priorityScoreByKey (urgent A > high B > low C) even though C is newest!
+    const sorted = buildWorkspaceOverviewSnapshot({
+      devices,
+      projects: [projEvie, projLab],
+      threads: [tA, tB, tC],
+      delegatedUnderParent: new Set(),
+      claimedThreadKeys: new Set(),
+      localLastVisitedAtById: {},
+      filter: "active",
+      bucket: "needs-you",
+      deviceFilter: "all",
+      priorityScoreByKey: {
+        [keyA]: resolvedA.score,
+        [keyB]: resolvedB.score,
+        [keyC]: resolvedC.score,
+      },
+      nowIso: "2026-12-14T10:05:00.000Z",
+    });
+    expect(sorted.unreadItems.map((item) => item.thread.id)).toEqual([tA.id, tB.id, tC.id]);
+
+    // Prompt memory exports both rules and recent corrections; reset clears learned rules while keeping user rules.
+    const memory = buildTriagePromptMemory(state);
+    expect(memory.learnedRules.length).toBeGreaterThanOrEqual(2);
+    expect(memory.recentCorrections.length).toBe(2);
+    clearLearnedTriageMemory();
+    const afterReset = getOverviewTriageState();
+    expect(afterReset.corrections).toEqual([]);
+    expect(afterReset.rules.some((rule) => rule.source === "learned")).toBe(false);
+    expect(afterReset.rules.some((rule) => rule.kind === "keyword")).toBe(true);
+    resetOverviewTriageStateForTests();
+  });
+
+  it("extracts single-card decision model with earlier message count, latest answer, and changed files", () => {
+    const en = resolveWeftMessages("en");
+    const run1 = RunId.make("run-1");
+    const run2 = RunId.make("run-2");
+    const projection = {
+      thread: makeThreadFixture({
+        environmentId: EnvironmentId.make("env-mini"),
+        id: ThreadId.make("t-card"),
+        projectId: ProjectId.make("p-1"),
+      }),
+      runs: [{ id: run1 }, { id: run2 }],
+      turnItems: [
+        {
+          id: TurnItemId.make("u-1"),
+          runId: run1,
+          type: "user_message",
+          text: "First request",
+        },
+        {
+          id: TurnItemId.make("a-1"),
+          runId: run1,
+          type: "assistant_message",
+          text: "First answer",
+          streaming: false,
+        },
+        {
+          id: TurnItemId.make("u-2"),
+          runId: run2,
+          type: "user_message",
+          text: "Polish the Overview decision card",
+        },
+        {
+          id: TurnItemId.make("a-2"),
+          runId: run2,
+          type: "assistant_message",
+          text: "Implemented the single-card decision view and floating action capsule.",
+          streaming: false,
+        },
+        {
+          id: TurnItemId.make("cp-1"),
+          runId: run2,
+          type: "checkpoint",
+          files: [
+            { path: "apps/web/src/weft/OverviewDecisionCard.tsx", additions: 120, deletions: 4 },
+            { path: "apps/web/src/weft/WorkspaceOverviewPage.tsx", additions: 45, deletions: 12 },
+          ],
+          filesTotal: { additions: 165, deletions: 16 },
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const model = extractDecisionCardModel(projection, { urgency: "unread" }, en);
+    expect(model.totalMessageCount).toBe(4);
+    expect(model.earlierMessageCount).toBe(3);
+    expect(model.latestUserPrompt).toBe("Polish the Overview decision card");
+    expect(model.latestAssistantMarkdown).toBe(
+      "Implemented the single-card decision view and floating action capsule.",
+    );
+    expect(model.changedFiles).toEqual([
+      { path: "apps/web/src/weft/OverviewDecisionCard.tsx", additions: 120, deletions: 4 },
+      { path: "apps/web/src/weft/WorkspaceOverviewPage.tsx", additions: 45, deletions: 12 },
+    ]);
+    expect(model.diffAdditions).toBe(165);
+    expect(model.diffDeletions).toBe(16);
   });
 });

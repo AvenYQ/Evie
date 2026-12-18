@@ -132,6 +132,62 @@ export interface WeftMessages {
   readonly overviewAgeMinutes: (count: number) => string;
   readonly overviewAgeHours: (count: number) => string;
   readonly overviewAgeDays: (count: number) => string;
+  // Overview priority, decision card, and triage memory (#1, #2, #4)
+  readonly overviewPriorityLabel: string;
+  readonly overviewPriorityUrgent: string;
+  readonly overviewPriorityHigh: string;
+  readonly overviewPriorityMedium: string;
+  readonly overviewPriorityLow: string;
+  readonly overviewPriorityUrgentHint: string;
+  readonly overviewPriorityResetAuto: string;
+  readonly overviewPrioritySourceUser: string;
+  readonly overviewPrioritySourceAi: string;
+  readonly overviewPrioritySourceRule: string;
+  readonly overviewPrioritySourceDefault: string;
+  readonly overviewPriorityRememberProjectHigh: (project: string) => string;
+  readonly overviewPriorityRememberProjectLow: (project: string) => string;
+  readonly overviewStageModeCard: string;
+  readonly overviewStageModeChat: string;
+  readonly overviewCardEarlierMessages: (count: number) => string;
+  readonly overviewCardExpandFullChat: string;
+  readonly overviewCardBackToCard: string;
+  readonly overviewCardLatestPromptLabel: string;
+  readonly overviewCardFilesChanged: (count: number) => string;
+  readonly overviewCardNoOutputYet: string;
+  readonly overviewCardWorkingHeadline: string;
+  readonly overviewCardApprovePrimary: string;
+  readonly overviewCardDonePrimary: string;
+  readonly overviewCardSnoozeAction: string;
+  readonly overviewCardReplyAction: string;
+  readonly overviewCardReplyPlaceholder: string;
+  readonly overviewCardPlanBadge: string;
+  readonly overviewCardErrorBadge: string;
+  readonly overviewCardInsightPrefix: string;
+  readonly overviewCardOpenDiff: string;
+  readonly overviewTriageMemoryButton: string;
+  readonly overviewTriageMemoryTitle: string;
+  readonly overviewTriageAiToggleLabel: string;
+  readonly overviewTriageAiReadyDesc: string;
+  readonly overviewTriageAiOfflineDesc: string;
+  readonly overviewTriageRescoreAction: string;
+  readonly overviewTriageScoringBadge: string;
+  readonly overviewTriageRulesHeading: string;
+  readonly overviewTriageRuleKindCustom: string;
+  readonly overviewTriageRuleKindKeyword: string;
+  readonly overviewTriageRulePlaceholderCustom: string;
+  readonly overviewTriageRulePlaceholderKeyword: string;
+  readonly overviewTriageRuleAddAction: string;
+  readonly overviewTriageRuleLearnedTag: string;
+  readonly overviewTriageRuleEmpty: string;
+  readonly overviewTriageFeedbackHeading: string;
+  readonly overviewTriageFeedbackClear: string;
+  readonly overviewTriageFeedbackEmpty: string;
+  readonly overviewTriageProjectRuleLabel: (project: string, level: string) => string;
+  readonly overviewStreamColAgent: string;
+  readonly overviewStreamColTask: string;
+  readonly overviewStreamColPriority: string;
+  readonly overviewStreamColTime: string;
+  readonly overviewKeyHintEnhanced: string;
   // Workspace Todos (/todos)
   readonly todosNavLabel: string;
   readonly todosTitle: string;
@@ -284,6 +340,64 @@ const EN_MESSAGES: WeftMessages = {
   overviewAgeMinutes: (count) => `${count}m`,
   overviewAgeHours: (count) => `${count}h`,
   overviewAgeDays: (count) => `${count}d`,
+  overviewPriorityLabel: "Priority",
+  overviewPriorityUrgent: "Urgent",
+  overviewPriorityHigh: "High",
+  overviewPriorityMedium: "Medium",
+  overviewPriorityLow: "Low",
+  overviewPriorityUrgentHint: "Manual only",
+  overviewPriorityResetAuto: "Reset to auto",
+  overviewPrioritySourceUser: "Set manually",
+  overviewPrioritySourceAi: "AI triage",
+  overviewPrioritySourceRule: "Matched rule",
+  overviewPrioritySourceDefault: "Default by status",
+  overviewPriorityRememberProjectHigh: (project) => `Always prioritize ${project} high`,
+  overviewPriorityRememberProjectLow: (project) => `Always prioritize ${project} low`,
+  overviewStageModeCard: "Decision card",
+  overviewStageModeChat: "Full chat",
+  overviewCardEarlierMessages: (count) => `${count} earlier message${count === 1 ? "" : "s"}`,
+  overviewCardExpandFullChat: "Expand full chat",
+  overviewCardBackToCard: "Back to card",
+  overviewCardLatestPromptLabel: "Your last ask",
+  overviewCardFilesChanged: (count) => `${count} file${count === 1 ? "" : "s"} changed`,
+  overviewCardNoOutputYet: "Waiting for the agent's latest update…",
+  overviewCardWorkingHeadline: "Agent is actively running",
+  overviewCardApprovePrimary: "Approve",
+  overviewCardDonePrimary: "Mark done",
+  overviewCardSnoozeAction: "Snooze 1h",
+  overviewCardReplyAction: "Reply",
+  overviewCardReplyPlaceholder: "Reply or steer this agent…",
+  overviewCardPlanBadge: "Proposed plan",
+  overviewCardErrorBadge: "Error",
+  overviewCardInsightPrefix: "Triage",
+  overviewCardOpenDiff: "Inspect in full view",
+  overviewTriageMemoryButton: "Triage",
+  overviewTriageMemoryTitle: "Triage & learning",
+  overviewTriageAiToggleLabel: "Auto-score with fast model",
+  overviewTriageAiReadyDesc:
+    "Scores High, Medium, or Low with a one-line decision summary. Urgent is always manual only.",
+  overviewTriageAiOfflineDesc:
+    "No direct fast text model configured. Using instant local rules and status sorting.",
+  overviewTriageRescoreAction: "Re-score",
+  overviewTriageScoringBadge: "Scoring…",
+  overviewTriageRulesHeading: "Preference rules",
+  overviewTriageRuleKindCustom: "Preference",
+  overviewTriageRuleKindKeyword: "Keywords",
+  overviewTriageRulePlaceholderCustom: "e.g. Prioritize deploy, release, or prod bug fixes high",
+  overviewTriageRulePlaceholderKeyword: "e.g. deploy, release, hotfix",
+  overviewTriageRuleAddAction: "Add",
+  overviewTriageRuleLearnedTag: "Learned",
+  overviewTriageRuleEmpty:
+    "Adjust any thread's priority or add a rule here so triage adapts to your workflow.",
+  overviewTriageFeedbackHeading: "Recent adjustments",
+  overviewTriageFeedbackClear: "Reset learned",
+  overviewTriageFeedbackEmpty: "No manual priority adjustments recorded yet.",
+  overviewTriageProjectRuleLabel: (project, level) => `${project} -> ${level}`,
+  overviewStreamColAgent: "Agent",
+  overviewStreamColTask: "Task",
+  overviewStreamColPriority: "Priority",
+  overviewStreamColTime: "Time",
+  overviewKeyHintEnhanced: "↑ ↓ switch · E done · R reply · C chat",
   todosNavLabel: "Todos",
   todosTitle: "Todos",
   todosPlaceholder: "Add a todo… press Enter to save",
@@ -438,6 +552,62 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     overviewAgeMinutes: (count) => `${count}分`,
     overviewAgeHours: (count) => `${count}时`,
     overviewAgeDays: (count) => `${count}天`,
+    overviewPriorityLabel: "优先级",
+    overviewPriorityUrgent: "紧急",
+    overviewPriorityHigh: "高",
+    overviewPriorityMedium: "中",
+    overviewPriorityLow: "低",
+    overviewPriorityUrgentHint: "仅手动",
+    overviewPriorityResetAuto: "恢复自动判断",
+    overviewPrioritySourceUser: "你手动调整",
+    overviewPrioritySourceAi: "AI 自动评估",
+    overviewPrioritySourceRule: "命中偏好规则",
+    overviewPrioritySourceDefault: "按状态默认",
+    overviewPriorityRememberProjectHigh: (project) => `记住「${project}」默认高优先`,
+    overviewPriorityRememberProjectLow: (project) => `记住「${project}」默认低优先`,
+    overviewStageModeCard: "决策卡片",
+    overviewStageModeChat: "完整对话",
+    overviewCardEarlierMessages: (count) => `${count} 条历史消息`,
+    overviewCardExpandFullChat: "展开完整对话",
+    overviewCardBackToCard: "返回决策卡片",
+    overviewCardLatestPromptLabel: "你刚才的要求",
+    overviewCardFilesChanged: (count) => `改动 ${count} 个文件`,
+    overviewCardNoOutputYet: "正在等待智能体返回本轮最新结果…",
+    overviewCardWorkingHeadline: "智能体正在执行当前任务",
+    overviewCardApprovePrimary: "批准并继续",
+    overviewCardDonePrimary: "标记完成",
+    overviewCardSnoozeAction: "1小时后再看",
+    overviewCardReplyAction: "回复",
+    overviewCardReplyPlaceholder: "直接回复或补充要求…",
+    overviewCardPlanBadge: "执行计划",
+    overviewCardErrorBadge: "异常信息",
+    overviewCardInsightPrefix: "分拣依据",
+    overviewCardOpenDiff: "打开完整视图查看改动",
+    overviewTriageMemoryButton: "分拣记忆",
+    overviewTriageMemoryTitle: "智能分拣与偏好记忆",
+    overviewTriageAiToggleLabel: "快速模型自动分拣",
+    overviewTriageAiReadyDesc:
+      "后台自动评定高/中/低优先级并提炼一句话决策摘要，绝不自动标为「紧急」。",
+    overviewTriageAiOfflineDesc: "当前未配置直连快速文本模型，正按本地偏好规则与任务状态实时排序。",
+    overviewTriageRescoreAction: "重新评估",
+    overviewTriageScoringBadge: "评估中…",
+    overviewTriageRulesHeading: "你的分拣规则",
+    overviewTriageRuleKindCustom: "自然语言偏好",
+    overviewTriageRuleKindKeyword: "关键词命中",
+    overviewTriageRulePlaceholderCustom: "例如：涉及发布、打包报错、审批的优先看",
+    overviewTriageRulePlaceholderKeyword: "例如：发布, 打包, 线上, 报错",
+    overviewTriageRuleAddAction: "添加",
+    overviewTriageRuleLearnedTag: "已自动学到",
+    overviewTriageRuleEmpty: "手动调整几次优先级或直接写一条规则，排序就会越用越贴合你。",
+    overviewTriageFeedbackHeading: "最近手动纠偏",
+    overviewTriageFeedbackClear: "重置学习记录",
+    overviewTriageFeedbackEmpty: "暂无手动调优记录，在列表中点击四格信号图标即可调级并教会它。",
+    overviewTriageProjectRuleLabel: (project, level) => `项目「${project}」倾向${level}优先`,
+    overviewStreamColAgent: "智能体 / 项目",
+    overviewStreamColTask: "任务与最新进展",
+    overviewStreamColPriority: "优先级",
+    overviewStreamColTime: "时间",
+    overviewKeyHintEnhanced: "↑ ↓ 切换 · E 完成 · R 回复 · C 完整对话",
     todosNavLabel: "待办",
     todosTitle: "待办",
     todosPlaceholder: "记下一条待办，回车直接保存…",

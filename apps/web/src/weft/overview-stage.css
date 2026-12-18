@@ -91,6 +91,18 @@ html[data-theme-id^="dune-"] [data-weft-overview-stage-header] {
   border-bottom-color: var(--tide-edge, var(--border));
 }
 
+html[data-theme-id^="dune-"] [data-weft-decision-card],
+html[data-theme-id^="dune-"] [data-weft-decision-dock] {
+  background: color-mix(
+    in srgb,
+    var(--tide-glass-tint, var(--card)) calc(var(--glass-opacity, 58%) + 20%),
+    transparent
+  );
+  border-color: var(--tide-edge, var(--border));
+  backdrop-filter: blur(calc(var(--glass-blur, 15px) * 0.7)) saturate(1.18);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 15px) * 0.7)) saturate(1.18);
+}
+
 /* ===== 3. Evie sticker theme: subtle lime beak corner on the active overview queue row ===== */
 html[data-theme-id="evie"] [data-weft-overview-row][data-selected="true"] {
   position: relative;

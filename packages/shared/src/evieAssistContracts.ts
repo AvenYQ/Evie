@@ -9,6 +9,7 @@ export const EVIE_ASSIST_RPC_METHODS = {
   enhancePrompt: `${EVIE_ASSIST_RPC_NAMESPACE}.enhancePrompt`,
   translate: `${EVIE_ASSIST_RPC_NAMESPACE}.translate`,
   benchmark: `${EVIE_ASSIST_RPC_NAMESPACE}.benchmark`,
+  triage: `${EVIE_ASSIST_RPC_NAMESPACE}.triage`,
 } as const;
 
 export class EvieAssistError extends Schema.TaggedError<
@@ -80,6 +81,44 @@ export const EvieAssistBenchmarkResult = Schema.Struct({
 });
 export type EvieAssistBenchmarkResult = typeof EvieAssistBenchmarkResult.Type;
 
+/** AI triage is structurally capped at high/medium/low; urgent is strictly user-manual only. */
+export const EvieTriagePriority = Schema.Literals(["high", "medium", "low"]);
+export type EvieTriagePriority = typeof EvieTriagePriority.Type;
+
+export const EvieTriageUrgency = Schema.Literals([
+  "approval",
+  "input",
+  "request",
+  "failed",
+  "working",
+  "unread",
+  "idle",
+]);
+export type EvieTriageUrgency = typeof EvieTriageUrgency.Type;
+
+export const EvieTriageInput = Schema.Struct({
+  threadTitle: TrimmedNonEmptyString,
+  projectTitle: Schema.optional(Schema.String),
+  providerLabel: Schema.optional(Schema.String),
+  urgency: EvieTriageUrgency,
+  activitySummary: Schema.optional(Schema.String),
+  latestAssistantExcerpt: Schema.optional(Schema.String),
+  diffSummary: Schema.optional(Schema.String),
+  learnedRules: Schema.optional(Schema.Array(Schema.String)),
+  recentCorrections: Schema.optional(Schema.Array(Schema.String)),
+  targetLocale: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+});
+export type EvieTriageInput = typeof EvieTriageInput.Type;
+
+export const EvieTriageResult = Schema.Struct({
+  priority: EvieTriagePriority,
+  headline: Schema.String,
+  reason: Schema.String,
+});
+export type EvieTriageResult = typeof EvieTriageResult.Type;
+
 export const EvieAssistRpcGroup = RpcGroup.make(
   Rpc.make(EVIE_ASSIST_RPC_METHODS.enhancePrompt, {
     payload: EvieEnhancePromptInput,
@@ -94,6 +133,11 @@ export const EvieAssistRpcGroup = RpcGroup.make(
   Rpc.make(EVIE_ASSIST_RPC_METHODS.benchmark, {
     payload: EvieAssistBenchmarkInput,
     success: EvieAssistBenchmarkResult,
+    error: EvieAssistError,
+  }),
+  Rpc.make(EVIE_ASSIST_RPC_METHODS.triage, {
+    payload: EvieTriageInput,
+    success: EvieTriageResult,
     error: EvieAssistError,
   }),
 );

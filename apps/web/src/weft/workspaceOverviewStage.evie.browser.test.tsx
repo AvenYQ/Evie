@@ -11,11 +11,13 @@ import evieCraftSkinCss from "../../../../weft/themes/evie-craft/skin.css?raw";
 import evieSkinCss from "../../../../weft/themes/evie/skin.css?raw";
 import duneShellCss from "../../../../weft/themes/partials/dune-shell.css?raw";
 import { describe, expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { OverviewPriorityGlyph } from "./OverviewPriorityGlyph";
 import { OverviewStatusGlyph } from "./OverviewStatusGlyph";
+import { resetOverviewTriageStateForTests } from "./overviewTriageStore";
 import WorkspaceOverviewPage from "./WorkspaceOverviewPage";
 
 function mountThemeSkin(themeId: string, css: string, dark = false): Disposable {
@@ -215,5 +217,68 @@ describe("Evie Overview Command Center (zero-mock)", () => {
 
     expect(screen.container.querySelector("[data-weft-overview-pulse]")).not.toBeNull();
     expect(screen.container.querySelector("[data-weft-overview-spinner]")).not.toBeNull();
+  });
+
+  it("renders 4-bar priority glyphs across all 4 levels and manages triage preference rules via popover", async () => {
+    resetOverviewTriageStateForTests();
+    await using glyphScreen = await render(
+      <div className="flex items-center gap-2">
+        <OverviewPriorityGlyph level="urgent" />
+        <OverviewPriorityGlyph level="high" />
+        <OverviewPriorityGlyph level="medium" />
+        <OverviewPriorityGlyph level="low" />
+      </div>,
+    );
+
+    for (const level of ["urgent", "high", "medium", "low"] as const) {
+      const glyph = glyphScreen.container.querySelector<HTMLElement>(
+        `[data-weft-priority-glyph="${level}"]`,
+      );
+      expect(glyph).not.toBeNull();
+      expect(glyph!.querySelectorAll("rect")).toHaveLength(4);
+      const rect = glyph!.getBoundingClientRect();
+      expect(Math.round(rect.width)).toBe(14);
+      expect(Math.round(rect.height)).toBe(14);
+    }
+
+    await using pageScreen = await render(
+      <SidebarProvider>
+        <WorkspaceOverviewPage />
+      </SidebarProvider>,
+      { router: "/overview" },
+    );
+
+    await userEvent.click(pageScreen.getByTestId("overview-triage-memory-trigger"));
+    await expect.element(page.getByTestId("overview-triage-memory-popover")).toBeVisible();
+
+    await userEvent.type(
+      page.getByTestId("overview-triage-rule-input"),
+      "Prioritize release blocker approvals",
+    );
+    await userEvent.click(page.getByTestId("overview-triage-rule-submit"));
+    await expect.element(page.getByText("Prioritize release blocker approvals")).toBeVisible();
+
+    resetOverviewTriageStateForTests();
+  });
+
+  it("applies dune frosted surface styling cleanly to Decision Card and floating action dock", async () => {
+    using _dune = mountThemeSkin(
+      "dune-halftone",
+      `:root { --tide-paper: rgba(245, 240, 230, 0.85); --tide-scene: linear-gradient(180deg, #dde4ee, #e8e0d5); --tide-glass-tint: rgb(250, 248, 244); --glass-blur: 16px; }\n${duneShellCss}`,
+    );
+    await using screen = await render(
+      <div data-weft-overview-page="">
+        <header className="h-[var(--workspace-topbar-height)]" />
+        <div data-weft-overview-well="">
+          <article data-weft-decision-card="">Decision Card</article>
+          <div data-weft-decision-dock="">Action Capsule</div>
+        </div>
+      </div>,
+    );
+
+    const card = screen.container.querySelector<HTMLElement>("[data-weft-decision-card]")!;
+    const dock = screen.container.querySelector<HTMLElement>("[data-weft-decision-dock]")!;
+    expect(window.getComputedStyle(card).backdropFilter).toContain("blur(");
+    expect(window.getComputedStyle(dock).backdropFilter).toContain("blur(");
   });
 });

@@ -59,8 +59,9 @@ import {
   pickFastAssistModelSelection,
   resetEvieAssistHealthStateForTest,
   translateText,
+  triageThread,
 } from "./evieAssistFeature.ts";
-import { sanitizeEvieGeneratedText } from "./evieAssistPrompts.ts";
+import { parseEvieTriageResponse, sanitizeEvieGeneratedText } from "./evieAssistPrompts.ts";
 
 const instanceId = ProviderInstanceId.make("codex-evie-assist-test");
 const driver = ProviderDriverKind.make("codex");
@@ -1233,6 +1234,71 @@ describe("Evie assist contracts & server feature", () => {
         expect(decoded).toEqual({
           transcription: "1. 修复大爆炸闪退\n2. 优化 Dock 栏切换性能",
         });
+      }),
+  );
+
+  it.effect(
+    "triageThread clamps urgent to high, redacts secrets, injects learned rules, and caches identical inputs",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          parseEvieTriageResponse(
+            '{"priority":"urgent","headline":"生产构建报错 — 等待确认","reason":"阻塞发布"}',
+            "medium",
+          ),
+        ).toEqual({
+          priority: "high",
+          headline: "生产构建报错 - 等待确认",
+          reason: "阻塞发布",
+        });
+
+        let calls = 0;
+        let seenPrompt = "";
+        const mockTextGen = makeMockTextGeneration((prompt) => {
+          calls += 1;
+          seenPrompt = prompt;
+          return Effect.succeed(
+            JSON.stringify({
+              priority: "urgent",
+              headline: "确认是否发布 v0.1.18",
+              reason: "命中发布高优规则",
+            }),
+          );
+        });
+
+        const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+          textGenerationModelSelection: modelSelection,
+        });
+
+        const input = {
+          threadTitle: "Release v0.1.18 with API_KEY=supersecretvalue999",
+          projectTitle: "Evie",
+          providerLabel: "Codex",
+          urgency: "unread" as const,
+          activitySummary: "Finished build and checks",
+          learnedRules: ["[high] Prioritize release and deploy threads"],
+          recentCorrections: ['[Evie] "Release v0.1.17" (unread): medium -> urgent'],
+          targetLocale: "zh",
+        };
+
+        const run = triageThread(input).pipe(
+          Effect.provide(Layer.mergeAll(mockTextGen, settingsLayer, NodeServices.layer)),
+        );
+
+        const first = yield* run;
+        const second = yield* run;
+
+        expect(first).toEqual({
+          priority: "high",
+          headline: "确认是否发布 v0.1.18",
+          reason: "命中发布高优规则",
+        });
+        expect(second).toEqual(first);
+        expect(calls).toBe(1);
+        expect(seenPrompt).not.toContain("supersecretvalue999");
+        expect(seenPrompt).toContain("[REDACTED]");
+        expect(seenPrompt).toContain("Prioritize release and deploy threads");
+        expect(seenPrompt).toContain("Release v0.1.17");
       }),
   );
 });
