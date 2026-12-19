@@ -166,6 +166,16 @@ html.dark[data-theme-id] [data-app-sidebar] {
   margin-block-start: 12px;
 }
 
+/* Keep a light breathing gap between a device's pinned rows and its project/Quick Chats folders. */
+[data-app-sidebar]
+  [data-sidebar-device-mode="multi"]
+  > li[data-sidebar-section="pinned"]:has(
+    + [data-testid="sidebar-project-folder"],
+    + [data-testid="sidebar-chats-header"]
+  ) {
+  margin-block-end: 4px;
+}
+
 /* Legacy section headers (flat mode "Chats" or Bots row): aligned cleanly to Axis A/B with zero stray divider. */
 [data-app-sidebar] [data-weft-section] {
   margin-inline: 0;

@@ -756,4 +756,203 @@ describe("Evie sidebar sections", () => {
     expect(folderHeaders).toEqual(["Pane", "DeepSeek Harness"]);
     await expect.element(screen.getByText("Already finished thread")).not.toBeInTheDocument();
   });
+
+  it("keeps pinned threads strictly inside their owning machine in multi-device mode without leaking above device headers", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      window.localStorage.removeItem("evie:sidebar:sections-open");
+      useUiStateStore.setState({ projectExpandedById: {} });
+    });
+    useUiStateStore.setState({ projectExpandedById: {} });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const mbp = EnvironmentId.make("env-mbp");
+    const mini = EnvironmentId.make("env-mini");
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mbp);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: mbp, label: "MacBook" },
+      { environmentId: mini, label: "Mac mini" },
+    ] as never);
+    vi.mocked(useEnvironmentMachines).mockReturnValue(
+      new Map<EnvironmentId, EnvironmentMachineKind>([
+        [mbp, "laptop"],
+        [mini, "mac-mini"],
+      ]),
+    );
+    vi.mocked(useEnvironments).mockReturnValue({
+      isReady: true,
+      networkStatus: "online",
+      environments: [
+        {
+          environmentId: mbp,
+          label: "MacBook",
+          displayUrl: null,
+          relayManaged: false,
+          pinned: false,
+          connection: { phase: "connected" },
+          serverConfig: null,
+          entry: { target: { label: "MacBook" } },
+        },
+        {
+          environmentId: mini,
+          label: "Mac mini",
+          displayUrl: null,
+          relayManaged: false,
+          pinned: false,
+          connection: { phase: "connected" },
+          serverConfig: null,
+          entry: { target: { label: "Mac mini" } },
+        },
+      ] as never,
+      presentationById: new Map(),
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [mbp, { cwd: "/Users/mbp", providers: [] } as never],
+        [mini, { cwd: "/Users/mini", providers: [] } as never],
+      ]),
+    );
+
+    const mbpProject: Project = {
+      ...makeProject("proj-mbp", "Local App"),
+      environmentId: mbp,
+    };
+    const miniDevProject: Project = {
+      ...makeProject("proj-mini-dev", "Software Dev"),
+      environmentId: mini,
+    };
+    const miniDesktopProject: Project = {
+      ...makeProject("proj-mini-desktop", "Desktop"),
+      environmentId: mini,
+    };
+
+    const mbpThread = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("t-mbp-regular"),
+      projectId: mbpProject.id,
+      title: "MacBook regular task",
+    });
+    const miniPinnedPrimary = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-mini-pinned-1"),
+      projectId: miniDevProject.id,
+      title: "Pinned benchmark automation",
+      pinnedAt: "2026-12-19T10:00:00.000Z",
+      hasPendingApprovals: true,
+    });
+    const miniPinnedSecondary = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-mini-pinned-2"),
+      projectId: miniDesktopProject.id,
+      title: "Pinned anime prompt",
+      pinnedAt: "2026-12-19T09:00:00.000Z",
+    });
+    const miniRegularThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-mini-regular"),
+      projectId: miniDevProject.id,
+      title: "Regular mini task",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([mbpProject, miniDevProject, miniDesktopProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      mbpThread,
+      miniPinnedPrimary,
+      miniPinnedSecondary,
+      miniRegularThread,
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: mbp, projectId: mbpProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/overview" },
+    );
+
+    await expect.element(screen.getByTestId(`sidebar-device-header-${mbp}`)).toBeVisible();
+    await expect.element(screen.getByTestId(`sidebar-device-header-${mini}`)).toBeVisible();
+
+    const list = screen.container.querySelector<HTMLUListElement>(
+      'ul[data-sidebar-device-mode="multi"]',
+    )!;
+    // Exclude decorative Weft motion/indicator overlays (`aria-hidden="true"`) injected into the `<ul>`.
+    const semanticRows = () =>
+      Array.from(list.children).filter(
+        (el): el is HTMLElement =>
+          el instanceof HTMLElement && el.getAttribute("aria-hidden") !== "true",
+      );
+    const directChildren = semanticRows();
+
+    // Nothing from Mac mini (or any device) may float above the first device header.
+    expect(directChildren[0]?.dataset.testid).toBe(`sidebar-device-header-${mbp}`);
+    expect(screen.container.querySelector('[data-testid="sidebar-pinned-header"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid="sidebar-pinned-divider"]')).toBeNull();
+
+    const mbpHeaderIndex = directChildren.findIndex(
+      (el) => el.dataset.testid === `sidebar-device-header-${mbp}`,
+    );
+    const mbpThreadIndex = directChildren.findIndex(
+      (el) => el.dataset.threadItem === `${mbp}:${mbpThread.id}`,
+    );
+    const miniHeaderIndex = directChildren.findIndex(
+      (el) => el.dataset.testid === `sidebar-device-header-${mini}`,
+    );
+    const miniPinned1Index = directChildren.findIndex(
+      (el) => el.dataset.threadItem === `${mini}:${miniPinnedPrimary.id}`,
+    );
+    const miniPinned2Index = directChildren.findIndex(
+      (el) => el.dataset.threadItem === `${mini}:${miniPinnedSecondary.id}`,
+    );
+    const miniFirstFolderIndex = directChildren.findIndex(
+      (el, idx) => idx > miniHeaderIndex && el.dataset.testid === "sidebar-project-folder",
+    );
+
+    // Order is strictly: MacBook header -> MacBook rows -> Mac mini header -> Mac mini pinned -> Mac mini folders.
+    expect(mbpHeaderIndex).toBe(0);
+    expect(mbpThreadIndex).toBeGreaterThan(mbpHeaderIndex);
+    expect(miniHeaderIndex).toBeGreaterThan(mbpThreadIndex);
+    expect(miniPinned1Index).toBe(miniHeaderIndex + 1);
+    expect(miniPinned2Index).toBe(miniPinned1Index + 1);
+    expect(miniFirstFolderIndex).toBeGreaterThan(miniPinned2Index);
+
+    // Pinned rows inside Mac mini omit the redundant "Mac mini" environment subtitle.
+    expect(directChildren[miniPinned1Index]?.textContent).not.toContain("Mac mini");
+    expect(directChildren[miniPinned2Index]?.textContent).not.toContain("Mac mini");
+
+    // Collapsing Mac mini hides its pinned threads too and bubbles the attention dot to Mac mini's header.
+    await userEvent.click(screen.getByTestId(`sidebar-device-toggle-${mini}`));
+    await expect.element(screen.getByText("Pinned benchmark automation")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Pinned anime prompt")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Regular mini task")).not.toBeInTheDocument();
+    const miniDot = screen.getByTestId(`sidebar-device-dot-${mini}`);
+    await expect.element(miniDot).toBeInTheDocument();
+    expect(miniDot.element().className).toContain("bg-warning");
+    // MacBook's thread stays unaffected.
+    await expect.element(screen.getByText("MacBook regular task").first()).toBeVisible();
+
+    // Re-expanding Mac mini restores its pinned threads directly beneath Mac mini's header.
+    await userEvent.click(screen.getByTestId(`sidebar-device-toggle-${mini}`));
+    await expect.element(screen.getByText("Pinned benchmark automation").first()).toBeVisible();
+    const reopenedChildren = semanticRows();
+    expect(reopenedChildren[0]?.dataset.testid).toBe(`sidebar-device-header-${mbp}`);
+    const reopenedMiniHeaderIndex = reopenedChildren.findIndex(
+      (el) => el.dataset.testid === `sidebar-device-header-${mini}`,
+    );
+    const reopenedMiniPinned1Index = reopenedChildren.findIndex(
+      (el) => el.dataset.threadItem === `${mini}:${miniPinnedPrimary.id}`,
+    );
+    expect(reopenedMiniPinned1Index).toBe(reopenedMiniHeaderIndex + 1);
+  });
 });

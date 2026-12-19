@@ -532,6 +532,11 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   readonly projectsGroupOpen: boolean;
   readonly chatsOpen: boolean;
+  readonly multiDevices: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly open: boolean;
+    readonly scratchOpen: boolean;
+  }> | null;
 }) {
   const {
     projectScopeKey,
@@ -548,6 +553,7 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
     projectsGroupOpen,
     chatsOpen,
+    multiDevices,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -693,22 +699,42 @@ function useSidebarThreads(input: {
             canShowLess: showAll && hidden.length > 0,
           };
         });
-  const orderedThreads = [
-    ...(projectFolders === null && !chatsOpen ? EMPTY_THREADS : pinnedThreads),
-    ...(projectFolders === null
-      ? chatsOpen
-        ? activeThreads
-        : EMPTY_THREADS
+  const orderedThreads =
+    projectFolders !== null && multiDevices !== null
+      ? [
+          ...multiDevices.flatMap((device) => {
+            if (!device.open) return EMPTY_THREADS;
+            const envId = device.environmentId;
+            return [
+              ...pinnedThreads.filter((thread) => thread.environmentId === envId),
+              ...projectFolders
+                .filter((folder) => folder.group.environmentId === envId)
+                .flatMap((folder) => folder.threads),
+              ...(device.scratchOpen
+                ? scratchActiveThreads.filter((thread) => thread.environmentId === envId)
+                : EMPTY_THREADS),
+            ];
+          }),
+          ...visibleWorkingThreads,
+          ...visibleSnoozedThreads,
+          ...renderedSettledThreads,
+        ]
       : [
-          ...(projectsGroupOpen
-            ? projectFolders.flatMap((folder) => folder.threads)
-            : EMPTY_THREADS),
-          ...(chatsOpen ? scratchActiveThreads : EMPTY_THREADS),
-        ]),
-    ...visibleWorkingThreads,
-    ...visibleSnoozedThreads,
-    ...renderedSettledThreads,
-  ];
+          ...(projectFolders === null && !chatsOpen ? EMPTY_THREADS : pinnedThreads),
+          ...(projectFolders === null
+            ? chatsOpen
+              ? activeThreads
+              : EMPTY_THREADS
+            : [
+                ...(projectsGroupOpen
+                  ? projectFolders.flatMap((folder) => folder.threads)
+                  : EMPTY_THREADS),
+                ...(chatsOpen ? scratchActiveThreads : EMPTY_THREADS),
+              ]),
+          ...visibleWorkingThreads,
+          ...visibleSnoozedThreads,
+          ...renderedSettledThreads,
+        ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [pinnedThreads, "pinned"],
@@ -1548,6 +1574,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   }
 
+  const isMultiDevice = deviceSplit.isSplit && !isSearchingThreads;
+  const multiDeviceVisibility =
+    boringSidebarEnabled && isMultiDevice
+      ? deviceSplit.allDevices.map((device) => ({
+          environmentId: device.environmentId,
+          open: sectionOpenById[`device:${device.environmentId}`] ?? device.status !== "offline",
+          scratchOpen: sectionOpenById[`device:${device.environmentId}:chats`] ?? true,
+        }))
+      : null;
+
   const {
     claimedThreadKeys,
     holdingAllThreads,
@@ -1623,9 +1659,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) => scopedProjectGroups.length > 0 || !group.archived,
     projectsGroupOpen,
     chatsOpen,
+    multiDevices: multiDeviceVisibility,
   });
 
-  const isMultiDevice = deviceSplit.isSplit && !isSearchingThreads;
   const anyDeviceHeld =
     isMultiDevice &&
     deviceSplit.allDevices.some((device) =>
@@ -3946,11 +3982,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     section: SidebarSection,
     // The tree row of the project folder (or Chats group) this row sits in.
     folderRow?: string,
-    options?: { readonly forceContextDrag?: boolean },
+    options?: {
+      readonly forceContextDrag?: boolean;
+      readonly hideEnvironmentLabel?: boolean;
+      readonly outlineOverride?: Parameters<typeof SidebarThreadGroup>[0]["outline"];
+    },
   ) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const isCard = section === "active" || section === "pinned" || section === "working";
-    const outline = outlines.get(threadKey);
+    const outline = options?.outlineOverride ?? outlines.get(threadKey);
     const rowVariant = outline
       ? "outline"
       : folderRow
@@ -4018,7 +4058,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         isRouteThread={routeThreadKey === threadKey}
         readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
         jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
-        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+        environmentLabel={
+          options?.hideEnvironmentLabel
+            ? null
+            : (environmentLabelById.get(thread.environmentId) ?? null)
+        }
         environmentMachine={environmentMachineById.get(thread.environmentId) ?? "server"}
         project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
         projectIconFallbacks={projectIconFallbacksByKey.get(
@@ -4469,97 +4513,105 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       return nodes;
                     };
+                    const renderThreadGroupRow = (
+                      outline: Parameters<typeof SidebarThreadGroup>[0]["outline"],
+                      sourceOutlineId?: string,
+                    ) => {
+                      const canonicalOutlineId = sourceOutlineId ?? outline.id;
+                      const pinTargets = groupPinTargets(outline);
+                      return (
+                        <SidebarThreadGroup
+                          key={outline.id}
+                          outline={outline}
+                          tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
+                          canEdit={canOperateThreads(outline.members)}
+                          canSettle={canOperateThreads(outline.members, true)}
+                          canPin={
+                            pinTargets.length > 0 &&
+                            pinTargets.every((member) => serverConfigs.has(member.environmentId)) &&
+                            canOperateThreads(pinTargets)
+                          }
+                          onPin={() => pinThreadGroup(canonicalOutlineId)}
+                          contextDrag={isContextDrag}
+                          draggable={
+                            (outline.section === "pinned" || outline.section === "active") &&
+                            optimisticDrop === null
+                          }
+                          timestampFormat={timestampFormat}
+                          snoozeNow={snoozeNow}
+                          onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
+                          onWake={() => {
+                            if (!checkThreadOperations(outline.members, true, messages)) return;
+                            for (const member of outline.members)
+                              attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
+                          }}
+                          onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                          onSettle={() => {
+                            if (!checkThreadOperations(outline.members, true, messages)) return;
+                            if (outline.section === "settled") {
+                              for (const member of outline.members)
+                                attemptUnsettle(scopeThreadRef(member.environmentId, member.id));
+                            } else {
+                              settleThreads(outline.members.map(threadShellKey));
+                            }
+                          }}
+                          newThreadDestinations={() =>
+                            threadGroupDestinations({
+                              members: threads.filter(
+                                (t) => t.group?.id === outline.group.id && t.archivedAt === null,
+                              ),
+                              projectLabel: (projectRef) => {
+                                const key =
+                                  `${projectRef.environmentId}:${projectRef.projectId}` as const;
+                                const project = projectByKey.get(key);
+                                return project &&
+                                  project.archivedAt == null &&
+                                  connectedEnvironmentIds.includes(projectRef.environmentId) &&
+                                  readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
+                                  readEnvironmentScope(
+                                    projectRef.environmentId,
+                                    AuthOrchestrationOperateScope,
+                                  )
+                                  ? (projectDisplayNameByKey.get(key) ?? project.title)
+                                  : null;
+                              },
+                              environmentLabel: (environmentId) =>
+                                environmentLabelById.get(environmentId) ?? null,
+                            })
+                          }
+                          onNewThread={(projectRef) => {
+                            if (isMobile) setOpenMobile(false);
+                            void handleNewThread(projectRef, { group: outline.group });
+                          }}
+                          onEdit={(kind) => {
+                            const members = threads.filter(
+                              (t) => t.group?.id === outline.group.id && t.archivedAt === null,
+                            );
+                            if (checkThreadOperations(members, undefined, messages))
+                              openThreadGroupDialog({
+                                kind,
+                                group: outline.group,
+                                threads: members,
+                              });
+                          }}
+                        />
+                      );
+                    };
+                    const pinScopedToDevices = projectFolders !== null && isMultiDevice;
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
                         if (projectFolders !== null && item.section === "settled") continue;
-                        const pinTargets = groupPinTargets(outline);
-                        items.push(
-                          <SidebarThreadGroup
-                            key={outline.id}
-                            outline={outline}
-                            tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
-                            canEdit={canOperateThreads(outline.members)}
-                            canSettle={canOperateThreads(outline.members, true)}
-                            canPin={
-                              pinTargets.length > 0 &&
-                              pinTargets.every((member) =>
-                                serverConfigs.has(member.environmentId),
-                              ) &&
-                              canOperateThreads(pinTargets)
-                            }
-                            onPin={pinThreadGroup}
-                            contextDrag={isContextDrag}
-                            draggable={
-                              (item.section === "pinned" || item.section === "active") &&
-                              optimisticDrop === null
-                            }
-                            timestampFormat={timestampFormat}
-                            snoozeNow={snoozeNow}
-                            onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
-                            onWake={() => {
-                              if (!checkThreadOperations(outline.members, true, messages)) return;
-                              for (const member of outline.members)
-                                attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
-                            }}
-                            onToggle={() => toggleGroup(outline.section, outline.group.id)}
-                            onSettle={() => {
-                              if (!checkThreadOperations(outline.members, true, messages)) return;
-                              if (outline.section === "settled") {
-                                for (const member of outline.members)
-                                  attemptUnsettle(scopeThreadRef(member.environmentId, member.id));
-                              } else {
-                                settleThreads(outline.members.map(threadShellKey));
-                              }
-                            }}
-                            newThreadDestinations={() =>
-                              threadGroupDestinations({
-                                members: threads.filter(
-                                  (t) => t.group?.id === outline.group.id && t.archivedAt === null,
-                                ),
-                                projectLabel: (projectRef) => {
-                                  const key =
-                                    `${projectRef.environmentId}:${projectRef.projectId}` as const;
-                                  const project = projectByKey.get(key);
-                                  return project &&
-                                    project.archivedAt == null &&
-                                    connectedEnvironmentIds.includes(projectRef.environmentId) &&
-                                    readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
-                                    readEnvironmentScope(
-                                      projectRef.environmentId,
-                                      AuthOrchestrationOperateScope,
-                                    )
-                                    ? (projectDisplayNameByKey.get(key) ?? project.title)
-                                    : null;
-                                },
-                                environmentLabel: (environmentId) =>
-                                  environmentLabelById.get(environmentId) ?? null,
-                              })
-                            }
-                            onNewThread={(projectRef) => {
-                              if (isMobile) setOpenMobile(false);
-                              void handleNewThread(projectRef, { group: outline.group });
-                            }}
-                            onEdit={(kind) => {
-                              const members = threads.filter(
-                                (t) => t.group?.id === outline.group.id && t.archivedAt === null,
-                              );
-                              if (checkThreadOperations(members, undefined, messages))
-                                openThreadGroupDialog({
-                                  kind,
-                                  group: outline.group,
-                                  threads: members,
-                                });
-                            }}
-                          />,
-                        );
+                        if (pinScopedToDevices && item.section === "pinned") continue;
+                        items.push(renderThreadGroupRow(outline));
                         continue;
                       }
                       if (item.kind === "thread") {
                         // Folders and Quick Chats draw active rows below; Settled lives in top "Completed" view in boring mode.
                         if (projectFolders !== null && item.section === "active") continue;
                         if (projectFolders !== null && item.section === "settled") continue;
+                        if (pinScopedToDevices && item.section === "pinned") continue;
                         if (
                           projectFolders === null &&
                           !chatsOpen &&
@@ -4582,6 +4634,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             const deviceKey = `device:${envId}` as const;
                             const isOffline = device.status === "offline";
                             const deviceOpen = sectionOpenById[deviceKey] ?? !isOffline;
+                            const devicePinnedThreads = pinnedThreads.filter(
+                              (thread) => thread.environmentId === envId,
+                            );
                             const deviceFolders = projectFolders.filter(
                               (folder) => folder.group.environmentId === envId,
                             );
@@ -4589,6 +4644,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               (thread) => thread.environmentId === envId,
                             );
                             const deviceAllThreads = [
+                              ...devicePinnedThreads,
                               ...deviceFolders.flatMap((folder) => [
                                 ...folder.threads,
                                 ...folder.hiddenThreads,
@@ -4608,7 +4664,67 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />,
                             );
                             if (deviceOpen) {
-                              if (deviceFolders.length === 0 && deviceScratch.length === 0) {
+                              const devicePinnedNodes: ReactNode[] = [];
+                              const deviceScopedOutlines = new Map<
+                                string,
+                                Parameters<typeof SidebarThreadGroup>[0]["outline"]
+                              >();
+                              for (const pinnedItem of sidebarListItems) {
+                                if (
+                                  pinnedItem.kind === "marker" ||
+                                  pinnedItem.section !== "pinned"
+                                ) {
+                                  continue;
+                                }
+                                if (pinnedItem.kind === "group") {
+                                  const outline = groupOutlines.get(pinnedItem.key);
+                                  if (!outline) continue;
+                                  const deviceMembers = outline.members.filter(
+                                    (member) => member.environmentId === envId,
+                                  );
+                                  if (deviceMembers.length === 0) continue;
+                                  const scopedOutline =
+                                    deviceMembers.length === outline.members.length
+                                      ? outline
+                                      : {
+                                          ...outline,
+                                          id: `${outline.id}:${envId}`,
+                                          members: deviceMembers,
+                                          active:
+                                            routeRowThreadKey !== null &&
+                                            deviceMembers.some(
+                                              (member) =>
+                                                threadShellKey(member) === routeRowThreadKey,
+                                            ),
+                                        };
+                                  for (const member of deviceMembers) {
+                                    deviceScopedOutlines.set(threadShellKey(member), scopedOutline);
+                                  }
+                                  devicePinnedNodes.push(
+                                    renderThreadGroupRow(scopedOutline, outline.id),
+                                  );
+                                  continue;
+                                }
+                                if (!pinnedItem.hidden) {
+                                  const thread = threadByKey.get(pinnedItem.key);
+                                  if (thread && thread.environmentId === envId) {
+                                    const outlineOverride = deviceScopedOutlines.get(
+                                      pinnedItem.key,
+                                    );
+                                    devicePinnedNodes.push(
+                                      renderThreadRow(thread, "pinned", undefined, {
+                                        hideEnvironmentLabel: true,
+                                        ...(outlineOverride ? { outlineOverride } : {}),
+                                      }),
+                                    );
+                                  }
+                                }
+                              }
+                              if (
+                                devicePinnedNodes.length === 0 &&
+                                deviceFolders.length === 0 &&
+                                deviceScratch.length === 0
+                              ) {
                                 items.push(
                                   isOffline ? (
                                     <li
@@ -4631,6 +4747,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   ),
                                 );
                               } else {
+                                items.push(...devicePinnedNodes);
                                 items.push(
                                   ...renderProjectFolderNodes(deviceFolders, {
                                     showComputerName: false,
@@ -4699,6 +4816,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       switch (item.marker) {
                         case "pinned-header":
+                          if (pinScopedToDevices) break;
                           items.push(
                             <SidebarDragBoundary
                               key="pinned-header"
@@ -4710,6 +4828,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           break;
                         case "pinned-divider":
+                          if (pinScopedToDevices) break;
                           items.push(
                             <SidebarDragBoundary
                               key="pinned-divider"
