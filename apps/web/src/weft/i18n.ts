@@ -155,11 +155,25 @@ export interface WeftMessages {
   readonly overviewCardFilesChanged: (count: number) => string;
   readonly overviewCardNoOutputYet: string;
   readonly overviewCardWorkingHeadline: string;
+  readonly overviewCardWorkingPendingHint: string;
+  readonly overviewCardWorkingStepsLabel: string;
+  readonly overviewCardWorkingStreamLabel: string;
   readonly overviewCardApprovePrimary: string;
   readonly overviewCardDonePrimary: string;
   readonly overviewCardSnoozeAction: string;
   readonly overviewCardReplyAction: string;
   readonly overviewCardReplyPlaceholder: string;
+  readonly overviewCardReplyAddImage: string;
+  readonly overviewCardReplyRemoveImage: string;
+  readonly overviewCardReplyPasteHint: string;
+  readonly overviewCardDecisionPromptBadge: string;
+  readonly overviewCardDecisionRecommended: string;
+  readonly overviewCardDecisionCustomReply: string;
+  readonly overviewCardDecisionChoosePrefix: (label: string) => string;
+  readonly overviewCardDecisionYesAction: (action: string) => string;
+  readonly overviewCardDecisionYesDefault: string;
+  readonly overviewCardDecisionClarify: string;
+  readonly overviewCardImageTooLarge: string;
   readonly overviewCardPlanBadge: string;
   readonly overviewCardErrorBadge: string;
   readonly overviewCardInsightPrefix: string;
@@ -168,7 +182,14 @@ export interface WeftMessages {
   readonly overviewTriageMemoryTitle: string;
   readonly overviewTriageAiToggleLabel: string;
   readonly overviewTriageAiReadyDesc: string;
+  readonly overviewTriageAiPinnedDesc: (model: string) => string;
   readonly overviewTriageAiOfflineDesc: string;
+  readonly overviewTriageModelLabel: string;
+  readonly overviewTriageModelAuto: string;
+  readonly overviewTriageModelAutoWithProvider: (provider: string) => string;
+  readonly overviewTriageModelResetAuto: string;
+  readonly overviewTriageModelSettingsLink: string;
+  readonly overviewTriageModelNoProviders: string;
   readonly overviewTriageRescoreAction: string;
   readonly overviewTriageScoringBadge: string;
   readonly overviewTriageRulesHeading: string;
@@ -361,12 +382,27 @@ const EN_MESSAGES: WeftMessages = {
   overviewCardLatestPromptLabel: "Your last ask",
   overviewCardFilesChanged: (count) => `${count} file${count === 1 ? "" : "s"} changed`,
   overviewCardNoOutputYet: "Waiting for the agent's latest update…",
-  overviewCardWorkingHeadline: "Agent is actively running",
+  overviewCardWorkingHeadline: "Working on your latest request",
+  overviewCardWorkingPendingHint:
+    "Still running this turn. No new result yet; it will return to Needs you when finished.",
+  overviewCardWorkingStepsLabel: "Current turn steps",
+  overviewCardWorkingStreamLabel: "Live output (this turn)",
   overviewCardApprovePrimary: "Approve",
   overviewCardDonePrimary: "Mark done",
   overviewCardSnoozeAction: "Snooze 1h",
   overviewCardReplyAction: "Reply",
-  overviewCardReplyPlaceholder: "Reply or steer this agent…",
+  overviewCardReplyPlaceholder: "Reply or paste a screenshot…",
+  overviewCardReplyAddImage: "Attach image",
+  overviewCardReplyRemoveImage: "Remove image",
+  overviewCardReplyPasteHint: "Paste screenshot or attach image",
+  overviewCardDecisionPromptBadge: "Waiting for your choice",
+  overviewCardDecisionRecommended: "Recommended",
+  overviewCardDecisionCustomReply: "Or reply with details / screenshot…",
+  overviewCardDecisionChoosePrefix: (label) => `Go with: ${label}`,
+  overviewCardDecisionYesAction: (action) => `Yes, ${action}`,
+  overviewCardDecisionYesDefault: "Yes, go ahead",
+  overviewCardDecisionClarify: "Wait, let me clarify",
+  overviewCardImageTooLarge: "Image is too large to attach.",
   overviewCardPlanBadge: "Proposed plan",
   overviewCardErrorBadge: "Error",
   overviewCardInsightPrefix: "Triage",
@@ -376,8 +412,16 @@ const EN_MESSAGES: WeftMessages = {
   overviewTriageAiToggleLabel: "Auto-score with fast model",
   overviewTriageAiReadyDesc:
     "Scores High, Medium, or Low with a one-line decision summary. Urgent is always manual only.",
+  overviewTriageAiPinnedDesc: (model) =>
+    `Using ${model} for priority scoring and one-line summaries. Urgent stays manual only.`,
   overviewTriageAiOfflineDesc:
-    "No direct fast text model configured. Using instant local rules and status sorting.",
+    "No direct fast text model configured yet. Pick a model below or add one in Settings.",
+  overviewTriageModelLabel: "Triage model",
+  overviewTriageModelAuto: "Auto (fast model)",
+  overviewTriageModelAutoWithProvider: (provider) => `Auto · ${provider}`,
+  overviewTriageModelResetAuto: "Auto",
+  overviewTriageModelSettingsLink: "Configure fast text models",
+  overviewTriageModelNoProviders: "No model providers connected",
   overviewTriageRescoreAction: "Re-score",
   overviewTriageScoringBadge: "Scoring…",
   overviewTriageRulesHeading: "Preference rules",
@@ -573,12 +617,26 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     overviewCardLatestPromptLabel: "你刚才的要求",
     overviewCardFilesChanged: (count) => `改动 ${count} 个文件`,
     overviewCardNoOutputYet: "正在等待智能体返回本轮最新结果…",
-    overviewCardWorkingHeadline: "智能体正在执行当前任务",
+    overviewCardWorkingHeadline: "正在执行你的最新要求",
+    overviewCardWorkingPendingHint: "本轮仍在运行，尚未输出新结论；完成后会自动回到「待我处理」。",
+    overviewCardWorkingStepsLabel: "本轮执行轨迹",
+    overviewCardWorkingStreamLabel: "本轮实时输出",
     overviewCardApprovePrimary: "批准并继续",
     overviewCardDonePrimary: "标记完成",
     overviewCardSnoozeAction: "1小时后再看",
     overviewCardReplyAction: "回复",
-    overviewCardReplyPlaceholder: "直接回复或补充要求…",
+    overviewCardReplyPlaceholder: "直接回复或粘贴截图…",
+    overviewCardReplyAddImage: "添加图片",
+    overviewCardReplyRemoveImage: "移除图片",
+    overviewCardReplyPasteHint: "支持粘贴截图或选图",
+    overviewCardDecisionPromptBadge: "待你决策",
+    overviewCardDecisionRecommended: "推荐",
+    overviewCardDecisionCustomReply: "或补充说明 / 贴图回复…",
+    overviewCardDecisionChoosePrefix: (label) => `选这个：${label}`,
+    overviewCardDecisionYesAction: (action) => `是的，${action}`,
+    overviewCardDecisionYesDefault: "是的，直接继续",
+    overviewCardDecisionClarify: "先等等，我补充说明",
+    overviewCardImageTooLarge: "图片体积超出上限，请压缩后再发送。",
     overviewCardPlanBadge: "执行计划",
     overviewCardErrorBadge: "异常信息",
     overviewCardInsightPrefix: "分拣依据",
@@ -588,7 +646,15 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     overviewTriageAiToggleLabel: "快速模型自动分拣",
     overviewTriageAiReadyDesc:
       "后台自动评定高/中/低优先级并提炼一句话决策摘要，绝不自动标为「紧急」。",
-    overviewTriageAiOfflineDesc: "当前未配置直连快速文本模型，正按本地偏好规则与任务状态实时排序。",
+    overviewTriageAiPinnedDesc: (model) =>
+      `已指定使用 ${model} 自动评定高/中/低优先级并生成一句话摘要，绝不自动标为「紧急」。`,
+    overviewTriageAiOfflineDesc: "暂未配置直连快速文本模型，可在下方直接指定模型，或前往设置添加。",
+    overviewTriageModelLabel: "分拣模型",
+    overviewTriageModelAuto: "自动（优先快速模型）",
+    overviewTriageModelAutoWithProvider: (provider) => `自动 · ${provider}`,
+    overviewTriageModelResetAuto: "恢复自动",
+    overviewTriageModelSettingsLink: "去设置添加直连快速模型",
+    overviewTriageModelNoProviders: "当前未检测到可用模型",
     overviewTriageRescoreAction: "重新评估",
     overviewTriageScoringBadge: "评估中…",
     overviewTriageRulesHeading: "你的分拣规则",

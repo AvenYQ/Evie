@@ -250,6 +250,7 @@ describe("Evie Overview Command Center (zero-mock)", () => {
 
     await userEvent.click(pageScreen.getByTestId("overview-triage-memory-trigger"));
     await expect.element(page.getByTestId("overview-triage-memory-popover")).toBeVisible();
+    await expect.element(page.getByTestId("overview-triage-open-model-settings")).toBeVisible();
 
     await userEvent.type(
       page.getByTestId("overview-triage-rule-input"),

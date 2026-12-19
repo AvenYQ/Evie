@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
-type EvieAssistModelPurpose = "enhance" | "translate";
+type EvieAssistModelPurpose = "enhance" | "translate" | "triage";
 export type EvieTranslationDisplayMode = "bilingual" | "translated-only";
 export type EvieTranslationTargetLocale = "follow" | "zh" | "en" | "ja" | "ko";
 
@@ -31,6 +31,8 @@ export interface EvieAssistConfig {
   readonly translationTargetLocale: EvieTranslationTargetLocale;
   readonly translationModelSelection: ModelSelection | null;
   readonly translationModelSelectionsByEnv: Readonly<Record<string, ModelSelection | null>>;
+  readonly triageModelSelection: ModelSelection | null;
+  readonly triageModelSelectionsByEnv: Readonly<Record<string, ModelSelection | null>>;
 }
 
 export const MAX_CUSTOM_REWRITE_PREFERENCE_CHARS = 1000;
@@ -51,6 +53,8 @@ const DEFAULT_EVIE_ASSIST_CONFIG: EvieAssistConfig = {
   translationTargetLocale: "follow",
   translationModelSelection: null,
   translationModelSelectionsByEnv: {},
+  triageModelSelection: null,
+  triageModelSelectionsByEnv: {},
 };
 
 const STORAGE_KEY = "evie.assist.config.v1";
@@ -172,6 +176,8 @@ function readStoredConfig(): EvieAssistConfig {
       translationModelSelectionsByEnv: readModelSelectionMap(
         parsed.translationModelSelectionsByEnv,
       ),
+      triageModelSelection: readModelSelection(parsed.triageModelSelection),
+      triageModelSelectionsByEnv: readModelSelectionMap(parsed.triageModelSelectionsByEnv),
     };
   } catch {
     return DEFAULT_EVIE_ASSIST_CONFIG;
@@ -241,13 +247,17 @@ export function getDedicatedAssistModelSelection(
   const byEnv =
     purpose === "enhance"
       ? config.promptEnhancerModelSelectionsByEnv
-      : config.translationModelSelectionsByEnv;
+      : purpose === "translate"
+        ? config.translationModelSelectionsByEnv
+        : config.triageModelSelectionsByEnv;
   if (environmentId && Object.hasOwn(byEnv, environmentId)) {
     return byEnv[environmentId] ?? null;
   }
   return purpose === "enhance"
     ? config.promptEnhancerModelSelection
-    : config.translationModelSelection;
+    : purpose === "translate"
+      ? config.translationModelSelection
+      : config.triageModelSelection;
 }
 
 export function setDedicatedAssistModelSelection(
@@ -260,7 +270,9 @@ export function setDedicatedAssistModelSelection(
     return updateEvieAssistConfig(
       purpose === "enhance"
         ? { promptEnhancerModelSelection: selection }
-        : { translationModelSelection: selection },
+        : purpose === "translate"
+          ? { translationModelSelection: selection }
+          : { triageModelSelection: selection },
     );
   }
   if (purpose === "enhance") {
@@ -276,15 +288,28 @@ export function setDedicatedAssistModelSelection(
         : {}),
     });
   }
+  if (purpose === "translate") {
+    return updateEvieAssistConfig({
+      translationModelSelectionsByEnv: {
+        ...current.translationModelSelectionsByEnv,
+        [environmentId]: selection,
+      },
+      ...(selection === null &&
+      current.translationModelSelection !== null &&
+      Object.keys(current.translationModelSelectionsByEnv).length === 0
+        ? { translationModelSelection: null }
+        : {}),
+    });
+  }
   return updateEvieAssistConfig({
-    translationModelSelectionsByEnv: {
-      ...current.translationModelSelectionsByEnv,
+    triageModelSelectionsByEnv: {
+      ...current.triageModelSelectionsByEnv,
       [environmentId]: selection,
     },
     ...(selection === null &&
-    current.translationModelSelection !== null &&
-    Object.keys(current.translationModelSelectionsByEnv).length === 0
-      ? { translationModelSelection: null }
+    current.triageModelSelection !== null &&
+    Object.keys(current.triageModelSelectionsByEnv).length === 0
+      ? { triageModelSelection: null }
       : {}),
   });
 }

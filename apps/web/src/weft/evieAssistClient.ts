@@ -366,14 +366,37 @@ export async function requestEvieTriage(
   if (!runner) {
     throw new Error("Triage transport is unavailable.");
   }
-  const sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
+  let sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
     environmentId,
     input.modelSelection,
   );
-  const { targetEnvironmentId, borrowedPrimary } = resolveFastAssistExecutionEnvironment(
-    environmentId,
-    sanitizedSelection,
-  );
+  let targetEnvironmentId = environmentId;
+  let borrowedPrimary = false;
+
+  // When a dedicated triage model is pinned on the primary machine (e.g. a fast Text Generator
+  // or provider configured on Mac mini), borrow primary execution for remote device threads.
+  if (input.modelSelection && !sanitizedSelection) {
+    const primaryId = readPrimaryEnvironmentId();
+    if (primaryId && primaryId !== environmentId) {
+      const primaryEnv = readEnvironment(primaryId);
+      const primarySanitized =
+        primaryEnv?.connection.phase === "connected"
+          ? sanitizeAssistModelSelectionForEnvironment(primaryId, input.modelSelection)
+          : null;
+      if (primarySanitized) {
+        sanitizedSelection = primarySanitized;
+        targetEnvironmentId = primaryId;
+        borrowedPrimary = true;
+      }
+    }
+  }
+
+  if (!borrowedPrimary) {
+    const resolved = resolveFastAssistExecutionEnvironment(environmentId, sanitizedSelection);
+    targetEnvironmentId = resolved.targetEnvironmentId;
+    borrowedPrimary = resolved.borrowedPrimary;
+  }
+
   const { modelSelection: _ignored, projectId, ...rest } = input;
   const payload: EvieTriageInput = {
     ...rest,

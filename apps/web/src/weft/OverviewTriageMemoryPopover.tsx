@@ -1,10 +1,33 @@
-import { RefreshCwIcon, SlidersHorizontalIcon, Trash2Icon, XIcon } from "lucide-react";
+import type { ServerProvider } from "@t3tools/contracts";
+import { pickModelSelection } from "@t3tools/shared/model";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  ArrowUpRightIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { ProviderModelPicker } from "../components/chat/ProviderModelPicker";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { Switch } from "../components/ui/switch";
+import { usePrimarySettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
+import {
+  getTextGenerationModelOptionsByInstance,
+  resolveAppModelSelectionState,
+} from "../modelSelection";
+import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
+import { useTextGenerationTargets } from "../textGenerators";
+import {
+  resolveDedicatedAssistModelSelectionForEnvironment,
+  setDedicatedAssistModelSelection,
+  useEvieAssistConfig,
+} from "./evieAssistConfig";
 import { useWeftMessages } from "./i18n";
 import { OverviewPriorityGlyph, priorityLevelLabel } from "./OverviewPriorityGlyph";
 import type { OverviewAiPriorityLevel, OverviewTriageState } from "./overviewTriage.logic";
@@ -17,6 +40,12 @@ import {
   toggleOverviewTriageRule,
 } from "./overviewTriageStore";
 
+const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+
+function shortModelDisplay(model: string): string {
+  return model.replace(/^models\//, "");
+}
+
 export function OverviewTriageMemoryPopover(props: {
   readonly state: OverviewTriageState;
   readonly hasFastModel: boolean;
@@ -25,10 +54,67 @@ export function OverviewTriageMemoryPopover(props: {
 }) {
   const { state, hasFastModel, scoringCount, onRescore } = props;
   const t = useWeftMessages();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [ruleKind, setRuleKind] = useState<"custom" | "keyword">("custom");
   const [targetLevel, setTargetLevel] = useState<OverviewAiPriorityLevel>("high");
   const [draft, setDraft] = useState("");
+
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primarySettings = usePrimarySettings();
+  const providersByEnvironment = useEnvironmentProviders();
+  const assistConfig = useEvieAssistConfig();
+
+  const rawProviders =
+    (primaryEnvironmentId ? providersByEnvironment.get(primaryEnvironmentId) : undefined) ??
+    EMPTY_PROVIDERS;
+  const dedicatedSelection = resolveDedicatedAssistModelSelectionForEnvironment({
+    config: assistConfig,
+    purpose: "triage",
+    environmentId: primaryEnvironmentId,
+    serverSettings: primarySettings,
+    providers: rawProviders,
+  });
+
+  const targets = useTextGenerationTargets({
+    environmentId: primaryEnvironmentId,
+    settings: primarySettings,
+    providers: rawProviders.filter((provider) => provider.supportsTextGeneration !== false),
+    projectId: null,
+    selections: [dedicatedSelection, primarySettings.textGenerationModelSelection],
+  });
+  const textGenerationProviders = targets.providers;
+  const instanceEntries = targets.entries;
+  const hasAnyProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
+  const resolved = resolveAppModelSelectionState(
+    {
+      ...primarySettings,
+      textGenerationModelSelection:
+        dedicatedSelection ?? primarySettings.textGenerationModelSelection,
+    },
+    textGenerationProviders,
+  );
+  const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
+    primarySettings,
+    textGenerationProviders,
+    resolved.instanceId,
+    resolved.model,
+  );
+
+  const enabledDirectGenerator = Object.values(primarySettings.textGenerators ?? {}).find(
+    (entry) => entry.enabled,
+  );
+  const enabledDirectGeneratorLabel = enabledDirectGenerator?.label?.trim() || null;
+
+  const autoTriggerLabel = enabledDirectGeneratorLabel
+    ? t.overviewTriageModelAutoWithProvider(enabledDirectGeneratorLabel)
+    : t.overviewTriageModelAuto;
+
+  const statusDescription = dedicatedSelection
+    ? t.overviewTriageAiPinnedDesc(shortModelDisplay(dedicatedSelection.model))
+    : hasFastModel
+      ? t.overviewTriageAiReadyDesc
+      : t.overviewTriageAiOfflineDesc;
 
   const enabledRuleCount = state.rules.filter((rule) => rule.enabled).length;
   const memoryBadgeCount = enabledRuleCount + state.corrections.length;
@@ -44,6 +130,11 @@ export function OverviewTriageMemoryPopover(props: {
       targetLevel,
     });
     setDraft("");
+  };
+
+  const handleOpenTextGeneratorSettings = () => {
+    setOpen(false);
+    void navigate({ to: "/settings/providers", hash: "text-generators" });
   };
 
   return (
@@ -103,21 +194,95 @@ export function OverviewTriageMemoryPopover(props: {
             </Button>
           </div>
 
-          <div className="flex items-start justify-between gap-3 rounded-lg border border-border/65 bg-card/70 px-3 py-2.5">
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-xs font-medium text-foreground">
-                {t.overviewTriageAiToggleLabel}
-              </span>
-              <span className="text-2xs leading-relaxed text-muted-foreground">
-                {hasFastModel ? t.overviewTriageAiReadyDesc : t.overviewTriageAiOfflineDesc}
-              </span>
+          <div className="flex flex-col gap-2.5 rounded-lg border border-border/65 bg-card/70 px-3 py-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-xs font-medium text-foreground">
+                  {t.overviewTriageAiToggleLabel}
+                </span>
+                <span className="text-2xs leading-relaxed text-muted-foreground">
+                  {statusDescription}
+                </span>
+              </div>
+              <Switch
+                size="sm"
+                checked={state.aiAutoTriageEnabled}
+                onCheckedChange={(checked) => setAiAutoTriageEnabled(checked)}
+                aria-label={t.overviewTriageAiToggleLabel}
+              />
             </div>
-            <Switch
-              size="sm"
-              checked={state.aiAutoTriageEnabled}
-              onCheckedChange={(checked) => setAiAutoTriageEnabled(checked)}
-              aria-label={t.overviewTriageAiToggleLabel}
-            />
+
+            {/* Inline model picker + direct link to Settings -> Text generators */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2">
+              <span className="shrink-0 text-2xs font-medium text-muted-foreground">
+                {t.overviewTriageModelLabel}
+              </span>
+              <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+                {hasAnyProvider ? (
+                  <>
+                    <ProviderModelPicker
+                      environmentId={primaryEnvironmentId}
+                      activeInstanceId={resolved.instanceId}
+                      model={resolved.model}
+                      lockedProvider={null}
+                      instanceEntries={instanceEntries}
+                      modelOptionsByInstance={modelOptionsByInstance}
+                      popupAlign="end"
+                      {...(dedicatedSelection ? {} : { triggerLabel: autoTriggerLabel })}
+                      triggerAriaLabel={t.overviewTriageModelLabel}
+                      size="xs"
+                      triggerClassName="h-6.5 max-w-48 rounded-md border border-border/75 bg-background px-2 text-2xs font-medium text-foreground hover:bg-muted/60"
+                      onAddProvider={handleOpenTextGeneratorSettings}
+                      onInstanceModelChange={(instanceId, model) => {
+                        const nextSelection = pickModelSelection(resolved, instanceId, model);
+                        setDedicatedAssistModelSelection(
+                          "triage",
+                          primaryEnvironmentId,
+                          nextSelection,
+                        );
+                        if (state.aiAutoTriageEnabled) {
+                          onRescore();
+                        }
+                      }}
+                    />
+                    {dedicatedSelection ? (
+                      <button
+                        type="button"
+                        data-testid="overview-triage-model-reset-auto"
+                        onClick={() => {
+                          setDedicatedAssistModelSelection("triage", primaryEnvironmentId, null);
+                          if (state.aiAutoTriageEnabled) {
+                            onRescore();
+                          }
+                        }}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                      >
+                        <RotateCcwIcon className="size-3" aria-hidden />
+                        <span>{t.overviewTriageModelResetAuto}</span>
+                      </button>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="text-2xs text-muted-foreground/80">
+                    {t.overviewTriageModelNoProviders}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {!enabledDirectGenerator ? (
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  data-testid="overview-triage-open-model-settings"
+                  onClick={handleOpenTextGeneratorSettings}
+                  className="inline-flex cursor-pointer items-center gap-1 text-2xs text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <span>{t.overviewTriageModelSettingsLink}</span>
+                  <ArrowUpRightIcon className="size-3" aria-hidden />
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2">

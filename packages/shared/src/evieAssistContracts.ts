@@ -112,10 +112,24 @@ export const EvieTriageInput = Schema.Struct({
 });
 export type EvieTriageInput = typeof EvieTriageInput.Type;
 
+export const EvieTriageDecisionKind = Schema.Literals(["question", "review", "info"]);
+export type EvieTriageDecisionKind = typeof EvieTriageDecisionKind.Type;
+
+export const EvieTriageDecisionOption = Schema.Struct({
+  label: Schema.String,
+  description: Schema.optional(Schema.String),
+  replyText: Schema.String,
+  recommended: Schema.optional(Schema.Boolean),
+});
+export type EvieTriageDecisionOption = typeof EvieTriageDecisionOption.Type;
+
 export const EvieTriageResult = Schema.Struct({
   priority: EvieTriagePriority,
   headline: Schema.String,
   reason: Schema.String,
+  decisionKind: Schema.optional(EvieTriageDecisionKind),
+  question: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(EvieTriageDecisionOption)),
 });
 export type EvieTriageResult = typeof EvieTriageResult.Type;
 

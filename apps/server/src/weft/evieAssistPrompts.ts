@@ -1,5 +1,7 @@
 import type {
   EvieTranslateKind,
+  EvieTriageDecisionKind,
+  EvieTriageDecisionOption,
   EvieTriageInput,
   EvieTriagePriority,
   EvieTriageResult,
@@ -170,7 +172,9 @@ export function buildEvieTriagePrompt(input: EvieTriageInput): string {
     "- medium: completed task awaiting review, meaningful code changes, or normal follow-up.",
     "- low: routine background work, minor exploration, or matches a user low-priority / demoted preference.",
     `- Write 'headline' (<= 28 Chinese chars or <= 60 Latin chars: the single concrete decision or outcome) and 'reason' (<= 24 Chinese chars or <= 52 Latin chars: brief rationale) in ${languageName}.`,
-    "- Never use em dashes in headline or reason.",
+    "- Set 'decisionKind' to 'question' ONLY if <thread>.latest_output explicitly ends by asking the user to choose an option or confirm a next step; set 'review' if it finished work awaiting sign-off with no choice question; set 'info' if still running or purely informational.",
+    "- When decisionKind is 'question', also output 'question' (concise core question) and 'options' (2 to 3 actionable choices: each has short 'label' <= 18 Chinese chars / <= 36 Latin chars, exact natural 'replyText' the user would send if picked, and optional 'recommended': true on at most one option). Otherwise set options to [].",
+    "- Never invent fake options if latest_output did not ask a question, and never use em dashes.",
     "- If <user_triage_preferences> or <recent_user_corrections> are present, honor them closely.",
     "",
     "<thread>",
@@ -221,7 +225,7 @@ export function buildEvieTriagePrompt(input: EvieTriageInput): string {
 
   lines.push(
     "",
-    'Output format: return ONLY a JSON object {"transcription": "<compact JSON string>"} where the value of "transcription" is a valid JSON string of the shape {"priority":"high"|"medium"|"low","headline":"...","reason":"..."}. No Markdown fences or commentary.',
+    'Output format: return ONLY a JSON object {"transcription": "<compact JSON string>"} where the value of "transcription" is a valid JSON string of the shape {"priority":"high"|"medium"|"low","headline":"...","reason":"...","decisionKind":"question"|"review"|"info","question":"...","options":[{"label":"...","replyText":"...","recommended":true}]}. No Markdown fences or commentary.',
   );
 
   return lines.join("\n");
@@ -243,6 +247,38 @@ function cleanTriageLine(raw: unknown, maxLen: number): string {
   const cleaned = raw.replace(/\r?\n/g, " ").replace(/—/g, " - ").replace(/\s+/g, " ").trim();
   if (cleaned.length <= maxLen) return cleaned;
   return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function normalizeDecisionKind(raw: unknown): EvieTriageDecisionKind | undefined {
+  if (typeof raw !== "string") return undefined;
+  const lower = raw.trim().toLowerCase();
+  if (lower === "question" || lower === "review" || lower === "info") return lower;
+  return undefined;
+}
+
+function parseDecisionOptions(raw: unknown): ReadonlyArray<EvieTriageDecisionOption> {
+  if (!Array.isArray(raw)) return [];
+  const options: EvieTriageDecisionOption[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    const label = cleanTriageLine(record.label, 48);
+    const replyText = cleanTriageLine(record.replyText, 180) || label;
+    if (!label || !replyText) continue;
+    const dedupeKey = label.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const description = cleanTriageLine(record.description, 88);
+    options.push({
+      label,
+      replyText,
+      ...(description ? { description } : {}),
+      ...(record.recommended === true ? { recommended: true } : {}),
+    });
+    if (options.length >= 4) break;
+  }
+  return options;
 }
 
 /** Parses model output from `buildEvieTriagePrompt`, falling back gracefully if malformed. */
@@ -286,9 +322,16 @@ export function parseEvieTriageResponse(
     };
   }
 
+  const decisionKind = normalizeDecisionKind(record.decisionKind);
+  const question = cleanTriageLine(record.question, 110);
+  const options = decisionKind === "question" ? parseDecisionOptions(record.options) : [];
+
   return {
     priority: normalizeTriagePriority(record.priority, fallbackPriority),
     headline: cleanTriageLine(record.headline, 72),
     reason: cleanTriageLine(record.reason, 84),
+    ...(decisionKind ? { decisionKind } : {}),
+    ...(decisionKind === "question" && question ? { question } : {}),
+    ...(options.length >= 2 ? { options } : {}),
   };
 }

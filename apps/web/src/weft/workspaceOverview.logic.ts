@@ -886,9 +886,22 @@ export function extractProjectionLiveSummary(
   let diffDeletions = 0;
   let hasDiff = false;
 
-  // Prefer the latest checkpoint's authoritative totals; otherwise sum file_change items in the latest run.
+  const latestRunId = projection.runs.at(-1)?.id ?? null;
+  let lastUserMessageIndex = -1;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const entry = items[i]!;
+    if (entry.type === "user_message" && entry.text.trim()) {
+      lastUserMessageIndex = i;
+      break;
+    }
+  }
+  const isCurrentTurnItem = (index: number, runId: string | null | undefined): boolean =>
+    index > lastUserMessageIndex && (latestRunId === null || runId === latestRunId);
+
+  // Prefer the current turn's checkpoint totals; otherwise sum file_change items in the current turn.
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i]!;
+    if (!isCurrentTurnItem(i, item.runId)) continue;
     if (item.type === "checkpoint") {
       if (item.filesTotal) {
         diffAdditions = item.filesTotal.additions;
@@ -911,13 +924,12 @@ export function extractProjectionLiveSummary(
     }
   }
 
-  const latestRunId = projection.runs.at(-1)?.id ?? null;
-  if (!hasDiff && latestRunId !== null) {
+  if (!hasDiff) {
     let add = 0;
     let del = 0;
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i]!;
-      if (item.runId !== latestRunId) continue;
+      if (!isCurrentTurnItem(i, item.runId)) continue;
       if (item.type === "file_change") {
         add += item.additions ?? 0;
         del += item.deletions ?? 0;
@@ -932,6 +944,7 @@ export function extractProjectionLiveSummary(
 
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i]!;
+    if (!isCurrentTurnItem(i, item.runId)) continue;
     if (latestAssistantText === null && item.type === "assistant_message" && item.text.trim()) {
       latestAssistantText = compactSingleLine(item.text, 120);
     }

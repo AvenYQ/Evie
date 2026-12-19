@@ -1243,13 +1243,38 @@ describe("Evie assist contracts & server feature", () => {
       Effect.gen(function* () {
         expect(
           parseEvieTriageResponse(
-            '{"priority":"urgent","headline":"生产构建报错 — 等待确认","reason":"阻塞发布"}',
+            '{"priority":"urgent","headline":"生产构建报错 — 等待确认","reason":"阻塞发布","decisionKind":"question","question":"要现在直接提交并发布新版吗？","options":[{"label":"直接提交并发布新版","replyText":"直接提交并发布新版","recommended":true},{"label":"先继续体验再一起发","replyText":"先不发，我再体验一下"}]}',
             "medium",
           ),
         ).toEqual({
           priority: "high",
           headline: "生产构建报错 - 等待确认",
           reason: "阻塞发布",
+          decisionKind: "question",
+          question: "要现在直接提交并发布新版吗？",
+          options: [
+            {
+              label: "直接提交并发布新版",
+              replyText: "直接提交并发布新版",
+              recommended: true,
+            },
+            {
+              label: "先继续体验再一起发",
+              replyText: "先不发，我再体验一下",
+            },
+          ],
+        });
+
+        expect(
+          parseEvieTriageResponse(
+            '{"priority":"medium","headline":"已完成打包","reason":"常规任务","decisionKind":"review","options":[{"label":"假选项1","replyText":"1"},{"label":"假选项2","replyText":"2"}]}',
+            "medium",
+          ),
+        ).toEqual({
+          priority: "medium",
+          headline: "已完成打包",
+          reason: "常规任务",
+          decisionKind: "review",
         });
 
         let calls = 0;

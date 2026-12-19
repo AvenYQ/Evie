@@ -1,6 +1,11 @@
 import type { ChatAttachment, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
-import type { EvieTriagePriority } from "@t3tools/shared/evieAssistContracts";
+import type {
+  EvieTriageDecisionKind,
+  EvieTriageDecisionOption,
+  EvieTriagePriority,
+} from "@t3tools/shared/evieAssistContracts";
 
+import { resolveWeftMessages } from "./i18n";
 import type {
   OverviewActivityMessages,
   OverviewThreadItem,
@@ -32,6 +37,24 @@ export interface AiTriageEntry {
   readonly reason: string;
   readonly fingerprint: string;
   readonly updatedAt: string;
+  readonly decisionKind?: EvieTriageDecisionKind;
+  readonly question?: string;
+  readonly options?: ReadonlyArray<EvieTriageDecisionOption>;
+  readonly hasExcerpt?: boolean;
+}
+
+export interface OverviewInferredDecisionOption {
+  readonly label: string;
+  readonly description?: string;
+  readonly replyText: string;
+  readonly recommended?: boolean;
+  readonly action?: "send" | "reply";
+}
+
+export interface OverviewInferredDecisionPrompt {
+  readonly source: "ai" | "heuristic";
+  readonly question: string;
+  readonly options: ReadonlyArray<OverviewInferredDecisionOption>;
 }
 
 export interface OverviewTriageRule {
@@ -84,6 +107,12 @@ export interface OverviewDecisionFileChange {
   readonly deletions: number;
 }
 
+export interface OverviewDecisionRunStep {
+  readonly id: string;
+  readonly label: string;
+  readonly active: boolean;
+}
+
 export interface OverviewDecisionCardModel {
   readonly earlierMessageCount: number;
   readonly totalMessageCount: number;
@@ -97,6 +126,7 @@ export interface OverviewDecisionCardModel {
   readonly diffAdditions: number;
   readonly diffDeletions: number;
   readonly liveVerb: string;
+  readonly currentRunSteps: ReadonlyArray<OverviewDecisionRunStep>;
 }
 
 export const EMPTY_OVERVIEW_TRIAGE_STATE: OverviewTriageState = {
@@ -128,8 +158,10 @@ export function buildTriageFingerprint(input: {
   readonly latestRunId: string | null;
   readonly updatedAt: string;
   readonly rulesRevision: number;
+  readonly modelKey?: string;
 }): string {
-  return `${input.urgency}:${input.latestRunId ?? input.updatedAt}:r${input.rulesRevision}`;
+  const base = `${input.urgency}:${input.latestRunId ?? input.updatedAt}:r${input.rulesRevision}`;
+  return input.modelKey ? `${base}:m:${input.modelKey}` : base;
 }
 
 function splitRuleKeywords(pattern: string): ReadonlyArray<string> {
@@ -348,10 +380,51 @@ export function buildTriagePromptMemory(state: OverviewTriageState): {
   return { learnedRules, recentCorrections };
 }
 
+function compactStepText(raw: string, maxLen = 52): string {
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function shortStepFileBase(fileName: string): string {
+  const trimmed = fileName.trim();
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+function formatRunStepLabel(
+  entry: OrchestrationV2ThreadProjection["turnItems"][number],
+  messages: OverviewActivityMessages,
+): string | null {
+  if (entry.type === "command_execution" && entry.input.trim()) {
+    return messages.overviewActRunningCmd(compactStepText(entry.input, 48));
+  }
+  if (entry.type === "file_change") {
+    return messages.overviewActEditingFile(shortStepFileBase(entry.fileName));
+  }
+  if (entry.type === "file_search") {
+    const pattern = entry.pattern ? compactStepText(entry.pattern, 36) : "";
+    return pattern
+      ? messages.overviewActSearchingPattern(pattern)
+      : messages.overviewActSearchingWorkspace;
+  }
+  if (entry.type === "web_search") {
+    const query = entry.patterns?.[0] ? compactStepText(entry.patterns[0], 36) : "";
+    return query ? messages.overviewActSearchingWebQuery(query) : messages.overviewActSearchingWeb;
+  }
+  if (entry.type === "subagent") {
+    const title = entry.title?.trim() || entry.progress?.trim();
+    return title ? messages.overviewActSubagentProgress(compactStepText(title, 44)) : null;
+  }
+  if (entry.type === "dynamic_tool" && entry.toolName) {
+    return messages.overviewActRunningTool(compactStepText(entry.toolName, 44));
+  }
+  return null;
+}
+
 /**
- * Extracts a focused single-card decision view from a thread projection:
- * spotlights the latest agent answer, attachments, diff file table, plan, or error while
- * counting earlier turns so the user can expand the full conversation in one click.
+ * Extracts a strictly current-run single-card decision model so previous completed turns never
+ * leak stale answers or stale file diffs into a running turn or active approval/question card.
  */
 export function extractDecisionCardModel(
   projection: OrchestrationV2ThreadProjection | null,
@@ -372,6 +445,7 @@ export function extractDecisionCardModel(
       diffAdditions: 0,
       diffDeletions: 0,
       liveVerb: "",
+      currentRunSteps: [],
     };
   }
 
@@ -379,13 +453,6 @@ export function extractDecisionCardModel(
   const liveSummary = extractProjectionLiveSummary(projection, item.urgency, messages);
 
   let totalMessageCount = 0;
-  let latestUserPrompt: string | null = null;
-  let latestAssistantMarkdown: string | null = null;
-  let latestAssistantStreaming = false;
-  let latestAssistantAttachments: ReadonlyArray<ChatAttachment> = [];
-  let proposedPlanMarkdown: string | null = null;
-  let latestErrorMessage: string | null = null;
-
   for (const entry of turnItems) {
     if (
       (entry.type === "user_message" && entry.text.trim().length > 0) ||
@@ -397,9 +464,37 @@ export function extractDecisionCardModel(
   }
 
   const latestRunId = projection.runs.at(-1)?.id ?? null;
+  let lastUserMessageIndex = -1;
+  for (let i = turnItems.length - 1; i >= 0; i -= 1) {
+    const entry = turnItems[i]!;
+    if (entry.type === "user_message" && entry.text.trim()) {
+      lastUserMessageIndex = i;
+      break;
+    }
+  }
+  const isCurrentTurnItem = (index: number, runId: string | null | undefined): boolean =>
+    index > lastUserMessageIndex && (latestRunId === null || runId === latestRunId);
+
+  let latestUserPrompt: string | null = null;
+  let latestAssistantMarkdown: string | null = null;
+  let latestAssistantStreaming = false;
+  let latestAssistantAttachments: ReadonlyArray<ChatAttachment> = [];
+  let proposedPlanMarkdown: string | null = null;
+  let latestErrorMessage: string | null = null;
+
+  if (lastUserMessageIndex >= 0) {
+    const lastUserEntry = turnItems[lastUserMessageIndex]!;
+    if (lastUserEntry.type === "user_message") {
+      const normalized = lastUserEntry.text.replace(/\s+/g, " ").trim();
+      latestUserPrompt =
+        normalized.length > 160 ? `${normalized.slice(0, 159).trimEnd()}…` : normalized;
+    }
+  }
 
   for (let i = turnItems.length - 1; i >= 0; i -= 1) {
     const entry = turnItems[i]!;
+    if (!isCurrentTurnItem(i, entry.runId)) continue;
+
     if (
       latestAssistantMarkdown === null &&
       entry.type === "assistant_message" &&
@@ -409,17 +504,7 @@ export function extractDecisionCardModel(
       latestAssistantStreaming = entry.streaming;
       latestAssistantAttachments = entry.attachments ?? [];
     }
-    if (latestUserPrompt === null && entry.type === "user_message" && entry.text.trim()) {
-      const normalized = entry.text.replace(/\s+/g, " ").trim();
-      latestUserPrompt =
-        normalized.length > 160 ? `${normalized.slice(0, 159).trimEnd()}…` : normalized;
-    }
-    if (
-      proposedPlanMarkdown === null &&
-      entry.type === "proposed_plan" &&
-      entry.markdown.trim() &&
-      (latestRunId === null || entry.runId === latestRunId)
-    ) {
+    if (proposedPlanMarkdown === null && entry.type === "proposed_plan" && entry.markdown.trim()) {
       proposedPlanMarkdown = entry.markdown.trim();
     }
     if (latestErrorMessage === null && entry.type === "error" && entry.failure.message.trim()) {
@@ -427,12 +512,15 @@ export function extractDecisionCardModel(
     }
   }
 
-  // Extract changed files from latest checkpoint or latest run's file_change items.
+  // Extract changed files strictly from the current turn's checkpoint or file_change items.
   const fileMap = new Map<string, { additions: number; deletions: number }>();
   let fromCheckpoint = false;
+  let diffAdditions = 0;
+  let diffDeletions = 0;
   for (let i = turnItems.length - 1; i >= 0; i -= 1) {
     const entry = turnItems[i]!;
-    if (entry.type === "checkpoint" && entry.files.length > 0) {
+    if (!isCurrentTurnItem(i, entry.runId)) continue;
+    if (entry.type === "checkpoint" && (entry.files.length > 0 || entry.filesTotal)) {
       fromCheckpoint = true;
       for (const file of entry.files) {
         const prev = fileMap.get(file.path) ?? { additions: 0, deletions: 0 };
@@ -441,13 +529,18 @@ export function extractDecisionCardModel(
           deletions: prev.deletions + file.deletions,
         });
       }
+      if (entry.filesTotal) {
+        diffAdditions = entry.filesTotal.additions;
+        diffDeletions = entry.filesTotal.deletions;
+      }
       break;
     }
   }
 
-  if (!fromCheckpoint && latestRunId !== null) {
-    for (const entry of turnItems) {
-      if (entry.runId !== latestRunId || entry.type !== "file_change") continue;
+  if (!fromCheckpoint) {
+    for (let i = 0; i < turnItems.length; i += 1) {
+      const entry = turnItems[i]!;
+      if (!isCurrentTurnItem(i, entry.runId) || entry.type !== "file_change") continue;
       const prev = fileMap.get(entry.fileName) ?? { additions: 0, deletions: 0 };
       fileMap.set(entry.fileName, {
         additions: prev.additions + (entry.additions ?? 0),
@@ -469,6 +562,30 @@ export function extractDecisionCardModel(
     )
     .slice(0, 12);
 
+  if (diffAdditions === 0 && diffDeletions === 0 && changedFiles.length > 0) {
+    for (const file of changedFiles) {
+      diffAdditions += file.additions;
+      diffDeletions += file.deletions;
+    }
+  }
+
+  // Collect recent distinct steps from the current turn so working/approval cards show real progress.
+  const rawSteps: OverviewDecisionRunStep[] = [];
+  for (let i = 0; i < turnItems.length; i += 1) {
+    const entry = turnItems[i]!;
+    if (!isCurrentTurnItem(i, entry.runId)) continue;
+    const label = formatRunStepLabel(entry, messages);
+    if (!label) continue;
+    const active = entry.status === "running" || entry.status === "pending";
+    const prev = rawSteps.at(-1);
+    if (prev && prev.label === label) {
+      rawSteps[rawSteps.length - 1] = { id: entry.id, label, active };
+    } else {
+      rawSteps.push({ id: entry.id, label, active });
+    }
+  }
+  const currentRunSteps = rawSteps.slice(-6);
+
   const spotlightCount =
     latestAssistantMarkdown !== null || latestAssistantAttachments.length > 0 ? 1 : 0;
   const earlierMessageCount = Math.max(0, totalMessageCount - spotlightCount);
@@ -483,8 +600,230 @@ export function extractDecisionCardModel(
     proposedPlanMarkdown,
     latestErrorMessage,
     changedFiles,
-    diffAdditions: liveSummary?.diffAdditions ?? 0,
-    diffDeletions: liveSummary?.diffDeletions ?? 0,
+    diffAdditions,
+    diffDeletions,
     liveVerb: liveSummary?.verb ?? "",
+    currentRunSteps,
+  };
+}
+
+const CJK_CHAR_PATTERN = /[\u3400-\u9fff]/;
+
+function stripMarkdownFormatting(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/^[#>*\s]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanChoiceClause(raw: string, isChinese: boolean): string {
+  let text = stripMarkdownFormatting(raw)
+    .replace(/[（(][^）)]{10,}[）)]/g, "")
+    .replace(/^[，,、；;：:\s]+/, "")
+    .replace(/[？?。！!，,、；;\s]+$/, "")
+    .trim();
+
+  if (isChinese) {
+    text = text
+      .replace(/([\u3400-\u9fff])\s+([\u3400-\u9fff])/g, "$1$2")
+      .replace(
+        /^(?:请问|那么|那|接下来|下面|现在)?(?:你|您)?(?:想|想要|希望|打算|准备|更倾向于|更倾向|倾向于|觉得|看)?(?:要不|要不要|是否要|是否|要我|需要我|要|需要|先要|是想|是要|是)?/,
+        "",
+      )
+      .replace(/^(?:还是|或者|或|不如|亦或)/, "")
+      .replace(/(?:呢|吗|吧|好吗|行吗|可以吗|怎么样)$/, "")
+      .replace(/[？?。，,\s]+$/, "")
+      .trim();
+  } else {
+    text = text
+      .replace(
+        /^(?:so\s+)?(?:would you like(?: me)? to|do you want(?: me)? to|want me to|should i|shall i|would you prefer(?: to)?|prefer to|or should i|or would you rather|or)\s+/i,
+        "",
+      )
+      .replace(/[?.!,\s]+$/, "")
+      .trim();
+    if (text.length > 0) {
+      text = text[0]!.toUpperCase() + text.slice(1);
+    }
+  }
+
+  if (text.length > 42) {
+    return `${text.slice(0, 41).trimEnd()}…`;
+  }
+  return text;
+}
+
+function extractPrecedingListChoices(
+  paragraphs: ReadonlyArray<string>,
+  isChinese: boolean,
+): ReadonlyArray<OverviewInferredDecisionOption> {
+  const candidates: OverviewInferredDecisionOption[] = [];
+  const seen = new Set<string>();
+  const searchBlocks = paragraphs.slice(Math.max(0, paragraphs.length - 3), paragraphs.length - 1);
+
+  for (const block of searchBlocks) {
+    const lines = block.split(/\r?\n/);
+    for (const rawLine of lines) {
+      const match = rawLine
+        .trim()
+        .match(
+          /^(?:[-*•]\s*)?(?:(?:方案|选项|Option)\s*[A-Za-z0-9一二三四]+|[A-Da-d]|[1-4])[\s.:：)、]+(.+)$/,
+        );
+      if (!match?.[1]) continue;
+      const body = stripMarkdownFormatting(match[1]);
+      const boldMatch = match[1].match(/^\*\*([^*]{2,36})\*\*/);
+      const clause = (boldMatch?.[1] ?? body.split(/[：:。；;—–-]\s*/)[0] ?? body).trim();
+      const label = cleanChoiceClause(clause, isChinese);
+      if (label.length < 2) continue;
+      const dedupeKey = label.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const rest =
+        body.length > clause.length + 2
+          ? body
+              .slice(clause.length)
+              .replace(/^[：:。\s]+/, "")
+              .trim()
+          : "";
+      const copy = resolveWeftMessages(isChinese ? "zh" : "en");
+      candidates.push({
+        label,
+        ...(rest
+          ? { description: rest.length > 68 ? `${rest.slice(0, 67).trimEnd()}…` : rest }
+          : {}),
+        replyText: copy.overviewCardDecisionChoosePrefix(label),
+      });
+      if (candidates.length >= 4) break;
+    }
+  }
+  return candidates.length >= 2 ? candidates : [];
+}
+
+/** Detects a closing choice or confirmation question in agent prose; returns null for plain reports. */
+export function extractInferredDecisionPrompt(
+  markdown: string | null,
+): OverviewInferredDecisionPrompt | null {
+  if (!markdown?.trim()) return null;
+  const withoutCode = markdown.replace(/```[\s\S]*?```/g, "\n").trim();
+  if (!withoutCode) return null;
+
+  const paragraphs = withoutCode
+    .split(/\n\s*\n+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  const lastParagraph = paragraphs.at(-1);
+  if (!lastParagraph) return null;
+
+  const cleanLast = stripMarkdownFormatting(lastParagraph);
+  if (!/[？?]/.test(cleanLast)) return null;
+
+  const isChinese = CJK_CHAR_PATTERN.test(cleanLast);
+
+  const asksToChoose = isChinese
+    ? /(?:选哪|倾向哪|偏好哪|用哪|哪个方案|哪种方式|哪种方案|走哪条|挑一个|选一个)/.test(cleanLast)
+    : /\b(?:which\s+(?:one|option|approach|path|way)|prefer|choose|pick\s+one)\b/i.test(cleanLast);
+  if (asksToChoose) {
+    const listChoices = extractPrecedingListChoices(paragraphs, isChinese);
+    if (listChoices.length >= 2) {
+      return {
+        source: "heuristic",
+        question: cleanLast,
+        options: listChoices,
+      };
+    }
+  }
+
+  if (isChinese) {
+    const orIndex = cleanLast.lastIndexOf("还是");
+    if (orIndex > 2 && orIndex < cleanLast.length - 3) {
+      const leftRaw = cleanLast.slice(0, orIndex);
+      const rightRaw = cleanLast.slice(orIndex + 2);
+      const leftLabel = cleanChoiceClause(leftRaw, true);
+      const rightLabel = cleanChoiceClause(rightRaw, true);
+      if (
+        leftLabel.length >= 2 &&
+        rightLabel.length >= 2 &&
+        leftLabel.toLowerCase() !== rightLabel.toLowerCase()
+      ) {
+        return {
+          source: "heuristic",
+          question: cleanLast,
+          options: [
+            { label: leftLabel, replyText: leftLabel, action: "send" },
+            { label: rightLabel, replyText: rightLabel, action: "send" },
+          ],
+        };
+      }
+    }
+  } else {
+    const enChoice = cleanLast.match(
+      /^(?:would you like(?: me)? to|do you want(?: me)? to|want me to|should i|shall i|would you prefer to)\s+(.+?)(?:,\s*or\s+|\s+or\s+)(.+?)\?$/i,
+    );
+    if (enChoice?.[1] && enChoice[2]) {
+      const leftLabel = cleanChoiceClause(enChoice[1], false);
+      const rightLabel = cleanChoiceClause(enChoice[2], false);
+      if (
+        leftLabel.length >= 3 &&
+        rightLabel.length >= 3 &&
+        leftLabel.toLowerCase() !== rightLabel.toLowerCase()
+      ) {
+        return {
+          source: "heuristic",
+          question: cleanLast,
+          options: [
+            { label: leftLabel, replyText: leftLabel, action: "send" },
+            { label: rightLabel, replyText: rightLabel, action: "send" },
+          ],
+        };
+      }
+    }
+  }
+
+  const sentences = cleanLast
+    .split(/(?<=[？?。!！])\s*/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  const closingQuestion = sentences.at(-1) ?? cleanLast;
+  if (!/[？?]$/.test(closingQuestion)) return null;
+
+  const isDirectConfirm = isChinese
+    ? /(?:^(?:要|需要|是否|要不要|可以|能否|现在要|直接|方便)|(?:吗|行吗|好吗|可以吗)[？?]$)/.test(
+        closingQuestion,
+      )
+    : /^(?:should i|would you like(?: me)? to|do you want(?: me)? to|want me to|shall i|can i|ready to)\b/i.test(
+        closingQuestion,
+      );
+  if (!isDirectConfirm) return null;
+
+  const copy = resolveWeftMessages(isChinese ? "zh" : "en");
+  const actionLabel = cleanChoiceClause(closingQuestion, isChinese);
+  const confirmLabel =
+    actionLabel.length >= 2 && actionLabel.length <= 24
+      ? copy.overviewCardDecisionYesAction(
+          isChinese ? actionLabel : `${actionLabel.charAt(0).toLowerCase()}${actionLabel.slice(1)}`,
+        )
+      : copy.overviewCardDecisionYesDefault;
+
+  return {
+    source: "heuristic",
+    question: closingQuestion,
+    options: [
+      {
+        label: confirmLabel,
+        replyText: confirmLabel,
+        recommended: true,
+        action: "send",
+      },
+      {
+        label: copy.overviewCardDecisionClarify,
+        replyText: "",
+        action: "reply",
+      },
+    ],
   };
 }

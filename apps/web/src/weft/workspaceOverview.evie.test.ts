@@ -15,6 +15,11 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
 import {
+  getDedicatedAssistModelSelection,
+  resetEvieAssistConfig,
+  setDedicatedAssistModelSelection,
+} from "./evieAssistConfig";
+import {
   addEvieTodo,
   clearCompletedEvieTodos,
   getEvieTodosSnapshot,
@@ -28,6 +33,7 @@ import {
   buildTriageFingerprint,
   buildTriagePromptMemory,
   extractDecisionCardModel,
+  extractInferredDecisionPrompt,
   resolveOverviewThreadPriority,
 } from "./overviewTriage.logic";
 import {
@@ -1295,5 +1301,168 @@ describe("workspaceOverview.logic", () => {
     ]);
     expect(model.diffAdditions).toBe(165);
     expect(model.diffDeletions).toBe(16);
+  });
+
+  it("persists per-environment dedicated triage model selections and updates triage fingerprint", () => {
+    resetEvieAssistConfig();
+    const envMini = EnvironmentId.make("env-mini");
+    const envMbp = EnvironmentId.make("env-mbp");
+    const selection = {
+      instanceId: ProviderInstanceId.make("gemini"),
+      model: "gemini-3.5-flash-lite",
+    };
+
+    const updated = setDedicatedAssistModelSelection("triage", envMini, selection);
+    expect(getDedicatedAssistModelSelection(updated, "triage", envMini)).toEqual(selection);
+    expect(getDedicatedAssistModelSelection(updated, "triage", envMbp)).toBeNull();
+
+    const cleared = setDedicatedAssistModelSelection("triage", envMini, null);
+    expect(getDedicatedAssistModelSelection(cleared, "triage", envMini)).toBeNull();
+
+    const fpAuto = buildTriageFingerprint({
+      urgency: "unread",
+      latestRunId: "run-1",
+      updatedAt: "2026-12-18T10:00:00.000Z",
+      rulesRevision: 0,
+    });
+    const fpPinned = buildTriageFingerprint({
+      urgency: "unread",
+      latestRunId: "run-1",
+      updatedAt: "2026-12-18T10:00:00.000Z",
+      rulesRevision: 0,
+      modelKey: "gemini:gemini-3.5-flash-lite",
+    });
+    expect(fpPinned).not.toBe(fpAuto);
+    resetEvieAssistConfig();
+  });
+
+  it("never leaks prior completed turn answers or diffs into a newly running turn's decision card", () => {
+    const en = resolveWeftMessages("en");
+    const run1 = RunId.make("run-prev");
+    const run2 = RunId.make("run-active");
+    const projection = {
+      thread: makeThreadFixture({
+        environmentId: EnvironmentId.make("env-mini"),
+        id: ThreadId.make("t-working-new-turn"),
+        projectId: ProjectId.make("p-1"),
+        runtime: {
+          providerInstanceId: ProviderInstanceId.make("antigravity"),
+          providerName: "antigravity",
+          status: "running",
+          activeRunId: run2,
+          lastError: null,
+          lastErrorClass: null,
+          updatedAt: "2026-12-19T01:13:00.000Z",
+        },
+      }),
+      runs: [{ id: run1 }, { id: run2 }],
+      turnItems: [
+        {
+          id: TurnItemId.make("u-1"),
+          runId: run1,
+          type: "user_message",
+          text: "Ship the release",
+        },
+        {
+          id: TurnItemId.make("a-1"),
+          runId: run1,
+          type: "assistant_message",
+          text: "Published release v0.1.17-nightly.20261218.82922 successfully!",
+          streaming: false,
+        },
+        {
+          id: TurnItemId.make("cp-1"),
+          runId: run1,
+          type: "checkpoint",
+          files: [{ path: "apps/web/src/weft/OldFile.tsx", additions: 99, deletions: 12 }],
+          filesTotal: { additions: 99, deletions: 12 },
+        },
+        {
+          id: TurnItemId.make("u-2"),
+          runId: run2,
+          type: "user_message",
+          text: "Can I configure the triage model here?",
+        },
+        {
+          id: TurnItemId.make("fc-2"),
+          runId: run2,
+          type: "file_change",
+          fileName: "apps/web/src/weft/i18n.ts",
+          additions: 12,
+          deletions: 2,
+          status: "completed",
+        },
+        {
+          id: TurnItemId.make("cmd-2"),
+          runId: run2,
+          type: "command_execution",
+          input: "vp test run workspaceOverview.evie.test.ts",
+          status: "running",
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const card = extractDecisionCardModel(projection, { urgency: "working" }, en);
+    // Must NOT leak run1's published release reply or OldFile.tsx diff into active run2!
+    expect(card.latestAssistantMarkdown).toBeNull();
+    expect(card.latestUserPrompt).toBe("Can I configure the triage model here?");
+    expect(card.changedFiles).toEqual([
+      { path: "apps/web/src/weft/i18n.ts", additions: 12, deletions: 2 },
+    ]);
+    expect(card.diffAdditions).toBe(12);
+    expect(card.diffDeletions).toBe(2);
+    expect(card.currentRunSteps.map((step) => [step.label, step.active])).toEqual([
+      ["Editing i18n.ts", false],
+      ["Running vp test run workspaceOverview.evie.test.ts", true],
+    ]);
+
+    const live = extractProjectionLiveSummary(projection, "working", en);
+    expect(live?.latestAssistantText).toBeNull();
+    expect(live?.diffAdditions).toBe(12);
+    expect(live?.diffDeletions).toBe(2);
+  });
+
+  it("extracts clickable decision options for closing questions while ignoring plain reports and code", () => {
+    // 1. Real Chinese binary choice from completed turn.
+    const zhBinary = extractInferredDecisionPrompt(
+      "### 已验证结果\n- 全部通过。\n\n要现在直接提交并发布新版吗？还是先看看还有没有其他体验问题一起打包发？",
+    );
+    expect(zhBinary).not.toBeNull();
+    expect(zhBinary?.options.map((opt) => opt.label)).toEqual([
+      "现在直接提交并发布新版",
+      "先看看还有没有其他体验问题一起打包发",
+    ]);
+
+    // 2. Chinese markdown bold binary choice with parenthetical aside.
+    const zhBold = extractInferredDecisionPrompt(
+      "接下来你想先 **本地打包 + 后台替换体验一下**（顺手看看实际手感再调细节），还是直接提交发布？",
+    );
+    expect(zhBold?.options.map((opt) => opt.label)).toEqual([
+      "先本地打包 + 后台替换体验一下",
+      "直接提交发布",
+    ]);
+
+    // 3. Preceding numbered plan options + closing choice question.
+    const numbered = extractInferredDecisionPrompt(
+      "给你两个方案：\n\n1. **保留侧边栏入口**：继续从侧边栏切换。\n2. **合并到总览顶栏**：减少侧边栏层级。\n\n你更倾向哪种方案？",
+    );
+    expect(numbered?.options.map((opt) => opt.label)).toEqual(["保留侧边栏入口", "合并到总览顶栏"]);
+
+    // 4. English binary choice.
+    const enBinary = extractInferredDecisionPrompt(
+      "All unit tests pass.\n\nShould I merge this PR now, or run the full staging suite first?",
+    );
+    expect(enBinary?.options.map((opt) => opt.label)).toEqual([
+      "Merge this PR now",
+      "Run the full staging suite first",
+    ]);
+
+    // 5. Plain summary report or ternary inside fenced code -> null (zero false positives).
+    expect(
+      extractInferredDecisionPrompt("所有 16 项测试和治理门禁均已通过，结果已保存。"),
+    ).toBeNull();
+    expect(
+      extractInferredDecisionPrompt("```ts\nconst mode = ok ? 'a' : 'b';\n```\n\n改动已完成。"),
+    ).toBeNull();
   });
 });

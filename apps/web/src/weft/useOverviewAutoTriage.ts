@@ -1,7 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useServerConfigs } from "../state/entities";
+import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
+import { primaryServerSettingsAtom } from "../state/server";
 import { hasFastDirectAssistGenerator, requestEvieTriage } from "./evieAssistClient";
-import { resolveEffectiveTranslationLocale, useEvieAssistConfig } from "./evieAssistConfig";
+import {
+  resolveDedicatedAssistModelSelectionForEnvironment,
+  resolveEffectiveTranslationLocale,
+  useEvieAssistConfig,
+} from "./evieAssistConfig";
 import { useWeftMessages } from "./i18n";
 import {
   buildTriageFingerprint,
@@ -24,7 +32,7 @@ export interface OverviewAutoTriageController {
   readonly triggerManualRescore: () => void;
 }
 
-/** Enriches active Overview rows via fast-model triage when a direct HTTP generator is ready. */
+/** Enriches active Overview rows via fast-model triage using a direct generator or user-pinned model. */
 export function useOverviewAutoTriage(input: {
   readonly items: ReadonlyArray<OverviewThreadItem>;
   readonly triageState: OverviewTriageState;
@@ -32,15 +40,37 @@ export function useOverviewAutoTriage(input: {
   const { items, triageState } = input;
   const t = useWeftMessages();
   const assistConfig = useEvieAssistConfig();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primarySettings = useAtomValue(primaryServerSettingsAtom);
+  const providersByEnvironment = useEnvironmentProviders();
+  const serverConfigs = useServerConfigs();
+
   const [scoringKeys, setScoringKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [manualRunToken, setManualRunToken] = useState(0);
   const handledManualTokenRef = useRef(0);
   const inFlightFingerprintsRef = useRef<Set<string>>(new Set());
   const failedFingerprintsRef = useRef<Set<string>>(new Set());
 
-  const hasFastModel = items.some((item) =>
-    hasFastDirectAssistGenerator(item.thread.environmentId),
-  );
+  const primaryProviders = primaryEnvironmentId
+    ? providersByEnvironment.get(primaryEnvironmentId)
+    : undefined;
+  const primaryDedicatedModel = resolveDedicatedAssistModelSelectionForEnvironment({
+    config: assistConfig,
+    purpose: "triage",
+    environmentId: primaryEnvironmentId,
+    serverSettings: primarySettings,
+    providers: primaryProviders,
+  });
+
+  const hasEnabledDirectGenerator =
+    Object.values(primarySettings.textGenerators ?? {}).some((config) => config.enabled) ||
+    [...serverConfigs.values()].some((config) =>
+      Object.values(config.settings.textGenerators ?? {}).some((entry) => entry.enabled),
+    ) ||
+    (primaryEnvironmentId !== null && hasFastDirectAssistGenerator(primaryEnvironmentId)) ||
+    items.some((item) => hasFastDirectAssistGenerator(item.thread.environmentId));
+
+  const hasFastModel = hasEnabledDirectGenerator || primaryDedicatedModel !== null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs bounded async fast-model triage RPCs and mirrors active scoring keys
   useEffect(() => {
@@ -53,19 +83,46 @@ export function useOverviewAutoTriage(input: {
     const candidates: Array<{
       readonly item: OverviewThreadItem;
       readonly fingerprint: string;
+      readonly modelSelection: ReturnType<
+        typeof resolveDedicatedAssistModelSelectionForEnvironment
+      >;
     }> = [];
 
     for (const item of items) {
       if (candidates.length >= MAX_AUTO_TRIAGE_PER_PASS) break;
       if (item.urgency === "idle") continue;
-      // Background auto-scoring requires a fast direct HTTP generator to never spawn slow CLIs.
-      if (!isManualPass && !hasFastDirectAssistGenerator(item.thread.environmentId)) continue;
 
+      const envServerConfig = serverConfigs.get(item.thread.environmentId);
+      const envProviders = providersByEnvironment.get(item.thread.environmentId);
+      const envDedicated = resolveDedicatedAssistModelSelectionForEnvironment({
+        config: assistConfig,
+        purpose: "triage",
+        environmentId: item.thread.environmentId,
+        serverSettings: envServerConfig?.settings,
+        providers: envProviders,
+      });
+      const effectiveSelection = envDedicated ?? primaryDedicatedModel;
+
+      // In automatic mode (no explicit model pinned), require a fast direct HTTP generator so we
+      // never spawn slow background CLI subprocesses unasked.
+      if (
+        !isManualPass &&
+        effectiveSelection === null &&
+        !hasEnabledDirectGenerator &&
+        !hasFastDirectAssistGenerator(item.thread.environmentId)
+      ) {
+        continue;
+      }
+
+      const modelKey = effectiveSelection
+        ? `${effectiveSelection.instanceId}:${effectiveSelection.model}`
+        : undefined;
       const fingerprint = buildTriageFingerprint({
         urgency: item.urgency,
         latestRunId: item.thread.latestRun?.runId ?? null,
         updatedAt: item.thread.updatedAt,
         rulesRevision: triageState.rulesRevision,
+        ...(modelKey ? { modelKey } : {}),
       });
 
       const cached = triageState.aiByThreadKey[item.key];
@@ -74,7 +131,7 @@ export function useOverviewAutoTriage(input: {
       if (inFlightFingerprintsRef.current.has(inFlightId)) continue;
       if (!isManualPass && failedFingerprintsRef.current.has(inFlightId)) continue;
 
-      candidates.push({ item, fingerprint });
+      candidates.push({ item, fingerprint, modelSelection: effectiveSelection });
     }
 
     if (candidates.length === 0) return;
@@ -90,7 +147,7 @@ export function useOverviewAutoTriage(input: {
         cursor += 1;
         if (!next) return;
 
-        const { item, fingerprint } = next;
+        const { item, fingerprint, modelSelection } = next;
         const inFlightId = `${item.key}@${fingerprint}`;
         inFlightFingerprintsRef.current.add(inFlightId);
         setScoringKeys((prev) => {
@@ -118,6 +175,7 @@ export function useOverviewAutoTriage(input: {
             recentCorrections: recentCorrections.length > 0 ? [...recentCorrections] : undefined,
             targetLocale,
             projectId: item.thread.projectId,
+            ...(modelSelection ? { modelSelection } : {}),
           });
 
           if (!cancelled) {
@@ -128,6 +186,9 @@ export function useOverviewAutoTriage(input: {
               headline: result.headline,
               reason: result.reason,
               fingerprint,
+              ...(result.decisionKind ? { decisionKind: result.decisionKind } : {}),
+              ...(result.question ? { question: result.question } : {}),
+              ...(result.options && result.options.length >= 2 ? { options: result.options } : {}),
             });
           }
         } catch {
@@ -154,7 +215,17 @@ export function useOverviewAutoTriage(input: {
     return () => {
       cancelled = true;
     };
-  }, [assistConfig.translationTargetLocale, items, manualRunToken, t, triageState]);
+  }, [
+    assistConfig,
+    hasEnabledDirectGenerator,
+    items,
+    manualRunToken,
+    primaryDedicatedModel,
+    providersByEnvironment,
+    serverConfigs,
+    t,
+    triageState,
+  ]);
 
   return {
     scoringKeys,

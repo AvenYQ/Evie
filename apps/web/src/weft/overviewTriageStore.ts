@@ -1,3 +1,7 @@
+import type {
+  EvieTriageDecisionKind,
+  EvieTriageDecisionOption,
+} from "@t3tools/shared/evieAssistContracts";
 import { useSyncExternalStore } from "react";
 
 import { randomUUID } from "../lib/utils";
@@ -79,6 +83,28 @@ function parseState(raw: string | null): OverviewTriageState {
           continue;
         }
         if (typeof entry.fingerprint !== "string" || !entry.fingerprint) continue;
+        const decisionKind =
+          entry.decisionKind === "question" ||
+          entry.decisionKind === "review" ||
+          entry.decisionKind === "info"
+            ? entry.decisionKind
+            : undefined;
+        const parsedOptions: EvieTriageDecisionOption[] = [];
+        if (Array.isArray(entry.options)) {
+          for (const opt of entry.options) {
+            if (!isRecord(opt)) continue;
+            if (typeof opt.label !== "string" || typeof opt.replyText !== "string") continue;
+            if (!opt.label.trim() || !opt.replyText.trim()) continue;
+            parsedOptions.push({
+              label: opt.label.trim(),
+              replyText: opt.replyText.trim(),
+              ...(typeof opt.description === "string" && opt.description.trim()
+                ? { description: opt.description.trim() }
+                : {}),
+              ...(opt.recommended === true ? { recommended: true } : {}),
+            });
+          }
+        }
         aiByThreadKey[key] = {
           level: entry.level as OverviewAiPriorityLevel,
           headline: typeof entry.headline === "string" ? entry.headline : "",
@@ -86,6 +112,12 @@ function parseState(raw: string | null): OverviewTriageState {
           fingerprint: entry.fingerprint,
           updatedAt:
             typeof entry.updatedAt === "string" ? entry.updatedAt : new Date().toISOString(),
+          ...(decisionKind ? { decisionKind } : {}),
+          ...(typeof entry.question === "string" && entry.question.trim()
+            ? { question: entry.question.trim() }
+            : {}),
+          ...(parsedOptions.length >= 2 ? { options: parsedOptions } : {}),
+          ...(entry.hasExcerpt === true ? { hasExcerpt: true } : {}),
         };
       }
     }
@@ -350,16 +382,35 @@ export function saveAiTriageResult(input: {
   readonly headline: string;
   readonly reason: string;
   readonly fingerprint: string;
+  readonly decisionKind?: EvieTriageDecisionKind;
+  readonly question?: string;
+  readonly options?: ReadonlyArray<EvieTriageDecisionOption>;
+  readonly hasExcerpt?: boolean;
   readonly nowIso?: string;
 }): void {
   const current = getOverviewTriageState();
   const existing = current.aiByThreadKey[input.threadKey];
+  const nextEntry: AiTriageEntry = {
+    level: input.level,
+    headline: input.headline,
+    reason: input.reason,
+    fingerprint: input.fingerprint,
+    updatedAt: input.nowIso ?? new Date().toISOString(),
+    ...(input.decisionKind ? { decisionKind: input.decisionKind } : {}),
+    ...(input.question?.trim() ? { question: input.question.trim() } : {}),
+    ...(input.options && input.options.length >= 2 ? { options: input.options } : {}),
+    ...(input.hasExcerpt ? { hasExcerpt: true } : {}),
+  };
   if (
     existing &&
-    existing.fingerprint === input.fingerprint &&
-    existing.level === input.level &&
-    existing.headline === input.headline &&
-    existing.reason === input.reason
+    existing.fingerprint === nextEntry.fingerprint &&
+    existing.level === nextEntry.level &&
+    existing.headline === nextEntry.headline &&
+    existing.reason === nextEntry.reason &&
+    existing.decisionKind === nextEntry.decisionKind &&
+    existing.question === nextEntry.question &&
+    existing.hasExcerpt === nextEntry.hasExcerpt &&
+    JSON.stringify(existing.options ?? []) === JSON.stringify(nextEntry.options ?? [])
   ) {
     return;
   }
@@ -367,13 +418,7 @@ export function saveAiTriageResult(input: {
     ...current,
     aiByThreadKey: {
       ...current.aiByThreadKey,
-      [input.threadKey]: {
-        level: input.level,
-        headline: input.headline,
-        reason: input.reason,
-        fingerprint: input.fingerprint,
-        updatedAt: input.nowIso ?? new Date().toISOString(),
-      },
+      [input.threadKey]: nextEntry,
     },
   });
 }
