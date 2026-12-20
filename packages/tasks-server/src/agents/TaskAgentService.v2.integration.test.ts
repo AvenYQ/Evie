@@ -58,7 +58,7 @@ import * as ServerSettings from "../../../../apps/server/src/serverSettings.ts";
 import { ServerConfig } from "../../../../apps/server/src/config.ts";
 import { ProjectService } from "../../../../apps/server/src/project/ProjectService.ts";
 import * as SqlitePersistence from "../../../../apps/server/src/persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "../../../../apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../../../apps/server/src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import type * as ProviderAdapter from "../../../provider-core/src/server/ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../../../../apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProjectStore from "../../../../apps/server/src/orchestration-v2/ProjectStore.ts";

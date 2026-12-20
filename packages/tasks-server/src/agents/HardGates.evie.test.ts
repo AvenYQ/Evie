@@ -57,7 +57,7 @@ import {
   rpcContributionScopes,
   ServerProduct,
 } from "../../../../apps/server/src/extensionApi.ts";
-import { CodexProviderCapabilities } from "../../../../apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../../../apps/server/src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../../../../apps/server/src/orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectStore from "../../../../apps/server/src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../../../apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts";

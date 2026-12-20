@@ -378,6 +378,13 @@ export const IDENTITY_EXEMPTIONS: ReadonlyArray<IdentityExemption> = [
       "这段脚本在 WSL distro 里跑：没探到绝对 T3CODE_HOME 时 runtime 装到 distro 自己的 ~/.t3，和 DesktopBackendConfiguration 的 home 保持同一个。",
   },
   {
+    path: /^apps\/desktop\/src\/wsl\/wslCliCommand\.ts$/,
+    rule: "official-home",
+    pattern: /\$HOME\/\.t3/,
+    reason:
+      "这段 WSL CLI 启动器脚本在 distro 里找 DesktopWslEnvironment 装下去的 wsl-runtime（默认 ~/.t3/wsl-runtime），必须与 DesktopWslEnvironment / DesktopBackendConfiguration 保持同一个 home。",
+  },
+  {
     path: /^packages\/ssh\/src\/tunnel\.ts$/,
     rule: "official-home",
     pattern: /\.t3/,
