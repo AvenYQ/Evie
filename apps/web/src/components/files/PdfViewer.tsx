@@ -32,6 +32,17 @@ import { previewErrorText } from "./previewFailureMessages";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
 import {
+  pdfPageMetrics,
+  useVisualAnnotationSurface,
+  VisualAnnotationFloatingBar,
+  VisualAnnotationPageOverlay,
+  VisualAnnotationToggleButton,
+} from "~/weft/visualAnnotation";
+import {
+  extractPdfAnnotationTextHits,
+  renderPdfPageForExport,
+} from "~/weft/visualAnnotation/pdfAnnotationHelper";
+import {
   currentPdfPage,
   pdfFindIncludes,
   pdfFindMatchRuns,
@@ -316,6 +327,7 @@ export default function PdfViewer(props: {
   const [findError, setFindError] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
+  const viewerRootRef = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
   const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
   const zoomAnchor = useRef<{
@@ -691,8 +703,28 @@ export default function PdfViewer(props: {
     setMatch(next);
     showPage(matches[next]!);
   };
+  const annotationSurface = useVisualAnnotationSurface({
+    documentKind: "pdf",
+    totalPages: pdf?.numPages ?? 0,
+    currentPage: current,
+    onJumpToPage: showPage,
+    containerRef: viewerRootRef,
+    getPageMetrics: (index) => {
+      const ratio = ratios[index] ?? Math.SQRT2;
+      return pdfPageMetrics(index, pageWidth, pageWidth * ratio);
+    },
+    capturePage: async (index, signal) => {
+      if (!pdf) return null;
+      return renderPdfPageForExport(pdf, index, signal);
+    },
+    extractPageText: async (index, items) => {
+      if (!pdf) return new Map<string, string>();
+      return extractPdfAnnotationTextHits(pdf, index, items);
+    },
+  });
   return (
     <div
+      ref={viewerRootRef}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onKeyDown={(event) => {
         if (
@@ -775,6 +807,7 @@ export default function PdfViewer(props: {
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
+          <VisualAnnotationToggleButton surface={annotationSurface} />
           {props.actions}
         </div>
       ) : null}
@@ -912,11 +945,13 @@ export default function PdfViewer(props: {
                     onPageLink={showPage}
                     onOpenLink={props.onOpenLink}
                   />
+                  <VisualAnnotationPageOverlay surface={annotationSurface} pageIndex={index} />
                 </div>
               ))}
             </div>
           )}
         </div>
+        <VisualAnnotationFloatingBar surface={annotationSurface} />
       </div>
     </div>
   );

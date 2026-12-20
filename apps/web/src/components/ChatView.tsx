@@ -3747,6 +3747,16 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
+  const sendVisualAnnotations = async (
+    items: ReadonlyArray<{
+      readonly annotation: PreviewAnnotationPayload;
+      readonly image: ComposerImageAttachment | null;
+    }>,
+  ): Promise<boolean> => {
+    if (items.length === 0) return false;
+    return Boolean(await onSend(undefined, "auto", "foreground", { items, isolateDraft: true }));
+  };
+  const sendVisualAnnotationsStable = useStableCallback(sendVisualAnnotations);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
@@ -4067,6 +4077,7 @@ export default function ChatView(props: ChatViewProps) {
       workspaceRevision={workspaceRevision.revision}
       getShortcutContext={getShortcutContextStable}
       onSendAnnotation={sendPreviewAnnotationStable}
+      onSendAnnotations={sendVisualAnnotationsStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}

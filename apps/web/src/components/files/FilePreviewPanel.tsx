@@ -120,6 +120,10 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import {
+  VisualAnnotationHostProvider,
+  type SendVisualAnnotationsBatch,
+} from "~/weft/visualAnnotation";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
@@ -204,6 +208,7 @@ interface FilePreviewPanelProps {
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
+  onSendAnnotations?: SendVisualAnnotationsBatch | undefined;
 }
 
 const MermaidFilePreview = lazy(() =>
@@ -1547,6 +1552,7 @@ function FilePreviewPanelContent({
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
+  onSendAnnotations,
 }: FilePreviewPanelProps) {
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
@@ -2110,6 +2116,8 @@ function FilePreviewPanelContent({
         >
           {keptDocuments.map((path) => {
             const shown = path === previewPath;
+            const keptAbsolutePath = resolvePathLinkTarget(path, cwd);
+            const keptDisplayName = path.split(/[\\/]/).at(-1) || path;
             return (
               <KeptWorkspaceDocument
                 key={path}
@@ -2118,21 +2126,31 @@ function FilePreviewPanelContent({
                 refreshRevision={fileRefreshRevision}
               >
                 {(revision) => (
-                  <WorkspaceDocumentPreview
-                    key={`${environmentId}:${threadRef.threadId}:${resolvePathLinkTarget(path, cwd)}`}
-                    environmentId={environmentId}
+                  <VisualAnnotationHostProvider
                     threadRef={threadRef}
-                    draft={draft}
-                    document
-                    sourceOnly={false}
-                    absolutePath={resolvePathLinkTarget(path, cwd)}
-                    workspaceRoot={cwd}
-                    name={path.split(/[\\/]/).at(-1) || path}
-                    workspaceMutationId={revision.workspaceMutationId}
-                    refreshRevision={revision.refreshRevision}
-                    // Only the shown document draws its actions in the panel's header.
-                    actionsTarget={showsHeader ? (shown ? documentActionsSlot : null) : undefined}
-                  />
+                    composerDraftTarget={composerDraftTarget}
+                    filePath={keptAbsolutePath}
+                    displayName={keptDisplayName}
+                    revisionKey={`${revision.workspaceMutationId ?? ""}:${revision.refreshRevision}`}
+                    visible={shown}
+                    onSendAnnotations={onSendAnnotations}
+                  >
+                    <WorkspaceDocumentPreview
+                      key={`${environmentId}:${threadRef.threadId}:${keptAbsolutePath}`}
+                      environmentId={environmentId}
+                      threadRef={threadRef}
+                      draft={draft}
+                      document
+                      sourceOnly={false}
+                      absolutePath={keptAbsolutePath}
+                      workspaceRoot={cwd}
+                      name={keptDisplayName}
+                      workspaceMutationId={revision.workspaceMutationId}
+                      refreshRevision={revision.refreshRevision}
+                      // Only the shown document draws its actions in the panel's header.
+                      actionsTarget={showsHeader ? (shown ? documentActionsSlot : null) : undefined}
+                    />
+                  </VisualAnnotationHostProvider>
                 )}
               </KeptWorkspaceDocument>
             );
@@ -2151,199 +2169,221 @@ function FilePreviewPanelContent({
               onFocus={() => queueMicrotask(focusEditorFromContent)}
             />
           ) : null}
-          {isFolder || showsKeptDocument ? null : relativePath && attachment ? (
-            <AttachmentFilePreview
-              key={`${environmentId}:${attachment.id}`}
-              name={attachment.name}
-              mimeType={attachment.mimeType}
-              sizeBytes={attachment.sizeBytes}
-              asset={{ environmentId, attachmentId: attachment.id }}
-              htmlRender={attachment.htmlRender === true}
-              onAttachFile={onAttachFile}
-              threadRef={threadRef}
-            />
-          ) : relativePath && isVideo && absolutePath ? (
-            <WorkspaceVideoPreview
-              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
-            />
-          ) : relativePath && isAudio && absolutePath ? (
-            <WorkspaceAudioPreview
-              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
-            />
-          ) : relativePath && isImage && absolutePath ? (
-            <WorkspaceImagePreview
-              key={absolutePath}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              alt={relativePath}
-              workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
-            />
-          ) : relativePath && renderBrowserFile && absolutePath ? (
-            <WorkspaceBrowserPreview
-              key={absolutePath}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              title={relativePath}
-              workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
-            />
-          ) : relativePath && absolutePath && showsLargeText ? (
-            <WorkspaceLargeTextPreview
-              key={`${threadRef.threadId}:${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              absolutePath={absolutePath}
-              draftCwd={draft ? cwd : null}
-              name={relativePath}
-              delimiter={renderTable ? tableDelimiter : null}
-              markdownCwd={renderMarkdown ? cwd : null}
-              copyContents={copyLargeText}
-              preview={file.data?.contents ?? ""}
-              sizeBytes={file.data?.byteLength ?? 0}
-              onPostRender={(complete) => fileLineReveal("codeView", complete)}
-              workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
-              revealLine={revealLine}
-              revealRequestId={revealRequestId}
-              wordWrap={wordWrap}
-              onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
-            />
-          ) : relativePath &&
-            absolutePath &&
-            (isDocument || file.readError?.failure === "binary_file") ? (
-            <WorkspaceDocumentPreview
-              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              draft={draft}
-              document={isDocument}
-              // The panel's toggle already chose source over its own browser preview.
-              sourceOnly={isHtml}
-              absolutePath={absolutePath}
-              workspaceRoot={cwd}
-              name={relativePath.split(/[\\/]/).at(-1) || relativePath}
-              workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
-              actionsTarget={showsHeader ? documentActionsSlot : undefined}
-            />
-          ) : relativePath && file.error && file.data === null ? (
-            <div
-              role="alert"
-              className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-auto"
-            >
-              <div className="my-auto flex shrink-0 flex-col gap-3 px-6 py-6 text-center text-xs leading-relaxed">
-                <p className="text-destructive">
-                  {file.readError ? filePreviewReadErrorMessage(file.readError, m) : file.error}
-                </p>
-                {attemptedPath ? (
-                  <p className="text-muted-foreground">
-                    <T>
-                      Attempted path
-                      <code className="block break-all font-mono text-foreground select-all">
-                        <Var>{attemptedPath}</Var>
-                      </code>
-                    </T>
-                  </p>
-                ) : null}
-                {!isHostFile ? (
-                  <p className="text-muted-foreground">
-                    <T>
-                      Workspace folder:{" "}
-                      <code className="break-all font-mono select-all">
-                        <Var>{file.readError?.cwd ?? cwd}</Var>
-                      </code>
-                      . Check the link's path or locate the file in Files.
-                    </T>
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          ) : relativePath && file.data === null ? (
-            <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
-              <Spinner size="lg" />
-            </div>
-          ) : relativePath && file.data ? (
-            renderMermaid ? (
-              <Suspense fallback={<FileSurfaceLoading />}>
-                <MermaidFilePreview text={file.data.contents} />
-              </Suspense>
-            ) : isMarkdown && renderMarkdown ? (
-              <RenderedMarkdownSurface
-                key={relativePath}
-                environmentId={environmentId}
-                cwd={cwd}
-                relativePath={relativePath}
+          <VisualAnnotationHostProvider
+            threadRef={threadRef}
+            composerDraftTarget={composerDraftTarget}
+            filePath={attachment ? attachment.name : (absolutePath ?? previewPath)}
+            displayName={
+              attachment
+                ? attachment.name
+                : previewPath
+                  ? (previewPath.split(/[\\/]/).at(-1) ?? previewPath)
+                  : null
+            }
+            revisionKey={`${workspaceMutationId ?? ""}:${fileRefreshRevision}`}
+            visible={!showsKeptDocument}
+            onSendAnnotations={onSendAnnotations}
+          >
+            {isFolder || showsKeptDocument ? null : relativePath && attachment ? (
+              <AttachmentFilePreview
+                key={`${environmentId}:${attachment.id}`}
+                name={attachment.name}
+                mimeType={attachment.mimeType}
+                sizeBytes={attachment.sizeBytes}
+                asset={{ environmentId, attachmentId: attachment.id }}
+                htmlRender={attachment.htmlRender === true}
+                onAttachFile={onAttachFile}
                 threadRef={threadRef}
-                contents={file.data.contents}
-                // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
+              />
+            ) : relativePath && isVideo && absolutePath ? (
+              <WorkspaceVideoPreview
+                key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
+                name={relativePath}
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
-                readOnly={
-                  file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
-                }
-                onPendingChange={handlePendingChange}
               />
-            ) : tableDelimiter && renderTable ? (
-              <DelimitedTablePreview
-                key={`${threadRef.threadId}:${relativePath}`}
+            ) : relativePath && isAudio && absolutePath ? (
+              <WorkspaceAudioPreview
+                key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
                 name={relativePath}
-                text={file.data.contents}
-                truncated={file.data.truncated}
-                delimiter={tableDelimiter}
+                workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               />
-            ) : file.data.truncated ||
-              file.data.readOnly === true ||
-              isHostFile ||
-              !canWriteFiles ? (
-              <WorkspaceSourcePreview
-                key={`${threadRef.threadId}:${relativePath}`}
-                cwd={cwd}
+            ) : relativePath && isImage && absolutePath ? (
+              <WorkspaceImagePreview
+                key={absolutePath}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
+                alt={relativePath}
+                workspaceMutationId={workspaceMutationId}
+                refreshRevision={fileRefreshRevision}
+              />
+            ) : relativePath && renderBrowserFile && absolutePath ? (
+              <WorkspaceBrowserPreview
+                key={absolutePath}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
+                title={relativePath}
+                workspaceMutationId={workspaceMutationId}
+                refreshRevision={fileRefreshRevision}
+              />
+            ) : relativePath && absolutePath && showsLargeText ? (
+              <WorkspaceLargeTextPreview
+                key={`${threadRef.threadId}:${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                absolutePath={absolutePath}
+                draftCwd={draft ? cwd : null}
                 name={relativePath}
-                text={file.data.contents}
-                onPostRender={fileLineReveal("codeView")}
+                delimiter={renderTable ? tableDelimiter : null}
+                markdownCwd={renderMarkdown ? cwd : null}
+                copyContents={copyLargeText}
+                preview={file.data?.contents ?? ""}
+                sizeBytes={file.data?.byteLength ?? 0}
+                onPostRender={(complete) => fileLineReveal("codeView", complete)}
+                workspaceMutationId={workspaceMutationId}
+                refreshRevision={fileRefreshRevision}
+                revealLine={revealLine}
+                revealRequestId={revealRequestId}
                 wordWrap={wordWrap}
                 onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
               />
-            ) : (
-              <DiffWorkerPoolProvider>
-                <EditableFileSurface
-                  key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
+            ) : relativePath &&
+              absolutePath &&
+              (isDocument || file.readError?.failure === "binary_file") ? (
+              <WorkspaceDocumentPreview
+                key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                draft={draft}
+                document={isDocument}
+                // The panel's toggle already chose source over its own browser preview.
+                sourceOnly={isHtml}
+                absolutePath={absolutePath}
+                workspaceRoot={cwd}
+                name={relativePath.split(/[\\/]/).at(-1) || relativePath}
+                workspaceMutationId={workspaceMutationId}
+                refreshRevision={fileRefreshRevision}
+                actionsTarget={showsHeader ? documentActionsSlot : undefined}
+              />
+            ) : relativePath && file.error && file.data === null ? (
+              <div
+                role="alert"
+                className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-auto"
+              >
+                <div className="my-auto flex shrink-0 flex-col gap-3 px-6 py-6 text-center text-xs leading-relaxed">
+                  <p className="text-destructive">
+                    {file.readError ? filePreviewReadErrorMessage(file.readError, m) : file.error}
+                  </p>
+                  {attemptedPath ? (
+                    <p className="text-muted-foreground">
+                      <T>
+                        Attempted path
+                        <code className="block break-all font-mono text-foreground select-all">
+                          <Var>{attemptedPath}</Var>
+                        </code>
+                      </T>
+                    </p>
+                  ) : null}
+                  {!isHostFile ? (
+                    <p className="text-muted-foreground">
+                      <T>
+                        Workspace folder:{" "}
+                        <code className="break-all font-mono select-all">
+                          <Var>{file.readError?.cwd ?? cwd}</Var>
+                        </code>
+                        . Check the link's path or locate the file in Files.
+                      </T>
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : relativePath && file.data === null ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
+                <Spinner size="lg" />
+              </div>
+            ) : relativePath && file.data ? (
+              renderMermaid ? (
+                <Suspense fallback={<FileSurfaceLoading />}>
+                  <MermaidFilePreview text={file.data.contents} />
+                </Suspense>
+              ) : isMarkdown && renderMarkdown ? (
+                <RenderedMarkdownSurface
+                  key={relativePath}
                   environmentId={environmentId}
-                  projectId={projectId}
                   cwd={cwd}
                   relativePath={relativePath}
-                  composerDraftTarget={composerDraftTarget}
+                  threadRef={threadRef}
                   contents={file.data.contents}
-                  resolvedTheme={resolvedTheme}
-                  revealRequestId={revealRequestId}
-                  wordWrap={wordWrap}
-                  onPostRender={fileLineReveal("virtualizer")}
+                  // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
+                  workspaceMutationId={withRefreshRevision(
+                    workspaceMutationId,
+                    fileRefreshRevision,
+                  )}
+                  readOnly={
+                    file.data.truncated ||
+                    file.data.readOnly === true ||
+                    isHostFile ||
+                    !canWriteFiles
+                  }
                   onPendingChange={handlePendingChange}
-                  onEditorChange={handleEditorChangeStable}
                 />
-              </DiffWorkerPoolProvider>
-            )
-          ) : null}
+              ) : tableDelimiter && renderTable ? (
+                <DelimitedTablePreview
+                  key={`${threadRef.threadId}:${relativePath}`}
+                  name={relativePath}
+                  text={file.data.contents}
+                  truncated={file.data.truncated}
+                  delimiter={tableDelimiter}
+                />
+              ) : file.data.truncated ||
+                file.data.readOnly === true ||
+                isHostFile ||
+                !canWriteFiles ? (
+                <WorkspaceSourcePreview
+                  key={`${threadRef.threadId}:${relativePath}`}
+                  cwd={cwd}
+                  name={relativePath}
+                  text={file.data.contents}
+                  onPostRender={fileLineReveal("codeView")}
+                  wordWrap={wordWrap}
+                  onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
+                />
+              ) : (
+                <DiffWorkerPoolProvider>
+                  <EditableFileSurface
+                    key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
+                    environmentId={environmentId}
+                    projectId={projectId}
+                    cwd={cwd}
+                    relativePath={relativePath}
+                    composerDraftTarget={composerDraftTarget}
+                    contents={file.data.contents}
+                    resolvedTheme={resolvedTheme}
+                    revealRequestId={revealRequestId}
+                    wordWrap={wordWrap}
+                    onPostRender={fileLineReveal("virtualizer")}
+                    onPendingChange={handlePendingChange}
+                    onEditorChange={handleEditorChangeStable}
+                  />
+                </DiffWorkerPoolProvider>
+              )
+            ) : null}
+          </VisualAnnotationHostProvider>
         </div>
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>

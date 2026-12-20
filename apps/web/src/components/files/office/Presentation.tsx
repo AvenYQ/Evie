@@ -12,8 +12,19 @@ import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import type { SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
+import {
+  officePageMetrics,
+  useVisualAnnotationSurface,
+  VisualAnnotationFloatingBar,
+  VisualAnnotationPageOverlay,
+  VisualAnnotationToggleButton,
+} from "~/weft/visualAnnotation";
 
-type Opened = { slides: readonly SlideSummary[]; paint: PaintPage };
+type Opened = {
+  slides: readonly SlideSummary[];
+  paint: PaintPage;
+  paintForExport: PaintPage;
+};
 export default function Presentation(props: {
   bytes: ArrayBuffer;
   onDetails: (text: string) => void;
@@ -27,6 +38,8 @@ export default function Presentation(props: {
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const slideCanvasesRef = useRef(new Map<number, HTMLCanvasElement>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open and paint slides through a worker whose requests and lifetime belong to this presentation.
   useEffect(() => {
     const controller = new AbortController();
@@ -39,7 +52,8 @@ export default function Presentation(props: {
     };
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
-    const paint = async (
+    const paintWithKey = async (
+      keyPrefix: string,
       index: number,
       canvas: HTMLCanvasElement,
       scale: number,
@@ -49,13 +63,15 @@ export default function Presentation(props: {
       const result = await engine.call(
         "paint",
         { index, density: (window.devicePixelRatio || 1) * scale },
-        { key: `slide:${index}`, signal },
+        { key: `${keyPrefix}:${index}`, signal },
       );
       if (signal.aborted || result.kind === "cancelled") {
         if (result.kind === "painted") result.bitmap.close();
         return;
       }
-      setFailed((previous) => ({ ...previous, [index]: result.kind === "failed" }));
+      if (keyPrefix === "slide") {
+        setFailed((previous) => ({ ...previous, [index]: result.kind === "failed" }));
+      }
       if (result.kind === "failed") return;
       const context = canvas.getContext("bitmaprenderer");
       if (!context) {
@@ -75,8 +91,12 @@ export default function Presentation(props: {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-      if (!signal.aborted) await paint(index, canvas, scale, signal, true);
+      if (!signal.aborted) await paintWithKey(keyPrefix, index, canvas, scale, signal, true);
     };
+    const paint: PaintPage = (index, canvas, scale, signal) =>
+      paintWithKey("slide", index, canvas, scale, signal);
+    const paintForExport: PaintPage = (index, canvas, scale, signal) =>
+      paintWithKey("export-slide", index, canvas, scale, signal);
     const bytes = source.slice(0);
     void engine
       .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
@@ -85,7 +105,7 @@ export default function Presentation(props: {
           throw new Error(
             readMessages()(msg("Preview limited to presentations with 1 to 500 slides.")),
           );
-        setOpened({ slides, paint });
+        setOpened({ slides, paint, paintForExport });
         onDetails(
           readMessages()(
             msg`${plural(
@@ -104,13 +124,35 @@ export default function Presentation(props: {
       engine.close();
     };
   }, [source, onDetails, onError]);
-  if (!opened) return <FileSurfaceLoading />;
   const select = (index: number) => {
     setPage(index);
     scroll.current?.(index);
   };
+  const annotationSurface = useVisualAnnotationSurface({
+    documentKind: "pptx",
+    totalPages: opened?.slides.length ?? 0,
+    currentPage: page,
+    onJumpToPage: select,
+    containerRef,
+    getPageMetrics: (index) => {
+      const slide = opened?.slides[index];
+      return officePageMetrics(index, slide?.width ?? 1280, slide?.height ?? 720);
+    },
+    capturePage: async (index, signal) => {
+      const live = slideCanvasesRef.current.get(index);
+      if (live && live.width > 0 && live.height > 0) return live;
+      if (!opened) return null;
+      const slide = opened.slides[index];
+      if (!slide) return null;
+      const offscreen = document.createElement("canvas");
+      const scale = Math.min(2, 1600 / Math.max(1, slide.width));
+      await opened.paintForExport(index, offscreen, scale, signal);
+      return offscreen.width > 0 && offscreen.height > 0 ? offscreen : null;
+    },
+  });
+  if (!opened) return <FileSurfaceLoading />;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={containerRef} className="relative flex min-h-0 flex-1 flex-col">
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
         <FileSurfaceAction
           label={gt`Previous slide`}
@@ -129,6 +171,7 @@ export default function Presentation(props: {
         >
           <ChevronRightIcon className="size-3.5" />
         </FileSurfaceAction>
+        <VisualAnnotationToggleButton surface={annotationSurface} />
       </div>
       <div
         tabIndex={-1}
@@ -141,6 +184,10 @@ export default function Presentation(props: {
           kind="slide"
           scrollRef={scroll}
           onPageChange={setPage}
+          onCanvasMount={(index, canvas) => {
+            if (canvas) slideCanvasesRef.current.set(index, canvas);
+            else slideCanvasesRef.current.delete(index);
+          }}
           onError={onError}
           overlay={(index) => (
             <>
@@ -155,6 +202,16 @@ export default function Presentation(props: {
                   <T>This slide could not be drawn.</T>
                 </p>
               ) : null}
+              <VisualAnnotationPageOverlay
+                surface={annotationSurface}
+                pageIndex={index}
+                onCaptureSnapshot={() =>
+                  annotationSurface?.cachePageSnapshot(
+                    index,
+                    slideCanvasesRef.current.get(index) ?? null,
+                  )
+                }
+              />
             </>
           )}
           footer={(index) => {
@@ -180,6 +237,7 @@ export default function Presentation(props: {
           }}
         />
       </div>
+      <VisualAnnotationFloatingBar surface={annotationSurface} />
     </div>
   );
 }

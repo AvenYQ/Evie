@@ -231,6 +231,35 @@ export interface WeftMessages {
   readonly todosCompletedEmpty: string;
   readonly todosUnassignedGroup: string;
   readonly todosLinkedBadge: string;
+  // Visual document annotation (PPTX / PDF / Image / DOCX)
+  readonly vaToggleLabel: string;
+  readonly vaToggleActiveLabel: string;
+  readonly vaToolSelect: string;
+  readonly vaToolArrow: string;
+  readonly vaToolRect: string;
+  readonly vaToolBrush: string;
+  readonly vaUndo: string;
+  readonly vaRedo: string;
+  readonly vaClearAll: string;
+  readonly vaClearPage: string;
+  readonly vaSendToModel: string;
+  readonly vaSending: string;
+  readonly vaAttachToInput: string;
+  readonly vaCountSummary: (count: number, pages: number) => string;
+  readonly vaCountSinglePage: (count: number) => string;
+  readonly vaEmptyHint: string;
+  readonly vaNotePlaceholder: string;
+  readonly vaNoteHint: string;
+  readonly vaNoteConfirm: string;
+  readonly vaDeleteAnnotation: string;
+  readonly vaLastRoundToggle: (count: number) => string;
+  readonly vaLastRoundHide: string;
+  readonly vaPageBadge: (kind: "slide" | "page" | "image", page: number) => string;
+  readonly vaExportFailedTitle: string;
+  readonly vaAttachmentCapWarning: (max: number, total: number) => string;
+  readonly vaAttachedToast: (count: number) => string;
+  readonly vaSentToast: (count: number, pages: number) => string;
+  readonly vaReadOnlySendHint: string;
 }
 
 const EN_MESSAGES: WeftMessages = {
@@ -464,6 +493,40 @@ const EN_MESSAGES: WeftMessages = {
   todosCompletedEmpty: "No completed todos yet.",
   todosUnassignedGroup: "General",
   todosLinkedBadge: "Thread",
+  vaToggleLabel: "Annotate",
+  vaToggleActiveLabel: "Annotating",
+  vaToolSelect: "Select / Move (V)",
+  vaToolArrow: "Arrow + Note (A)",
+  vaToolRect: "Box + Note (R)",
+  vaToolBrush: "Brush highlight (B)",
+  vaUndo: "Undo",
+  vaRedo: "Redo",
+  vaClearAll: "Clear all",
+  vaClearPage: "Clear page",
+  vaSendToModel: "Send to model",
+  vaSending: "Sending…",
+  vaAttachToInput: "Attach to composer instead",
+  vaCountSummary: (count, pages) => `${count} marked · ${pages} pages`,
+  vaCountSinglePage: (count) => `${count} marked`,
+  vaEmptyHint: "Draw an arrow, box, or brush stroke directly on the page to annotate",
+  vaNotePlaceholder: "Describe what to change here…",
+  vaNoteHint: "Enter to place · Esc shape only",
+  vaNoteConfirm: "Done",
+  vaDeleteAnnotation: "Delete annotation",
+  vaLastRoundToggle: (count) => `Compare last round (${count})`,
+  vaLastRoundHide: "Hide last round",
+  vaPageBadge: (kind, page) =>
+    kind === "slide" ? `Slide ${page}` : kind === "page" ? `Page ${page}` : "Image",
+  vaExportFailedTitle: "Could not export visual annotations",
+  vaAttachmentCapWarning: (max, total) =>
+    `Annotated ${total} pages, but a single turn supports up to ${max} images. Only the first ${max} pages will be sent.`,
+  vaAttachedToast: (count) =>
+    `Added ${count} visual annotation${count === 1 ? "" : "s"} to composer`,
+  vaSentToast: (count, pages) =>
+    pages > 1
+      ? `Sent ${count} annotations across ${pages} pages to model`
+      : `Sent ${count} visual annotation${count === 1 ? "" : "s"} to model`,
+  vaReadOnlySendHint: "This session cannot send messages right now.",
 };
 
 const CATALOG: Readonly<Record<string, WeftMessages>> = {
@@ -695,6 +758,37 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     todosCompletedEmpty: "还没有已完成的待办。",
     todosUnassignedGroup: "未归类",
     todosLinkedBadge: "已开对话",
+    vaToggleLabel: "标注",
+    vaToggleActiveLabel: "标注中",
+    vaToolSelect: "选择 / 移动 (V)",
+    vaToolArrow: "箭头 + 批注 (A)",
+    vaToolRect: "框选 + 批注 (R)",
+    vaToolBrush: "画笔涂鸦 (B)",
+    vaUndo: "撤销",
+    vaRedo: "重做",
+    vaClearAll: "清空全部",
+    vaClearPage: "清空本页",
+    vaSendToModel: "发给模型修改",
+    vaSending: "发送中…",
+    vaAttachToInput: "改为附到输入框",
+    vaCountSummary: (count, pages) => `已标 ${count} 处 · ${pages} 页`,
+    vaCountSinglePage: (count) => `已标 ${count} 处`,
+    vaEmptyHint: "直接在画面上画箭头、框选或涂鸦，松手即可输入修改意见",
+    vaNotePlaceholder: "输入这里的修改意见…",
+    vaNoteHint: "Enter 确认 · Esc 留图形",
+    vaNoteConfirm: "确认",
+    vaDeleteAnnotation: "删除标注",
+    vaLastRoundToggle: (count) => `对比上轮标注 (${count})`,
+    vaLastRoundHide: "隐藏上轮对比",
+    vaPageBadge: (kind, page) =>
+      kind === "slide" ? `第 ${page} 页` : kind === "page" ? `第 ${page} 页` : "图片",
+    vaExportFailedTitle: "导出视觉标注失败",
+    vaAttachmentCapWarning: (max, total) =>
+      `当前标注了 ${total} 页，单次发送最多携带 ${max} 张图，本次将发送前 ${max} 页。`,
+    vaAttachedToast: (count) => `已附加 ${count} 页视觉标注到输入框`,
+    vaSentToast: (count, pages) =>
+      pages > 1 ? `已将 ${pages} 页共 ${count} 处标注发给模型` : `已将 ${count} 处视觉标注发给模型`,
+    vaReadOnlySendHint: "当前会话暂不可发送消息。",
   },
   de: {
     ...EN_MESSAGES,
