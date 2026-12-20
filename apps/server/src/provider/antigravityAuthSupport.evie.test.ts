@@ -34,7 +34,7 @@ describe("Evie Antigravity file token storage", () => {
       "Restore AGY_CLI_FORCE_FILE_TOKEN_STORAGE='1' in antigravityEnvironment() so macOS agy writes antigravity-oauth-token instead of Login Keychain.",
     ).toBe("1");
 
-    const usageEnv = antigravityUsageEnvironment(baseEnv, "/evie/usage-home", undefined);
+    const usageEnv = antigravityUsageEnvironment("darwin", baseEnv, "/evie/usage-home", undefined);
     expect(
       usageEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
       "Restore AGY_CLI_FORCE_FILE_TOKEN_STORAGE='1' in antigravityUsageEnvironment() so `agy usage --json` reads the copied token file instead of Login Keychain.",

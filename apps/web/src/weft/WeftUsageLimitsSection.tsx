@@ -1,4 +1,6 @@
-import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import type { EnvironmentId, ServerProvider, UsageProviderKind } from "@t3tools/contracts";
 import {
   enumerateDays,
   formatDayShort,
@@ -23,6 +25,7 @@ import { resolveThreadDetailsLimits } from "../components/chat/ThreadDetailsUsag
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { PROVIDER_PRESENTATION } from "../components/usage/usageProviders";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../state/server";
 import { useUsage } from "../state/usage";
 import { useWeftMessages } from "./i18n";
 import {
@@ -404,6 +407,12 @@ function UsageHeatmapCard({
 
 type WeftUsageLimitsProps = Omit<ThreadDetailsUsageInput, "contextWindow"> & {
   readonly environmentId: EnvironmentId;
+  readonly cwd?: string | null | undefined;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+};
+
+type ResolvedWeftUsageLimitsProps = Omit<WeftUsageLimitsProps, "providers"> & {
+  readonly providers: ReadonlyArray<ServerProvider>;
 };
 
 function WeftUsageLimitsContent({
@@ -414,7 +423,7 @@ function WeftUsageLimitsContent({
   sources,
   now,
   todayKey,
-}: WeftUsageLimitsProps & { readonly now: number; readonly todayKey: string }) {
+}: ResolvedWeftUsageLimitsProps & { readonly now: number; readonly todayKey: string }) {
   const gt = useGT();
   const locale = useLocale();
   const weftMessages = useWeftMessages();
@@ -685,14 +694,19 @@ function WeftUsageLimitsContent({
  */
 export function WeftUsageLimitsSection({
   environmentId,
+  cwd = null,
   providerInstanceId,
   model,
-  providers,
+  providers: explicitProviders,
   sources,
 }: WeftUsageLimitsProps) {
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
   const todayKey = nowMinute.slice(0, 10);
+  const environmentProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const providers =
+    explicitProviders ?? resolveProvidersForCwd(environmentProviders, cwd);
 
   const selectedLimits = resolveThreadDetailsLimits(
     providerInstanceId,
@@ -705,9 +719,9 @@ export function WeftUsageLimitsSection({
     return (
       <ThreadDetailsUsage
         environmentId={environmentId}
+        cwd={cwd}
         providerInstanceId={providerInstanceId}
         model={model}
-        providers={providers}
         sources={sources}
       />
     );
@@ -716,6 +730,7 @@ export function WeftUsageLimitsSection({
   return (
     <WeftUsageLimitsContent
       environmentId={environmentId}
+      cwd={cwd}
       providerInstanceId={providerInstanceId}
       model={model}
       providers={providers}

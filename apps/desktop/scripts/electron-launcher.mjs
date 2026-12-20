@@ -18,7 +18,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `app.evie.desktop.dev.${devBundleIdSuffix || "local"}`
   : "app.evie.desktop";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["evie-dev"] : ["evie"];
-const LAUNCHER_VERSION = 21;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

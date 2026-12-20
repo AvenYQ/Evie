@@ -21,6 +21,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import {
@@ -126,6 +127,7 @@ describe("Evie Gate 2: ReadOnlyThreads + RuntimePolicy + McpToolAccess", () => {
               projectsLayer,
               workspaceFoldersLayer,
               providerInstancesLayer,
+              AgentSourceControlEnvironment.layerNone,
               ServerSettings.layerTest({}).pipe(Layer.orDie),
             ),
           ),

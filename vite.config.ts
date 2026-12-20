@@ -356,11 +356,60 @@ const EFFECT_RULES = {
   "effecttsgo/yield-in-call-argument": "off",
 } as const;
 
+export const lintIgnorePatterns = [
+  ".repos",
+  ".repos/**",
+  "infra/task-cache/vendor/**",
+  "packages/tasks-web/vendor/**",
+  "dist",
+  "dist-electron",
+  "node_modules",
+  "pnpm-lock.yaml",
+  "*.tsbuildinfo",
+  "**/routeTree.gen.ts",
+  "**/*.graphql.ts",
+  "packages/source-control-github/schema/**",
+  "apps/server/schema/**",
+  "apps/mobile/android/**",
+  "apps/mobile/ios/**",
+  "apps/mobile/uniwind-types.d.ts",
+  // These re-export nitrogen output, which exists only after a native prepare.
+  "apps/mobile-nitro/Modules/**/*.nitro.ts",
+  // Mirrors packages/tasks-server/tsconfig.json exclude until tasks-server tests migrate off direct apps/server imports.
+  "packages/tasks-server/src/**/*.test.ts",
+  "packages/tasks-server/src/**/*testkit*",
+];
+
+// Registered always so a disable comment for intentional English counts as used.
+// `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
+export const untranslatedCopy = {
+  files: [
+    "apps/web/src/**",
+    "apps/mobile/src/**",
+    "apps/mobile-nitro/src/**",
+    "packages/client-runtime/src/**",
+    "packages/tasks-web/src/bots/**",
+    "packages/tasks-web/src/feature.tsx",
+  ],
+  excludeFiles: [
+    "**/*.{test,spec,story,bench}.{ts,tsx}",
+    "**/{test,testkit,testing,fixtures}/**",
+    "**/*.test-fixtures.ts",
+    "**/{test-fixtures,*TestFixtures}.ts",
+    "apps/mobile/src/features/development/**",
+    "packages/client-runtime/src/rpc/**",
+    "packages/tasks-web/src/bots/avatar/avatarCatalog.ts",
+    "packages/tasks-web/src/bots/avatar/evieOriginalShapes.ts",
+    "packages/tasks-web/src/bots/botBlueprints.ts",
+  ],
+  rules: { "t3code/no-untranslated-copy": "error" as const },
+};
+
 export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.T3_CACHED_TESTS),
+      ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),
     },
   },
   resolve: {
@@ -471,29 +520,7 @@ export default defineConfig({
     ],
   },
   lint: {
-    ignorePatterns: [
-      ".repos",
-      ".repos/**",
-      "infra/task-cache/vendor/**",
-      "packages/tasks-web/vendor/**",
-      "dist",
-      "dist-electron",
-      "node_modules",
-      "pnpm-lock.yaml",
-      "*.tsbuildinfo",
-      "**/routeTree.gen.ts",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
-      "apps/mobile/android/**",
-      "apps/mobile/ios/**",
-      "apps/mobile/uniwind-types.d.ts",
-      // These re-export nitrogen output, which exists only after a native prepare.
-      "apps/mobile-nitro/Modules/**/*.nitro.ts",
-      // Mirrors packages/tasks-server/tsconfig.json exclude until tasks-server tests migrate off direct apps/server imports.
-      "packages/tasks-server/src/**/*.test.ts",
-      "packages/tasks-server/src/**/*testkit*",
-    ],
+    ignorePatterns: lintIgnorePatterns,
     plugins: [
       "eslint",
       "oxc",
@@ -640,7 +667,13 @@ export default defineConfig({
       },
       {
         // The clients have no Effect platform layer to supply these.
-        files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**", "packages/tasks-web/**"],
+        files: [
+          "apps/web/**",
+          "apps/mobile/**",
+          "apps/mobile-nitro/**",
+          "packages/tasks-web/**",
+          "packages/terminal-ghostty/**",
+        ],
         rules: {
           "effecttsgo/global-console": "off",
           "effecttsgo/global-date": "off",
@@ -955,30 +988,7 @@ export default defineConfig({
           ],
         },
       },
-      // Registered always so a disable comment for intentional English counts as used.
-      // `vp run i18n:untranslated` counts what it flags.
-      {
-        files: [
-          "apps/web/src/**",
-          "apps/mobile/src/**",
-          "apps/mobile-nitro/src/**",
-          "packages/client-runtime/src/**",
-          "packages/tasks-web/src/bots/**",
-          "packages/tasks-web/src/feature.tsx",
-        ],
-        excludeFiles: [
-          "**/*.{test,spec,story,bench}.{ts,tsx}",
-          "**/{test,testkit,testing,fixtures}/**",
-          "**/*.test-fixtures.ts",
-          "**/{test-fixtures,*TestFixtures}.ts",
-          "apps/mobile/src/features/development/**",
-          "packages/client-runtime/src/rpc/**",
-          "packages/tasks-web/src/bots/avatar/avatarCatalog.ts",
-          "packages/tasks-web/src/bots/avatar/evieOriginalShapes.ts",
-          "packages/tasks-web/src/bots/botBlueprints.ts",
-        ],
-        rules: { "t3code/no-untranslated-copy": "error" },
-      },
+      untranslatedCopy,
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
         files: ["apps/web/src/**/*.{ts,tsx}"],

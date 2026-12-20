@@ -11,10 +11,14 @@ import * as Path from "effect/Path";
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly userDataDirectoryOverride?: string | undefined;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
     const path = yield* Path.Path;
+    if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
+      return path.resolve(input.userDataDirectoryOverride);
+    }
     // Evie keeps its Electron profile isolated from official T3 Code profiles on every OS.
     const directoryName = input.isDevelopment
       ? EVIE_DEVELOPMENT_USER_DATA_DIR_NAME

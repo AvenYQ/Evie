@@ -968,7 +968,7 @@ describe("Evie imported database quiescing and first-recovery gate", () => {
             assert.deepStrictEqual(yield* workflows.orphans, []);
             assert.deepStrictEqual(yield* workflows.cancelsCutShort("end"), []);
             assert.deepStrictEqual(yield* workflows.untold, []);
-            assert.deepStrictEqual(yield* workflows.runsToEnd("end", 3), []);
+            assert.deepStrictEqual(yield* workflows.runsToEnd("end", 3, ["end"]), []);
 
             // Outbox has no live work; ephemeral auth/peer tables cleared.
             const liveOutbox =

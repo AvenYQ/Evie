@@ -5,19 +5,18 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useMessages } from "gt-react";
 
-import { orderItemsByPreferredIds, sortSidebarProjectGroups } from "../components/Sidebar.logic";
+import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import { useClientSettings } from "../hooks/useSettings";
+import {
+  sortLogicalProjectsByRanks,
+  useProjectSortRanks,
+} from "../hooks/useSidebarProjectGroups";
 import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import {
   buildSidebarProjectSnapshots,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
-import {
-  useDelegatedUnderParent,
-  useProjects,
-  useQuietThreadShells,
-  useServerConfigs,
-} from "../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import {
   useEnvironmentIdentities,
   useEnvironmentMachines,
@@ -136,10 +135,9 @@ export function useDeviceSeparatedProjectGroups(): readonly SidebarProjectSnapsh
   const serverConfigs = useServerConfigs();
   const projectClaims = useSidebarProjectClaims();
   const projects = filterPublicProjects(allProjects, projectClaims, serverConfigs);
-  const threads = useQuietThreadShells();
-  const delegatedUnderParent = useDelegatedUnderParent();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const ranks = useProjectSortRanks(sortOrder, "visible");
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -171,7 +169,7 @@ export function useDeviceSeparatedProjectGroups(): readonly SidebarProjectSnapsh
     },
     resolve,
   );
-  return sortSidebarProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
+  return sortLogicalProjectsByRanks(unsortedGroups, ranks);
 }
 
 export function useSidebarDeviceSplit(): SidebarDeviceSplitModel {

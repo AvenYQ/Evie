@@ -7,6 +7,9 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 import {
   compareCatalogAgainstSource,
@@ -27,9 +30,24 @@ const APPS = ["apps/web", "apps/mobile", "apps/desktop"] as const;
 const root = NodePath.resolve(import.meta.dirname, "..");
 const fixOrder = process.argv.includes("--fix-order");
 let failed = false;
+let drifted = false;
+
+const gtCliExists = (cwd: string) =>
+  Effect.runPromise(
+    FileSystem.FileSystem.use((fs) =>
+      fs.exists(NodePath.join(cwd, "node_modules/gt/bin/main.js")),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 
 for (const app of APPS) {
   const appDir = NodePath.join(root, app);
+  if (!(await gtCliExists(appDir))) {
+    failed = true;
+    console.error(
+      `${app}: GT CLI is missing. Install this app's dependencies before checking catalogs.`,
+    );
+    continue;
+  }
   const gtConfigPath = NodePath.join(appDir, "gt.config.json");
   const config = JSON.parse(NodeFS.readFileSync(gtConfigPath, "utf8")) as GtConfig;
   const outputTemplate = config.files?.gt?.output;
@@ -82,6 +100,7 @@ for (const app of APPS) {
 
       if (!NodeFS.existsSync(absCatalogPath)) {
         failed = true;
+        drifted = true;
         console.error(`${displayPath}: catalog file does not exist`);
         continue;
       }
@@ -106,6 +125,7 @@ for (const app of APPS) {
       }
 
       failed = true;
+      drifted = true;
       for (const issue of issues) {
         console.error(`${issue.file} [${issue.kind}]: ${issue.detail}`);
       }
@@ -116,9 +136,11 @@ for (const app of APPS) {
 }
 
 if (failed) {
-  console.error(
-    "\nRun `vp run i18n:generate` in the app (or `node scripts/i18n-check.ts --fix-order` for key-order-only drift), then translate any new keys in every locale catalog.",
-  );
+  if (drifted) {
+    console.error(
+      "\nRun `vp run i18n:generate` in the app (or `node scripts/i18n-check.ts --fix-order` for key-order-only drift), then translate any new keys in every locale catalog.",
+    );
+  }
   process.exitCode = 1;
 } else {
   console.log(`i18n catalogs and canonical key order match the source in ${APPS.join(", ")}.`);
