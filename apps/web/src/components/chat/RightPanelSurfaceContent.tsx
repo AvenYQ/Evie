@@ -34,6 +34,7 @@ import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic"
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ProductRightPanelSurface } from "../../product/ProductSlots";
+import type { SendVisualAnnotationsBatch } from "../../weft/visualAnnotation";
 import {
   loadIssueDetailPanel,
   loadPullRequestDetailPanel,
@@ -97,6 +98,7 @@ export function RightPanelSurfaceContent(props: {
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
   ) => void;
+  readonly onSendAnnotations?: SendVisualAnnotationsBatch | undefined;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
@@ -346,6 +348,7 @@ export function RightPanelSurfaceContent(props: {
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
             onOpenFile={files.onOpenFile}
             onAttachFile={files.onAttachFile}
+            onSendAnnotations={props.onSendAnnotations}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>
               useRightPanelStore
                 .getState()

@@ -16,10 +16,19 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import {
+  officePageMetrics,
+  useVisualAnnotationSurface,
+  VisualAnnotationFloatingBar,
+  VisualAnnotationPageOverlay,
+  VisualAnnotationToggleButton,
+} from "~/weft/visualAnnotation";
+import { FILE_SURFACE_SUBHEADER_CLASS } from "../fileSurfaceChrome";
 
 type Opened = {
   pages: readonly WordPageSize[];
   paint: PaintPage;
+  paintForExport: PaintPage;
   engine: ReturnType<typeof createWorkerClient<WordMethods>>;
 };
 
@@ -32,8 +41,10 @@ export default function WordDocument(props: {
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
+  const [page, setPage] = useState(0);
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   const view = useRef<HTMLDivElement>(null);
+  const pageCanvasesRef = useRef(new Map<number, HTMLCanvasElement>());
   // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes,
   // unless the reader moves from where they followed it (`top`), even if they later return there.
   const following = useRef<{
@@ -57,7 +68,8 @@ export default function WordDocument(props: {
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const buffer = bytes.slice(0);
-    const paint = async (
+    const paintWithKey = async (
+      keyPrefix: string,
       index: number,
       canvas: HTMLCanvasElement,
       scale: number,
@@ -67,11 +79,13 @@ export default function WordDocument(props: {
       const painted = await engine.call(
         "paint",
         { index, scale, ratio: window.devicePixelRatio || 1 },
-        { key: `paint:${index}`, signal },
+        { key: `${keyPrefix}:${index}`, signal },
       );
-      void engine
-        .call("build", { index: index + 1 }, { key: "build", signal })
-        .catch(() => undefined);
+      if (keyPrefix === "paint") {
+        void engine
+          .call("build", { index: index + 1 }, { key: "build", signal })
+          .catch(() => undefined);
+      }
       if (!painted) return;
       const context = canvas.getContext("bitmaprenderer");
       if (!context || signal.aborted) {
@@ -91,13 +105,17 @@ export default function WordDocument(props: {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-      if (!signal.aborted) await paint(index, canvas, scale, signal, true);
+      if (!signal.aborted) await paintWithKey(keyPrefix, index, canvas, scale, signal, true);
     };
+    const paint: PaintPage = (index, canvas, scale, signal) =>
+      paintWithKey("paint", index, canvas, scale, signal);
+    const paintForExport: PaintPage = (index, canvas, scale, signal) =>
+      paintWithKey("export-page", index, canvas, scale, signal);
     void engine
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
       .then(async (first) => {
         if (controller.signal.aborted) return;
-        setOpened({ pages: first.pages, paint, engine });
+        setOpened({ pages: first.pages, paint, paintForExport, engine });
         onDetails(
           first.loading
             ? readMessages()(msg`${{ count: String(first.pages.length) }}+ pages`)
@@ -119,7 +137,7 @@ export default function WordDocument(props: {
           if (!step.done) continue;
           if (step.pages.length > 1000)
             throw new Error(readMessages()(msg("Preview limited to 1,000 pages.")));
-          setOpened({ pages: step.pages, paint, engine });
+          setOpened({ pages: step.pages, paint, paintForExport, engine });
           onDetails(
             readMessages()(
               msg`${plural(
@@ -147,6 +165,31 @@ export default function WordDocument(props: {
       engine.close();
     };
   }, [bytes, onDetails, onError]);
+  const annotationSurface = useVisualAnnotationSurface({
+    documentKind: "docx",
+    totalPages: opened?.pages.length ?? 0,
+    currentPage: page,
+    onJumpToPage: (index) => {
+      setPage(index);
+      scroll.current?.(index);
+    },
+    containerRef: view,
+    getPageMetrics: (index) => {
+      const pageSize = opened?.pages[index];
+      return officePageMetrics(index, pageSize?.width ?? 816, pageSize?.height ?? 1056);
+    },
+    capturePage: async (index, signal) => {
+      const live = pageCanvasesRef.current.get(index);
+      if (live && live.width > 0 && live.height > 0) return live;
+      if (!opened) return null;
+      const pageSize = opened.pages[index];
+      if (!pageSize) return null;
+      const offscreen = document.createElement("canvas");
+      const scale = Math.min(2, 1600 / Math.max(1, pageSize.width));
+      await opened.paintForExport(index, offscreen, scale, signal);
+      return offscreen.width > 0 && offscreen.height > 0 ? offscreen : null;
+    },
+  });
   if (!opened) return <FileSurfaceLoading />;
   const follow = (link: WordLink) => {
     if (link.kind === "external") {
@@ -184,25 +227,49 @@ export default function WordDocument(props: {
     <div
       ref={view}
       tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col outline-none"
+      className="relative flex min-h-0 flex-1 flex-col outline-none"
       onKeyDown={selectRenderedContentOnSelectAll}
       onScrollCapture={cancelFollowingOnMove}
     >
+      {annotationSurface ? (
+        <div className={FILE_SURFACE_SUBHEADER_CLASS}>
+          <span className="flex-1" />
+          <VisualAnnotationToggleButton surface={annotationSurface} />
+        </div>
+      ) : null}
       <OfficePages
         pages={opened.pages}
         paint={opened.paint}
         kind="page"
         scrollRef={scroll}
+        onPageChange={setPage}
+        onCanvasMount={(index, canvas) => {
+          if (canvas) pageCanvasesRef.current.set(index, canvas);
+          else pageCanvasesRef.current.delete(index);
+        }}
         onError={onError}
         overlay={(index) => (
-          <WordTextLayer
-            engine={opened.engine}
-            index={index}
-            page={opened.pages[index]}
-            follow={follow}
-          />
+          <>
+            <WordTextLayer
+              engine={opened.engine}
+              index={index}
+              page={opened.pages[index]}
+              follow={follow}
+            />
+            <VisualAnnotationPageOverlay
+              surface={annotationSurface}
+              pageIndex={index}
+              onCaptureSnapshot={() =>
+                annotationSurface?.cachePageSnapshot(
+                  index,
+                  pageCanvasesRef.current.get(index) ?? null,
+                )
+              }
+            />
+          </>
         )}
       />
+      <VisualAnnotationFloatingBar surface={annotationSurface} />
     </div>
   );
 }

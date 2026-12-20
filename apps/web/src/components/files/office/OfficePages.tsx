@@ -29,6 +29,7 @@ export function OfficePages(props: {
   kind: "slide" | "page";
   overlay?: (index: number) => ReactNode;
   footer?: (index: number) => ReactNode;
+  onCanvasMount?: (index: number, canvas: HTMLCanvasElement | null) => void;
   scrollRef?: RefObject<((index: number, y?: number) => void) | null>;
   onPageChange?: (index: number) => void;
   onError: (error: unknown) => void;
@@ -169,10 +170,23 @@ function OfficePage(props: {
   kind: "slide" | "page";
   overlay?: (index: number) => ReactNode;
   footer?: (index: number) => ReactNode;
+  onCanvasMount?: (index: number, canvas: HTMLCanvasElement | null) => void;
   onError: (error: unknown) => void;
 }) {
-  const { root, rasterScale, index, onError, page, paint, scale, register, kind, overlay, footer } =
-    props;
+  const {
+    root,
+    rasterScale,
+    index,
+    onError,
+    page,
+    paint,
+    scale,
+    register,
+    kind,
+    overlay,
+    footer,
+    onCanvasMount,
+  } = props;
   const gt = useGT();
   const row = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -233,7 +247,14 @@ function OfficePage(props: {
           background: page.background ?? "#fff",
         }}
       >
-        <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 block size-full" />
+        <canvas
+          ref={(el) => {
+            canvas.current = el;
+            onCanvasMount?.(index, el);
+          }}
+          aria-hidden="true"
+          className="absolute inset-0 block size-full"
+        />
         {near ? overlay?.(index) : null}
       </div>
       {footer?.(index)}

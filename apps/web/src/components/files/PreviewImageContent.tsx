@@ -9,6 +9,13 @@ import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText } from "./previewFailureMessages";
+import {
+  imagePageMetrics,
+  useVisualAnnotationSurface,
+  VisualAnnotationFloatingBar,
+  VisualAnnotationPageOverlay,
+  VisualAnnotationToggleButton,
+} from "~/weft/visualAnnotation";
 
 const MIN_ZOOM = 0.05;
 
@@ -31,6 +38,20 @@ export default function PreviewImageContent(props: {
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const viewerRootRef = useRef<HTMLDivElement>(null);
+  const imageElementRef = useRef<HTMLImageElement | null>(null);
+  const annotationSurface = useVisualAnnotationSurface({
+    documentKind: "image",
+    totalPages: 1,
+    currentPage: 0,
+    containerRef: viewerRootRef,
+    getPageMetrics: () => imagePageMetrics(natural.width || 1, natural.height || 1),
+    capturePage: async () => {
+      const img = imageElementRef.current;
+      return img && img.complete && img.naturalWidth > 0 ? img : null;
+    },
+  });
+  const isAnnotating = annotationSurface?.state.active === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
   useLayoutEffect(() => {
     if (error) return;
@@ -114,7 +135,7 @@ export default function PreviewImageContent(props: {
       />
     );
   return (
-    <>
+    <div ref={viewerRootRef} className="relative flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
         <span className="tabular-nums">
           {natural.width
@@ -151,6 +172,7 @@ export default function PreviewImageContent(props: {
           >
             <MaximizeIcon className="size-3.5" />
           </FileSurfaceAction>
+          <VisualAnnotationToggleButton surface={annotationSurface} />
         </div>
       </div>
       <div ref={ref} className="min-h-0 flex-1 overflow-auto">
@@ -161,51 +183,71 @@ export default function PreviewImageContent(props: {
             height: natural.height ? natural.height * scale + 32 : undefined,
           }}
         >
-          <button
-            type="button"
-            aria-label={gt`Zoom ${{ name: props.name }}`}
-            className="shrink-0 cursor-zoom-in"
-            onClick={() => setExpanded(true)}
-          >
-            <AttachmentImage
-              ref={cancelDetachedImage}
-              name={props.name}
-              mimeType={props.mimeType}
-              // A discarded render never mounts, so it cannot cancel a download it started.
-              src={viewport ? props.src : undefined}
-              allowLargeFile={allowLargeFile}
-              alt={props.name}
-              className="block max-w-none"
-              // A cached image has its natural size before onLoad runs, so it stays at 0x0 until the
-              // fit scale is known instead of painting at full size for a frame.
-              style={
-                natural.width
-                  ? { width: natural.width * scale, height: natural.height * scale }
-                  : { width: 0, height: 0 }
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              aria-label={gt`Zoom ${{ name: props.name }}`}
+              disabled={isAnnotating}
+              className={
+                isAnnotating ? "block shrink-0 cursor-default" : "block shrink-0 cursor-zoom-in"
               }
-              onLoad={(event) =>
-                setNatural({
-                  width: event.currentTarget.naturalWidth,
-                  height: event.currentTarget.naturalHeight,
-                  src: event.currentTarget.currentSrc,
-                })
-              }
-              onError={() => {
-                const message = gt`Unable to load image.`;
-                setError(message);
-                props.onError?.(message);
+              onClick={() => {
+                if (!isAnnotating) setExpanded(true);
               }}
-              onDecodeError={(cause) => {
-                const tooLarge = previewDownloadFailure(cause);
-                const message = previewErrorText(cause, gt`Unable to load image.`, m);
-                setDownloadTooLarge(tooLarge);
-                setError(message);
-                if (!tooLarge) props.onError?.(message);
-              }}
-            />
-          </button>
+            >
+              <AttachmentImage
+                ref={(el) => {
+                  imageElementRef.current = el;
+                  return cancelDetachedImage(el);
+                }}
+                name={props.name}
+                mimeType={props.mimeType}
+                // A discarded render never mounts, so it cannot cancel a download it started.
+                src={viewport ? props.src : undefined}
+                allowLargeFile={allowLargeFile}
+                alt={props.name}
+                className="block max-w-none"
+                // A cached image has its natural size before onLoad runs, so it stays at 0x0 until the
+                // fit scale is known instead of painting at full size for a frame.
+                style={
+                  natural.width
+                    ? { width: natural.width * scale, height: natural.height * scale }
+                    : { width: 0, height: 0 }
+                }
+                onLoad={(event) =>
+                  setNatural({
+                    width: event.currentTarget.naturalWidth,
+                    height: event.currentTarget.naturalHeight,
+                    src: event.currentTarget.currentSrc,
+                  })
+                }
+                onError={() => {
+                  const message = gt`Unable to load image.`;
+                  setError(message);
+                  props.onError?.(message);
+                }}
+                onDecodeError={(cause) => {
+                  const tooLarge = previewDownloadFailure(cause);
+                  const message = previewErrorText(cause, gt`Unable to load image.`, m);
+                  setDownloadTooLarge(tooLarge);
+                  setError(message);
+                  if (!tooLarge) props.onError?.(message);
+                }}
+              />
+            </button>
+            {natural.width > 0 ? (
+              <VisualAnnotationPageOverlay
+                surface={annotationSurface}
+                pageIndex={0}
+                onCaptureSnapshot={() =>
+                  annotationSurface?.cachePageSnapshot(0, imageElementRef.current)
+                }
+              />
+            ) : null}
+          </div>
         </div>
       </div>
+      <VisualAnnotationFloatingBar surface={annotationSurface} />
       {expanded ? (
         <ExpandedImageDialog
           preview={{
@@ -227,6 +269,6 @@ export default function PreviewImageContent(props: {
           onClose={() => setExpanded(false)}
         />
       ) : null}
-    </>
+    </div>
   );
 }

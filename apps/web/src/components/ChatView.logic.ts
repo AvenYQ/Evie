@@ -1256,44 +1256,70 @@ export function shouldRefocusComposerOnWindowFocus(
   );
 }
 
+export interface DirectPreviewAnnotationItem {
+  readonly annotation: PreviewAnnotationPayload;
+  readonly image: ComposerImageAttachment | null;
+}
+
+export interface DirectPreviewAnnotationBatch {
+  readonly items: ReadonlyArray<DirectPreviewAnnotationItem>;
+  /** When true, sends only `items` without reading, clearing, or overwriting the composer draft. */
+  readonly isolateDraft?: boolean;
+}
+
+export type DirectPreviewAnnotationInput =
+  | DirectPreviewAnnotationItem
+  | DirectPreviewAnnotationBatch;
+
+export function normalizeDirectPreviewAnnotations(
+  direct: DirectPreviewAnnotationInput | undefined,
+): {
+  readonly items: ReadonlyArray<DirectPreviewAnnotationItem>;
+  readonly isolateDraft: boolean;
+} {
+  if (!direct) return { items: [], isolateDraft: false };
+  if ("items" in direct) {
+    return { items: direct.items, isolateDraft: direct.isolateDraft === true };
+  }
+  return { items: [direct], isolateDraft: false };
+}
+
 /** Includes the annotation screenshot only within the attachment cap; exceeding it rejects the whole turn. */
 export function mergeDirectPreviewAnnotation(input: {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly fileCount: number;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  readonly direct:
-    | {
-        readonly annotation: PreviewAnnotationPayload;
-        readonly image: ComposerImageAttachment | null;
-      }
-    | undefined;
+  readonly direct: DirectPreviewAnnotationInput | undefined;
 }): {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
 } {
-  const { direct } = input;
-  if (!direct) return { images: input.images, previewAnnotations: input.previewAnnotations };
-  const imageAlreadyAttached =
-    direct.image !== null && input.images.some((image) => image.id === direct.image?.id);
-  const imageAppended =
-    direct.image !== null &&
-    !imageAlreadyAttached &&
-    input.images.length + input.fileCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
-  const images = direct.image && imageAppended ? [...input.images, direct.image] : input.images;
-  const previewAnnotations = input.previewAnnotations.some(
-    (annotation) => annotation.id === direct.annotation.id,
-  )
-    ? input.previewAnnotations
-    : [
-        ...input.previewAnnotations,
-        {
-          ...direct.annotation,
-          screenshot:
-            direct.annotation.screenshot && (imageAppended || imageAlreadyAttached)
-              ? { ...direct.annotation.screenshot, dataUrl: "" }
-              : null,
-        },
-      ];
+  const { items } = normalizeDirectPreviewAnnotations(input.direct);
+  if (items.length === 0) {
+    return { images: input.images, previewAnnotations: input.previewAnnotations };
+  }
+  const images = [...input.images];
+  const previewAnnotations = [...input.previewAnnotations];
+  for (const item of items) {
+    const imageAlreadyAttached =
+      item.image !== null && images.some((image) => image.id === item.image?.id);
+    const imageAppended =
+      item.image !== null &&
+      !imageAlreadyAttached &&
+      images.length + input.fileCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+    if (item.image && imageAppended) {
+      images.push(item.image);
+    }
+    if (!previewAnnotations.some((annotation) => annotation.id === item.annotation.id)) {
+      previewAnnotations.push({
+        ...item.annotation,
+        screenshot:
+          item.annotation.screenshot && (imageAppended || imageAlreadyAttached)
+            ? { ...item.annotation.screenshot, dataUrl: "" }
+            : null,
+      });
+    }
+  }
   return { images, previewAnnotations };
 }
 
