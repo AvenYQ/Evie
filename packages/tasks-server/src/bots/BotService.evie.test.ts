@@ -1571,4 +1571,173 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
       });
     },
   );
+
+  it.live(
+    "visiting a Bot's permanent chat thread_id marks its completed subagent runs as seen and clears latestTaskRun without touching running or newer subagents",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const repository = yield* TaskRepository;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const sql = yield* SqlClient.SqlClient;
+          const rpc = yield* makeBotsRpcClient;
+
+          yield* seedProjects([]);
+          const bot = yield* bots.save({
+            id: TaskAgentId.make("bot:permanent-visit-seen"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "已读消点猫头鹰",
+            config: {
+              role: "QA",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              instructions: "Verify permanent chat visit clears subagent green dot.",
+            },
+          });
+
+          const originThreadId = ThreadId.make("thread:origin-never-revisited");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-origin-never-revisited"),
+            threadId: originThreadId,
+            projectId: externalProject,
+            title: "External Origin Session",
+            modelSelection: parentModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const delegatedDone = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:perm-visit-sub-done"),
+            text: `Finish subagent work ${HOLD}`,
+          });
+          const heldDone = yield* eventually(
+            "perm-visit subagent held",
+            Effect.sync(() =>
+              Option.fromUndefinedOr(heldByThread.get(delegatedDone.childThreadId)),
+            ),
+          );
+          heldByThread.delete(delegatedDone.childThreadId);
+          yield* completeTurn(heldDone, "Subagent finished!");
+
+          const settledBot = yield* eventually(
+            "BotService.list shows completed subagent before permanent chat visit",
+            bots.list.pipe(
+              Effect.map(([b]) =>
+                b?.latestTaskRun?.threadId === delegatedDone.childThreadId &&
+                b.latestTaskRun.status === "completed" &&
+                b.latestTaskRun.completedAt != null
+                  ? Option.some(b)
+                  : Option.none(),
+              ),
+            ),
+          );
+          const completedIso = settledBot.latestTaskRun!.completedAt!;
+
+          // Also launch a second still-running subagent after a brief pause to ensure visiting at `completedIso`
+          // only marks completed runs with `completed_at <= visitedAt` as seen.
+          const delegatedRunning = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:perm-visit-sub-running"),
+            text: `Keep working ${HOLD}`,
+          });
+          yield* eventually(
+            "second running subagent held",
+            Effect.sync(() =>
+              Option.fromUndefinedOr(heldByThread.get(delegatedRunning.childThreadId)),
+            ),
+          );
+
+          const agentsChangedNotified = yield* Deferred.make<boolean>();
+          yield* repository.changes.pipe(
+            Stream.filter((change) => change.kind === "changed" && change.agentsChanged === true),
+            Stream.take(1),
+            Stream.runForEach(() => Deferred.succeed(agentsChangedNotified, true)),
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+
+          // Dispatch `thread.visit` on the Bot's OWN permanent `bot.threadId` (neither originThreadId nor childThreadId)!
+          yield* threads.dispatch({
+            type: "thread.visit",
+            commandId: CommandId.make("cmd:visit-bot-permanent-chat"),
+            threadId: bot.threadId,
+            visitedAt: IsoDateTime.make(completedIso),
+            opened: true,
+          });
+
+          assert.isTrue(
+            yield* Deferred.await(agentsChangedNotified).pipe(Effect.timeout("5 seconds")),
+          );
+
+          const subagentRows = yield* eventually(
+            "completed subagent row marked seen_at via bot.threadId visit",
+            sql<{
+              readonly childThreadId: string;
+              readonly status: string;
+              readonly seenAt: string | null;
+            }>`
+              SELECT child_thread_id AS "childThreadId", status, seen_at AS "seenAt"
+              FROM bot_subagent_threads
+              WHERE agent_id = ${bot.agent.id}`.pipe(
+              Effect.map((rows) => {
+                const doneRow = rows.find((r) => r.childThreadId === delegatedDone.childThreadId);
+                return doneRow?.seenAt === completedIso ? Option.some(rows) : Option.none();
+              }),
+            ),
+          );
+          const runningRow = subagentRows.find(
+            (r) => r.childThreadId === delegatedRunning.childThreadId,
+          );
+          assert.isNull(runningRow?.seenAt ?? null);
+
+          // Once the running subagent is finished and visited on `bot.threadId` too, `latestTaskRun` clears completely!
+          const heldRunning = heldByThread.get(delegatedRunning.childThreadId)!;
+          heldByThread.delete(delegatedRunning.childThreadId);
+          yield* completeTurn(heldRunning, "Second subagent finished!");
+
+          const secondDoneBot = yield* eventually(
+            "second subagent completed",
+            bots.list.pipe(
+              Effect.map(([b]) =>
+                b?.latestTaskRun?.threadId === delegatedRunning.childThreadId &&
+                b.latestTaskRun.status === "completed" &&
+                b.latestTaskRun.completedAt != null
+                  ? Option.some(b)
+                  : Option.none(),
+              ),
+            ),
+          );
+          yield* threads.dispatch({
+            type: "thread.visit",
+            commandId: CommandId.make("cmd:visit-bot-permanent-chat-2"),
+            threadId: bot.threadId,
+            visitedAt: IsoDateTime.make(secondDoneBot.latestTaskRun!.completedAt!),
+            opened: true,
+          });
+
+          const clearedBot = yield* eventually(
+            "BotService.list clears latestTaskRun after permanent chat visit",
+            bots.list.pipe(
+              Effect.map(([b]) =>
+                b?.latestTaskRun === undefined ? Option.some(b!) : Option.none(),
+              ),
+            ),
+          );
+          assert.isUndefined(clearedBot.latestTaskRun);
+        }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
 });

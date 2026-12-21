@@ -39,6 +39,8 @@ export interface BotDialogueState {
   readonly endedWithoutReply: "failed" | "interrupted" | "cancelled" | null;
   readonly closureStatus: BotDialogueClosureStatus;
   readonly pendingFooter?: BotDialoguePendingFooter | null | undefined;
+  /** Terminal `completedAt` ISO timestamp of the latest whitelisted run in this dialogue, if settled. */
+  readonly latestVisibleRunCompletedAt?: string | null | undefined;
 }
 
 const TASK_SECTION_BOUNDARY_RE =
@@ -154,6 +156,24 @@ function itemTimestampMs(item: OrchestrationV2TurnItem): number | null {
   }
   try {
     return DateTime.toEpochMillis(candidate);
+  } catch {
+    return null;
+  }
+}
+
+function runTimestampIso(
+  candidate:
+    | OrchestrationV2ThreadProjection["runs"][number]["completedAt"]
+    | string
+    | null
+    | undefined,
+): string | null {
+  if (candidate == null) return null;
+  if (typeof candidate === "string") {
+    return Number.isFinite(Date.parse(candidate)) ? candidate : null;
+  }
+  try {
+    return DateTime.formatIso(candidate);
   } catch {
     return null;
   }
@@ -622,6 +642,9 @@ export function buildBotDialogueState(
             ? "replied"
             : null;
 
+  const latestVisibleRunCompletedAt =
+    !isThreadRunning && latestRun !== null ? runTimestampIso(latestRun.completedAt) : null;
+
   return {
     initiator,
     responder,
@@ -629,6 +652,7 @@ export function buildBotDialogueState(
     isResponderWorking,
     endedWithoutReply,
     closureStatus,
+    latestVisibleRunCompletedAt,
   };
 }
 

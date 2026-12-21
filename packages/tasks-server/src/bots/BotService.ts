@@ -1944,14 +1944,31 @@ const make = Effect.gen(function* () {
 
   const resolveSeenAtForCompletedSubagent = Effect.fn(
     "BotService.resolveSeenAtForCompletedSubagent",
-  )(function* (originThreadId: ThreadId, childThreadId: ThreadId, completedIso: string) {
-    const [originOpt, childOpt] = yield* Effect.all([
+  )(function* (
+    agentId: string,
+    originThreadId: ThreadId,
+    childThreadId: ThreadId,
+    completedIso: string,
+  ) {
+    const [botRow] = yield* sql<{ readonly threadId: string }>`
+      SELECT thread_id AS "threadId" FROM bots WHERE agent_id = ${agentId} LIMIT 1`;
+    const botThreadId =
+      botRow !== undefined &&
+      botRow.threadId !== originThreadId &&
+      botRow.threadId !== childThreadId
+        ? ThreadId.make(botRow.threadId)
+        : null;
+    const [originOpt, childOpt, botThreadOpt] = yield* Effect.all([
       threads.getThreadRecords(originThreadId, []).pipe(Effect.option),
       threads.getThreadRecords(childThreadId, []).pipe(Effect.option),
+      botThreadId !== null
+        ? threads.getThreadRecords(botThreadId, []).pipe(Effect.option)
+        : Effect.succeedNone,
     ]);
     const candidates = [
       Option.isSome(originOpt) ? originOpt.value.thread.lastVisitedAt : null,
       Option.isSome(childOpt) ? childOpt.value.thread.lastVisitedAt : null,
+      Option.isSome(botThreadOpt) ? botThreadOpt.value.thread.lastVisitedAt : null,
     ]
       .filter((dt): dt is DateTime.Utc => dt != null)
       .map(DateTime.formatIso)
@@ -1997,6 +2014,7 @@ const make = Effect.gen(function* () {
       const alreadySeenIso =
         existing.seenAt ??
         (yield* resolveSeenAtForCompletedSubagent(
+          existing.agentId,
           ThreadId.make(existing.originThreadId),
           threadId,
           completedIso,
@@ -2019,7 +2037,11 @@ const make = Effect.gen(function* () {
     const updated = yield* sql<{ readonly childThreadId: string }>`
       UPDATE bot_subagent_threads
       SET seen_at = ${visitedIso}
-      WHERE (child_thread_id = ${visitedThreadId} OR origin_thread_id = ${visitedThreadId})
+      WHERE (
+          child_thread_id = ${visitedThreadId}
+          OR origin_thread_id = ${visitedThreadId}
+          OR agent_id IN (SELECT agent_id FROM bots WHERE thread_id = ${visitedThreadId})
+        )
         AND status != 'running'
         AND completed_at IS NOT NULL
         AND completed_at <= ${visitedIso}
@@ -2090,6 +2112,7 @@ const make = Effect.gen(function* () {
         const alreadySeenIso =
           row.seenAt ??
           (yield* resolveSeenAtForCompletedSubagent(
+            row.agentId,
             ThreadId.make(row.originThreadId),
             childThreadId,
             at,
@@ -2117,6 +2140,7 @@ const make = Effect.gen(function* () {
         const alreadySeenIso =
           row.seenAt ??
           (yield* resolveSeenAtForCompletedSubagent(
+            row.agentId,
             ThreadId.make(row.originThreadId),
             childThreadId,
             terminalIso,

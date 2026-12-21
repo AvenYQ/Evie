@@ -128,6 +128,7 @@ import { setBotWorkbenchDismissed } from "./botWorkbenchPref.ts";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
   botPage,
+  botsChanged,
   errorReason,
   readBotsUnsupported,
   readShownBots,
@@ -161,6 +162,13 @@ import {
   type ActiveBotConversation,
 } from "./botConversationStore.ts";
 import { isActiveBotTaskRunStatus, type BotCharacterState } from "./botStatus.ts";
+import {
+  formatBotVisitAckKey,
+  resolveBotOverlaySeenTimestamp,
+  resolveBotRunSeenTimestamp,
+  shouldAcknowledgeBotVisit,
+  useAcknowledgeBotVisit,
+} from "./botTaskSeen.ts";
 
 export {
   BotAvatar,
@@ -176,13 +184,19 @@ export {
   BOTS_ORGANIZATION_STORAGE_KEY,
   botComposerRecipients,
   botOrderKey,
+  botsChanged,
   buildApplyBotSubagentResultPrompt,
   buildPendingTaskDialogueState,
+  formatBotVisitAckKey,
   resetBotAvatarProximityForTests,
   resetBotOrganizationCacheForTests,
   resetBotsStoreForTests,
   resetBotSubagentProposalsForTests,
+  resolveBotOverlaySeenTimestamp,
+  resolveBotRunSeenTimestamp,
   seedTasksWebEnvironmentForTests,
+  shouldAcknowledgeBotVisit,
+  useAcknowledgeBotVisit,
 };
 
 export const BOT_INSPECTOR_SURFACE_ID = "bot.inspector";
@@ -1938,6 +1952,7 @@ export function BotHeader({
 
   return (
     <BotHeaderBadge
+      key={`${environmentId}:${bot.threadId}`}
       environmentId={environmentId}
       bot={bot}
       inspectorOpen={inspectorOpen}
@@ -2073,6 +2088,11 @@ function BotHeaderBadge(props: {
   readonly onToggleInspector: () => void;
   readonly workbenchLabel: string;
 }) {
+  useAcknowledgeBotVisit(
+    props.environmentId,
+    props.bot.threadId,
+    resolveBotRunSeenTimestamp(props.bot),
+  );
   const status = useBotStatus(props.environmentId, props.bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
   const activeConversation = useActiveBotConversation(props.environmentId, props.bot.threadId);

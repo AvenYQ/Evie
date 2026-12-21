@@ -18,6 +18,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import type { ActiveBotConversation } from "./botConversationStore.ts";
+import { useBots } from "./botData.tsx";
 import {
   buildBotDialogueState,
   buildPendingTaskDialogueState,
@@ -25,6 +26,7 @@ import {
   shouldShowTimestampDivider,
   type BotDialogueSpeaker,
 } from "./botConversationMessages.ts";
+import { resolveBotOverlaySeenTimestamp, useAcknowledgeBotVisit } from "./botTaskSeen.ts";
 
 /**
  * Presentational shell for the Grok/WeChat-style in-place Bot-to-Bot conversation view:
@@ -339,9 +341,25 @@ function ConnectedBotThreadDialogue({
   const threadState = useEnvironmentThread(environmentId, targetThreadId);
   const projection = Option.getOrNull(threadState.data);
   const access = useTasksWebAccess(environmentId);
+  const { bots } = useBots(environmentId);
+  const livePeerBot = useMemo(() => {
+    if (conversation.peerBot !== null) {
+      return (
+        bots.find((candidate) => candidate.agent.id === conversation.peerBot!.agent.id) ??
+        conversation.peerBot
+      );
+    }
+    return bots.find((candidate) => candidate.threadId === targetThreadId) ?? null;
+  }, [bots, conversation.peerBot, targetThreadId]);
+  const effectiveConversation = useMemo(
+    () =>
+      livePeerBot === conversation.peerBot
+        ? conversation
+        : { ...conversation, peerBot: livePeerBot },
+    [conversation, livePeerBot],
+  );
   const isPermanentBotChat =
-    targetThreadId === conversation.currentBot.threadId ||
-    targetThreadId === conversation.peerBot?.threadId;
+    targetThreadId === conversation.currentBot.threadId || targetThreadId === livePeerBot?.threadId;
   const targetKey = isPermanentBotChat ? `${environmentId}\n${targetThreadId}` : null;
   const [mentionOriginsState, setMentionOriginsState] = useState<{
     readonly loadedForKey: string | null;
@@ -463,19 +481,32 @@ function ConnectedBotThreadDialogue({
         ? null
         : buildBotDialogueState(
             projection,
-            conversation,
+            effectiveConversation,
             isPermanentBotChat
               ? { mentionOriginByMessageId: mentionOriginsState.origins }
               : undefined,
           ),
     [
-      conversation,
+      effectiveConversation,
       isPermanentBotChat,
       mentionOriginsReady,
       mentionOriginsState.origins,
       projection,
     ],
   );
+
+  const targetVisitedAt = useMemo(
+    () =>
+      resolveBotOverlaySeenTimestamp({
+        direction: conversation.direction,
+        targetThreadId,
+        livePeerBot,
+        dialogue,
+        projection,
+      }),
+    [conversation.direction, dialogue, livePeerBot, projection, targetThreadId],
+  );
+  useAcknowledgeBotVisit(environmentId, livePeerBot?.threadId ?? null, targetVisitedAt);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-scrolls the chat record on initial load and when new messages arrive near bottom
   useEffect(() => {
@@ -523,6 +554,7 @@ export function BotConversationOverlay({
         <BotDialogueStream dialogue={pendingDialogue!} />
       ) : (
         <ConnectedBotThreadDialogue
+          key={`${conversation.environmentId}:${conversation.targetThreadId}`}
           environmentId={conversation.environmentId}
           targetThreadId={conversation.targetThreadId}
           conversation={conversation}
