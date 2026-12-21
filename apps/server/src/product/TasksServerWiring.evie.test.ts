@@ -336,14 +336,17 @@ describe("Evie tasks server wiring", () => {
   it("enforces RFP-02 dual-surface Bot MCP tool registration boundary between BotToolkit and TASK_TOOL_SPECS", () => {
     // Lifecycle provisioning tools run from external orchestrator/builder chats where caller() is not yet the target bot.
     const ORCHESTRATOR_ONLY_BOT_TOOLS = ["bot_create", "bot_update"] as const;
-    // Self-service tools bound to the calling bot's own permanent chat via McpInvocationContext.
+    // Self-service tools bound to the calling bot's own thread (permanent chat, task run, or subagent) via McpInvocationContext.
     const BOT_CHAT_ONLY_SELF_TOOLS = [
       "bot_assign",
       "bot_forget",
       "bot_history_search",
       "bot_memory",
+      "bot_propose_memory",
       "bot_remember",
     ] as const;
+    // Cross-project Bot subagent delegation callable from any active project thread via BotToolkit.
+    const BOT_DELEGATION_TOOLKIT_TOOLS = ["bot_delegate"] as const;
     // Any new dual-surface Bot capability (usable both from orchestrator chats and standalone BotMcpToolsLive sessions)
     // MUST be wired in BOTH TASK_TOOL_SPECS and BotToolkit and listed here.
     const SHARED_DUAL_SURFACE_BOT_TOOLS: ReadonlyArray<string> = [];
@@ -361,12 +364,16 @@ describe("Evie tasks server wiring", () => {
       [...ORCHESTRATOR_ONLY_BOT_TOOLS, ...SHARED_DUAL_SURFACE_BOT_TOOLS].sort(),
     );
     expect(botToolkitTools).toEqual(
-      [...BOT_CHAT_ONLY_SELF_TOOLS, ...SHARED_DUAL_SURFACE_BOT_TOOLS].sort(),
+      [
+        ...BOT_CHAT_ONLY_SELF_TOOLS,
+        ...BOT_DELEGATION_TOOLKIT_TOOLS,
+        ...SHARED_DUAL_SURFACE_BOT_TOOLS,
+      ].sort(),
     );
   });
 
   it.live(
-    "applies all 49 evie.tasks migrations once, serves task RPCs, and keeps both across a restart",
+    "applies all 50 evie.tasks migrations once, serves task RPCs, and keeps both across a restart",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -379,12 +386,12 @@ describe("Evie tasks server wiring", () => {
 
         const firstRun = Effect.gen(function* () {
           const applied = yield* migrations;
-          expect(applied).toHaveLength(49);
+          expect(applied).toHaveLength(50);
           expect(applied.map((row) => row.namespace)).toEqual(
-            Array.from({ length: 49 }, () => "evie.tasks"),
+            Array.from({ length: 50 }, () => "evie.tasks"),
           );
           expect(applied.map((row) => row.version)).toEqual(
-            Array.from({ length: 49 }, (_unused, index) => index + 1),
+            Array.from({ length: 50 }, (_unused, index) => index + 1),
           );
 
           const mcp = yield* McpServer.McpServer;
@@ -456,7 +463,7 @@ describe("Evie tasks server wiring", () => {
 
         // The same database in a new process: nothing applies twice and the task survives.
         const restarted = Effect.gen(function* () {
-          expect(yield* migrations).toHaveLength(49);
+          expect(yield* migrations).toHaveLength(50);
           const rpc = yield* makeRpcClient();
           const task = yield* rpc[TASKS_RPC_METHODS.get]({ id: taskId });
           expect(task?.title).toBe("Created over RPC");

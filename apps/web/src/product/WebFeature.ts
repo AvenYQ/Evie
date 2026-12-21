@@ -4,8 +4,13 @@
  */
 import type { ComponentType, ReactNode } from "react";
 import type {
+  ChatAttachment,
   EnvironmentId,
+  MessageId,
+  NodeId,
+  OrchestrationMessageContext,
   OrchestrationV2NotificationSource,
+  OrchestrationV2SubagentBot,
   OrchestrationV2TurnItem,
   ProjectId,
   ThreadId,
@@ -109,26 +114,66 @@ export interface ExperimentalWebComposerRecipientContext {
   readonly threadId: ThreadId | null;
 }
 
+export interface ExperimentalWebComposerRecipientSendInput {
+  readonly text: string;
+  readonly originThreadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly context?: OrchestrationMessageContext | undefined;
+}
+
 /** Who a composer message can go to instead of the open chat, such as a bot. */
 export interface ExperimentalWebComposerRecipient {
   /** Unique within the feature. */
   readonly id: string;
+  /** Raw underlying agent id (e.g. `bot:...`) without the product feature prefix. */
+  readonly agentId?: string | undefined;
   /**
-   * A message goes to the recipient when it opens with `@` and this name, or holds the recipient
-   * picked from the `@` menu.
+   * A message goes to the recipient when it opens with `@` and this name (or a chip picked from
+   * the `@` menu at the start of the message). Mid-sentence mentions stay with the main agent.
    */
   readonly name: string;
+  /** Optional short role/job title shown in `@` completion subtitles and passed to main agent hints. */
+  readonly role?: string | undefined;
   readonly description: string;
   readonly icon?: ComponentType<{ readonly className?: string }>;
   /** The recipient's own chat, which `@` then offers only as the recipient, not as a thread. */
   readonly chatThreadId?: ThreadId;
   /**
-   * Sends the text as the person's own message; rejects with the reason it was not sent.
-   * `repliesHere` says the answer comes back to the open chat.
+   * Dispatches the user's leading `@Bot` message (with optional attachments/context); rejects
+   * with the reason it was not sent. `repliesHere` says the result shows in the open chat.
    */
-  readonly send: (text: string) => Promise<{ readonly repliesHere: boolean }>;
+  readonly send: (
+    input: ExperimentalWebComposerRecipientSendInput,
+  ) => Promise<{ readonly repliesHere: boolean }>;
   /** Opens where the message went. */
   readonly open: (context: ExperimentalWebThreadActionContext) => void;
+}
+
+export interface ExperimentalWebSubagentAvatarProps {
+  readonly environmentId: EnvironmentId;
+  readonly bot: OrchestrationV2SubagentBot;
+  readonly status?: OrchestrationV2TurnItem["status"] | undefined;
+  readonly plain?: boolean | undefined;
+}
+
+export interface ExperimentalWebSubagentFooterProps {
+  readonly environmentId: EnvironmentId;
+  readonly parentThreadId: ThreadId;
+  readonly childThreadId: ThreadId | null;
+  readonly subagentId: NodeId;
+  readonly bot: OrchestrationV2SubagentBot;
+  /** True when launched directly by a user's leading `@Bot` (`runId === null`). */
+  readonly userDirect: boolean;
+  readonly status: OrchestrationV2TurnItem["status"];
+  readonly prompt: string;
+  readonly result: string | null;
+  readonly onSendToMainChat: ((text: string) => Promise<void>) | undefined;
+}
+
+export interface ExperimentalWebSubagentContribution {
+  readonly avatar: ComponentType<ExperimentalWebSubagentAvatarProps>;
+  readonly footer?: ComponentType<ExperimentalWebSubagentFooterProps>;
 }
 
 /** A feature-rendered timeline card for its own notification kinds, such as bot mentions. */
@@ -221,6 +266,8 @@ export interface ExperimentalWebFeatureContribution {
   ) => () => void;
   /** Renders timeline cards for the declared notification source kinds. */
   readonly notificationCard?: ExperimentalWebNotificationCardContribution;
+  /** Customizes native subagent timeline rows when backed by a feature identity (such as a Bot). */
+  readonly subagentCard?: ExperimentalWebSubagentContribution;
   readonly sidebarSection?: ComponentType;
   /**
    * Mounted once in the app shell while the primary environment is signed in,

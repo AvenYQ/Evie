@@ -11,6 +11,7 @@ import {
   type TaskPromptSettings,
 } from "@t3tools/tasks-contracts/v1";
 import { CommandId, MessageId, ThreadId, type OrchestrationV2Run } from "@t3tools/contracts";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { taskAgentRunEndInterruptReason } from "@t3tools/shared/taskAgentRunInterrupt";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -246,6 +247,7 @@ const ACTIVE_RUN_RECONCILIATION_INTERVAL = Duration.seconds(1);
 const NOT_BEFORE_SWEEP_INTERVAL = Duration.seconds(5);
 const PENDING_SESSION_START_TIMEOUT_MS = 2 * 60 * 1_000;
 const PENDING_RESULT_CONSUMPTION_TIMEOUT_MS = 2 * 60 * 1_000;
+export const MAX_BACKGROUND_HOLD_MS = 6 * 60 * 60 * 1_000;
 
 /**
  * Whether a task's kind and audience let an agent start on it at all. Routines
@@ -737,6 +739,7 @@ const make = Effect.gen(function* () {
   // thread, so a finalizer cannot touch a continuation that started meanwhile.
   // Not reentrant: never call finalizeRun or messageRun while holding it.
   const threadLocks = new Map<ThreadId, Semaphore.Semaphore>();
+  const lastBackgroundHoldAtMs = new Map<TaskAgentRunId, number>();
   const withThreadLock = <A, E, R>(threadId: ThreadId, effect: Effect.Effect<A, E, R>) => {
     let lock = threadLocks.get(threadId);
     if (lock === undefined) {
@@ -810,7 +813,10 @@ const make = Effect.gen(function* () {
           });
           return Option.isNone(active) || active.value.id === input.run.id;
         });
-        if (!(yield* ownsThread)) return false;
+        if (!(yield* ownsThread)) {
+          lastBackgroundHoldAtMs.delete(input.run.id);
+          return false;
+        }
         if (input.interrupt) {
           yield* interruptThread(
             input.run.threadId,
@@ -824,7 +830,7 @@ const make = Effect.gen(function* () {
             ),
           );
         }
-        return yield* repository.finalizeAgentRun({
+        const finalized = yield* repository.finalizeAgentRun({
           id: input.run.id,
           finalizingStatus: input.finalizingStatus,
           status: input.status,
@@ -835,6 +841,8 @@ const make = Effect.gen(function* () {
           releaseAssignment: true,
           events: input.events ?? [],
         });
+        if (finalized) lastBackgroundHoldAtMs.delete(input.run.id);
+        return finalized;
       }),
     ).pipe(
       // A run stopped mid-turn releases from its v2 run's terminal event instead.
@@ -1051,6 +1059,7 @@ const make = Effect.gen(function* () {
       const runAgeMs = Date.parse(timestamp) - Date.parse(run.startedAt);
       switch (state.type) {
         case "active":
+          lastBackgroundHoldAtMs.delete(run.id);
           return;
         case "missing-thread":
         case "not-started": {
@@ -1077,8 +1086,9 @@ const make = Effect.gen(function* () {
         case "ended": {
           const { latest } = state;
           const endedAt = latest.completedAt === null ? timestamp : iso(latest.completedAt);
-          const graceExpired =
-            Date.parse(timestamp) - Date.parse(endedAt) > PENDING_RESULT_CONSUMPTION_TIMEOUT_MS;
+          const nowMs = Date.parse(timestamp);
+          const endedAtMs = Date.parse(endedAt);
+          const graceExpired = nowMs - endedAtMs > PENDING_RESULT_CONSUMPTION_TIMEOUT_MS;
           if (latest.status === "completed") {
             const reply = yield* threads.getThreadRecords(run.threadId, ["messages"], {
               messageRoles: ["assistant"],
@@ -1093,9 +1103,31 @@ const make = Effect.gen(function* () {
                 createdAt: iso(message.updatedAt),
               }))
             ) {
+              lastBackgroundHoldAtMs.delete(run.id);
               return;
             }
-            if (!graceExpired) return;
+            const shell = yield* threads
+              .getThreadShell(run.threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            const backgroundHoldExpired = nowMs - endedAtMs > MAX_BACKGROUND_HOLD_MS;
+            if (
+              !backgroundHoldExpired &&
+              shell != null &&
+              backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
+            ) {
+              lastBackgroundHoldAtMs.set(run.id, nowMs);
+              return;
+            }
+            if (backgroundHoldExpired) {
+              lastBackgroundHoldAtMs.delete(run.id);
+            }
+            const graceBaseMs = backgroundHoldExpired
+              ? endedAtMs
+              : Math.max(endedAtMs, lastBackgroundHoldAtMs.get(run.id) ?? 0);
+            if (nowMs - graceBaseMs <= PENDING_RESULT_CONSUMPTION_TIMEOUT_MS) {
+              return;
+            }
+            lastBackgroundHoldAtMs.delete(run.id);
             yield* finishUnrecoverableRun({
               run,
               task: currentTask,

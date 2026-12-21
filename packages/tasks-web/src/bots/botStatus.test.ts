@@ -3,12 +3,15 @@ import { ProviderInstanceId, RunId } from "@t3tools/contracts";
 import { THREAD_STATUS_LABELS } from "../../../../apps/web/src/sidebarThreadRow/ThreadStatusLabel.tsx";
 import {
   botChatStatus,
+  botQueueStatus,
   botStatus,
   botTaskRunRequest,
   botTaskRunRequestStatus,
   botTaskStatus,
   type BotChatInput,
 } from "./botStatus.ts";
+import { botQueueBadgeLabel } from "./Bots.tsx";
+import type { Bot } from "@t3tools/tasks-contracts/v1";
 
 const runtime = (
   status: NonNullable<BotChatInput["runtime"]>["status"],
@@ -96,10 +99,15 @@ describe("bot status", () => {
     expect(limited.label?.label).toBe("Limited");
   });
 
-  it("waits while its background task runs, and reports how the task ended", () => {
-    expect(task("running").state).toBe("waiting");
-    expect(task("running").label?.label).toBe("Waiting");
-    expect(task("finalizing:result").state).toBe("waiting");
+  it("works actively while its background task runs, and reports how the task ended", () => {
+    const running = task("running");
+    expect(running.state).toBe("working");
+    expect(running.label?.kind).toBe("working");
+    expect(running.label?.label).toBe("Working");
+    expect(running.detail).toBe("Working on a background task");
+    const finalizing = task("finalizing:result");
+    expect(finalizing.state).toBe("working");
+    expect(finalizing.detail).toBe("Working on a background task");
     const blocked = task("blocked");
     expect(blocked.state).toBe("attention");
     expect(blocked.label?.label).toBe("Awaiting Input");
@@ -109,6 +117,194 @@ describe("bot status", () => {
     expect(task("failed", { ...idleChat, runtime: runtime("failed", "usage_limit") }).state).toBe(
       "limited",
     );
+  });
+
+  it("shows a completed background task as done until the bot chat is visited after completion", () => {
+    const ended = { completedAt: "2026-10-20T10:00:00.000Z" };
+    // Never visited yet -> shows done.
+    const neverVisited = botStatus(
+      null,
+      botTaskStatus("completed", null, { ...ended, lastVisitedAt: null }),
+    );
+    expect(neverVisited.state).toBe("done");
+    expect(neverVisited.label?.kind).toBe("done");
+    expect(neverVisited.detail).toBe("Finished a background task");
+
+    // Visited before completion -> shows done.
+    const unread = botStatus(
+      null,
+      botTaskStatus("completed", null, {
+        ...ended,
+        lastVisitedAt: "2026-10-20T09:59:59.000Z",
+      }),
+    );
+    expect(unread.state).toBe("done");
+    expect(unread.detail).toBe("Finished a background task");
+
+    // Visited at or after completion -> fades back to idle.
+    expect(
+      botStatus(
+        null,
+        botTaskStatus("completed", null, {
+          ...ended,
+          lastVisitedAt: "2026-10-20T10:00:00.000Z",
+        }),
+      ).state,
+    ).toBe("idle");
+    expect(
+      botStatus(
+        null,
+        botTaskStatus("completed", null, {
+          ...ended,
+          lastVisitedAt: "2026-10-20T10:05:00.000Z",
+        }),
+      ).state,
+    ).toBe("idle");
+
+    // Older server without completedAt does not light a false done dot.
+    expect(
+      botStatus(
+        null,
+        botTaskStatus("completed", null, {
+          completedAt: null,
+          lastVisitedAt: null,
+        }),
+      ).state,
+    ).toBe("idle");
+  });
+
+  it("surfaces unstarted task refusals and queued open tasks when no background run is active", () => {
+    const refusal =
+      "This is a bot, and this task's project is not one of its projects. Add the project in the bot's settings.";
+    const notStarted = botStatus(
+      null,
+      null,
+      botQueueStatus({
+        runStatus: undefined,
+        openTaskCount: 2,
+        notStartedTask: { title: "Fix auth", reason: refusal },
+      }),
+    );
+    expect(notStarted.state).toBe("attention");
+    expect(notStarted.label?.kind).toBe("input");
+    expect(notStarted.detail).toBe(refusal);
+
+    // Active background run keeps working status instead of showing queue/refusal status.
+    const activeWithQueue = botStatus(
+      null,
+      botTaskStatus("running", null),
+      botQueueStatus({
+        runStatus: "running",
+        openTaskCount: 3,
+        notStartedTask: { title: "Fix auth", reason: refusal },
+      }),
+    );
+    expect(activeWithQueue.state).toBe("working");
+
+    // Queued open tasks without refusal show waiting status once previous completion is seen.
+    const queued = botStatus(
+      null,
+      botTaskStatus("completed", null, {
+        completedAt: "2026-10-20T10:00:00.000Z",
+        lastVisitedAt: "2026-10-20T10:05:00.000Z",
+      }),
+      botQueueStatus({
+        runStatus: "completed",
+        openTaskCount: 1,
+        notStartedTask: null,
+      }),
+    );
+    expect(queued.state).toBe("waiting");
+    expect(queued.label?.kind).toBe("waiting");
+    expect(queued.detail).toBe("Tasks waiting in queue");
+
+    // Unread completed or failed background task keeps its primary done/failed dot above plain queue waiting,
+    // while an explicit start refusal (`notStartedTask`) still takes attention priority.
+    const unreadDoneWithQueue = botStatus(
+      null,
+      botTaskStatus("completed", null, {
+        completedAt: "2026-10-20T10:00:00.000Z",
+        lastVisitedAt: "2026-10-20T09:55:00.000Z",
+      }),
+      botQueueStatus({
+        runStatus: "completed",
+        openTaskCount: 2,
+        notStartedTask: null,
+      }),
+    );
+    expect(unreadDoneWithQueue.state).toBe("done");
+    expect(unreadDoneWithQueue.label?.kind).toBe("done");
+    expect(unreadDoneWithQueue.detail).toBe("Finished a background task");
+
+    const unreadFailedWithQueue = botStatus(
+      null,
+      botTaskStatus("failed", null, {
+        completedAt: "2026-10-20T10:00:00.000Z",
+        lastVisitedAt: "2026-10-20T09:55:00.000Z",
+      }),
+      botQueueStatus({
+        runStatus: "failed",
+        openTaskCount: 2,
+        notStartedTask: null,
+      }),
+    );
+    expect(unreadFailedWithQueue.state).toBe("failed");
+    expect(unreadFailedWithQueue.label?.kind).toBe("failed");
+
+    const unreadDoneWithRefusal = botStatus(
+      null,
+      botTaskStatus("completed", null, {
+        completedAt: "2026-10-20T10:00:00.000Z",
+        lastVisitedAt: "2026-10-20T09:55:00.000Z",
+      }),
+      botQueueStatus({
+        runStatus: "completed",
+        openTaskCount: 2,
+        notStartedTask: { title: "Fix auth", reason: refusal },
+      }),
+    );
+    expect(unreadDoneWithRefusal.state).toBe("attention");
+    expect(unreadDoneWithRefusal.label?.kind).toBe("input");
+    expect(unreadDoneWithRefusal.detail).toBe(refusal);
+  });
+
+  it("computes queue count badge labels by active background run rather than main-chat working state", () => {
+    const bot = (overrides: Partial<Bot>): Bot =>
+      ({
+        openTaskCount: 0,
+        notStartedTask: null,
+        ...overrides,
+      }) as Bot;
+
+    // Main chat busy (`working`), no active background run, 2 queued tasks -> `+2` (not `+1`).
+    expect(botQueueBadgeLabel(bot({ openTaskCount: 2 }), "working")).toBe("+2");
+    // Background task running (`activeBg = 1`), 3 open tasks total -> `+2`.
+    expect(
+      botQueueBadgeLabel(
+        bot({
+          openTaskCount: 3,
+          latestTaskRun: { threadId: "t" as never, status: "running", completedAt: null },
+        }),
+        "working",
+      ),
+    ).toBe("+2");
+    // Waiting queue: 1 task shows no redundant `1`, 2+ tasks show `2`.
+    expect(botQueueBadgeLabel(bot({ openTaskCount: 1 }), "waiting")).toBeNull();
+    expect(botQueueBadgeLabel(bot({ openTaskCount: 2 }), "waiting")).toBe("2");
+    // Unread done with 2 remaining queued tasks -> `+2`.
+    expect(
+      botQueueBadgeLabel(
+        bot({
+          openTaskCount: 2,
+          latestTaskRun: {
+            threadId: "t" as never,
+            status: "completed",
+            completedAt: "2026-10-20T10:00:00.000Z" as never,
+          },
+        }),
+        "done",
+      ),
+    ).toBe("+2");
   });
 
   it("shows a background run's approval or question until it is answered", () => {
@@ -156,7 +352,7 @@ describe("bot status", () => {
     expect(
       botStatus(botChatStatus({ ...idleChat, runtime: runtime("running") }), background).state,
     ).toBe("working");
-    expect(botStatus(botChatStatus(replied), background).state).toBe("waiting");
+    expect(botStatus(botChatStatus(replied), background).state).toBe("working");
     expect(
       botStatus(botChatStatus({ ...idleChat, hasPendingUserInput: true }), background).state,
     ).toBe("attention");

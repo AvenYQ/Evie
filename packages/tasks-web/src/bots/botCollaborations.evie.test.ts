@@ -7,7 +7,7 @@ import {
   type Bot,
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
-import { buildBotCollaborations } from "./botCollaborations.ts";
+import { buildBotCollaborations, resolveUnstartedBlockedReason } from "./botCollaborations.ts";
 import type { WorkbenchTaskItem } from "./botWorkbenchHelpers.ts";
 
 function makeBot(id: string, name: string, threadId: string, role = ""): Bot {
@@ -274,5 +274,227 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
     const needsYouItem = items.find((item) => item.targetThreadId === runNeedsYou.threadId);
     expect(reviewItem?.status).toBe("done");
     expect(needsYouItem?.status).toBe("waiting");
+  });
+
+  it("never falls back to origin or peer permanent main chat when a delegated task has not started yet", () => {
+    const pm = makeBot("bot:pm", "项目经理·小鲸鱼", "bot-chat:pm", "项目经理");
+    const coder: Bot = {
+      ...makeBot("bot:coder", "八爪码农·小章鱼", "bot-chat:coder", "主力开发"),
+      notStartedTask: {
+        taskId: TaskId.make("task-blocked-perm"),
+        title: "修复侧边栏 3D 动效",
+        reason:
+          "This is a bot, and this task's project is not one of its projects. Add the project in the bot's settings.",
+        at: IsoDateTime.make("2026-12-21T02:00:05.000Z"),
+      },
+    };
+
+    const queuedTask: WorkbenchTaskItem = {
+      id: TaskId.make("task-queued-1"),
+      title: "补齐协作卡片单测",
+      description: "验证未开工卡片不串台。",
+      output: "PM 备注：等上一单完成后自动接力，不是报错。",
+      status: "Queued",
+      tags: [`bot:${coder.agent.id}`],
+      audience: "agent",
+      sourceThreadId: pm.threadId,
+      updatedAt: "2026-12-21T02:00:00.000Z",
+    };
+
+    expect(resolveUnstartedBlockedReason(queuedTask, coder)).toBeNull();
+
+    const unstartedRefusedTask: WorkbenchTaskItem = {
+      id: TaskId.make("task-blocked-perm"),
+      title: "修复侧边栏 3D 动效",
+      description: "激活 working 跳动与蓝光旋转。",
+      output: null,
+      status: "To Do",
+      tags: [`bot:${coder.agent.id}`],
+      audience: "agent",
+      sourceThreadId: pm.threadId,
+      updatedAt: "2026-12-21T02:00:04.000Z",
+    };
+
+    // 1. Outgoing view (from PM 小鲸鱼): targetThreadId MUST be null, never coder.threadId!
+    const outgoing = buildBotCollaborations({
+      currentBot: pm,
+      bots: [pm, coder],
+      tasks: [queuedTask, unstartedRefusedTask],
+      runs: [],
+      projection: null,
+    });
+    expect(outgoing).toHaveLength(2);
+    for (const item of outgoing) {
+      expect(item.targetThreadId).toBeNull();
+      expect(item.peerChatThreadId).toBe(coder.threadId);
+      expect(item.pendingTaskBrief).not.toBeNull();
+    }
+    const outgoingRefused = outgoing.find((item) => item.key === "task:task-blocked-perm");
+    expect(outgoingRefused?.status).toBe("failed");
+    expect(outgoingRefused?.pendingTaskBrief?.blockedReason).toContain(
+      "task's project is not one of its projects",
+    );
+
+    const outgoingQueued = outgoing.find((item) => item.key === "task:task-queued-1");
+    expect(outgoingQueued?.status).toBe("queued");
+    expect(outgoingQueued?.pendingTaskBrief?.blockedReason).toBeNull();
+
+    // 2. Incoming view (from Coder 小章鱼): targetThreadId MUST be null, never pm.threadId!
+    const incoming = buildBotCollaborations({
+      currentBot: coder,
+      bots: [pm, coder],
+      tasks: [queuedTask, unstartedRefusedTask],
+      runs: [],
+      projection: null,
+    });
+    expect(incoming).toHaveLength(2);
+    for (const item of incoming) {
+      expect(item.direction).toBe("incoming");
+      expect(item.targetThreadId).toBeNull();
+      expect(item.peerName).toBe("项目经理·小鲸鱼");
+      expect(item.pendingTaskBrief).not.toBeNull();
+    }
+    const incomingRefused = incoming.find((item) => item.key === "task:task-blocked-perm");
+    expect(incomingRefused?.status).toBe("failed");
+    expect(incomingRefused?.pendingTaskBrief?.title).toBe("修复侧边栏 3D 动效");
+    expect(incomingRefused?.pendingTaskBrief?.blockedReason).toContain(
+      "task's project is not one of its projects",
+    );
+
+    const incomingQueued = incoming.find((item) => item.key === "task:task-queued-1");
+    expect(incomingQueued?.status).toBe("queued");
+    expect(incomingQueued?.pendingTaskBrief?.blockedReason).toBeNull();
+  });
+
+  it("targets currentBot.threadId for incoming direct messages, merges multi-thread origins stably, and never collides with outgoing direct cards", () => {
+    const pm = makeBot("bot:pm", "项目经理·小鲸鱼", "bot-chat:pm", "项目经理");
+    const coder = makeBot("bot:coder", "八爪码农·小章鱼", "bot-chat:coder", "主力开发");
+    const pmRun1ThreadId = ThreadId.make("task-agent-pm-1");
+    const pmRun2ThreadId = ThreadId.make("task-agent-pm-2");
+
+    const pmRun1 = {
+      id: TaskAgentRunId.make("run-pm-1"),
+      taskId: TaskId.make("task-pm-1"),
+      agentId: pm.agent.id,
+      threadId: pmRun1ThreadId,
+      status: "running",
+      startedAt: IsoDateTime.make("2026-12-21T03:00:00.000Z"),
+      completedAt: null,
+    } as unknown as TaskAgentRun;
+
+    const pmRun2 = {
+      id: TaskAgentRunId.make("run-pm-2"),
+      taskId: TaskId.make("task-pm-2"),
+      agentId: pm.agent.id,
+      threadId: pmRun2ThreadId,
+      status: "completed",
+      startedAt: IsoDateTime.make("2026-12-21T02:50:00.000Z"),
+      completedAt: IsoDateTime.make("2026-12-21T02:55:00.000Z"),
+    } as unknown as TaskAgentRun;
+
+    const projection = {
+      turnItems: [
+        {
+          type: "user_message",
+          senderThreadId: pm.threadId,
+          text: "小章鱼，P1-B 这单准备好了吗？",
+          updatedAt: "2026-12-21T03:01:00.000Z",
+        },
+        {
+          type: "user_message",
+          senderThreadId: pmRun1ThreadId,
+          text: "请顺便补上卡片到浮层的链式回归测试。",
+          updatedAt: "2026-12-21T03:02:00.000Z",
+        },
+        {
+          type: "dynamic_tool",
+          toolName: "t3_thread_send",
+          status: "completed",
+          input: {
+            threadId: pm.threadId,
+            message: "已补齐链式单测并跑绿全套门禁。",
+          },
+          updatedAt: "2026-12-21T03:03:00.000Z",
+        },
+      ],
+      subagents: [],
+    } as unknown as Parameters<typeof buildBotCollaborations>[0]["projection"];
+
+    const items = buildBotCollaborations({
+      currentBot: coder,
+      bots: [pm, coder],
+      tasks: [],
+      runs: [pmRun1, pmRun2],
+      projection,
+    });
+
+    expect(items).toHaveLength(2);
+    const incomingCard = items.find((item) => item.direction === "incoming");
+    const outgoingCard = items.find((item) => item.direction === "outgoing");
+
+    expect(incomingCard).toBeDefined();
+    expect(incomingCard?.kind).toBe("direct_message");
+    expect(incomingCard?.targetThreadId).toBe(coder.threadId);
+    expect(incomingCard?.peerChatThreadId).toBe(pm.threadId);
+    expect(incomingCard?.exchangeCount).toBe(2);
+    expect(incomingCard?.replyPreview).toContain("链式回归测试");
+    expect(incomingCard?.allowedOriginThreadIds).toEqual([
+      pm.threadId,
+      pmRun1ThreadId,
+      pmRun2ThreadId,
+    ]);
+
+    expect(outgoingCard).toBeDefined();
+    expect(outgoingCard?.kind).toBe("direct_message");
+    expect(outgoingCard?.targetThreadId).toBe(pm.threadId);
+    expect(outgoingCard?.peerChatThreadId).toBe(pm.threadId);
+  });
+
+  it("associates Bot-backed subagents with their peerBot via subagent.bot identity even when childThreadId is an ephemeral subagent thread", () => {
+    const pm = makeBot("bot:pm", "项目经理·小鲸鱼", "bot-chat:pm", "项目经理");
+    const owl = makeBot("bot:owl", "鹰眼挑刺·猫头鹰", "bot-chat:owl", "视觉与质量挑刺");
+    const ephemeralChildThreadId = ThreadId.make("subagent-thread-owl-ephemeral");
+
+    const projection = {
+      turnItems: [],
+      subagents: [
+        {
+          id: "node-subagent-owl",
+          childThreadId: ephemeralChildThreadId,
+          bot: {
+            agentId: owl.agent.id,
+            name: owl.agent.name,
+          },
+          status: "running",
+          title: "鹰眼挑刺·猫头鹰: 复审 PPT 第 3-5 页",
+          prompt: "复审 PPT 第 3-5 页",
+          result: null,
+          progress: "正在检查第 4 页字号对比度",
+          startedAt: "2026-12-21T05:12:00.000Z",
+          updatedAt: "2026-12-21T05:12:05.000Z",
+          completedAt: null,
+        },
+      ],
+    } as unknown as Parameters<typeof buildBotCollaborations>[0]["projection"];
+
+    const items = buildBotCollaborations({
+      currentBot: pm,
+      bots: [pm, owl],
+      tasks: [],
+      runs: [],
+      projection,
+    });
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      key: `thread:${ephemeralChildThreadId}`,
+      kind: "subagent",
+      direction: "outgoing",
+      status: "live",
+      peerBot: owl,
+      peerName: owl.agent.name,
+      peerChatThreadId: owl.threadId,
+      targetThreadId: ephemeralChildThreadId,
+    });
   });
 });

@@ -82,7 +82,12 @@ import { newMessageId, newThreadId } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
-import { trySendComposerRecipient } from "../../composerRecipients/composerRecipients";
+import {
+  bootstrapComposerRecipientDraftThread,
+  launchComposerRecipientThreadCommand,
+  prepareInlineProductRecipientMentions,
+  trySendComposerRecipient,
+} from "../../composerRecipients/composerRecipients";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
@@ -428,6 +433,12 @@ export function useComposerSend(input: ComposerSendInput) {
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
   const startThreadTurn = useOrchestrationCommand(startComposerTurn, {
+    reportFailure: false,
+  });
+  const launchRecipientThread = useOrchestrationCommand(launchComposerRecipientThreadCommand, {
+    reportFailure: false,
+  });
+  const deleteServerThread = useOrchestrationCommand(threadEnvironment.delete, {
     reportFailure: false,
   });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
@@ -827,21 +838,6 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    const recipientHandled = await trySendComposerRecipient({
-      sendContext: sendCtx,
-      blocked: answeringQuestion || Boolean(directAnnotation) || queuedRunEdit.isEditing,
-      prompt: promptAtSend,
-      environmentId,
-      threadId: activeThread.id,
-      draftTarget: composerDraftTarget,
-      routeThreadKey,
-      currentRouteThreadKeyRef,
-      promptRef,
-      composerRef,
-      setPrompt: setComposerDraftPrompt,
-      navigate: (options) => navigate(options),
-    });
-    if (recipientHandled) return;
     if (answeringQuestion) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
@@ -933,6 +929,230 @@ export function useComposerSend(input: ComposerSendInput) {
       : (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null);
     const promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    const recipientHandled = await trySendComposerRecipient({
+      sendContext: sendCtx,
+      blocked: answeringQuestion || queuedRunEdit.isEditing || isolateDirectAnnotationDraft,
+      prompt: promptForSend,
+      environmentId,
+      threadId: activeThread.id,
+      hasAttachmentsOrContext:
+        composerImages.length > 0 ||
+        composerFiles.length > 0 ||
+        composerPreviewAnnotations.length > 0 ||
+        composerReviewComments.length > 0 ||
+        composerThreadContexts.length > 0 ||
+        composerEnvironmentContexts.length > 0 ||
+        replyTo !== null ||
+        deriveComposerSendState({
+          prompt: "",
+          imageCount: 0,
+          terminalContexts: composerTerminalContexts,
+          elementContextCount: 0,
+        }).sendableTerminalContexts.length > 0,
+      preparePayload: async (strippedText) => {
+        if (!activeProject) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "warning",
+              title: m(msg("Choose a project first")),
+              description: m(msg("This draft no longer points to an available project.")),
+            }),
+          );
+          return null;
+        }
+        const { sendableTerminalContexts } = deriveComposerSendState({
+          prompt: strippedText,
+          imageCount: composerImages.length + composerFiles.length,
+          terminalContexts: composerTerminalContexts,
+          elementContextCount:
+            composerPreviewAnnotations.length +
+            composerReviewComments.length +
+            composerThreadContexts.length +
+            composerEnvironmentContexts.length +
+            (replyTo === null ? 0 : 1),
+        });
+        const snapshot = snapshotComposerSend({
+          prompt: strippedText,
+          images: composerImages,
+          files: composerFiles,
+          terminalContexts: composerTerminalContexts,
+          sendableTerminalContexts,
+          previewAnnotations: composerPreviewAnnotations,
+          reviewComments: composerReviewComments,
+          threadContexts: composerThreadContexts,
+          environmentContexts: composerEnvironmentContexts,
+          replyTo,
+        });
+        const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files, m);
+        if (capabilities.fileBlockReason !== null) {
+          setThreadError(activeThread.id, capabilities.fileBlockReason);
+          return null;
+        }
+        const usesUploads =
+          snapshot.files.length > 0
+            ? capabilities.supportsAttachmentUploads
+            : (readEnvironmentPresentation(environmentId)?.serverConfig ?? null) !== null;
+        const draftAtRecipientSend = useComposerDraftStore
+          .getState()
+          .getComposerDraft(composerDraftTarget);
+        const sendGroup = isLocalDraftThread
+          ? draftSendGroup(draftThread?.group, environmentId)
+          : undefined;
+        const checkoutPullRequestUrl = isLocalDraftThread
+          ? checkoutPullRequestUrlToLink(
+              draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
+            )
+          : null;
+        const bootstrapped = await bootstrapComposerRecipientDraftThread(
+          {
+            environmentId,
+            threadId: activeThread.id,
+            isLocalDraftThread,
+            isServerThread,
+            activeMessageCount,
+            sendQueuesBehindSetup,
+            draftId,
+            draftThread,
+            project: {
+              id: activeProject.id,
+              title: activeProject.title,
+              workspaceRoot: activeProject.workspaceRoot,
+            },
+            isScratchProject: activeProjectIsScratch,
+            knownIsGitRepo,
+            worktreeLaunchWithoutBaseRef:
+              readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
+                .worktreeLaunchWithoutBaseRef === true,
+            sendEnvMode,
+            activeThreadBranch,
+            worktreePath: activeThread.worktreePath,
+            plainProjectBaseBranch: readWorktreeBaseBranch(activeProject),
+            startFromOrigin,
+            worktreeRepositories,
+            messageText: snapshot.messageText,
+            title: deriveComposerSendTitle(snapshot, m),
+            modelSelection: createModelSelection(
+              ctxSelectedModelSelection.instanceId,
+              ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
+              ctxSelectedModelSelection.options,
+            ),
+            runtimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            createdAt: activeThread.createdAt,
+            group: sendGroup,
+          },
+          {
+            m,
+            setThreadError,
+            hasDraftChanged: () =>
+              !isolateDirectAnnotationDraft &&
+              ((isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true) ||
+                composerDraftContentChanged(
+                  draftAtRecipientSend,
+                  useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+                )),
+            refreshLocalStatus: (cwd) => {
+              sendInFlightRef.current = true;
+              return refreshLocalStatus({
+                environmentId,
+                input: { cwd, omitResult: false },
+              }).finally(() => {
+                sendInFlightRef.current = false;
+              });
+            },
+            approveWorktreeLayout: () => {
+              sendInFlightRef.current = true;
+              const showsWait = isCurrentRouteThread();
+              if (showsWait) {
+                beginLocalDispatch({
+                  preparingWorktree: true,
+                  submissionIntent:
+                    submissionIntent === "background" && !isLocalDraftThread
+                      ? "foreground"
+                      : submissionIntent,
+                });
+              }
+              return ensureWorktreeLayoutApproved({
+                environmentId,
+                projectId: activeProject.id,
+                projectTitle: activeProject.title,
+              }).finally(() => {
+                sendInFlightRef.current = false;
+                if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
+              });
+            },
+            beginWorktreeSetup: isCurrentRouteThread() ? beginWorktreeSetup : undefined,
+            prepareAttachments: async () => {
+              if (usesUploads) startDraftAttachmentUploads(snapshot.attachments);
+              return prepareTurnAttachments({
+                environmentId,
+                attachments: snapshot.attachments,
+                usesAttachmentUploads: usesUploads,
+                draftTarget: composerDraftTarget,
+              });
+            },
+            launchThread: ({ environmentId: targetEnvId, input: launchInput }) =>
+              launchRecipientThread({
+                environmentId: targetEnvId,
+                input: launchInput,
+              }),
+            deleteUnusedThread: (unusedThreadId) =>
+              deleteServerThread({
+                environmentId,
+                input: { threadId: unusedThreadId, onlyIfUnused: true },
+              }),
+          },
+        );
+        if (bootstrapped.status === "aborted") {
+          return null;
+        }
+        const preparedAttachments = bootstrapped.attachments;
+        const attachmentIds = boundAttachmentIds(preparedAttachments, snapshot.attachments);
+        const context = buildMessageContext({
+          terminalContexts: snapshot.terminalContexts,
+          reviewComments: snapshot.reviewComments,
+          previewAnnotations: snapshot.previewAnnotations,
+          threadContexts: snapshot.threadContexts,
+          environmentContexts: snapshot.environmentContexts,
+          replyTo,
+          attachments: snapshot.attachments.map((attachment, index) => ({
+            attachment,
+            attachmentId: attachmentIds[index]!,
+          })),
+        });
+        return {
+          originThreadId: activeThread.id,
+          text: snapshot.messageText,
+          attachments: preparedAttachments,
+          context,
+          onSendFailed: () => bootstrapped.rollbackOnSendFailure(),
+          clearSubmittedDraft: () => {
+            if (!isolateDirectAnnotationDraft) {
+              clearComposerDraftContent(composerDraftTarget);
+              if (currentRouteThreadKeyRef.current === routeThreadKey) {
+                promptRef.current = "";
+                composerRef.current?.resetCursorState();
+              }
+            }
+            if (usesUploads) {
+              releaseDraftAttachments(snapshot.attachments);
+            }
+            for (const image of snapshot.images) {
+              if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
+            }
+            if (checkoutPullRequestUrl) {
+              linkCheckoutPullRequest(
+                scopeThreadRef(environmentId, activeThread.id),
+                checkoutPullRequestUrl,
+              );
+            }
+            bootstrapped.finalizeDraftPromotion();
+          },
+        };
+      },
+      navigate: (options) => navigate(options),
+    });
+    if (recipientHandled) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
@@ -1114,8 +1334,14 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewCommentsSnapshot,
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
-      messageText: messageTextForSend,
+      messageText: rawMessageTextForSend,
     } = sendSnapshot;
+    const inlineRecipientMentions = prepareInlineProductRecipientMentions({
+      environmentId,
+      threadId: threadIdForSend,
+      prompt: rawMessageTextForSend,
+    });
+    const messageTextForSend = inlineRecipientMentions.prompt;
     let projectIsGitRepo = knownIsGitRepo;
     if (
       knownIsGitRepo === undefined &&
@@ -1234,8 +1460,8 @@ export function useComposerSend(input: ComposerSendInput) {
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
-    const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
-      buildMessageContext({
+    const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) => {
+      const baseContext = buildMessageContext({
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
         previewAnnotations: composerPreviewAnnotationsSnapshot,
@@ -1247,6 +1473,12 @@ export function useComposerSend(input: ComposerSendInput) {
           attachmentId: attachmentIds[index] ?? attachment.id,
         })),
       });
+      if (inlineRecipientMentions.contextRecords.length === 0) return baseContext;
+      return {
+        version: 1 as const,
+        records: [...(baseContext?.records ?? []), ...inlineRecipientMentions.contextRecords],
+      };
+    };
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );

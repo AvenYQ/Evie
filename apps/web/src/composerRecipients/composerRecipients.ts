@@ -1,25 +1,73 @@
 import type { NavigateOptions } from "@tanstack/react-router";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { getMessages, msg, useGT } from "gt-react";
+import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  createEnvironmentRpcCommand,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  CommandId,
+  ORCHESTRATION_V2_WS_METHODS,
+  type ChatAttachment,
+  type EnvironmentId,
+  type ModelSelection,
+  type OrchestrationMessageContext,
+  type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2ThreadLaunchResult,
+  type ProjectId,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+  type ScopedThreadRef,
+  type ThreadGroup,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
+import { getMessages, msg, type M, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { createElement, useSyncExternalStore } from "react";
 
 import type { ChatComposerHandle } from "../components/chat/ChatComposer";
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import type { ComposerCommandItem } from "../components/chat/ComposerCommandMenu";
+import { planComposerTurn } from "../components/ChatView.logic";
 import { errorToastDescription } from "../components/errors/ErrorDetails";
 import { toastManager } from "../components/ui/toast";
 import { stackedThreadToast } from "../components/ui/toastHelpers";
-import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
-import { filterTerminalContextsWithText } from "../lib/terminalContext";
+import {
+  clearBackgroundDraftSubmissionByRef,
+  finalizePromotedDraftThreadByRef,
+  markPromotedDraftThreadByRef,
+  restoreFailedDraftThread,
+  type DraftId,
+  type DraftSessionState,
+  type DraftThreadEnvMode,
+} from "../composerDraftStore";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { newMessageId, newThreadId, randomUUID } from "../lib/utils";
 import { WEB_PRODUCT } from "../product/productEntry";
 import type { ExperimentalWebComposerRecipient } from "../product/WebFeature";
+import type { ensureWorktreeLayoutApproved } from "../worktreeLayoutApproval";
 import {
+  BOT_MENTION_CONTEXT_KIND,
   type ComposerRecipientMessage,
+  hasNonContextRecipientText,
   matchComposerRecipients,
   parseComposerRecipientMessage,
+  prepareInlineComposerRecipientMentions,
+  type PreparedInlineRecipientMentions,
   withoutComposerRecipientChats,
 } from "./composerRecipients.logic";
+
+export { BOT_MENTION_CONTEXT_KIND };
+
+export const launchComposerRecipientThreadCommand = createEnvironmentRpcCommand(
+  connectionAtomRuntime,
+  {
+    label: "environment-data:orchestration:composer-recipient-launch-thread",
+    tag: ORCHESTRATION_V2_WS_METHODS.launchThread,
+  },
+);
 
 const EMPTY_RECIPIENTS: ReadonlyArray<ExperimentalWebComposerRecipient> = [];
 
@@ -27,7 +75,7 @@ const EMPTY_RECIPIENTS: ReadonlyArray<ExperimentalWebComposerRecipient> = [];
  * Who the composer of `threadId` can address with `@`, from every product feature, with ids
  * no other feature uses. A feature that fails to answer adds nobody.
  */
-function productComposerRecipients(
+export function productComposerRecipients(
   environmentId: EnvironmentId,
   threadId: ThreadId | null,
 ): ReadonlyArray<ExperimentalWebComposerRecipient> {
@@ -98,19 +146,28 @@ const composerRecipientsAt = (
   _revision: number,
 ) => productComposerRecipients(environmentId, threadId);
 
-function composerRecipientItems(
+export function composerRecipientItems(
   recipients: ReadonlyArray<ExperimentalWebComposerRecipient>,
   query: string,
+  gt: ReturnType<typeof useGT>,
 ): ComposerCommandItem[] {
-  return matchComposerRecipients(recipients, query).map((recipient) => ({
-    id: `recipient:${recipient.id}`,
-    type: "recipient",
-    recipientId: recipient.id,
-    name: recipient.name,
-    icon: recipient.icon,
-    label: recipient.name,
-    description: recipient.description,
-  }));
+  return matchComposerRecipients(recipients, query).map((recipient) => {
+    const description =
+      recipient.agentId !== undefined
+        ? recipient.role
+          ? gt`${{ role: recipient.role }} · Start message to summon · mention to delegate`
+          : gt`Start message to summon · mention to delegate`
+        : recipient.description;
+    return {
+      id: `recipient:${recipient.id}`,
+      type: "recipient",
+      recipientId: recipient.id,
+      name: recipient.name,
+      icon: recipient.icon,
+      label: recipient.name,
+      description,
+    };
+  });
 }
 
 /** Keeps the upstream `@` menu hook to two lines: recipient items and thread filtering. */
@@ -118,22 +175,39 @@ export function useComposerRecipientMenu(
   environmentId: EnvironmentId,
   activeThreadId: ThreadId | null,
 ) {
+  const gt = useGT();
   const recipients = useProductComposerRecipients(environmentId, activeThreadId);
   return {
     items: (query: string, enabled: boolean): ComposerCommandItem[] =>
-      enabled ? composerRecipientItems(recipients, query) : [],
+      enabled ? composerRecipientItems(recipients, query, gt) : [],
     filterThreads: <S extends { readonly environmentId: string; readonly id: string }>(
       shells: ReadonlyArray<S>,
     ) => withoutComposerRecipientChats(shells, environmentId, recipients),
   };
 }
 
+/**
+ * Rewrites mid-sentence `@Bot` mentions in an outgoing main-agent prompt into structured
+ * `bot-mention` inline context references + `UnknownContextRecord` entries (`bot_delegate` hint).
+ */
+export function prepareInlineProductRecipientMentions(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+  readonly prompt: string;
+  readonly reservedContextIds?: Iterable<string> | undefined;
+  readonly recipientsOverride?: ReadonlyArray<ExperimentalWebComposerRecipient> | undefined;
+}): PreparedInlineRecipientMentions<ExperimentalWebComposerRecipient> {
+  const recipients =
+    input.recipientsOverride ?? productComposerRecipients(input.environmentId, input.threadId);
+  return prepareInlineComposerRecipientMentions(input.prompt, recipients, input.reservedContextIds);
+}
+
 const NO_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 /**
- * The composer line that says, before sending, that the message goes to a recipient instead of
- * the open chat, or that it names more than one and goes to none. `enabled` is false where a
- * send never reroutes, such as while answering a question.
+ * The composer line that says, before sending, that a leading `@Bot` message summons that bot
+ * directly here as a subagent instead of disturbing the main chat, or warns when multiple bots
+ * are chained at the opening.
  */
 export function useComposerRecipientBanner(
   environmentId: EnvironmentId,
@@ -170,39 +244,331 @@ export function useComposerRecipientBanner(
   ];
 }
 
-/** Attachments, context or a reply that a text-only message would lose. */
-function draftHasContext(
-  context: ReturnType<ChatComposerHandle["getSendContext"]>,
-  draftTarget: ComposerThreadTarget,
-) {
-  return (
-    context.images.length > 0 ||
-    context.files.length > 0 ||
-    filterTerminalContextsWithText(context.terminalContexts).length > 0 ||
-    context.previewAnnotations.length > 0 ||
-    context.reviewComments.length > 0 ||
-    context.threadContexts.length > 0 ||
-    context.environmentContexts.length > 0 ||
-    Boolean(useComposerDraftStore.getState().getComposerDraft(draftTarget)?.replyTo)
-  );
+export interface PreparedComposerRecipientSendPayload {
+  readonly originThreadId: ThreadId;
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly clearSubmittedDraft: () => void;
+  readonly onSendFailed?: ((error: unknown) => Promise<void> | void) | undefined;
+}
+
+export interface ComposerRecipientDraftBootstrapRequest {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly isLocalDraftThread: boolean;
+  readonly isServerThread: boolean;
+  readonly activeMessageCount: number;
+  readonly sendQueuesBehindSetup: boolean;
+  readonly draftId: DraftId | null;
+  readonly draftThread: DraftSessionState | null;
+  readonly project: {
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot: string;
+  };
+  readonly isScratchProject: boolean;
+  readonly knownIsGitRepo: boolean | undefined;
+  readonly worktreeLaunchWithoutBaseRef: boolean;
+  readonly sendEnvMode: DraftThreadEnvMode;
+  readonly activeThreadBranch: string | null;
+  readonly worktreePath: string | null;
+  readonly plainProjectBaseBranch?: string | undefined;
+  readonly startFromOrigin: boolean;
+  readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
+  readonly messageText: string;
+  readonly title: string;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly createdAt: string;
+  readonly group?: ThreadGroup | undefined;
+}
+
+export interface ComposerRecipientThreadLaunchCall {
+  readonly environmentId: EnvironmentId;
+  readonly createdAt: string;
+  readonly input: OrchestrationV2ThreadLaunchInput;
+}
+
+export type RecipientCommandOutcome<A> =
+  | { readonly _tag: "Success"; readonly value: A }
+  | { readonly _tag: "Failure"; readonly cause: Cause.Cause<unknown> };
+
+export interface ComposerRecipientDraftBootstrapDeps {
+  readonly m: M;
+  readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
+  readonly hasDraftChanged: () => boolean;
+  readonly refreshLocalStatus: (
+    cwd: string,
+  ) => Promise<RecipientCommandOutcome<{ readonly isRepo: boolean } | { readonly omitted: true }>>;
+  readonly approveWorktreeLayout: () => Promise<
+    Awaited<ReturnType<typeof ensureWorktreeLayoutApproved>>
+  >;
+  readonly beginWorktreeSetup?:
+    | ((
+        thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null,
+        checkingProject?: boolean,
+      ) => (() => void) | void)
+    | undefined;
+  readonly prepareAttachments: () => Promise<ReadonlyArray<ChatAttachment>>;
+  readonly launchThread: (
+    call: ComposerRecipientThreadLaunchCall,
+  ) => Promise<RecipientCommandOutcome<OrchestrationV2ThreadLaunchResult>>;
+  readonly deleteUnusedThread?: ((threadId: ThreadId) => Promise<unknown>) | undefined;
+  readonly markPromotedDraftThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  readonly restoreFailedDraft?:
+    | ((draftId: DraftId, draftThread: DraftSessionState, nextThreadId: ThreadId) => void)
+    | undefined;
+  readonly clearBackgroundDraftSubmission?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  readonly finalizePromotedDraftThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  readonly allocateThreadId?: (() => ThreadId) | undefined;
+  readonly allocateCommandId?: (() => CommandId) | undefined;
+}
+
+export type ComposerRecipientDraftBootstrapOutcome =
+  | { readonly status: "aborted" }
+  | {
+      readonly status: "ready";
+      readonly attachments: ReadonlyArray<ChatAttachment>;
+      readonly finalizeDraftPromotion: () => void;
+      readonly rollbackOnSendFailure: () => Promise<void>;
+    };
+
+/**
+ * Prepares worktree validation/bootstrap and draft promotion for a leading `@Bot` dispatch so
+ * "New worktree" drafts never silently fall back to the main checkout (`worktreePath: null`) and
+ * failed launches or dispatches cleanly restore the draft and its attachments for retry.
+ */
+export async function bootstrapComposerRecipientDraftThread(
+  request: ComposerRecipientDraftBootstrapRequest,
+  deps: ComposerRecipientDraftBootstrapDeps,
+): Promise<ComposerRecipientDraftBootstrapOutcome> {
+  const { m } = deps;
+  let projectIsGitRepo = request.knownIsGitRepo;
+  if (
+    request.knownIsGitRepo === undefined &&
+    !request.worktreeLaunchWithoutBaseRef &&
+    request.sendEnvMode === "worktree" &&
+    !request.activeThreadBranch &&
+    !request.worktreePath &&
+    !request.isScratchProject
+  ) {
+    projectIsGitRepo = true;
+    const status = await deps.refreshLocalStatus(request.project.workspaceRoot);
+    if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
+      projectIsGitRepo = false;
+    }
+    if (deps.hasDraftChanged()) {
+      deps.setThreadError(
+        request.threadId,
+        m(msg("Draft changed while preparing this message. Review it and send again.")),
+      );
+      return { status: "aborted" };
+    }
+  }
+
+  const { missingWorktreeBaseBranch, baseBranchForWorktree } = planComposerTurn({
+    messageText: request.messageText,
+    sendQueuesBehindSetup: request.sendQueuesBehindSetup,
+    isServerThread: request.isServerThread,
+    activeMessageCount: request.activeMessageCount,
+    sendEnvMode: request.sendEnvMode,
+    worktreePath: request.worktreePath,
+    activeThreadBranch: request.activeThreadBranch,
+    projectIsGitRepo,
+    plainProjectBaseBranch: request.plainProjectBaseBranch,
+    isScratchProject: request.isScratchProject,
+    resumeCompactionTokens: null,
+    keepFullHistory: true,
+    phase: "ready",
+    dispatchMode: "auto",
+    freshContext: false,
+  });
+
+  if (missingWorktreeBaseBranch) {
+    deps.setThreadError(
+      request.threadId,
+      m(msg("Select a base branch before sending in New worktree mode.")),
+    );
+    return { status: "aborted" };
+  }
+
+  const prepareWorktree = baseBranchForWorktree !== null;
+  if (prepareWorktree) {
+    const layoutApproval = await deps.approveWorktreeLayout();
+    if (layoutApproval.status === "cancelled") {
+      return { status: "aborted" };
+    }
+    if (layoutApproval.status === "blocked") {
+      deps.setThreadError(request.threadId, layoutApproval.message);
+      return { status: "aborted" };
+    }
+    if (deps.hasDraftChanged()) {
+      deps.setThreadError(
+        request.threadId,
+        m(msg("Draft changed while preparing this message. Review it and send again.")),
+      );
+      return { status: "aborted" };
+    }
+  }
+
+  deps.setThreadError(request.threadId, null);
+  const attachments = await deps.prepareAttachments();
+  if (deps.hasDraftChanged()) {
+    deps.setThreadError(
+      request.threadId,
+      m(msg("Draft changed while preparing this message. Review it and send again.")),
+    );
+    return { status: "aborted" };
+  }
+
+  if (!request.isLocalDraftThread && !prepareWorktree) {
+    return {
+      status: "ready",
+      attachments,
+      finalizeDraftPromotion: () => undefined,
+      rollbackOnSendFailure: async () => undefined,
+    };
+  }
+
+  const markPromoted = deps.markPromotedDraftThread ?? markPromotedDraftThreadByRef;
+  const restoreFailed = deps.restoreFailedDraft ?? restoreFailedDraftThread;
+  const clearBackground =
+    deps.clearBackgroundDraftSubmission ?? clearBackgroundDraftSubmissionByRef;
+  const finalizePromoted = deps.finalizePromotedDraftThread ?? finalizePromotedDraftThreadByRef;
+  const allocateThreadId = deps.allocateThreadId ?? newThreadId;
+  const allocateCommandId = deps.allocateCommandId ?? (() => CommandId.make(randomUUID()));
+  const draftRef = scopeThreadRef(request.environmentId, request.threadId);
+
+  if (request.isLocalDraftThread) {
+    markPromoted(draftRef);
+  }
+  const finishProjectCheck = prepareWorktree
+    ? deps.beginWorktreeSetup?.(
+        { environmentId: request.environmentId, threadId: request.threadId },
+        baseBranchForWorktree === undefined && !request.sendQueuesBehindSetup,
+      )
+    : undefined;
+
+  const workspaceStrategy: OrchestrationV2ThreadLaunchInput["workspaceStrategy"] = prepareWorktree
+    ? {
+        type: "worktree" as const,
+        ...(baseBranchForWorktree === undefined
+          ? request.plainProjectBaseBranch
+            ? { plainProjectBaseRef: request.plainProjectBaseBranch }
+            : {}
+          : { baseRef: baseBranchForWorktree }),
+        ...(request.startFromOrigin ? { startFromOrigin: true } : {}),
+        ...(request.worktreeRepositories ? { repositories: request.worktreeRepositories } : {}),
+      }
+    : request.worktreePath
+      ? {
+          type: "existing_worktree" as const,
+          worktreePath: request.worktreePath,
+          ...(request.activeThreadBranch === null ? {} : { branch: request.activeThreadBranch }),
+        }
+      : {
+          type: "root" as const,
+          ...(request.activeThreadBranch === null ? {} : { branch: request.activeThreadBranch }),
+        };
+
+  const title = request.title.trim() || "New thread";
+  const launchedOutcome = await settlePromise(() =>
+    deps.launchThread({
+      environmentId: request.environmentId,
+      createdAt: request.createdAt,
+      input: {
+        commandId: allocateCommandId(),
+        creationSource: "web",
+        threadId: request.threadId,
+        ...(request.isLocalDraftThread ? {} : { reuseExistingThread: true }),
+        projectId: request.project.id,
+        title,
+        modelSelection: request.modelSelection,
+        runtimeMode: request.runtimeMode,
+        interactionMode: request.interactionMode,
+        workspaceStrategy,
+        ...(request.isLocalDraftThread && request.group ? { group: request.group } : {}),
+      },
+    }),
+  ).finally(() => {
+    finishProjectCheck?.();
+  });
+
+  const launchFailure =
+    launchedOutcome._tag === "Failure"
+      ? launchedOutcome
+      : launchedOutcome.value._tag === "Failure"
+        ? launchedOutcome.value
+        : null;
+
+  if (launchFailure !== null) {
+    const failureError = squashAtomCommandFailure(launchFailure);
+    if (prepareWorktree) {
+      deps.beginWorktreeSetup?.(null);
+    }
+    if (request.isLocalDraftThread) {
+      if (request.draftId && request.draftThread) {
+        restoreFailed(
+          request.draftId,
+          request.draftThread,
+          wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
+            ? allocateThreadId()
+            : request.threadId,
+        );
+      }
+      clearBackground(draftRef);
+    }
+    throw failureError instanceof Error ? failureError : new Error(String(failureError));
+  }
+
+  return {
+    status: "ready",
+    attachments,
+    finalizeDraftPromotion: () => {
+      if (request.isLocalDraftThread) {
+        finalizePromoted(draftRef);
+      }
+    },
+    rollbackOnSendFailure: async () => {
+      if (prepareWorktree) {
+        deps.beginWorktreeSetup?.(null);
+      }
+      if (request.isLocalDraftThread) {
+        if (request.draftId && request.draftThread) {
+          restoreFailed(request.draftId, request.draftThread, allocateThreadId());
+        }
+        clearBackground(draftRef);
+        await deps.deleteUnusedThread?.(request.threadId).catch(() => undefined);
+      }
+    },
+  };
 }
 
 const sendingThreads = new Set<string>();
 
 /**
- * Sends the message to its recipient instead of the open chat, and says where it went when the
- * reply does not come back here. It resolves false, keeping the draft, when nothing was sent.
+ * Dispatches a leading `@Bot` message directly (supporting images, files, terminal context, and
+ * preview annotations) instead of sending to the main agent. Resolves false, keeping the draft,
+ * when nothing was sent.
  */
-async function sendComposerRecipientMessage(input: {
+export async function sendComposerRecipientMessage(input: {
   readonly sendKey: string;
   readonly message: ComposerRecipientMessage<ExperimentalWebComposerRecipient>;
-  readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
-  readonly draftTarget: ComposerThreadTarget;
+  readonly originThreadId: ThreadId;
+  readonly hasAttachmentsOrContext: boolean;
+  readonly preparePayload?:
+    | ((strippedText: string) => Promise<PreparedComposerRecipientSendPayload | null>)
+    | undefined;
   readonly navigate: (options: NavigateOptions) => Promise<void>;
+  readonly resolveMessages?: (() => Promise<Awaited<ReturnType<typeof getMessages>>>) | undefined;
+  readonly addToast?: typeof toastManager.add | undefined;
 }): Promise<boolean> {
-  const m = await getMessages();
+  const m = await (input.resolveMessages ?? getMessages)();
+  const addToast = input.addToast ?? ((toast) => toastManager.add(toast));
   if (sendingThreads.has(input.sendKey)) {
-    toastManager.add(
+    addToast(
       stackedThreadToast({
         type: "info",
         title: m(msg("Sending previous message")),
@@ -213,7 +579,7 @@ async function sendComposerRecipientMessage(input: {
   }
   if ("recipients" in input.message) {
     const names = input.message.recipients.map((recipient) => `@${recipient.name}`).join(", ");
-    toastManager.add(
+    addToast(
       stackedThreadToast({
         type: "warning",
         title: m(msg("Mention one bot per message")),
@@ -224,18 +590,8 @@ async function sendComposerRecipientMessage(input: {
   }
   const { recipient, text } = input.message;
   const mention = `@${recipient.name}`;
-  if (draftHasContext(input.sendContext, input.draftTarget)) {
-    toastManager.add(
-      stackedThreadToast({
-        type: "warning",
-        title: m(msg`Messages to ${{ mention }} take text only`),
-        description: m(msg("Remove the attachments and context, then send it again.")),
-      }),
-    );
-    return false;
-  }
-  if (text === "") {
-    toastManager.add(
+  if (!hasNonContextRecipientText(text) && !input.hasAttachmentsOrContext) {
+    addToast(
       stackedThreadToast({
         type: "warning",
         title: m(msg`Write a message after ${{ mention }}`),
@@ -245,10 +601,34 @@ async function sendComposerRecipientMessage(input: {
   }
   sendingThreads.add(input.sendKey);
   let repliesHere = false;
+  let prepared: PreparedComposerRecipientSendPayload | null = null;
   try {
-    ({ repliesHere } = await recipient.send(text));
+    prepared = input.preparePayload
+      ? await input.preparePayload(text)
+      : {
+          originThreadId: input.originThreadId,
+          text,
+          attachments: [] as ReadonlyArray<ChatAttachment>,
+          context: undefined,
+          clearSubmittedDraft: () => undefined,
+        };
+    if (prepared === null) return false;
+    ({ repliesHere } = await recipient.send({
+      text: prepared.text,
+      originThreadId: prepared.originThreadId,
+      messageId: newMessageId(),
+      ...(prepared.attachments.length > 0 ? { attachments: prepared.attachments } : {}),
+      ...(prepared.context !== undefined ? { context: prepared.context } : {}),
+    }));
   } catch (error) {
-    toastManager.add(
+    if (prepared?.onSendFailed) {
+      try {
+        await prepared.onSendFailed(error);
+      } catch {
+        // Keep the original dispatch error visible to the user.
+      }
+    }
+    addToast(
       stackedThreadToast({
         type: "error",
         title: m(msg`Couldn't send to ${{ mention }}`),
@@ -259,9 +639,10 @@ async function sendComposerRecipientMessage(input: {
   } finally {
     sendingThreads.delete(input.sendKey);
   }
-  // The chat shows the message and, later, the reply.
+  prepared.clearSubmittedDraft();
+  // The chat shows the Bot subagent card directly in the timeline.
   if (repliesHere) return true;
-  toastManager.add(
+  addToast(
     stackedThreadToast({
       type: "success",
       title: m(msg`Sent to ${{ mention }}`),
@@ -276,8 +657,9 @@ async function sendComposerRecipientMessage(input: {
 }
 
 /**
- * Handles sending to a mentioned recipient from the composer. Returns true when the send was
- * intercepted (sent or refused with a toast), so the caller does not send to the open chat.
+ * Handles sending to a leading `@Bot` recipient from the composer. Returns true when the send was
+ * intercepted (dispatched or refused with a toast), so the caller does not send to the main agent.
+ * Mid-sentence `@Bot` mentions return false so the main agent receives and orchestrates them.
  */
 export async function trySendComposerRecipient(input: {
   readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]> | null | undefined;
@@ -285,35 +667,34 @@ export async function trySendComposerRecipient(input: {
   readonly prompt: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly draftTarget: ComposerThreadTarget;
-  readonly routeThreadKey: string;
-  readonly currentRouteThreadKeyRef: { readonly current: string | null };
-  readonly promptRef: { current: string };
-  readonly composerRef: { readonly current: ChatComposerHandle | null };
-  readonly setPrompt: (target: ComposerThreadTarget, prompt: string) => void;
+  readonly hasAttachmentsOrContext?: boolean | undefined;
+  readonly preparePayload?:
+    | ((strippedText: string) => Promise<PreparedComposerRecipientSendPayload | null>)
+    | undefined;
+  readonly onDefaultClearDraft?: (() => void) | undefined;
   readonly navigate: (options: NavigateOptions) => Promise<void>;
+  readonly recipientsOverride?: ReadonlyArray<ExperimentalWebComposerRecipient> | undefined;
+  readonly resolveMessages?: (() => Promise<Awaited<ReturnType<typeof getMessages>>>) | undefined;
+  readonly addToast?: typeof toastManager.add | undefined;
 }): Promise<boolean> {
   if (!input.sendContext || input.blocked) return false;
   const message = parseComposerRecipientMessage(
     input.prompt,
-    productComposerRecipients(input.environmentId, input.threadId),
+    input.recipientsOverride ?? productComposerRecipients(input.environmentId, input.threadId),
   );
   if (message === null) return false;
   const sent = await sendComposerRecipientMessage({
     sendKey: `${input.environmentId}:${input.threadId}`,
     message,
-    sendContext: input.sendContext,
-    draftTarget: input.draftTarget,
+    originThreadId: input.threadId,
+    hasAttachmentsOrContext: input.hasAttachmentsOrContext ?? false,
+    preparePayload: input.preparePayload,
     navigate: input.navigate,
+    resolveMessages: input.resolveMessages,
+    addToast: input.addToast,
   });
-  if (
-    sent &&
-    input.currentRouteThreadKeyRef.current === input.routeThreadKey &&
-    input.promptRef.current === input.prompt
-  ) {
-    input.promptRef.current = "";
-    input.setPrompt(input.draftTarget, "");
-    input.composerRef.current?.resetCursorState();
+  if (sent && !input.preparePayload) {
+    input.onDefaultClearDraft?.();
   }
   return true;
 }

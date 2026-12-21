@@ -3271,28 +3271,41 @@ const makeTaskRepository = Effect.gen(function* () {
   const appendEvent: TaskRepositoryShape["appendEvent"] = (input) =>
     sql
       .withTransaction(
-        sql`SELECT 1 FROM tasks WHERE id = ${input.taskId}`.pipe(
-          Effect.flatMap((rows) =>
-            rows.length === 0
-              ? Effect.fail(
-                  toTaskPersistenceSqlError("TaskRepository.appendEvent:get")("Task not found"),
-                )
-              : Effect.void,
-          ),
-          Effect.andThen(insertTaskEvent(input)),
-          Effect.andThen(getTaskEventRow({ id: input.id })),
-          Effect.flatMap(
-            Option.match({
-              onNone: () =>
-                Effect.fail(
-                  toTaskPersistenceSqlError("TaskRepository.appendEvent:reload")("Event not found"),
-                ),
-              onSome: Effect.succeed,
-            }),
-          ),
-        ),
+        Effect.gen(function* () {
+          const rows = yield* sql`SELECT 1 FROM tasks WHERE id = ${input.taskId}`;
+          if (rows.length === 0) {
+            return yield* toTaskPersistenceSqlError("TaskRepository.appendEvent:get")(
+              "Task not found",
+            );
+          }
+          const existing = yield* getTaskEventRow({ id: input.id });
+          yield* insertTaskEvent(input);
+          const reloaded = yield* getTaskEventRow({ id: input.id });
+          if (Option.isNone(reloaded)) {
+            return yield* toTaskPersistenceSqlError("TaskRepository.appendEvent:reload")(
+              "Event not found",
+            );
+          }
+          return { event: reloaded.value, inserted: Option.isNone(existing) };
+        }),
       )
       .pipe(
+        Effect.tap(({ inserted }) =>
+          inserted && input.kind === "task.agent-not-started"
+            ? Effect.gen(function* () {
+                const change: PendingTaskChange = {
+                  taskIds: [input.taskId],
+                  rootThreadIds: [],
+                  listChanged: false,
+                  runsChanged: true,
+                };
+                const batch = yield* TaskChangeBatch;
+                if (batch?.owner === events) batch.events.push(change);
+                else yield* publishChange(change);
+              })
+            : Effect.void,
+        ),
+        Effect.map(({ event }) => event),
         Effect.mapError(
           toSqlOrDecodeError(
             "TaskRepository.appendEvent:query",
@@ -4184,6 +4197,7 @@ const makeTaskRepository = Effect.gen(function* () {
     claimAutomationSlot,
     completeAutomationRun,
     searchAutomationRuns,
+    notifyAgentsChanged: agentsChanged,
   } satisfies TaskRepositoryShape;
 });
 

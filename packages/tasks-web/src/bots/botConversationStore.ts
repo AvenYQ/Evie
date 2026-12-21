@@ -5,10 +5,19 @@ import type { Bot } from "@t3tools/tasks-contracts/v1";
 
 export type BotConversationDirection = "outgoing" | "incoming";
 
+export interface PendingBotTaskBrief {
+  readonly taskId?: string | undefined;
+  readonly title: string;
+  readonly description: string | null;
+  readonly statusLabel: string;
+  readonly blockedReason?: string | null | undefined;
+  readonly updatedAt?: string | null | undefined;
+}
+
 export interface ActiveBotConversation {
   readonly environmentId: EnvironmentId;
   readonly hostThreadId: ThreadId;
-  readonly targetThreadId: ThreadId;
+  readonly targetThreadId: ThreadId | null;
   readonly currentBot: Bot;
   readonly peerBot: Bot | null;
   readonly peerName: string;
@@ -18,6 +27,16 @@ export interface ActiveBotConversation {
    * - `"incoming"`: `peerBot` sent instructions (`user_message`) and `currentBot` replied (`assistant_message`).
    */
   readonly direction?: BotConversationDirection | undefined;
+  /**
+   * Read-only task brief shown when a delegated task has not yet spawned a run thread
+   * (`targetThreadId === null`), so opening the card never hijacks a main Bot chat.
+   */
+  readonly pendingTaskBrief?: PendingBotTaskBrief | null | undefined;
+  /**
+   * Whitelisted origin thread IDs when viewing an incoming direct-message conversation on a
+   * permanent Bot main chat (e.g. a peer Bot's permanent chat plus its background task run threads).
+   */
+  readonly allowedOriginThreadIds?: ReadonlyArray<ThreadId> | null | undefined;
 }
 
 const listeners = new Set<() => void>();

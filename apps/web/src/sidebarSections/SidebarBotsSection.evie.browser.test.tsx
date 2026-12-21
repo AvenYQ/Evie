@@ -3,8 +3,14 @@
  * avatars, centered prominent Pinned Bots stage, custom collapsible groups, sectionOpenStore
  * persistence, and slim icon-rail compact visibility.
  */
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { TaskAgentId, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -511,5 +517,385 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(
       busyRow.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
     ).toBe("working");
+  });
+
+  it("activates 3D working state + queue count badge for background runs, unread done dot for finished runs, and attention state for notStartedTask", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      resetBotAvatarProximityForTests();
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      resetBotOrganizationCacheForTests();
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    const envId = EnvironmentId.make("local");
+    const workingBgBot: Bot = {
+      ...makeBot({
+        id: "bot:octo-bg",
+        name: "八爪码农·小章鱼",
+        threadId: "thread-octo-bg",
+        projectId: "proj-alpha",
+        engine: "openbot-fluffy",
+        icon: "shield",
+        latestTaskRunStatus: "running",
+      }),
+      openTaskCount: 3,
+    };
+    const doneBgBot: Bot = {
+      ...makeBot({
+        id: "bot:owl-done",
+        name: "鹰眼挑刺·猫头鹰",
+        threadId: "thread-owl-done",
+        projectId: "proj-alpha",
+        engine: "openbot-glass",
+        icon: "cloud",
+      }),
+      latestTaskRun: {
+        threadId: ThreadId.make("thread-owl-done-run"),
+        status: "completed",
+        completedAt: IsoDateTime.make("2026-12-21T02:35:00.000Z"),
+      },
+      openTaskCount: 0,
+    };
+    const refusedBot: Bot = {
+      ...makeBot({
+        id: "bot:dino-refused",
+        name: "发版护航·小恐龙",
+        threadId: "thread-dino-refused",
+        projectId: "proj-alpha",
+        engine: "openbot-fluffy",
+        icon: "cat",
+      }),
+      openTaskCount: 1,
+      notStartedTask: {
+        taskId: TaskId.make("task-refused-1"),
+        title: "夜间发版校验",
+        reason:
+          "This is a bot, and this task's project is not one of its projects. Add the project in the bot's settings.",
+        at: IsoDateTime.make("2026-12-21T02:36:00.000Z"),
+      },
+    };
+
+    const useQuietThreadShellSpy = vi.mocked(useQuietThreadShell).mockReturnValue(null);
+    stack.defer(() => {
+      useQuietThreadShellSpy.mockRestore();
+    });
+
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({ pinnedKeys: [], groups: [] }),
+    );
+    resetBotOrganizationCacheForTests();
+
+    await using screen = await render(
+      <div style={{ width: 268 }}>
+        <SidebarProvider>
+          <TooltipProvider>
+            <BotsSection
+              lists={[
+                {
+                  environmentId: envId,
+                  bots: [workingBgBot, doneBgBot, refusedBot],
+                  loaded: true,
+                },
+              ]}
+            />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+      { locale: "zh", router: "/" },
+    );
+
+    const rows = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-bot-row"]'),
+    );
+    const octoRow = rows.find((el) => el.dataset.botId === workingBgBot.agent.id)!;
+    const owlRow = rows.find((el) => el.dataset.botId === doneBgBot.agent.id)!;
+    const dinoRow = rows.find((el) => el.dataset.botId === refusedBot.agent.id)!;
+
+    // 1. Background running task drives 3D working avatar + sky glow + spinning icon + `· +2` queue badge!
+    const octoAvatar = octoRow.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    expect(octoAvatar.dataset.avatarLive).toBe("true");
+    expect(octoAvatar.dataset.avatarState).toBe("working");
+    expect(octoRow.querySelector<HTMLElement>("[data-evie-bot-glow]")?.dataset.evieBotGlow).toBe(
+      "working",
+    );
+    expect(octoRow.querySelector('[data-status-icon-spinning="true"]')).not.toBeNull();
+    expect(octoRow.querySelector('[data-testid="sidebar-bot-queue-badge"]')?.textContent).toBe(
+      "· +2",
+    );
+
+    // 2. Unread completed background task drives happy 3D done avatar + emerald dot!
+    const owlAvatar = owlRow.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    expect(owlAvatar.dataset.avatarLive).toBe("true");
+    expect(owlAvatar.dataset.avatarState).toBe("done");
+    expect(owlRow.querySelector('[data-evie-bot-row-dot="done"]')).not.toBeNull();
+    expect(
+      owlRow.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
+    ).toBe("done");
+
+    // 3. Refused unstarted task drives amber attention status (`input`) instead of silently idling!
+    expect(dinoRow.querySelector('[data-evie-bot-row-dot="input"]')).not.toBeNull();
+    expect(
+      dinoRow.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
+    ).toBe("input");
+  });
+
+  it("preserves unread done status with +N queue count, counts +2 on busy main chat, shows · 2 on waiting queue, and keeps BotRow, PinnedBotTile, and CompactBotRailItem consistent", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      resetBotAvatarProximityForTests();
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      resetBotOrganizationCacheForTests();
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    const envId = EnvironmentId.make("local");
+    // Pinned Hero: unread completed background task + 2 queued tasks -> stays `done` (green dot) + `· +2`!
+    const unreadDoneWithQueueBot: Bot = {
+      ...makeBot({
+        id: "bot:owl-done-queued",
+        name: "鹰眼挑刺·猫头鹰",
+        threadId: "thread-owl-done-queued",
+        projectId: "proj-alpha",
+        engine: "openbot-glass",
+        icon: "cloud",
+      }),
+      latestTaskRun: {
+        threadId: ThreadId.make("thread-owl-done-queued-run"),
+        status: "completed",
+        completedAt: IsoDateTime.make("2026-12-21T03:00:00.000Z"),
+      },
+      openTaskCount: 2,
+    };
+    // Unpinned row 1: main chat busy (no active background task) + 2 queued tasks -> `working` + `· +2` (NOT `+1`)!
+    const busyChatWithQueueBot: Bot = {
+      ...makeBot({
+        id: "bot:whale-chat-busy",
+        name: "项目经理·小鲸鱼",
+        threadId: "thread-whale-chat-busy",
+        projectId: "proj-alpha",
+        engine: "openbot-fluffy",
+        icon: "cloud",
+      }),
+      openTaskCount: 2,
+    };
+    // Unpinned row 2: idle chat + 2 queued tasks -> `waiting` + `· 2`!
+    const waitingQueueBot: Bot = {
+      ...makeBot({
+        id: "bot:dino-waiting-queue",
+        name: "发版护航·小恐龙",
+        threadId: "thread-dino-waiting-queue",
+        projectId: "proj-alpha",
+        engine: "openbot-fluffy",
+        icon: "cat",
+      }),
+      openTaskCount: 2,
+    };
+
+    const busyMainChatShell = makeThreadFixture({
+      id: busyChatWithQueueBot.threadId,
+      environmentId: envId,
+      projectId: busyChatWithQueueBot.projectId,
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        status: "running",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-21T03:01:00.000Z",
+      },
+    });
+
+    const useQuietThreadShellSpy = vi
+      .mocked(useQuietThreadShell)
+      .mockImplementation((ref) =>
+        ref?.threadId === busyChatWithQueueBot.threadId ? busyMainChatShell : null,
+      );
+    stack.defer(() => {
+      useQuietThreadShellSpy.mockRestore();
+    });
+
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({
+        pinnedKeys: [`${envId}:${unreadDoneWithQueueBot.agent.id}`],
+        groups: [],
+      }),
+    );
+    resetBotOrganizationCacheForTests();
+
+    await using screen = await render(
+      <div style={{ width: 268 }}>
+        <SidebarProvider>
+          <TooltipProvider delay={0}>
+            <BotsSection
+              lists={[
+                {
+                  environmentId: envId,
+                  bots: [unreadDoneWithQueueBot, busyChatWithQueueBot, waitingQueueBot],
+                  loaded: true,
+                },
+              ]}
+            />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+      { locale: "zh", router: "/" },
+    );
+
+    // 1. PinnedBotTile (Hero): unread completed run stays `done` (emerald dot) and shows `· +2`.
+    const pinnedTile = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-bot-pinned-tile"]',
+    )!;
+    expect(pinnedTile).not.toBeNull();
+    expect(
+      pinnedTile.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
+    ).toBe("done");
+    expect(pinnedTile.querySelector(".bg-emerald-500")).not.toBeNull();
+    expect(pinnedTile.querySelector('[data-testid="sidebar-bot-queue-badge"]')?.textContent).toBe(
+      "· +2",
+    );
+
+    // 2. BotRow: busy main chat with 2 queued tasks shows `· +2`, and waiting queue shows `· 2`.
+    const rows = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-bot-row"]'),
+    );
+    const whaleRow = rows.find((el) => el.dataset.botId === busyChatWithQueueBot.agent.id)!;
+    const dinoWaitingRow = rows.find((el) => el.dataset.botId === waitingQueueBot.agent.id)!;
+
+    expect(
+      whaleRow.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
+    ).toBe("working");
+    expect(whaleRow.querySelector('[data-testid="sidebar-bot-queue-badge"]')?.textContent).toBe(
+      "· +2",
+    );
+
+    expect(
+      dinoWaitingRow
+        .querySelector('[data-testid="sidebar-row-status"]')
+        ?.getAttribute("data-status"),
+    ).toBe("waiting");
+    expect(
+      dinoWaitingRow.querySelector('[data-testid="sidebar-bot-queue-badge"]')?.textContent,
+    ).toBe("· 2");
+
+    // 3. Switch to compact rail and verify CompactBotRailItem preserves status dot + tooltip queue badge.
+    await act(() => {
+      setSidebarCompactForTests(true);
+    });
+    const compactPinned = screen.container.querySelector<HTMLElement>(
+      '[data-testid="compact-bot-pinned-item"]',
+    )!;
+    expect(compactPinned).not.toBeNull();
+    expect(compactPinned.querySelector(".bg-emerald-500")).not.toBeNull();
+
+    await page.elementLocator(compactPinned).hover();
+    await vi.waitFor(() => {
+      const badges = Array.from(
+        document.body.querySelectorAll<HTMLElement>('[data-testid="sidebar-bot-queue-badge"]'),
+      );
+      expect(badges.some((el) => el.textContent === "· +2")).toBe(true);
+    });
+  });
+
+  it("lights up 3D working animation + spinning blue halo during cross-project @Bot subagent runs and settles to done emerald dot on completion", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      resetBotAvatarProximityForTests();
+      setSidebarCompactForTests(false);
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    const envId = EnvironmentId.make("local");
+    const subagentThreadId = ThreadId.make("subagent-thread-ppt-review");
+    const runningSubagentBot: Bot = {
+      ...makeBot({
+        id: "bot:owl-subagent-live",
+        name: "鹰眼挑刺·猫头鹰",
+        threadId: "thread-owl-subagent-live",
+        projectId: "proj-owl-private",
+        engine: "openbot-glass",
+        icon: "cloud",
+      }),
+      activeSubagentThreadIds: [subagentThreadId],
+      activeTaskRunThreadIds: [subagentThreadId],
+      latestTaskRun: {
+        threadId: subagentThreadId,
+        status: "running",
+        completedAt: null,
+      },
+    };
+
+    await using screen = await render(
+      <div style={{ width: 268 }}>
+        <SidebarProvider>
+          <TooltipProvider delay={0}>
+            <BotsSection
+              lists={[
+                {
+                  environmentId: envId,
+                  bots: [runningSubagentBot],
+                  loaded: true,
+                },
+              ]}
+            />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+      { locale: "zh", router: "/" },
+    );
+
+    const row = screen.container.querySelector<HTMLElement>('[data-testid="sidebar-bot-row"]')!;
+    expect(row).not.toBeNull();
+    const avatarRunning = row.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    expect(avatarRunning.dataset.avatarLive).toBe("true");
+    expect(avatarRunning.dataset.avatarState).toBe("working");
+    expect(row.querySelector('[data-status-icon-spinning="true"]')).not.toBeNull();
+
+    const settledSubagentBot: Bot = {
+      ...runningSubagentBot,
+      activeSubagentThreadIds: [],
+      activeTaskRunThreadIds: [],
+      latestTaskRun: {
+        threadId: subagentThreadId,
+        status: "completed",
+        completedAt: IsoDateTime.make("2026-12-21T05:20:00.000Z"),
+      },
+    };
+
+    await screen.rerender(
+      <div style={{ width: 268 }}>
+        <SidebarProvider>
+          <TooltipProvider delay={0}>
+            <BotsSection
+              lists={[
+                {
+                  environmentId: envId,
+                  bots: [settledSubagentBot],
+                  loaded: true,
+                },
+              ]}
+            />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+    );
+
+    const rowDone = screen.container.querySelector<HTMLElement>('[data-testid="sidebar-bot-row"]')!;
+    const avatarDone = rowDone.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    expect(avatarDone.dataset.avatarState).toBe("done");
+    expect(rowDone.querySelector('[data-evie-bot-row-dot="done"]')).not.toBeNull();
+    expect(
+      rowDone.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
+    ).toBe("done");
   });
 });

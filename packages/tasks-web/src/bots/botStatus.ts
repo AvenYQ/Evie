@@ -28,7 +28,12 @@ export interface BotStatus {
   readonly detail: string | null;
 }
 
-type BotStatusCandidate = { readonly kind: ThreadStatusLabelKind; readonly detail: string | null };
+type BotStatusCandidate = {
+  readonly kind: ThreadStatusLabelKind;
+  readonly detail: string | null;
+  /** Lower-priority fallback (such as non-refused queued tasks) that yields to active or unread primary statuses. */
+  readonly fallback?: boolean;
+};
 
 export type BotChatInput = Parameters<typeof resolveSidebarThreadStatus>[0] &
   Parameters<typeof hasUnseenCompletion>[0] &
@@ -78,6 +83,10 @@ export function botChatStatus(chat: BotChatInput | null): BotStatusCandidate | n
   return kind === null || kind === "woke" ? null : { kind, detail: null };
 }
 
+export function isActiveBotTaskRunStatus(runStatus: string | undefined): boolean {
+  return runStatus === "running" || runStatus?.startsWith("finalizing:") === true;
+}
+
 /**
  * The bot's latest background task run, whose result returns to the bot chat. How a run
  * ended shows until the chat is opened after it ended, as a thread's own result does. A
@@ -95,12 +104,12 @@ export function botTaskStatus(
     readonly lastVisitedAt?: string | null | undefined;
   } = {},
 ): BotStatusCandidate | null {
-  if (runStatus === "running" || runStatus?.startsWith("finalizing:")) {
+  if (isActiveBotTaskRunStatus(runStatus)) {
     if (taskThread?.hasPendingApprovals)
       return { kind: "approval", detail: msg("Background task needs approval") };
     if (taskThread?.hasPendingUserInput)
       return { kind: "input", detail: msg("Background task asks a question") };
-    return { kind: "waiting", detail: msg("Waiting for its background task") };
+    return { kind: "working", detail: msg("Working on a background task") };
   }
   if (
     seen.completedAt != null &&
@@ -108,6 +117,10 @@ export function botTaskStatus(
     Date.parse(seen.lastVisitedAt) >= Date.parse(seen.completedAt)
   )
     return null;
+  if (runStatus === "completed")
+    return seen.completedAt != null
+      ? { kind: "done", detail: msg("Finished a background task") }
+      : null;
   if (runStatus === "blocked") return { kind: "input", detail: msg("Background task is blocked") };
   if (runStatus === "interrupted")
     return { kind: "failed", detail: msg("Background task was interrupted") };
@@ -116,6 +129,35 @@ export function botTaskStatus(
       taskThread.runtime.lastErrorClass === "usage_limit"
       ? { kind: "limited", detail: msg("Background task hit a provider limit") }
       : { kind: "failed", detail: msg("Background task failed") };
+  return null;
+}
+
+/**
+ * Pending task queue or unstarted-task refusal when the bot is not currently running a background
+ * task, so tasks waiting behind permissions or in the queue never stall silently.
+ */
+export function botQueueStatus(input: {
+  readonly runStatus?: string | undefined;
+  readonly openTaskCount?: number | undefined;
+  readonly notStartedTask?:
+    | {
+        readonly title: string;
+        readonly reason: string;
+      }
+    | null
+    | undefined;
+}): BotStatusCandidate | null {
+  if (isActiveBotTaskRunStatus(input.runStatus)) return null;
+  if (input.notStartedTask != null) {
+    const trimmedReason = input.notStartedTask.reason.trim();
+    return {
+      kind: "input",
+      detail: trimmedReason.length > 0 ? trimmedReason : msg("Background task couldn't start"),
+    };
+  }
+  if ((input.openTaskCount ?? 0) > 0) {
+    return { kind: "waiting", detail: msg("Tasks waiting in queue"), fallback: true };
+  }
   return null;
 }
 
@@ -151,7 +193,11 @@ export function botTaskRunRequestStatus(request: BotTaskRunRequest): BotStatusCa
 export function botStatus(...candidates: ReadonlyArray<BotStatusCandidate | null>): BotStatus {
   const winner = candidates
     .filter((candidate) => candidate !== null)
-    .toSorted((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind))[0];
+    .toSorted(
+      (a, b) =>
+        (a.fallback ? 1 : 0) - (b.fallback ? 1 : 0) ||
+        PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind),
+    )[0];
   if (!winner) return { state: "idle", label: null, detail: null };
   return {
     state: CHARACTER_STATE[winner.kind],

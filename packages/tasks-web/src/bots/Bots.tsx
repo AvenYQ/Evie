@@ -34,7 +34,7 @@ import {
   Trash2Icon,
   UserRoundIcon,
 } from "lucide-react";
-import { useGT, useMessages } from "gt-react";
+import { isMsg, useGT, useMessages } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -131,6 +131,7 @@ import {
   errorReason,
   readBotsUnsupported,
   readShownBots,
+  resetBotsStoreForTests,
   useBots,
   useBotSectionLists,
   useBotStatus,
@@ -138,27 +139,50 @@ import {
   useRememberedBotCount,
   type BotSectionList,
 } from "./botData.tsx";
+import { seedTasksWebEnvironmentForTests } from "../environmentApi.ts";
+import { botComposerRecipients } from "./botRecipients.ts";
 import { BotCollaborationStripView } from "./BotCollaborationStrip.tsx";
-import { BotConversationOverlayView, BotDialogueStream } from "./BotConversationOverlay.tsx";
+import {
+  BotConversationOverlay,
+  BotConversationOverlayView,
+  BotDialogueStream,
+} from "./BotConversationOverlay.tsx";
+import { buildPendingTaskDialogueState } from "./botConversationMessages.ts";
 import { BotMentionNotificationCard } from "./BotMentionNotificationCard.tsx";
+import {
+  BotSubagentAvatar,
+  BotSubagentFooter,
+  buildApplyBotSubagentResultPrompt,
+  resetBotSubagentProposalsForTests,
+} from "./BotSubagentCard.tsx";
 import {
   closeBotConversation,
   useActiveBotConversation,
   type ActiveBotConversation,
 } from "./botConversationStore.ts";
+import { isActiveBotTaskRunStatus, type BotCharacterState } from "./botStatus.ts";
 
 export {
   BotAvatar,
   BotCollaborationStripView,
+  BotConversationOverlay,
   BotConversationOverlayView,
   BotDialogueStream,
   BotHeaderPill,
   BotMentionNotificationCard,
+  BotSubagentAvatar,
+  BotSubagentFooter,
   BOTS_ORDER_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
+  botComposerRecipients,
   botOrderKey,
+  buildApplyBotSubagentResultPrompt,
+  buildPendingTaskDialogueState,
   resetBotAvatarProximityForTests,
   resetBotOrganizationCacheForTests,
+  resetBotsStoreForTests,
+  resetBotSubagentProposalsForTests,
+  seedTasksWebEnvironmentForTests,
 };
 
 export const BOT_INSPECTOR_SURFACE_ID = "bot.inspector";
@@ -229,6 +253,43 @@ function avatarGlowAppearance(
     case "idle":
       return { color: botColor, pulse: false, activeOpacity: "opacity-0" };
   }
+}
+
+export function botQueueBadgeLabel(bot: Bot, state: BotCharacterState): string | null {
+  if (state === "idle") return null;
+  const count = bot.openTaskCount ?? 0;
+  const activeBg = isActiveBotTaskRunStatus(bot.latestTaskRun?.status) ? 1 : 0;
+  const activeRefusal = activeBg === 0 && bot.notStartedTask != null ? 1 : 0;
+  const extra = Math.max(0, count - activeBg - activeRefusal);
+  if (state === "waiting") {
+    return count > 1 ? String(count) : null;
+  }
+  return extra > 0 ? `+${String(extra)}` : null;
+}
+
+function formatBotStatusDetail(
+  bot: Bot,
+  rawDetail: string | null,
+  m: ReturnType<typeof useMessages>,
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (!rawDetail) return null;
+  const notStartedReason = bot.notStartedTask?.reason.trim();
+  if (notStartedReason && rawDetail === notStartedReason) {
+    if (notStartedReason.includes("task's project is not one of its projects")) {
+      return gt`Task not started: this task's project isn't in the bot's allowed projects. Add it in Bot settings.`;
+    }
+    return gt`Task not started: ${{ reason: notStartedReason }}`;
+  }
+  if (isMsg(rawDetail)) return m(rawDetail);
+  if (!rawDetail.includes("{") && !rawDetail.includes("}")) {
+    try {
+      return m(rawDetail);
+    } catch {
+      return rawDetail;
+    }
+  }
+  return rawDetail;
 }
 
 function useBotLists() {
@@ -935,12 +996,15 @@ function PinnedBotTile(props: {
   readonly onSettings: () => void;
   readonly onStartCreateGroup: (botKey: string) => void;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const status = useBotStatus(props.environmentId, props.bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
   const dotClass = statusDotClassName(status.label?.kind);
   const resolved = resolveBotAvatarConfig(props.bot.agent.id, props.bot.appearance);
   const glow = avatarGlowAppearance(avatarState, resolved.color);
+  const detail = formatBotStatusDetail(props.bot, status.detail, m, gt);
+  const queueBadge = botQueueBadgeLabel(props.bot, status.state);
   const key = botOrderKey(props.environmentId, props.bot);
 
   const surface = (
@@ -1005,18 +1069,40 @@ function PinnedBotTile(props: {
         </div>
       </div>
 
-      <span
-        dir={textDirection(props.bot.agent.name)}
-        className={cn(
-          "mt-1.5 max-w-full truncate leading-tight transition-colors",
-          props.isHero ? "text-sm font-medium" : "text-xs font-medium",
-          props.active
-            ? "text-foreground"
-            : "text-foreground/85 group-hover/pinned-bot:text-foreground",
-        )}
-      >
-        {props.bot.agent.name}
-      </span>
+      {detail ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                dir={textDirection(props.bot.agent.name)}
+                className={cn(
+                  "mt-1.5 max-w-full truncate leading-tight transition-colors",
+                  props.isHero ? "text-sm font-medium" : "text-xs font-medium",
+                  props.active
+                    ? "text-foreground"
+                    : "text-foreground/85 group-hover/pinned-bot:text-foreground",
+                )}
+              />
+            }
+          >
+            {props.bot.agent.name}
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{detail}</TooltipPopup>
+        </Tooltip>
+      ) : (
+        <span
+          dir={textDirection(props.bot.agent.name)}
+          className={cn(
+            "mt-1.5 max-w-full truncate leading-tight transition-colors",
+            props.isHero ? "text-sm font-medium" : "text-xs font-medium",
+            props.active
+              ? "text-foreground"
+              : "text-foreground/85 group-hover/pinned-bot:text-foreground",
+          )}
+        >
+          {props.bot.agent.name}
+        </span>
+      )}
 
       {props.isHero && status.label !== null && status.label.kind !== "draft" ? (
         <span
@@ -1029,7 +1115,22 @@ function PinnedBotTile(props: {
           )}
         >
           <BotStatusIcon kind={status.label.kind} />
-          {m(status.label.label)}
+          <span>{m(status.label.label)}</span>
+          {queueBadge !== null ? (
+            <span
+              data-testid="sidebar-bot-queue-badge"
+              className="font-normal text-sidebar-muted-foreground/80 tabular-nums"
+            >
+              {`· ${queueBadge}`}
+            </span>
+          ) : null}
+        </span>
+      ) : !props.isHero && queueBadge !== null ? (
+        <span
+          data-testid="sidebar-bot-queue-badge"
+          className="mt-0.5 text-[10px] leading-tight font-normal text-sidebar-muted-foreground/80 tabular-nums"
+        >
+          {queueBadge}
         </span>
       ) : null}
     </div>
@@ -1310,12 +1411,15 @@ function CompactBotRailItem(props: {
   readonly onSettings: () => void;
   readonly onStartCreateGroup: (botKey: string) => void;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const status = useBotStatus(props.environmentId, props.bot);
   const avatarState = botStatusToAvatarState(status.label?.kind);
   const dotClass = statusDotClassName(status.label?.kind);
   const resolved = resolveBotAvatarConfig(props.bot.agent.id, props.bot.appearance);
   const glow = avatarGlowAppearance(avatarState, resolved.color);
+  const detail = formatBotStatusDetail(props.bot, status.detail, m, gt);
+  const queueBadge = botQueueBadgeLabel(props.bot, status.state);
   const key = botOrderKey(props.environmentId, props.bot);
   const groupName = botGroupNameOf(props.organization, key);
 
@@ -1379,20 +1483,26 @@ function CompactBotRailItem(props: {
     <SidebarRowContextMenu>
       <Tooltip>
         <TooltipTrigger render={<SidebarRowContextMenuTrigger render={button} />} />
-        <TooltipPopup side="right" className="flex flex-col gap-0.5">
+        <TooltipPopup side="right" className="flex max-w-64 flex-col gap-0.5">
           <span className="font-medium">{props.bot.agent.name}</span>
           {groupName || (status.label !== null && status.label.kind !== "draft") ? (
-            <span className="text-[11px] opacity-75">
-              {[
-                groupName,
-                status.label !== null && status.label.kind !== "draft"
-                  ? m(status.label.label)
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+            <span className="inline-flex items-center gap-1 text-[11px] opacity-75 tabular-nums">
+              <span>
+                {[
+                  groupName,
+                  status.label !== null && status.label.kind !== "draft"
+                    ? m(status.label.label)
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              {queueBadge !== null ? (
+                <span data-testid="sidebar-bot-queue-badge">{`· ${queueBadge}`}</span>
+              ) : null}
             </span>
           ) : null}
+          {detail ? <span className="text-[11px] opacity-75">{detail}</span> : null}
         </TooltipPopup>
       </Tooltip>
       <BotContextMenuPopup
@@ -1498,7 +1608,8 @@ export function BotRow({
   const dotClass = statusDotClassName(status.label?.kind);
   const resolved = resolveBotAvatarConfig(bot.agent.id, bot.appearance);
   const glow = avatarGlowAppearance(avatarState, resolved.color);
-  const detail = status.detail ? m(status.detail) : null;
+  const detail = formatBotStatusDetail(bot, status.detail, m, gt);
+  const queueBadge = botQueueBadgeLabel(bot, status.state);
   const compact = useSidebarCompact();
   const canRename = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && !compact;
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -1554,7 +1665,15 @@ export function BotRow({
         )}
       >
         <BotStatusIcon kind={status.label.kind} />
-        {m(status.label.label)}
+        <span>{m(status.label.label)}</span>
+        {queueBadge !== null ? (
+          <span
+            data-testid="sidebar-bot-queue-badge"
+            className="font-normal text-sidebar-muted-foreground/80 tabular-nums"
+          >
+            {`· ${queueBadge}`}
+          </span>
+        ) : null}
       </span>
     ) : null;
 

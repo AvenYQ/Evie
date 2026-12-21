@@ -30,6 +30,7 @@ import {
 } from "./rememberedBotChats.ts";
 import {
   botChatStatus,
+  botQueueStatus,
   botStatus,
   botTaskRunRequest,
   botTaskRunRequestStatus,
@@ -235,10 +236,55 @@ async function refresh(environmentId: EnvironmentId, store: BotListStore) {
   }
 }
 
+const botMemorySyncListeners = new Map<string, Set<() => void>>();
+
+/**
+ * Subscribes a mounted view (`BotSubagentCard` or `BotInspectorPanel`) to memory/proposal
+ * mutations for `(environmentId, agentId)` so approving or dismissing a suggestion in either
+ * surface refreshes the other immediately without creating a module cycle.
+ */
+export function subscribeBotMemorySync(
+  environmentId: EnvironmentId,
+  agentId: string,
+  listener: () => void,
+): () => void {
+  const key = `${environmentId}:${agentId}`;
+  let listeners = botMemorySyncListeners.get(key);
+  if (listeners === undefined) {
+    listeners = new Set();
+    botMemorySyncListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      botMemorySyncListeners.delete(key);
+    }
+  };
+}
+
+export function notifyBotMemorySync(environmentId: EnvironmentId, agentId: string): void {
+  const listeners = botMemorySyncListeners.get(`${environmentId}:${agentId}`);
+  if (!listeners) return;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
 /** Refetches every shown bot list after a write from this client. */
 export function botsChanged() {
   for (const [environmentId, store] of stores)
     if (store.listeners.size > 0) void refresh(environmentId, store);
+}
+
+export function resetBotsStoreForTests() {
+  for (const store of stores.values()) {
+    store.stopChanges?.();
+    store.stopChanges = undefined;
+    releaseNotice(store);
+  }
+  stores.clear();
+  botMemorySyncListeners.clear();
 }
 
 /** Whether the environment's server answered that it predates bots. */
@@ -256,9 +302,9 @@ export function subscribeBots(environmentId: EnvironmentId, listener: () => void
   const store = storeFor(environmentId);
   store.listeners.add(listener);
   if (store.listeners.size === 1) {
-    // Bots change through this client's writes, which refresh on their own, or through agent and
-    // run changes; task edits never do. Debounce rapid run/agent bursts so bursts coalesce into 1
-    // refresh instead of firing repeated full bot list scans.
+    // Bots change through this client's writes, which refresh on their own, or through agent,
+    // task list, and run changes. Debounce rapid bursts so bursts coalesce into 1 refresh
+    // instead of firing repeated full bot list scans.
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleRefresh = () => {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
@@ -274,7 +320,8 @@ export function subscribeBots(environmentId: EnvironmentId, listener: () => void
         } else if (
           !store.list.unsupported &&
           (change.agentsChanged ||
-            (change.runsChanged && (change.taskIds.length > 0 || change.listChanged)))
+            change.listChanged ||
+            (change.runsChanged && change.taskIds.length > 0))
         ) {
           // Skip read-receipt-only `markThreadsSeen` events (runsChanged=true, taskIds=[], listChanged=false)
           // which only update unread badges and never alter bot list state.
@@ -471,7 +518,7 @@ export function useBotStatus(environmentId: EnvironmentId, bot: Bot | undefined)
   const taskRunRequest = useBotTaskRunRequest(environmentId, bot);
   const lastVisitedAt = thread
     ? resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt)
-    : undefined;
+    : localLastVisitedAt;
   return botStatus(
     botChatStatus(thread ? { ...thread, lastVisitedAt } : null),
     botTaskStatus(bot?.latestTaskRun?.status, background, {
@@ -479,5 +526,10 @@ export function useBotStatus(environmentId: EnvironmentId, bot: Bot | undefined)
       lastVisitedAt,
     }),
     taskRunRequest,
+    botQueueStatus({
+      runStatus: bot?.latestTaskRun?.status,
+      openTaskCount: bot?.openTaskCount,
+      notStartedTask: bot?.notStartedTask,
+    }),
   );
 }

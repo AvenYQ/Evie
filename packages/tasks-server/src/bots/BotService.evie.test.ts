@@ -1,0 +1,1574 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+  CommandId,
+  ComposerContextId,
+  EnvironmentId,
+  EventId,
+  IsoDateTime,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  type RpcScopeAuthorization,
+  RuntimeRequestId,
+  ThreadId,
+  type AuthEnvironmentScope,
+  type ChatAttachment,
+  type ModelSelection,
+  type OrchestrationMessageContext,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProviderThread,
+  type ProjectTrackedFolder,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  BOTS_RPC_METHODS,
+  BotsRpcGroup,
+  TaskAgentId,
+  TaskAgentRunId,
+  TaskEventId,
+  TaskId,
+  TaskTag,
+} from "@t3tools/tasks-contracts/v1";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import { McpSchema, McpServer } from "effect/ai";
+import type * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcTest from "effect/rpc/RpcTest";
+
+import * as RpcAuthorization from "../../../../apps/server/src/auth/RpcAuthorization.ts";
+import * as BackgroundNotices from "../../../../apps/server/src/background/BackgroundNotices.ts";
+import { ServerConfig } from "../../../../apps/server/src/config.ts";
+import {
+  composeExperimentalServerFeatures,
+  McpInvocationContext,
+  mergeRpcContributionGroups,
+  productFeatureLayer,
+  productMcpToolsLayer,
+  rpcContributionHandlersLayer,
+  rpcContributionScopes,
+  ServerProduct,
+  TurnContextRefusal,
+} from "../../../../apps/server/src/extensionApi.ts";
+import * as McpToolExposure from "../../../../apps/server/src/mcp/McpToolExposure.ts";
+import { CodexProviderCapabilities } from "../../../../apps/server/src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as CommandReceiptStore from "../../../../apps/server/src/orchestration-v2/CommandReceiptStore.ts";
+import * as DelegatedTaskQuestionReactor from "../../../../apps/server/src/orchestration-v2/DelegatedTaskQuestionReactor.ts";
+import * as ProjectStore from "../../../../apps/server/src/orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "../../../../apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadManagementService from "../../../../apps/server/src/orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../../../../apps/server/src/persistence/Sqlite.ts";
+import { ProjectService } from "../../../../apps/server/src/project/ProjectService.ts";
+import { ProviderRegistry } from "../../../../apps/server/src/provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../../apps/server/src/serverSettings.ts";
+import * as ProviderReplayHarness from "../../../../apps/server/testkit/ProviderReplayHarness.ts";
+import type * as ProviderAdapter from "../../../provider-core/src/server/ProviderAdapter.ts";
+import { ACP_SESSION_MODE_OPTION_ID } from "../../../provider-acp/src/server/sessionConfig.ts";
+import { TaskRepository } from "../persistence/TaskRepository.ts";
+import { TASKS_SERVER_FEATURE } from "../serverFeature.ts";
+import { BotService } from "./BotService.ts";
+
+const driver = ProviderDriverKind.make("codex");
+const instanceId = ProviderInstanceId.make("codex-bot-subagents");
+const botModel: ModelSelection = {
+  instanceId,
+  model: "gpt-5.4-bot",
+  options: [{ id: ACP_SESSION_MODE_OPTION_ID, value: "bypassPermissions" }],
+};
+const parentModel: ModelSelection = { instanceId, model: "gpt-5.4-main" };
+const botHomeProject = ProjectId.make("project:bot-private-home");
+const externalProject = ProjectId.make("project:external-app");
+const timestamp = "2026-12-21T04:00:00.000Z";
+const HOLD = "[HOLD_SUBAGENT_TURN]";
+
+const TASKS_PRODUCT = composeExperimentalServerFeatures([TASKS_SERVER_FEATURE]);
+const rpcScopes: ReadonlyArray<AuthEnvironmentScope> = [
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+];
+
+type BotsRpc = Rpc.AddMiddleware<RpcGroup.Rpcs<typeof BotsRpcGroup>, typeof RpcScopeAuthorization>;
+
+const mcpClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "bot-subagents-test", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "bot-subagents-test", version: "1" },
+  },
+  getClientCapabilities: Effect.succeed({}),
+});
+
+interface RecordedTurn {
+  readonly threadId: ThreadId;
+  readonly runId: string;
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: string | undefined;
+}
+
+interface HeldTurn {
+  readonly input: ProviderAdapter.ProviderAdapterTurnInput;
+  readonly providerTurnId: ProviderTurnId;
+  readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
+}
+
+function makeScriptedAdapter(
+  started: Ref.Ref<ReadonlyArray<RecordedTurn>>,
+  heldByThread: Map<ThreadId, HeldTurn>,
+): ProviderAdapter.ProviderAdapter["Service"] {
+  const providerTurn = (
+    input: ProviderAdapter.ProviderAdapterTurnInput,
+    id: ProviderTurnId,
+    status: "running" | "completed" | "interrupted",
+    at: DateTime.Utc,
+  ): ProviderAdapter.ProviderAdapterEvent => ({
+    type: "provider_turn.updated",
+    driver,
+    providerTurn: {
+      id,
+      providerThreadId: input.providerThread.id,
+      nodeId: input.rootNodeId,
+      runAttemptId: input.attemptId,
+      nativeTurnRef: { driver, nativeId: `native:${id}`, strength: "strong" },
+      ordinal: input.providerTurnOrdinal,
+      status,
+      startedAt: at,
+      completedAt: status === "running" ? null : at,
+    },
+  });
+
+  return {
+    instanceId,
+    driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    openSession: (sessionInput) =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+        const now = yield* DateTime.now;
+        const heldByTurnId = new Map<ProviderTurnId, HeldTurn>();
+        return {
+          instanceId,
+          driver,
+          providerSessionId: sessionInput.providerSessionId,
+          providerSession: {
+            id: sessionInput.providerSessionId,
+            driver,
+            providerInstanceId: instanceId,
+            status: "ready",
+            cwd: sessionInput.runtimePolicy.cwd ?? "/tmp",
+            model: sessionInput.modelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.fromQueue(events),
+          ensureThread: (threadInput) =>
+            Effect.gen(function* () {
+              const createdAt = yield* DateTime.now;
+              return {
+                id: ProviderThreadId.make(`provider-thread:${threadInput.threadId}`),
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: sessionInput.providerSessionId,
+                appThreadId: threadInput.threadId,
+                ownerNodeId: null,
+                nativeThreadRef: {
+                  driver,
+                  nativeId: `native-thread:${threadInput.threadId}`,
+                  strength: "strong",
+                },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt,
+                updatedAt: createdAt,
+              } satisfies OrchestrationV2ProviderThread;
+            }),
+          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+          startTurn: (input) =>
+            Effect.gen(function* () {
+              const msg = input.message as OrchestrationV2ConversationMessage;
+              yield* Ref.update(started, (all) => [
+                ...all,
+                {
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  text: msg.text,
+                  attachments: msg.attachments,
+                  context: msg.context,
+                  modelSelection: input.modelSelection,
+                  runtimeMode: input.runtimePolicy.runtimeMode,
+                },
+              ]);
+              const at = yield* DateTime.now;
+              const turnId = ProviderTurnId.make(`provider-turn:${input.attemptId}`);
+              yield* Queue.offer(events, providerTurn(input, turnId, "running", at));
+              if (msg.text.includes(HOLD)) {
+                const entry: HeldTurn = { input, providerTurnId: turnId, events };
+                heldByTurnId.set(turnId, entry);
+                heldByThread.set(input.threadId, entry);
+                return;
+              }
+              yield* completeTurn(
+                entryFor(input, turnId, events),
+                `Bot completed: ${input.threadId}`,
+              );
+            }),
+          steerTurn: () => Effect.void,
+          interruptTurn: ({ providerTurnId }) =>
+            Effect.gen(function* () {
+              const held = heldByTurnId.get(providerTurnId);
+              if (!held) return;
+              heldByTurnId.delete(providerTurnId);
+              heldByThread.delete(held.input.threadId);
+              const at = yield* DateTime.now;
+              yield* Queue.offer(
+                held.events,
+                providerTurn(held.input, providerTurnId, "interrupted", at),
+              );
+              yield* Queue.offer(held.events, {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: held.input.providerThread.id,
+                providerTurnId,
+                runOrdinal: held.input.runOrdinal,
+                status: "interrupted",
+                failure: null,
+                threadDisposition: "reusable",
+              });
+            }),
+          respondToRuntimeRequest: () => Effect.void,
+          readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+          rollbackThread: () => Effect.die("unused rollbackThread"),
+          forkThread: () => Effect.die("unused forkThread"),
+        };
+      }),
+  };
+}
+
+const entryFor = (
+  input: ProviderAdapter.ProviderAdapterTurnInput,
+  providerTurnId: ProviderTurnId,
+  events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
+): HeldTurn => ({ input, providerTurnId, events });
+
+const completeTurn = (held: HeldTurn, replyText: string) =>
+  Effect.gen(function* () {
+    const at = yield* DateTime.now;
+    const { input, providerTurnId, events } = held;
+    yield* Queue.offer(events, {
+      type: "message.updated",
+      driver,
+      message: {
+        id: MessageId.make(`message:${input.runId}:reply`),
+        threadId: input.threadId,
+        runId: input.runId,
+        nodeId: null,
+        role: "assistant",
+        text: replyText,
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "provider",
+        createdAt: at,
+        updatedAt: at,
+      },
+    });
+    yield* Queue.offer(events, {
+      type: "provider_turn.updated",
+      driver,
+      providerTurn: {
+        id: providerTurnId,
+        providerThreadId: input.providerThread.id,
+        nodeId: input.rootNodeId,
+        runAttemptId: input.attemptId,
+        nativeTurnRef: { driver, nativeId: `native:${providerTurnId}`, strength: "strong" },
+        ordinal: input.providerTurnOrdinal,
+        status: "completed",
+        startedAt: at,
+        completedAt: at,
+      },
+    });
+    yield* Queue.offer(events, {
+      type: "turn.terminal",
+      driver,
+      providerThreadId: input.providerThread.id,
+      providerTurnId,
+      runOrdinal: input.runOrdinal,
+      status: "completed",
+      failure: null,
+      threadDisposition: "reusable",
+    });
+  });
+
+function makeTestLayer(
+  started: Ref.Ref<ReadonlyArray<RecordedTurn>>,
+  heldByThread: Map<ThreadId, HeldTurn>,
+) {
+  const db = SqlitePersistence.layerMemory;
+  const runtime = ProviderReplayHarness.layerWithRegistry(
+    { name: "evie-bot-subagents", runtimePolicyOverride: { cwd: "/tmp" } },
+    ProviderAdapterRegistry.layerSingle(makeScriptedAdapter(started, heldByThread)),
+    {
+      databaseLayer: db,
+      settings: { providerInstances: { [instanceId]: { driver } } },
+    },
+  );
+  const core = Layer.mergeAll(
+    ThreadManagementService.layer,
+    ProjectStore.layer,
+    BackgroundNotices.layer,
+  ).pipe(
+    Layer.provideMerge(CommandReceiptStore.layer),
+    Layer.provideMerge(runtime),
+    Layer.provideMerge(db),
+    Layer.provideMerge(
+      Layer.mock(ProviderRegistry)({
+        getProviders: Effect.succeed([
+          {
+            instanceId,
+            driver,
+            supportedRuntimeModes: [
+              "approval-required",
+              "auto-accept-edits",
+              "auto",
+              "full-access",
+            ],
+            models: [
+              {
+                id: "gpt-5.4-bot",
+                capabilities: {
+                  optionDescriptors: [{ id: ACP_SESSION_MODE_OPTION_ID, role: "mode" }],
+                },
+              },
+            ],
+          } as unknown as ServerProvider,
+        ]),
+      }),
+    ),
+    Layer.provideMerge(Layer.mock(ProjectService)({})),
+    Layer.provideMerge(Layer.succeed(ServerConfig, { baseDir: "/tmp" } as never)),
+    Layer.provideMerge(
+      ServerSettings.layerTest({ providerInstances: { [instanceId]: { driver } } }).pipe(
+        Layer.orDie,
+      ),
+    ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const rpcHandlers = rpcContributionHandlersLayer(TASKS_PRODUCT.rpc, {
+    currentSessionId: AuthSessionId.make("session:bot-subagents"),
+  }) as Layer.Layer<Rpc.ToHandler<BotsRpc>>;
+
+  const composed = Layer.mergeAll(
+    productMcpToolsLayer.pipe(Layer.provideMerge(McpServer.McpServer.layer)),
+    rpcHandlers,
+  ).pipe(
+    Layer.provideMerge(productFeatureLayer),
+    Layer.provideMerge(core),
+    Layer.provide(Layer.succeed(ServerProduct, TASKS_PRODUCT)),
+  );
+
+  return composed as Layer.Layer<
+    | Layer.Success<typeof composed>
+    | BotService
+    | TaskRepository
+    | ThreadManagementService.ThreadManagementService
+    | ProjectStore.ProjectStoreV2
+    | SqlClient.SqlClient
+    | McpServer.McpServer,
+    Layer.Error<typeof composed>,
+    Layer.Services<typeof composed>
+  >;
+}
+
+const makeBotsRpcClient = Effect.gen(function* () {
+  const merged = mergeRpcContributionGroups(
+    RpcGroup.make(),
+    TASKS_PRODUCT.rpc,
+  ) as unknown as RpcGroup.RpcGroup<BotsRpc>;
+  return yield* RpcTest.makeClient(merged).pipe(
+    Effect.provide(
+      RpcAuthorization.layer(rpcScopes, undefined, rpcContributionScopes(TASKS_PRODUCT.rpc)),
+    ),
+  );
+});
+
+const withMcpThread = <A, E, R>(threadId: ThreadId, effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provideService(McpInvocationContext, {
+      environmentId: EnvironmentId.make("environment:bot-subagents"),
+      requestNamespace: "session:bot-subagents",
+      thread: {
+        threadId,
+        providerSessionId: "session:bot-subagents",
+        providerInstanceId: instanceId,
+      },
+      client: undefined,
+      capabilities: new Set(["orchestration" as const]),
+      issuedAt: 0,
+    }),
+    Effect.provideService(McpSchema.McpServerClient, mcpClient),
+  );
+
+const callMcpTool = (threadId: ThreadId, name: string, args: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* withMcpThread(threadId, server.callTool({ name, arguments: args }));
+    return {
+      isError: result.isError === true,
+      text: result.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+    };
+  });
+
+const eventually = <A, E, R>(label: string, check: Effect.Effect<Option.Option<A>, E, R>) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < 400; i += 1) {
+      const found = yield* check;
+      if (Option.isSome(found)) return found.value;
+      yield* Effect.sleep("15 millis");
+    }
+    return yield* Effect.die(`Timed out waiting for ${label}`);
+  });
+
+const seedProjects = (trackedFolders: ReadonlyArray<ProjectTrackedFolder>) =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const createdAt = IsoDateTime.make(timestamp);
+    yield* projects.apply({
+      sequence: 1,
+      eventId: EventId.make("event:project:bot-home"),
+      aggregateKind: "project",
+      aggregateId: botHomeProject,
+      occurredAt: createdAt,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId: botHomeProject,
+        title: "Octopus Home",
+        workspaceRoot: "/tmp/evie-bot-home",
+        defaultModelSelection: botModel,
+        scripts: [],
+        trackedFolders: [...trackedFolders],
+        createdAt,
+        updatedAt: createdAt,
+      },
+    });
+    yield* projects.apply({
+      sequence: 2,
+      eventId: EventId.make("event:project:external"),
+      aggregateKind: "project",
+      aggregateId: externalProject,
+      occurredAt: createdAt,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId: externalProject,
+        title: "External App",
+        workspaceRoot: "/tmp/evie-external-app",
+        defaultModelSelection: parentModel,
+        scripts: [],
+        trackedFolders: [],
+        createdAt,
+        updatedAt: createdAt,
+      },
+    });
+  });
+
+describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
+  it.live(
+    "user-direct bots.delegate runs cross-project with Bot identity, trackedFolders, attachments/context, capped modes, no main-agent wake, and supports cancellation",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const sql = yield* SqlClient.SqlClient;
+          const rpc = yield* makeBotsRpcClient;
+
+          yield* seedProjects([
+            { name: "Architecture KB", path: "/tmp/evie-kb/architecture" },
+            { name: "Team Conventions", path: "knowledge/conventions" },
+          ]);
+
+          const octopus = yield* bots.save({
+            id: TaskAgentId.make("bot:octopus"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "八爪码农·小章鱼",
+            config: {
+              role: "Lead Engineer",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              instructions: "OCTOPUS-SOUL: build clean minimal code.",
+            },
+          });
+          yield* bots.remember(
+            {
+              agentId: octopus.agent.id,
+              id: "repo-rule",
+              projectId: null,
+              text: "Always run foreground tests before handoff.",
+              source: "user",
+            },
+            "user",
+          );
+
+          // Non-subagent threads in another project still trigger bot_project_changed / bot_project_unavailable.
+          const refusal = yield* bots
+            .context({
+              threadId: octopus.threadId,
+              projectId: externalProject,
+              messageId: MessageId.make("msg-wrong-project"),
+              text: "Hello",
+              createdBy: "user",
+            })
+            .pipe(Effect.flip);
+          assert.isTrue(refusal instanceof TurnContextRefusal);
+          if (refusal instanceof TurnContextRefusal) {
+            assert.equal(refusal.code, "bot_project_changed");
+          }
+
+          // Create an idle thread in externalProject with narrower runtimeMode & interactionMode.
+          const originThreadId = ThreadId.make("thread:external-feature");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-external-thread"),
+            threadId: originThreadId,
+            projectId: externalProject,
+            title: "Feature Checkout",
+            modelSelection: parentModel,
+            runtimeMode: "approval-required",
+            interactionMode: "plan",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const attachment: ChatAttachment = {
+            type: "image",
+            id: "att-ui-bug",
+            name: "bug.png",
+            mimeType: "image/png",
+            sizeBytes: 1024,
+          };
+          const messageContext: OrchestrationMessageContext = {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                contextId: ComposerContextId.make("ctx-annot-1"),
+                label: "Visual annotation on Header",
+                kind: "preview-annotation",
+                annotationId: "annot-1",
+                pageUrl: "http://localhost:5173",
+                pageTitle: "App Header",
+                comment: "Button padding is misaligned by 4px.",
+                targetSummary: "header > button.primary",
+                styleChanges: [],
+              },
+            ],
+          };
+
+          const inlineRef = formatComposerContextReference({
+            kind: "preview-annotation",
+            contextId: ComposerContextId.make("ctx-annot-1"),
+            label: "Visual annotation on Header",
+          });
+          const delegated = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: octopus.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:direct-1"),
+            text: `${inlineRef} Check the screenshot and header padding.`,
+            attachments: [attachment],
+            context: messageContext,
+          });
+          // Idempotent retry with the same messageId returns the exact same subagent.
+          const retried = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: octopus.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:direct-1"),
+            text: `${inlineRef} Check the screenshot and header padding.`,
+            attachments: [attachment],
+            context: messageContext,
+          });
+          assert.equal(retried.childThreadId, delegated.childThreadId);
+          assert.equal(retried.taskId, delegated.taskId);
+
+          // Modes are capped to the parent thread's narrower permissions ("approval-required" & "plan").
+          assert.equal(delegated.runtimeMode, "approval-required");
+          assert.equal(delegated.interactionMode, "plan");
+          assert.equal(delegated.projectId, externalProject);
+          assert.equal(delegated.triggerKind, "user_direct");
+
+          // Verify bot_subagent_threads row and BotService.forThread recognition.
+          const recognized = yield* bots.forThread(delegated.childThreadId);
+          assert.equal(recognized?.agent.id, octopus.agent.id);
+          const [subagentRow] = yield* sql<{
+            readonly childThreadId: string;
+            readonly agentId: string;
+            readonly originThreadId: string;
+            readonly projectId: string;
+            readonly triggerKind: string;
+          }>`SELECT child_thread_id AS "childThreadId", agent_id AS "agentId",
+            origin_thread_id AS "originThreadId", project_id AS "projectId",
+            trigger_kind AS "triggerKind"
+            FROM bot_subagent_threads WHERE child_thread_id = ${delegated.childThreadId}`;
+          assert.deepInclude(subagentRow, {
+            childThreadId: delegated.childThreadId,
+            agentId: octopus.agent.id,
+            originThreadId,
+            projectId: externalProject,
+            triggerKind: "user_direct",
+          });
+
+          // Wait for the subagent turn to execute and settle.
+          const childTurn = yield* eventually(
+            "direct subagent turn start",
+            Ref.get(started).pipe(
+              Effect.map((turns) =>
+                Option.fromUndefinedOr(
+                  turns.find((turn) => turn.threadId === delegated.childThreadId),
+                ),
+              ),
+            ),
+          );
+          // Agent-own session mode option was stripped because effective runtimeMode < full-access.
+          assert.deepStrictEqual(childTurn.modelSelection.options ?? [], []);
+          assert.equal(childTurn.attachments.length, 1);
+          assert.equal(childTurn.attachments[0]?.id, "att-ui-bug");
+          const childMessages = (yield* threads.getThreadRecords(delegated.childThreadId, [
+            "messages",
+          ])).messages;
+          assert.equal(childMessages[0]?.context?.records.length, 1);
+          assert.equal(childMessages[0]?.attachments.length, 1);
+          assert.include(childTurn.text, "Button padding is misaligned by 4px.");
+
+          // Full <evie_bot> identity, memory snapshot, private workspace, and trackedFolders are injected!
+          assert.include(childTurn.text, "<evie_bot>");
+          assert.include(childTurn.text, `Bot identity: ${octopus.agent.id}`);
+          assert.include(childTurn.text, "OCTOPUS-SOUL: build clean minimal code.");
+          assert.include(childTurn.text, "Always run foreground tests before handoff.");
+          assert.include(childTurn.text, "Subagent mode: active (user_direct)");
+          assert.include(
+            childTurn.text,
+            "Active project workspace: project:external-app (/tmp/evie-external-app)",
+          );
+          assert.include(
+            childTurn.text,
+            "Bot private workspace (read-only reference): /tmp/evie-bot-home",
+          );
+          assert.include(childTurn.text, "- Architecture KB: /tmp/evie-kb/architecture");
+          assert.include(
+            childTurn.text,
+            "- Team Conventions: /tmp/evie-bot-home/knowledge/conventions",
+          );
+          assert.include(childTurn.text, "bot_propose_memory");
+
+          // Wait for parent subagent card to settle with result and bot metadata, WITHOUT waking parent main agent!
+          const settledParent = yield* eventually(
+            "parent subagent result card settled",
+            threads.getThreadRecords(originThreadId, ["runs", "subagents", "turnItems"]).pipe(
+              Effect.map((records) => {
+                const sub = records.subagents.find((s) => s.id === delegated.taskId);
+                return sub?.status === "completed" && sub.result !== null
+                  ? Option.some(records)
+                  : Option.none();
+              }),
+            ),
+          );
+          // Main agent never started a run!
+          assert.deepStrictEqual(settledParent.runs, []);
+          const parentSubagent = settledParent.subagents.find((s) => s.id === delegated.taskId);
+          assert.deepStrictEqual(parentSubagent?.bot, {
+            agentId: octopus.agent.id,
+            name: "八爪码农·小章鱼",
+          });
+          assert.include(parentSubagent?.result ?? "", "Bot completed");
+          const parentTurnItem = settledParent.turnItems.find(
+            (item) => item.type === "subagent" && item.subagentId === delegated.taskId,
+          );
+          assert.equal(parentTurnItem?.type, "subagent");
+          if (parentTurnItem?.type === "subagent") {
+            assert.deepStrictEqual(parentTurnItem.bot, {
+              agentId: octopus.agent.id,
+              name: "八爪码农·小章鱼",
+            });
+          }
+
+          // Now test cancellation of a running user-direct subagent via bots.cancelDelegate.
+          const heldDelegated = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: octopus.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:direct-cancel"),
+            text: `Long running inspection ${HOLD}`,
+          });
+          yield* eventually(
+            "held direct subagent turn start",
+            Ref.get(started).pipe(
+              Effect.map((turns) =>
+                Option.fromUndefinedOr(
+                  turns.find((turn) => turn.threadId === heldDelegated.childThreadId),
+                ),
+              ),
+            ),
+          );
+          const cancelled = yield* rpc[BOTS_RPC_METHODS.cancelDelegate]({
+            childThreadId: heldDelegated.childThreadId,
+            reason: "User stopped direct bot run",
+          });
+          assert.isTrue(cancelled.cancelled);
+          const cancelledParent = yield* eventually(
+            "cancelled subagent card settled",
+            threads.getThreadRecords(originThreadId, ["subagents"]).pipe(
+              Effect.map((records) => {
+                const sub = records.subagents.find((s) => s.id === heldDelegated.taskId);
+                return sub && ["interrupted", "cancelled"].includes(sub.status)
+                  ? Option.some(sub)
+                  : Option.none();
+              }),
+            ),
+          );
+          assert.include(["interrupted", "cancelled"], cancelledParent.status);
+        }).pipe(Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
+
+  it.live(
+    "bot_delegate supports exact name & id matching, mode='wait' result return, and mode='async' parent wake",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+
+          yield* seedProjects([{ name: "QA Checklist", path: "/tmp/evie-kb/qa" }]);
+          const owl = yield* bots.save({
+            id: TaskAgentId.make("bot:owl"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "鹰眼挑刺·猫头鹰",
+            config: {
+              role: "QA Reviewer",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              instructions: "OWL-SOUL: inspect edge cases sharply.",
+            },
+          });
+
+          const mainThreadId = ThreadId.make("thread:main-orchestrator");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-main-thread"),
+            threadId: mainThreadId,
+            projectId: externalProject,
+            title: "Main Coding Session",
+            modelSelection: parentModel,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          // Calling bot_delegate when parent has no active run is refused cleanly by MCP turn ownership guard.
+          const inactiveCall = yield* callMcpTool(mainThreadId, "bot_delegate", {
+            agentId: "鹰眼挑刺·猫头鹰",
+            task: "Review before run",
+          });
+          assert.isTrue(inactiveCall.isError);
+          assert.include(inactiveCall.text, "active thread run");
+
+          // Start an active main agent turn (held open while it calls MCP tools).
+          yield* threads.sendToThread({
+            projectId: externalProject,
+            threadId: mainThreadId,
+            commandId: CommandId.make("cmd:main-turn-1"),
+            messageId: MessageId.make("msg:main-turn-1"),
+            text: `Coordinate with @鹰眼挑刺·猫头鹰 ${HOLD}`,
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* eventually(
+            "main turn held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(mainThreadId))),
+          );
+
+          // 1) mode: "wait" matching by exact Bot display name.
+          const waitCall = yield* callMcpTool(mainThreadId, "bot_delegate", {
+            agentId: "鹰眼挑刺·猫头鹰",
+            task: "Verify boundary conditions in auth.ts",
+            mode: "wait",
+            title: "Auth QA review",
+          });
+          assert.isFalse(waitCall.isError, waitCall.text);
+          const waitPayload = JSON.parse(waitCall.text) as {
+            readonly taskId: string;
+            readonly childThreadId: ThreadId;
+            readonly agentId: string;
+            readonly botName: string;
+            readonly triggerKind: string;
+            readonly runtimeMode: string;
+            readonly workState: string;
+            readonly status: string;
+            readonly summary: string | null;
+            readonly waitTimedOut: boolean;
+          };
+          assert.equal(waitPayload.agentId, owl.agent.id);
+          assert.equal(waitPayload.botName, "鹰眼挑刺·猫头鹰");
+          assert.equal(waitPayload.triggerKind, "agent_delegate");
+          assert.equal(waitPayload.runtimeMode, "auto");
+          assert.equal(waitPayload.workState, "result_available");
+          assert.equal(waitPayload.status, "completed");
+          assert.equal(waitPayload.waitTimedOut, false);
+          assert.include(waitPayload.summary ?? "", "Bot completed");
+
+          const waitChildTurn = (yield* Ref.get(started)).find(
+            (t) => t.threadId === waitPayload.childThreadId,
+          );
+          assert.isDefined(waitChildTurn);
+          assert.include(waitChildTurn!.text, "OWL-SOUL: inspect edge cases sharply.");
+          assert.include(waitChildTurn!.text, "- QA Checklist: /tmp/evie-kb/qa");
+
+          // 2) mode: "async" matching by agentId wakes the parent turn after completion!
+          const asyncCall = yield* callMcpTool(mainThreadId, "bot_delegate", {
+            agentId: owl.agent.id,
+            task: `Run async regression sweep ${HOLD}`,
+            mode: "async",
+          });
+          assert.isFalse(asyncCall.isError, asyncCall.text);
+          const asyncPayload = JSON.parse(asyncCall.text) as {
+            readonly taskId: string;
+            readonly childThreadId: ThreadId;
+            readonly workState: string;
+          };
+          assert.equal(asyncPayload.workState, "working");
+
+          const asyncHeld = yield* eventually(
+            "async child turn held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(asyncPayload.childThreadId))),
+          );
+          // Finish the parent's initial turn first, then finish the async bot subagent and verify parent wakes!
+          const mainHeld = heldByThread.get(mainThreadId)!;
+          heldByThread.delete(mainThreadId);
+          yield* completeTurn(mainHeld, "Waiting for Owl's async report.");
+
+          heldByThread.delete(asyncPayload.childThreadId);
+          yield* completeTurn(asyncHeld, "Async QA sweep PASS: 0 regressions.");
+
+          const wakeTurn = yield* eventually(
+            "parent woken by async bot_delegate completion",
+            Ref.get(started).pipe(
+              Effect.map((turns) => {
+                const mainTurns = turns.filter((t) => t.threadId === mainThreadId);
+                return mainTurns.length >= 2 ? Option.some(mainTurns[1]!) : Option.none();
+              }),
+            ),
+          );
+          assert.include(wakeTurn.text, "Async QA sweep PASS: 0 regressions.");
+        }).pipe(Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
+
+  it.live(
+    "bot_propose_memory queues reviewable proposals from cross-project subagents while bot_remember refuses direct writes and memoryMode='agent' hides memory tools",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const mcpServer = yield* McpServer.McpServer;
+          const rpc = yield* makeBotsRpcClient;
+
+          yield* seedProjects([]);
+          const bot = yield* bots.save({
+            id: TaskAgentId.make("bot:learner"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "小章鱼",
+            config: {
+              role: "Engineer",
+              modelSelection: botModel,
+              instructions: "Learn reusable patterns via proposals.",
+            },
+          });
+          yield* bots.remember(
+            {
+              agentId: bot.agent.id,
+              id: "existing-fact",
+              projectId: null,
+              text: "Existing user preference",
+              source: "user",
+            },
+            "user",
+          );
+
+          const originThreadId = ThreadId.make("thread:external-proposal");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-proposal-origin"),
+            threadId: originThreadId,
+            projectId: externalProject,
+            title: "External Repo",
+            modelSelection: parentModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const sub = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:sub-propose"),
+            text: `Work and propose memory ${HOLD}`,
+          });
+          yield* eventually(
+            "subagent turn held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(sub.childThreadId))),
+          );
+
+          // Cross-project subagent CAN read bot_memory.
+          const readMem = yield* callMcpTool(sub.childThreadId, "bot_memory", {});
+          assert.isFalse(readMem.isError, readMem.text);
+          assert.include(readMem.text, "Existing user preference");
+
+          // Cross-project subagent CANNOT directly write or forget memories.
+          const directRemember = yield* callMcpTool(sub.childThreadId, "bot_remember", {
+            id: "sneaky-write",
+            text: "Should be blocked",
+          });
+          assert.isTrue(directRemember.isError);
+          assert.include(directRemember.text, "bot_propose_memory");
+
+          const directForget = yield* callMcpTool(sub.childThreadId, "bot_forget", {
+            id: "existing-fact",
+          });
+          assert.isTrue(directForget.isError);
+          assert.equal((yield* bots.memory(bot.agent.id)).length, 1);
+
+          // Subagent proposes a memory; retrying the same id updates the single proposal cleanly.
+          const firstPropose = yield* callMcpTool(sub.childThreadId, "bot_propose_memory", {
+            id: "prefer-effect-vitest",
+            text: "Draft v1",
+          });
+          assert.isFalse(firstPropose.isError, firstPropose.text);
+
+          const updatedPropose = yield* callMcpTool(sub.childThreadId, "bot_propose_memory", {
+            id: "prefer-effect-vitest",
+            text: "Run @effect/vitest synchronously in foreground.",
+          });
+          assert.isFalse(updatedPropose.isError, updatedPropose.text);
+
+          const pendingProposals = yield* rpc[BOTS_RPC_METHODS.proposals]({
+            agentId: bot.agent.id,
+          });
+          assert.equal(pendingProposals.length, 1);
+          assert.equal(pendingProposals[0]?.targetId, "prefer-effect-vitest");
+          assert.equal(pendingProposals[0]?.projectId, null);
+          assert.equal(pendingProposals[0]?.source, `subagent:${sub.childThreadId}`);
+          assert.equal(
+            pendingProposals[0]?.text,
+            "Run @effect/vitest synchronously in foreground.",
+          );
+          // Still out of active memory before approval!
+          assert.isFalse(
+            (yield* bots.memory(bot.agent.id)).some((m) => m.id === "prefer-effect-vitest"),
+          );
+
+          // User approves proposal -> promoted into active global memory with owner "user"!
+          const accepted = yield* rpc[BOTS_RPC_METHODS.acceptProposal]({
+            agentId: bot.agent.id,
+            id: pendingProposals[0]!.id,
+          });
+          assert.equal(accepted.id, "prefer-effect-vitest");
+          assert.equal(accepted.owner, "user");
+          assert.equal(
+            (yield* rpc[BOTS_RPC_METHODS.proposals]({ agentId: bot.agent.id })).length,
+            0,
+          );
+
+          // Background task run calling `bot_propose_memory` tags `source` as `task-run:<agentRunId>` (never `subagent:`).
+          const repository = yield* TaskRepository;
+          const bgTaskId = TaskId.make("task:bg-memory-proposal");
+          const bgRunId = TaskAgentRunId.make("task-agent-run-bg-proposal-1");
+          const bgRunThreadId = ThreadId.make("task-agent-thread-bg-proposal-1");
+          yield* repository.upsert({
+            id: bgTaskId,
+            projectId: botHomeProject,
+            title: "Background audit task",
+            description: "",
+            output: null,
+            status: "In Progress",
+            priority: null,
+            createdBy: "user",
+            assigneeAgentRunId: bgRunId,
+            sourceThreadId: null,
+            sourceRunId: null,
+            metadata: null,
+            tags: [TaskTag.make(`bot:${bot.agent.id}`)],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            audience: "agent",
+            kind: "task",
+          });
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-bg-proposal-thread"),
+            threadId: bgRunThreadId,
+            projectId: botHomeProject,
+            title: "Task Agent Run",
+            modelSelection: botModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "agent",
+            creationSource: "web",
+          });
+          yield* threads.sendToThread({
+            projectId: botHomeProject,
+            threadId: bgRunThreadId,
+            commandId: CommandId.make("cmd:start-bg-proposal-run"),
+            messageId: MessageId.make("msg:start-bg-proposal-run"),
+            text: `Background task ${HOLD}`,
+            attachments: [],
+            modelSelection: botModel,
+            mode: "auto",
+            createdBy: "agent",
+            creationSource: "web",
+          });
+          const bgHeld = yield* eventually(
+            "background task run held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(bgRunThreadId))),
+          );
+          yield* repository.createAgentRun({
+            id: bgRunId,
+            taskId: bgTaskId,
+            agentId: bot.agent.id,
+            threadId: bgRunThreadId,
+            modelSelection: botModel,
+            status: "running",
+            startedAt: IsoDateTime.make(timestamp),
+            completedAt: null,
+            triggerRunId: null,
+            continuesRunId: null,
+          });
+          const bgProposed = yield* callMcpTool(bgRunThreadId, "bot_propose_memory", {
+            id: "bg-task-rule",
+            text: "Verify formatting before finishing task runs.",
+          });
+          assert.isFalse(bgProposed.isError, bgProposed.text);
+          const bgProposals = yield* rpc[BOTS_RPC_METHODS.proposals]({
+            agentId: bot.agent.id,
+          });
+          assert.equal(bgProposals.length, 1);
+          assert.equal(bgProposals[0]?.source, `task-run:${bgRunId}`);
+          yield* rpc[BOTS_RPC_METHODS.rejectProposal]({
+            agentId: bot.agent.id,
+            id: bgProposals[0]!.id,
+          });
+          heldByThread.delete(bgRunThreadId);
+          yield* completeTurn(bgHeld, "Background run finished.");
+
+          // Switch bot to memoryMode: "agent" -> bot_propose_memory is hidden from search & refused on call!
+          yield* bots.save({
+            id: bot.agent.id,
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "小章鱼",
+            memoryMode: "agent",
+            config: {
+              role: "Engineer",
+              modelSelection: botModel,
+              instructions: "Learn reusable patterns via proposals.",
+            },
+          });
+
+          const exposure = McpToolExposure.make(
+            () =>
+              mcpServer.tools.map(({ tool }) => ({
+                name: tool.name,
+                description: tool.description ?? "",
+                inputSchema: {},
+              })),
+            () => Effect.void,
+          );
+          const searched = yield* withMcpThread(
+            sub.childThreadId,
+            exposure.search("session:bot-subagents", "bot_propose_memory bot_memory bot_delegate"),
+          );
+          const searchedNames = searched.map((item) => item.name);
+          assert.notInclude(searchedNames, "bot_propose_memory");
+          assert.notInclude(searchedNames, "bot_memory");
+          assert.notInclude(searchedNames, "bot_remember");
+          assert.notInclude(searchedNames, "bot_forget");
+          assert.include(searchedNames, "bot_delegate");
+
+          const refusedAgentModeCall = yield* callMcpTool(sub.childThreadId, "bot_propose_memory", {
+            id: "x",
+            text: "y",
+          }).pipe(Effect.flip);
+          assert.include(refusedAgentModeCall.message, "bot_propose_memory");
+        }).pipe(Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
+
+  it.live(
+    "BotService.list reflects cross-project subagent working -> done -> seen transitions and preserves Phase 1 openTaskCount & notStartedTask",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const repository = yield* TaskRepository;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const sql = yield* SqlClient.SqlClient;
+          const rpc = yield* makeBotsRpcClient;
+
+          yield* seedProjects([]);
+          const bot = yield* bots.save({
+            id: TaskAgentId.make("bot:status-octopus"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "状态章鱼",
+            config: {
+              role: "Engineer",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              instructions: "Track status cleanly.",
+            },
+          });
+
+          // Seed Phase 1 queued task + refused unstarted task (in externalProject so background TaskAgentService
+          // refuses to start a task_agent_run for it) to ensure zero regression.
+          const queuedTaskId = TaskId.make("task:queued-1");
+          const refusedTaskId = TaskId.make("task:refused-1");
+          yield* repository.upsert({
+            id: queuedTaskId,
+            projectId: botHomeProject,
+            title: "Queued frontend task",
+            description: "",
+            output: null,
+            status: "Queued",
+            priority: null,
+            createdBy: "user",
+            assigneeAgentRunId: null,
+            sourceThreadId: null,
+            sourceRunId: null,
+            metadata: null,
+            tags: [TaskTag.make(`bot:${bot.agent.id}`)],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            audience: "agent",
+            kind: "task",
+          });
+          yield* repository.upsert({
+            id: refusedTaskId,
+            projectId: externalProject,
+            title: "Blocked by project task",
+            description: "",
+            output: null,
+            status: "To Do",
+            priority: null,
+            createdBy: "user",
+            assigneeAgentRunId: null,
+            sourceThreadId: null,
+            sourceRunId: null,
+            metadata: null,
+            tags: [TaskTag.make(`bot:${bot.agent.id}`)],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            audience: "agent",
+            kind: "task",
+          });
+          const afterTriggerIso = "2026-12-29T00:00:00.000Z";
+          const currentRefused = Option.getOrThrow(
+            yield* repository.getById({ id: refusedTaskId }),
+          );
+          yield* repository.appendEvent({
+            id: TaskEventId.make("event:not-started-1"),
+            taskId: refusedTaskId,
+            kind: "task.agent-not-started",
+            payload: {
+              agentId: bot.agent.id,
+              agentName: bot.agent.name,
+              reason: "This task's project is not the bot's working project.",
+            },
+            createdAt: IsoDateTime.make(
+              Date.parse(currentRefused.triggerChangedAt) >= Date.parse(afterTriggerIso)
+                ? new Date(Date.parse(currentRefused.triggerChangedAt) + 1000).toISOString()
+                : afterTriggerIso,
+            ),
+          });
+
+          const [beforeSubagent] = yield* bots.list;
+          assert.equal(beforeSubagent?.openTaskCount, 2);
+          assert.equal(beforeSubagent?.notStartedTask?.taskId, refusedTaskId);
+          assert.isUndefined(beforeSubagent?.latestTaskRun);
+
+          const originThreadId = ThreadId.make("thread:external-status");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-status-origin"),
+            threadId: originThreadId,
+            projectId: externalProject,
+            title: "External Status Session",
+            modelSelection: parentModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          // Subscribe to repository.changes to verify agentsChanged fires when subagent starts.
+          const notified = yield* Deferred.make<boolean>();
+          yield* repository.changes.pipe(
+            Stream.filter((change) => change.kind === "changed" && change.agentsChanged === true),
+            Stream.take(1),
+            Stream.runForEach(() => Deferred.succeed(notified, true)),
+            Effect.forkScoped,
+          );
+
+          const delegated = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:status-sub-1"),
+            text: `Cross-project active work ${HOLD}`,
+          });
+          assert.isTrue(yield* Deferred.await(notified).pipe(Effect.timeout("5 seconds")));
+
+          const held = yield* eventually(
+            "status subagent held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(delegated.childThreadId))),
+          );
+
+          // 1) While running: list reports running latestTaskRun + activeTaskRunThreadIds + activeSubagentThreadIds,
+          // while keeping Phase 1 openTaskCount & notStartedTask intact!
+          const [whileWorking] = yield* bots.list;
+          assert.equal(whileWorking?.latestTaskRun?.threadId, delegated.childThreadId);
+          assert.equal(whileWorking?.latestTaskRun?.status, "running");
+          assert.equal(whileWorking?.latestTaskRun?.completedAt, null);
+          assert.include(whileWorking?.activeTaskRunThreadIds ?? [], delegated.childThreadId);
+          assert.deepStrictEqual(whileWorking?.activeSubagentThreadIds, [delegated.childThreadId]);
+          assert.equal(whileWorking?.openTaskCount, 2);
+          assert.equal(whileWorking?.notStartedTask?.taskId, refusedTaskId);
+
+          // 2) Finish the subagent -> list transitions to completed (`done` green dot) with non-null completedAt!
+          heldByThread.delete(delegated.childThreadId);
+          yield* completeTurn(held, "Finished cross-project work!");
+
+          const completedBot = yield* eventually(
+            "BotService.list reflects completed subagent run",
+            bots.list.pipe(
+              Effect.map(([b]) =>
+                b?.latestTaskRun?.status === "completed" && b.latestTaskRun.completedAt != null
+                  ? Option.some(b)
+                  : Option.none(),
+              ),
+            ),
+          );
+          assert.equal(completedBot.latestTaskRun?.threadId, delegated.childThreadId);
+          assert.isUndefined(completedBot.activeSubagentThreadIds);
+          assert.deepStrictEqual(completedBot.activeTaskRunThreadIds, []);
+
+          // 3) Visiting the origin thread with its real `origin.updatedAt` (no artificial +5000ms padding)
+          // marks the subagent seen and clears the unread completion green dot!
+          const originAfterDone = yield* threads.getThreadRecords(originThreadId, []);
+          const visitIso = DateTime.formatIso(originAfterDone.thread.updatedAt);
+          assert.isAtMost(
+            Date.parse(completedBot.latestTaskRun!.completedAt!),
+            Date.parse(visitIso),
+          );
+          yield* threads.dispatch({
+            type: "thread.visit",
+            commandId: CommandId.make("cmd:visit-origin-after-done"),
+            threadId: originThreadId,
+            visitedAt: IsoDateTime.make(visitIso),
+            opened: true,
+          });
+
+          const afterVisit = yield* eventually(
+            "BotService.list clears seen subagent completion",
+            bots.list.pipe(
+              Effect.map(([b]) =>
+                b?.latestTaskRun === undefined ? Option.some(b!) : Option.none(),
+              ),
+            ),
+          );
+          assert.isUndefined(afterVisit.latestTaskRun);
+          assert.equal(afterVisit.openTaskCount, 2);
+          assert.equal(afterVisit.notStartedTask?.taskId, refusedTaskId);
+
+          // 4) Explicitly simulate delayed BotService event consumption (wall-clock `now` is well after `origin.updatedAt`
+          // and `thread.visit` has already been recorded at `origin.updatedAt` before BotService consumes the terminal event).
+          const delayedDelegated = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:status-sub-delayed"),
+            text: `Delayed consumption probe ${HOLD}`,
+          });
+          const delayedHeld = yield* eventually(
+            "delayed subagent held",
+            Effect.sync(() =>
+              Option.fromUndefinedOr(heldByThread.get(delayedDelegated.childThreadId)),
+            ),
+          );
+          // Temporarily rename the tracked row so the immediate stream event skips it, letting wall-clock advance past `origin.updatedAt`.
+          const stashedId = `stashed:${delayedDelegated.childThreadId}`;
+          yield* sql`UPDATE bot_subagent_threads
+            SET child_thread_id = ${stashedId}
+            WHERE child_thread_id = ${delayedDelegated.childThreadId}`;
+
+          heldByThread.delete(delayedDelegated.childThreadId);
+          yield* completeTurn(delayedHeld, "Settled before BotService processed it!");
+
+          // Wait until parent subagent item settles and advance wall-clock well past `origin.updatedAt`.
+          const settledParentSubagent = yield* eventually(
+            "parent subagent item settled",
+            threads.getThreadRecords(originThreadId, ["subagents"]).pipe(
+              Effect.map((records) => {
+                const item = records.subagents.find(
+                  (s) =>
+                    s.childThreadId === delayedDelegated.childThreadId && s.status === "completed",
+                );
+                return item !== undefined ? Option.some({ records, item }) : Option.none();
+              }),
+            ),
+          );
+          const realOriginUpdatedIso = DateTime.formatIso(
+            settledParentSubagent.records.thread.updatedAt,
+          );
+          // Web client immediately reports `thread.visit` with the real `origin.updatedAt` while BotService is lagging behind!
+          yield* threads.dispatch({
+            type: "thread.visit",
+            commandId: CommandId.make("cmd:visit-origin-before-delayed-botservice"),
+            threadId: originThreadId,
+            visitedAt: IsoDateTime.make(realOriginUpdatedIso),
+            opened: true,
+          });
+          yield* Effect.sleep("40 millis");
+          assert.isAbove(Date.now(), Date.parse(realOriginUpdatedIso));
+
+          // Restore the row id and trigger delayed terminal consumption (via idempotent completion-delivery dispose -> `subagent.updated`).
+          yield* sql`UPDATE bot_subagent_threads
+            SET child_thread_id = ${delayedDelegated.childThreadId}
+            WHERE child_thread_id = ${stashedId}`;
+          yield* threads.dispatch({
+            type: "delegated_task.completion-delivery.dispose",
+            commandId: CommandId.make("cmd:reemit-subagent-terminal"),
+            parentThreadId: originThreadId,
+            taskId: settledParentSubagent.item.id,
+          });
+
+          // Verify `completed_at` used the event's authoritative `completedAt` (<= `origin.updatedAt`), NOT the delayed wall-clock `now`,
+          // and `seen_at` cleared the unread green dot immediately!
+          const syncedRow = yield* eventually(
+            "delayed terminal event synced with authoritative timestamp and seen_at",
+            sql<{
+              readonly status: string;
+              readonly completedAt: string | null;
+              readonly seenAt: string | null;
+            }>`
+              SELECT status, completed_at AS "completedAt", seen_at AS "seenAt"
+              FROM bot_subagent_threads
+              WHERE child_thread_id = ${delayedDelegated.childThreadId}`.pipe(
+              Effect.map((rows) =>
+                rows[0]?.status === "completed" && rows[0].completedAt !== null
+                  ? Option.some(rows[0])
+                  : Option.none(),
+              ),
+            ),
+          );
+          assert.isAtMost(Date.parse(syncedRow.completedAt!), Date.parse(realOriginUpdatedIso));
+          assert.equal(syncedRow.seenAt, realOriginUpdatedIso);
+          const [afterDelayedSync] = yield* bots.list;
+          assert.isUndefined(afterDelayedSync?.latestTaskRun);
+        }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
+
+  it.live(
+    "user-direct subagent questions never wake main agent via DelegatedTaskQuestionReactor, permanent chat rejects bot_propose_memory, and bots.remove cleans up bot_subagent_threads",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        const baseLayer = makeTestLayer(started, heldByThread);
+        const withReactor = DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(baseLayer));
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+          const sql = yield* SqlClient.SqlClient;
+          const rpc = yield* makeBotsRpcClient;
+
+          yield* reactor.start();
+          yield* seedProjects([]);
+
+          const bot = yield* bots.save({
+            id: TaskAgentId.make("bot:cleanup-and-question"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "问号小章鱼",
+            config: {
+              role: "Engineer",
+              modelSelection: botModel,
+              instructions: "Ask user directly without waking main agent.",
+            },
+          });
+
+          // Calling bot_propose_memory from the bot's permanent chat instructs it to use bot_remember directly.
+          yield* threads.sendToThread({
+            projectId: botHomeProject,
+            threadId: bot.threadId,
+            commandId: CommandId.make("cmd:perm-chat-hold"),
+            messageId: MessageId.make("msg:perm-chat-hold"),
+            text: `Permanent chat ${HOLD}`,
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const permHeld = yield* eventually(
+            "permanent chat held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(bot.threadId))),
+          );
+          const permPropose = yield* callMcpTool(bot.threadId, "bot_propose_memory", {
+            id: "direct-chat-fact",
+            text: "Use bot_remember in permanent chat.",
+          });
+          assert.isTrue(permPropose.isError);
+          assert.include(permPropose.text, "bot_remember");
+          heldByThread.delete(bot.threadId);
+          yield* completeTurn(permHeld, "Done in permanent chat.");
+
+          // Launch a user-direct subagent and emit a pending user_input runtime request on its child thread.
+          const originThreadId = ThreadId.make("thread:question-origin");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-question-origin"),
+            threadId: originThreadId,
+            projectId: externalProject,
+            title: "Question Origin",
+            modelSelection: parentModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const sub = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:question-sub"),
+            text: `Ask user a question ${HOLD}`,
+          });
+          const subHeld = yield* eventually(
+            "question subagent held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(sub.childThreadId))),
+          );
+          const at = yield* DateTime.now;
+          yield* Queue.offer(subHeld.events, {
+            type: "runtime_request.updated",
+            driver,
+            threadId: sub.childThreadId,
+            runtimeRequest: {
+              id: RuntimeRequestId.make("req:user-input-1"),
+              nodeId: subHeld.input.rootNodeId,
+              providerTurnId: subHeld.providerTurnId,
+              nativeRequestRef: { driver, nativeId: "native:req:1", strength: "strong" },
+              kind: "user_input",
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: ProviderSessionId.make(
+                  `provider-session:provider-instance:${instanceId}:shared`,
+                ),
+              },
+              createdAt: at,
+              resolvedAt: null,
+            },
+          });
+          yield* eventually(
+            "child runtime request recorded",
+            threads
+              .getThreadRecords(sub.childThreadId, ["runtimeRequests"])
+              .pipe(
+                Effect.map((r) =>
+                  r.runtimeRequests.length > 0 ? Option.some(true) : Option.none(),
+                ),
+              ),
+          );
+          // Give reactor stream a brief tick and verify parent originThread STILL has zero runs!
+          yield* Effect.sleep("60 millis");
+          const parentRecords = yield* threads.getThreadRecords(originThreadId, ["runs"]);
+          assert.deepStrictEqual(parentRecords.runs, []);
+
+          // Stop subagent and remove bot -> bot_subagent_threads rows for this bot are cleaned up.
+          heldByThread.delete(sub.childThreadId);
+          yield* completeTurn(subHeld, "Settled before delete.");
+          yield* rpc[BOTS_RPC_METHODS.remove]({ agentId: bot.agent.id });
+          const remainingRows = yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM bot_subagent_threads WHERE agent_id = ${bot.agent.id}`;
+          assert.equal(remainingRows[0]?.count, 0);
+        }).pipe(Effect.scoped, Effect.provide(withReactor));
+      });
+    },
+  );
+});

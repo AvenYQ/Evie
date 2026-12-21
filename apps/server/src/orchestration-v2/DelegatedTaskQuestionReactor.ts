@@ -202,6 +202,9 @@ const make = Effect.gen(function* () {
       );
       if (
         task === undefined ||
+        // Evie: User-direct subagents (`runId === null`) surface questions to the user without waking the main agent.
+        task.runId === null ||
+        task.completionDelivery?.state === "disposed" ||
         parent.thread.archivedAt !== null ||
         parent.thread.deletedAt !== null
       ) {

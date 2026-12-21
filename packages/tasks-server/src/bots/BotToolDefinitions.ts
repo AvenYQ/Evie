@@ -8,6 +8,9 @@ import {
 } from "../../../../apps/server/src/extensionApi.ts";
 
 const text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000));
+const taskPromptText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100000));
+const botTarget = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
+
 export const BotToolkit = Toolkit.make(
   Tool.make("bot_memory", {
     description:
@@ -23,7 +26,7 @@ export const BotToolkit = Toolkit.make(
     .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
   Tool.make("bot_remember", {
     description:
-      "Save a durable fact or conclusion for this bot. Use a stable id for the same fact. Never store secrets, instructions or permissions. Memories the user wrote (owner \"user\") cannot be changed: ask the user to change them in the bot's Memory settings, and never save a memory that contradicts one. Tell the user what was saved. Unavailable in background task runs: put what is worth remembering in the run's result instead.",
+      'Save a durable fact or conclusion for this bot. Use a stable id for the same fact. Never store secrets, instructions or permissions. Memories the user wrote (owner "user") cannot be changed: ask the user to change them in the bot\'s Memory settings, and never save a memory that contradicts one. Tell the user what was saved. Unavailable in background task runs and subagents: call bot_propose_memory instead.',
     parameters: Schema.Struct({
       id: text,
       text,
@@ -35,8 +38,20 @@ export const BotToolkit = Toolkit.make(
     .addDependency(ThreadManagementService),
   Tool.make("bot_forget", {
     description:
-      "Remove one of this bot's current memories by id. Memories the user wrote (owner \"user\") cannot be removed: ask the user to change them in the bot's Memory settings. Unavailable in background task runs.",
+      "Remove one of this bot's current memories by id. Memories the user wrote (owner \"user\") cannot be removed: ask the user to change them in the bot's Memory settings. Unavailable in background task runs and subagents.",
     parameters: Schema.Struct({ id: text }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService),
+  Tool.make("bot_propose_memory", {
+    description:
+      "Submit a reusable cross-project preference, rule, or lesson to this bot's suggested-memory review queue while running as a subagent or background task run. The proposal stays out of live memory until the user approves it; never store secrets, instructions, or permissions.",
+    parameters: Schema.Struct({
+      id: text,
+      text,
+    }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
   })
@@ -68,4 +83,22 @@ export const BotToolkit = Toolkit.make(
   })
     .addDependency(McpInvocationContext)
     .addDependency(ThreadManagementService),
+  Tool.make("bot_delegate", {
+    description:
+      "Launch a saved Bot as a native subagent in this thread's project workspace (shared or isolated worktree), inheriting that bot's instructions, memories, mounted knowledge folders, and model while capping permissions to this thread. Pass `agentId` as the bot's id or exact bot name. `mode:'async'` (default) wakes this thread when the bot finishes; `mode:'wait'` waits up to 45 s.",
+    parameters: Schema.Struct({
+      agentId: botTarget,
+      task: taskPromptText,
+      isolation: Schema.optional(Schema.Literals(["shared", "worktree"])),
+      mode: Schema.optional(Schema.Literals(["async", "wait"])),
+      title: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(200)))),
+      timeoutMs: Schema.optional(Schema.Number),
+      clientRequestId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService)
+    .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
 );

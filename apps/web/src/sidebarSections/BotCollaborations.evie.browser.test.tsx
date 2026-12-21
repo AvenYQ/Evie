@@ -12,6 +12,7 @@ import {
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import {
   BotCollaborationStripView,
+  BotConversationOverlay,
   BotConversationOverlayView,
   BotDialogueStream,
   BotHeaderPill,
@@ -722,5 +723,115 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     expect(failedText).toContain("执行受阻");
     expect(failedText).toContain("内阁首辅·张居正");
     expect(failedText).not.toContain("正在处理来自");
+  });
+
+  it("opens unstarted queued or permission-blocked tasks in a clean single-brief overlay without loading any Bot main chat", async () => {
+    const envId = EnvironmentId.make("local");
+    const pm = makeBot(
+      "bot:pm-whale",
+      "项目经理·小鲸鱼",
+      "项目经理",
+      "bot-chat:pm-whale",
+      "cloud",
+      "#38BDF8",
+      "openbot-fluffy",
+    );
+    const coder = makeBot(
+      "bot:coder-octo",
+      "八爪码农·小章鱼",
+      "主力开发",
+      "bot-chat:coder-octo",
+      "shield",
+      "#8B6CE8",
+      "openbot-glass",
+    );
+    const onOpenItem = vi.fn();
+
+    const unstartedIncomingItem = {
+      key: "task:unstarted-1",
+      kind: "delegated_task" as const,
+      direction: "incoming" as const,
+      status: "failed" as const,
+      peerBot: pm,
+      peerName: pm.agent.name,
+      title: "修复侧边栏忙碌动效与协作防串台",
+      sentPreview: "请一次性修复 5 项协作可视化缺口。",
+      replyPreview: null,
+      targetThreadId: null,
+      peerChatThreadId: pm.threadId,
+      pendingTaskBrief: {
+        taskId: "task-unstarted-1",
+        title: "修复侧边栏忙碌动效与协作防串台",
+        description: "请一次性修复 5 项协作可视化缺口。",
+        statusLabel: "To Do",
+        blockedReason:
+          "This is a bot, and this task's project is not one of its projects. Add the project in the bot's settings.",
+        updatedAt: "2026-12-21T02:30:00.000Z",
+      },
+      exchangeCount: 1,
+      updatedAt: "2026-12-21T02:30:00.000Z",
+    };
+
+    await using screen = await render(
+      <TooltipProvider>
+        <div className="flex flex-col gap-4 bg-background p-4 text-foreground">
+          <BotCollaborationStripView
+            items={[unstartedIncomingItem]}
+            isEmptyMainChat
+            onOpenItem={onOpenItem}
+          />
+          <BotCockpitContent
+            environmentId={envId}
+            bot={pm}
+            bots={[pm, coder]}
+            initialCollaborations={[
+              {
+                ...unstartedIncomingItem,
+                direction: "outgoing",
+                peerBot: coder,
+                peerName: coder.agent.name,
+                peerChatThreadId: coder.threadId,
+              },
+            ]}
+          />
+          <div className="relative h-72 overflow-hidden rounded-2xl border border-border">
+            <BotConversationOverlay
+              conversation={{
+                environmentId: envId,
+                hostThreadId: coder.threadId,
+                targetThreadId: null,
+                currentBot: coder,
+                peerBot: pm,
+                peerName: pm.agent.name,
+                direction: "incoming",
+                pendingTaskBrief: unstartedIncomingItem.pendingTaskBrief,
+              }}
+              onClose={() => {}}
+            />
+          </div>
+        </div>
+      </TooltipProvider>,
+      { locale: "zh", router: `/${envId}/${coder.threadId}` },
+    );
+
+    // Strip button and Cockpit overview row remain clickable even when targetThreadId is null.
+    const stripButton = screen.getByTestId("bot-collaboration-open-live");
+    expect((stripButton.element() as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.click(stripButton);
+    expect(onOpenItem).toHaveBeenCalledOnce();
+
+    const cockpitRow = screen.getByTestId("bot-overview-collaboration-row");
+    expect((cockpitRow.element() as HTMLButtonElement).disabled).toBe(false);
+
+    // Overlay renders ONLY the single initiator task brief bubble + clear not-started status footer, zero spinner / main-chat messages.
+    const bubbles = screen.container.querySelectorAll('[data-testid="bot-dialogue-bubble"]');
+    expect(bubbles).toHaveLength(1);
+    expect(bubbles[0]?.getAttribute("data-speaker")).toBe("项目经理·小鲸鱼");
+    expect(bubbles[0]?.textContent ?? "").toContain("修复侧边栏忙碌动效与协作防串台");
+    expect(screen.container.querySelector('[data-testid="bot-dialogue-typing"]')).toBeNull();
+    const pendingStatus = screen.getByTestId("bot-dialogue-pending-status");
+    await expect.element(pendingStatus).toBeVisible();
+    expect(pendingStatus.element().getAttribute("data-pending-blocked")).toBe("true");
+    expect(pendingStatus.element().textContent ?? "").toContain("未启动");
   });
 });

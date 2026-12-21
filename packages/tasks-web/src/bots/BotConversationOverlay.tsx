@@ -1,4 +1,12 @@
-import { Fragment, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import * as Option from "effect/Option";
 import { useGT, useLocale } from "gt-react";
 import { BotIcon } from "lucide-react";
@@ -6,10 +14,13 @@ import ChatMarkdown from "../../../../apps/web/src/components/ChatMarkdown.tsx";
 import { Spinner } from "../../../../apps/web/src/components/ui/spinner.tsx";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { useEnvironmentThread } from "../../../../apps/web/src/state/threads.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import type { ActiveBotConversation } from "./botConversationStore.ts";
 import {
   buildBotDialogueState,
+  buildPendingTaskDialogueState,
   formatDialogueTimestamp,
   shouldShowTimestampDivider,
   type BotDialogueSpeaker,
@@ -265,34 +276,205 @@ export function BotDialogueStream({
           >
             {dialogue.endedWithoutReply === "failed" ? gt`blocked` : gt`Cancelled`}
           </div>
+        ) : dialogue.pendingFooter ? (
+          <div
+            data-testid="bot-dialogue-pending-status"
+            data-pending-blocked={dialogue.pendingFooter.blockedReason ? "true" : "false"}
+            className={cn(
+              "mx-auto flex max-w-xl items-start justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed",
+              dialogue.pendingFooter.blockedReason
+                ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                : "border-border/50 bg-card/60 text-muted-foreground",
+            )}
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "mt-1.5 size-1.5 shrink-0 rounded-full",
+                dialogue.pendingFooter.blockedReason ? "bg-amber-500" : "bg-muted-foreground/65",
+              )}
+            />
+            <span>
+              {dialogue.pendingFooter.blockedReason
+                ? dialogue.pendingFooter.blockedReason.includes(
+                    "task's project is not one of its projects",
+                  )
+                  ? gt`Not started: this task's project isn't in the bot's allowed projects. Add it in Bot settings.`
+                  : gt`Not started: ${{ reason: dialogue.pendingFooter.blockedReason }}`
+                : dialogue.pendingFooter.statusLabel
+                  ? gt`Queued, waiting to start (${{ status: dialogue.pendingFooter.statusLabel }})`
+                  : gt`Queued, waiting to start`}
+            </span>
+          </div>
         ) : null}
       </div>
     </div>
   );
 }
 
-/**
- * Live-connected Bot-to-Bot conversation overlay rendering a pure WeChat/Grok-style two-person
- * chat record: all bubbles left-aligned with speaker name (in each Bot's color) above and
- * circular Bot avatar anchored at bottom-left, zero tool calls or system prompts.
- */
-export function BotConversationOverlay({
+const EMPTY_MENTION_ORIGINS: ReadonlyMap<string, ThreadId> = new Map();
+
+function sameMentionOrigins(
+  a: ReadonlyMap<string, ThreadId>,
+  b: ReadonlyMap<string, ThreadId>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) return false;
+  }
+  return true;
+}
+
+function ConnectedBotThreadDialogue({
+  environmentId,
+  targetThreadId,
   conversation,
-  onClose,
 }: {
+  readonly environmentId: EnvironmentId;
+  readonly targetThreadId: ThreadId;
   readonly conversation: ActiveBotConversation;
-  readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const { environmentId, targetThreadId } = conversation;
   const threadState = useEnvironmentThread(environmentId, targetThreadId);
   const projection = Option.getOrNull(threadState.data);
+  const access = useTasksWebAccess(environmentId);
+  const isPermanentBotChat =
+    targetThreadId === conversation.currentBot.threadId ||
+    targetThreadId === conversation.peerBot?.threadId;
+  const targetKey = isPermanentBotChat ? `${environmentId}\n${targetThreadId}` : null;
+  const [mentionOriginsState, setMentionOriginsState] = useState<{
+    readonly loadedForKey: string | null;
+    readonly origins: ReadonlyMap<string, ThreadId>;
+  }>({
+    loadedForKey: null,
+    origins: EMPTY_MENTION_ORIGINS,
+  });
+  const lastFetchedCountsRef = useRef<{
+    key: string;
+    canReadAgents: boolean;
+    messageCount: number;
+    runCount: number;
+  } | null>(null);
+  const messageCount = projection?.messages.length ?? 0;
+  const runCount = projection?.runs.length ?? 0;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledTargetRef = useRef<string | null>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads @Bot mention origins before initial permanent-chat paint and silently refreshes on new messages without flashing
+  useEffect(() => {
+    if (targetKey === null) {
+      lastFetchedCountsRef.current = null;
+      return;
+    }
+
+    const previous = lastFetchedCountsRef.current;
+    const isNewTarget = previous?.key !== targetKey;
+    const accessJustEnabled = access.canReadAgents && previous?.canReadAgents === false;
+    const hasNewActivity =
+      previous !== null &&
+      previous.key === targetKey &&
+      (messageCount > previous.messageCount || runCount > previous.runCount);
+
+    if (!isNewTarget && !accessJustEnabled && !hasNewActivity) {
+      return;
+    }
+
+    let cancelled = false;
+    let loadingFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const settle = (nextOrigins: ReadonlyMap<string, ThreadId>) => {
+      if (cancelled) return;
+      setMentionOriginsState((prev) => {
+        if (prev.loadedForKey === targetKey && sameMentionOrigins(prev.origins, nextOrigins)) {
+          return prev;
+        }
+        return { loadedForKey: targetKey, origins: nextOrigins };
+      });
+    };
+
+    const client = readTasksWebClient(environmentId);
+    const listMentionOrigins = client?.bots?.listMentionOrigins;
+    if (typeof listMentionOrigins !== "function" || access.availability === "unavailable") {
+      lastFetchedCountsRef.current = {
+        key: targetKey,
+        canReadAgents: access.canReadAgents,
+        messageCount,
+        runCount,
+      };
+      settle(EMPTY_MENTION_ORIGINS);
+      return;
+    }
+
+    lastFetchedCountsRef.current = {
+      key: targetKey,
+      canReadAgents: access.canReadAgents,
+      messageCount,
+      runCount,
+    };
+
+    void Promise.resolve(listMentionOrigins({ botThreadId: targetThreadId }))
+      .then((result) => {
+        const next =
+          result?.origins && result.origins.length > 0
+            ? new Map(
+                result.origins.map((entry) => [String(entry.messageId), entry.originThreadId]),
+              )
+            : EMPTY_MENTION_ORIGINS;
+        settle(next);
+      })
+      .catch(() => {
+        if (access.availability === "loading" && !access.canReadAgents) {
+          // Hold `Loading conversation…` briefly while the Tasks capability probe completes so @Bot
+          // mentions do not pop in late, while degrading cleanly to an empty map in offline tests.
+          lastFetchedCountsRef.current = {
+            key: targetKey,
+            canReadAgents: false,
+            messageCount,
+            runCount,
+          };
+          loadingFallbackTimer = setTimeout(() => {
+            settle(EMPTY_MENTION_ORIGINS);
+          }, 250);
+          return;
+        }
+        settle(EMPTY_MENTION_ORIGINS);
+      });
+
+    return () => {
+      cancelled = true;
+      if (loadingFallbackTimer !== null) clearTimeout(loadingFallbackTimer);
+    };
+  }, [
+    access.availability,
+    access.canReadAgents,
+    environmentId,
+    messageCount,
+    runCount,
+    targetKey,
+    targetThreadId,
+  ]);
+
+  const mentionOriginsReady = targetKey === null || mentionOriginsState.loadedForKey === targetKey;
+
   const dialogue = useMemo(
-    () => (projection === null ? null : buildBotDialogueState(projection, conversation)),
-    [conversation, projection],
+    () =>
+      projection === null || !mentionOriginsReady
+        ? null
+        : buildBotDialogueState(
+            projection,
+            conversation,
+            isPermanentBotChat
+              ? { mentionOriginByMessageId: mentionOriginsState.origins }
+              : undefined,
+          ),
+    [
+      conversation,
+      isPermanentBotChat,
+      mentionOriginsReady,
+      mentionOriginsState.origins,
+      projection,
+    ],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-scrolls the chat record on initial load and when new messages arrive near bottom
@@ -307,15 +489,44 @@ export function BotConversationOverlay({
     }
   }, [dialogue, targetThreadId]);
 
+  if (dialogue === null) {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+        <Spinner size="sm" />
+        <span>{gt`Loading conversation…`}</span>
+      </div>
+    );
+  }
+  return <BotDialogueStream dialogue={dialogue} scrollRef={scrollRef} />;
+}
+
+/**
+ * In-place Bot-to-Bot chat overlay; when `targetThreadId === null`, renders the pending task brief
+ * directly without subscribing to any Bot's permanent main chat.
+ */
+export function BotConversationOverlay({
+  conversation,
+  onClose,
+}: {
+  readonly conversation: ActiveBotConversation;
+  readonly onClose: () => void;
+}) {
+  const pendingDialogue = useMemo(
+    () =>
+      conversation.targetThreadId === null ? buildPendingTaskDialogueState(conversation) : null,
+    [conversation],
+  );
+
   return (
     <BotConversationOverlayView onClose={onClose}>
-      {dialogue === null ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <Spinner size="sm" />
-          <span>{gt`Loading conversation…`}</span>
-        </div>
+      {conversation.targetThreadId === null ? (
+        <BotDialogueStream dialogue={pendingDialogue!} />
       ) : (
-        <BotDialogueStream dialogue={dialogue} scrollRef={scrollRef} />
+        <ConnectedBotThreadDialogue
+          environmentId={conversation.environmentId}
+          targetThreadId={conversation.targetThreadId}
+          conversation={conversation}
+        />
       )}
     </BotConversationOverlayView>
   );

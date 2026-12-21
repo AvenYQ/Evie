@@ -1180,6 +1180,12 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+export const OrchestrationV2SubagentBot = Schema.Struct({
+  agentId: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+export type OrchestrationV2SubagentBot = typeof OrchestrationV2SubagentBot.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1192,6 +1198,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   providerThreadId: Schema.NullOr(ProviderThreadId),
   childThreadId: Schema.NullOr(ThreadId),
   remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+  /** Evie: Bot identity when a subagent is backed by a saved Bot. */
+  bot: Schema.optional(OrchestrationV2SubagentBot),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -2467,6 +2475,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       providerInstanceId: ProviderInstanceId,
       childThreadId: Schema.NullOr(ThreadId),
       remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+      /** Evie: Bot identity when a subagent is backed by a saved Bot. */
+      bot: Schema.optional(OrchestrationV2SubagentBot),
       prompt: Schema.String,
       progress: Schema.optional(Schema.String),
       result: Schema.NullOr(Schema.String),
@@ -4125,10 +4135,14 @@ export const OrchestrationV2Command = Schema.Union([
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
-    parentRunId: RunId,
-    parentNodeId: NodeId,
+    /** Evie: Null when a user directly dispatches a Bot-backed subagent without disturbing the main agent. */
+    parentRunId: Schema.NullOr(RunId),
+    parentNodeId: Schema.NullOr(NodeId),
     task: TrimmedNonEmptyString,
     title: Schema.optional(TrimmedNonEmptyString),
+    attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    context: Schema.optional(OrchestrationMessageContext),
+    bot: Schema.optional(OrchestrationV2SubagentBot),
     modelSelection: ModelSelection,
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,

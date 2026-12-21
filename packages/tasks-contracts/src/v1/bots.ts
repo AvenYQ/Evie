@@ -1,7 +1,10 @@
 import {
+  ChatAttachment,
   IsoDateTime,
   MessageId,
   ModelSelection,
+  NodeId,
+  OrchestrationMessageContext,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -12,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import { TaskAgent, TaskAgentConfig, TaskAgentId } from "./agents.ts";
-import { TaskError, TaskResponse } from "./tasks.ts";
+import { TaskError, TaskId, TaskResponse } from "./tasks.ts";
 
 const botColorIds = [
   "gray",
@@ -173,9 +176,15 @@ export const Bot = Schema.Struct({
   ),
   /**
    * Threads of the active runs of tasks started from the bot's chat, by the bot itself or
-   * by any agent; their approvals and questions show as the bot's. Absent from older servers.
+   * by any agent, plus active Bot-backed subagent threads; their approvals and questions show
+   * as the bot's. Absent from older servers.
    */
   activeTaskRunThreadIds: Schema.optional(Schema.Array(ThreadId)),
+  /**
+   * Active child thread ids where this bot is currently running as a cross-project subagent.
+   * Absent from older servers.
+   */
+  activeSubagentThreadIds: Schema.optional(Schema.Array(ThreadId)),
   /**
    * Whether the bot's chat has tasks, the ones its tasks menu lists (`threadTasks`), so the
    * sidebar can offer that menu once no run counts show. Absent from older servers.
@@ -186,6 +195,26 @@ export const Bot = Schema.Struct({
    * Projects list). Absent from older servers.
    */
   privateWorkspace: Schema.optional(Schema.Boolean),
+  /**
+   * Unarchived agent tasks assigned to this bot with an active run or an actionable queue status
+   * (`To Do`, `Queued`, `In Progress`, or `agent.startStatuses`). Absent from older servers.
+   */
+  openTaskCount: Schema.optional(Schema.Number),
+  /**
+   * Most recent trigger-matching task assigned to this bot that recorded a
+   * `task.agent-not-started` event at or after `trigger_changed_at` with no subsequent run.
+   * Absent from older servers.
+   */
+  notStartedTask: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        taskId: TaskId,
+        title: Schema.String,
+        reason: Schema.String,
+        at: IsoDateTime,
+      }),
+    ),
+  ),
 });
 export type Bot = typeof Bot.Type;
 
@@ -316,6 +345,73 @@ export const BotMentionResult = Schema.Struct({
 });
 export type BotMentionResult = typeof BotMentionResult.Type;
 
+export const BotListMentionOriginsInput = Schema.Struct({
+  botThreadId: ThreadId,
+});
+export type BotListMentionOriginsInput = typeof BotListMentionOriginsInput.Type;
+
+export const BotMentionOrigin = Schema.Struct({
+  messageId: MessageId,
+  originThreadId: ThreadId,
+});
+export type BotMentionOrigin = typeof BotMentionOrigin.Type;
+
+export const BotListMentionOriginsResult = Schema.Struct({
+  origins: Schema.Array(BotMentionOrigin),
+});
+export type BotListMentionOriginsResult = typeof BotListMentionOriginsResult.Type;
+
+export const BotSubagentTriggerKind = Schema.Literals(["user_direct", "agent_delegate"]);
+export type BotSubagentTriggerKind = typeof BotSubagentTriggerKind.Type;
+
+export const BotSubagentIsolation = Schema.Literals(["shared", "worktree"]);
+export type BotSubagentIsolation = typeof BotSubagentIsolation.Type;
+
+/**
+ * Direct user dispatch of a leading `@Bot` message from `originThreadId`: launches a native
+ * subagent under `originThreadId` in its project workspace without disturbing the main agent
+ * or queueing inside the bot's permanent 1-on-1 chat.
+ */
+export const BotDelegateInput = Schema.Struct({
+  agentId: TaskAgentId,
+  originThreadId: ThreadId,
+  messageId: MessageId,
+  /** Prompt text addressed to the bot. May be empty when attachments or context are supplied. */
+  text: Schema.String,
+  title: Schema.optional(TrimmedNonEmptyString),
+  attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  context: Schema.optional(OrchestrationMessageContext),
+  isolation: Schema.optional(BotSubagentIsolation),
+});
+export type BotDelegateInput = typeof BotDelegateInput.Type;
+
+export const BotDelegateResult = Schema.Struct({
+  taskId: NodeId,
+  childThreadId: ThreadId,
+  originThreadId: ThreadId,
+  projectId: ProjectId,
+  agentId: TaskAgentId,
+  botName: TrimmedNonEmptyString,
+  triggerKind: BotSubagentTriggerKind,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+});
+export type BotDelegateResult = typeof BotDelegateResult.Type;
+
+export const BotCancelDelegateInput = Schema.Struct({
+  childThreadId: ThreadId,
+  reason: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotCancelDelegateInput = typeof BotCancelDelegateInput.Type;
+
+export const BotCancelDelegateResult = Schema.Struct({
+  childThreadId: ThreadId,
+  originThreadId: ThreadId,
+  taskId: Schema.NullOr(NodeId),
+  cancelled: Schema.Boolean,
+});
+export type BotCancelDelegateResult = typeof BotCancelDelegateResult.Type;
+
 export const BotWorkspaceCreateInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   /** When provided, binds this local folder; when omitted, creates a fresh folder under `<evieHome>/bot-workspaces/`. */
@@ -346,6 +442,9 @@ export const BOTS_RPC_METHODS = {
   assign: `${BOTS_RPC_NAMESPACE}.assign`,
   extract: `${BOTS_RPC_NAMESPACE}.extract`,
   mention: `${BOTS_RPC_NAMESPACE}.mention`,
+  listMentionOrigins: `${BOTS_RPC_NAMESPACE}.listMentionOrigins`,
+  delegate: `${BOTS_RPC_NAMESPACE}.delegate`,
+  cancelDelegate: `${BOTS_RPC_NAMESPACE}.cancelDelegate`,
   createWorkspace: `${BOTS_RPC_NAMESPACE}.createWorkspace`,
   privateWorkspaces: `${BOTS_RPC_NAMESPACE}.privateWorkspaces`,
 } as const;
@@ -388,6 +487,21 @@ export const BotsRpcGroup = RpcGroup.make(
   Rpc.make(BOTS_RPC_METHODS.mention, {
     payload: BotMentionInput,
     success: BotMentionResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.listMentionOrigins, {
+    payload: BotListMentionOriginsInput,
+    success: BotListMentionOriginsResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.delegate, {
+    payload: BotDelegateInput,
+    success: BotDelegateResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.cancelDelegate, {
+    payload: BotCancelDelegateInput,
+    success: BotCancelDelegateResult,
     error: TaskError,
   }),
   Rpc.make(BOTS_RPC_METHODS.assign, {

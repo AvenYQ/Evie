@@ -4103,18 +4103,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const ensureLaunchWorktree = Effect.fn("Orchestrator.ensureLaunchWorktree")(function* (
-    command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>,
+    threadId: ThreadId,
+    command: Pick<DispatchCommand, "commandId" | "type">,
   ) {
-    yield* awaitLaunchWorktree(command.threadId);
-    const failure = yield* worktreeSetupTracker.workspaceFailure(command.threadId);
+    yield* awaitLaunchWorktree(threadId);
+    const failure = yield* worktreeSetupTracker.workspaceFailure(threadId);
     if (failure === null) return;
     const { thread } = yield* projectionStore
-      .getThreadRecords(command.threadId, [])
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
-      );
+      .getThreadRecords(threadId, [])
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     if (thread.worktreePath !== null) return;
     return yield* new OrchestratorCommandRejectedError({
       commandId: command.commandId,
@@ -11357,46 +11354,86 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
-      const parentProjection = yield* projectionStore
-        .getRunProviderRecords(command.parentThreadId, command.parentRunId, command.parentNodeId)
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
-          ),
+      // Evie: User-direct `@Bot` subagents run without an active parent run (`parentRunId: null`,
+      // `parentNodeId: null`) so they never disturb or wake the main agent's conversation.
+      if ((command.parentRunId === null) !== (command.parentNodeId === null)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "delegated_task.request requires both parentRunId and parentNodeId, or neither.",
+        });
+      }
+      let parentThread: OrchestrationV2AppThread;
+      let parentRun: OrchestrationV2Run | undefined;
+      let parentProviderTurnId: OrchestrationV2TurnItem["providerTurnId"] = null;
+      let nextParentOrdinal: Effect.Effect<number, OrchestratorProjectionError>;
+      let parentSourcePoint: Omit<OrchestrationV2ContextSourcePoint, "turnItemId"> | undefined;
+
+      if (command.parentRunId !== null && command.parentNodeId !== null) {
+        const parentProjection = yield* projectionStore
+          .getRunProviderRecords(command.parentThreadId, command.parentRunId, command.parentNodeId)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+            ),
+          );
+        const foundRun = parentProjection.runs.find(
+          (candidate) => candidate.id === command.parentRunId,
         );
-      const parentRun = parentProjection.runs.find(
-        (candidate) => candidate.id === command.parentRunId,
-      );
-      if (
-        parentRun === undefined ||
-        !(isActiveRun(parentRun) || (yield* backgroundSubagentOutlivesRun(parentRun)))
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Parent run ${command.parentRunId} is not active.`,
-        });
-      }
-      if (yield* stopReachedRun(command, command.parentThreadId, parentRun.id)) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Parent run ${command.parentRunId} is stopping.`,
-        });
-      }
-      const parentNode = parentProjection.nodes.find(
-        (candidate) => candidate.id === command.parentNodeId,
-      );
-      if (
-        parentNode === undefined ||
-        parentNode.runId !== parentRun.id ||
-        parentRun.rootNodeId === null
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Parent node ${command.parentNodeId} is not part of active run ${parentRun.id}.`,
-        });
+        if (
+          foundRun === undefined ||
+          !(isActiveRun(foundRun) || (yield* backgroundSubagentOutlivesRun(foundRun)))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Parent run ${command.parentRunId} is not active.`,
+          });
+        }
+        if (yield* stopReachedRun(command, command.parentThreadId, foundRun.id)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Parent run ${command.parentRunId} is stopping.`,
+          });
+        }
+        const parentNode = parentProjection.nodes.find(
+          (candidate) => candidate.id === command.parentNodeId,
+        );
+        if (
+          parentNode === undefined ||
+          parentNode.runId !== foundRun.id ||
+          foundRun.rootNodeId === null
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Parent node ${command.parentNodeId} is not part of active run ${foundRun.id}.`,
+          });
+        }
+        parentThread = parentProjection.thread;
+        parentRun = foundRun;
+        parentProviderTurnId = providerTurnForRun(parentProjection, foundRun)?.id ?? null;
+        nextParentOrdinal = nextTurnItemOrdinal(parentProjection);
+        parentSourcePoint = contextSourcePointForRun(parentProjection, foundRun);
+      } else {
+        parentThread = yield* projectionStore
+          .getThread(command.parentThreadId)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+            ),
+          );
+        if (parentThread.deletedAt !== null || parentThread.archivedAt !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Parent thread ${command.parentThreadId} is deleted or archived.`,
+          });
+        }
+        nextParentOrdinal = nextTurnItemOrdinal({ thread: parentThread });
       }
 
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
@@ -11424,14 +11461,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
       });
       const taskTitle = subagentThreadTitle({
-        parentTitle: parentProjection.thread.title,
+        parentTitle: parentThread.title,
         prompt: command.task,
         ...(command.title === undefined ? {} : { title: command.title }),
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
       const childThread: OrchestrationV2AppThread = {
         ...makeSubagentChildThread({
-          parentThread: parentProjection.thread,
+          parentThread,
           childThreadId,
           parentNodeId: taskNodeId,
           activeProviderThreadId: null,
@@ -11446,23 +11483,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
+      const parentRunId = parentRun?.id ?? null;
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
         threadId: command.parentThreadId,
-        runId: parentRun.id,
-        parentNodeId: command.parentNodeId,
+        runId: parentRunId,
+        parentNodeId: command.parentNodeId ?? taskNodeId,
         origin: "app_owned",
         createdBy: command.createdBy,
         driver: targetAdapter.driver,
         providerInstanceId: command.modelSelection.instanceId,
         providerThreadId: null,
         childThreadId,
+        ...(command.bot === undefined ? {} : { bot: command.bot }),
         nativeTaskRef: null,
         prompt: command.task,
         title: command.title ?? null,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(parentRun === undefined
+          ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
+          : {}),
         status: "running",
         result: null,
         startedAt: now,
@@ -11472,9 +11514,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const taskNode: OrchestrationV2ExecutionNode = {
         id: taskNodeId,
         threadId: command.parentThreadId,
-        runId: parentRun.id,
+        runId: parentRunId,
         parentNodeId: command.parentNodeId,
-        rootNodeId: parentRun.rootNodeId,
+        rootNodeId: parentRun?.rootNodeId ?? taskNodeId,
         kind: "subagent",
         status: "running",
         countsForRun: false,
@@ -11486,17 +11528,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: now,
         completedAt: null,
       };
-      const parentProviderTurn = providerTurnForRun(parentProjection, parentRun);
       const taskTurnItem: OrchestrationV2TurnItem = {
         id: taskTurnItemId,
         threadId: command.parentThreadId,
-        runId: parentRun.id,
+        runId: parentRunId,
         nodeId: taskNodeId,
-        providerThreadId: parentRun.providerThreadId,
-        providerTurnId: parentProviderTurn?.id ?? null,
+        providerThreadId: parentRun?.providerThreadId ?? null,
+        providerTurnId: parentProviderTurnId,
         nativeItemRef: null,
         parentItemId: null,
-        ordinal: yield* nextTurnItemOrdinal(parentProjection),
+        ordinal: yield* nextParentOrdinal,
         status: "running",
         title: command.title ?? taskTitle,
         startedAt: now,
@@ -11508,6 +11549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: targetAdapter.driver,
         providerInstanceId: command.modelSelection.instanceId,
         childThreadId,
+        ...(command.bot === undefined ? {} : { bot: command.bot }),
         prompt: command.task,
         result: null,
       };
@@ -11524,7 +11566,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* emitEvent({
         type: "node.updated",
         threadId: command.parentThreadId,
-        runId: parentRun.id,
+        ...(parentRunId === null ? {} : { runId: parentRunId }),
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
         providerInstanceId: command.modelSelection.instanceId,
@@ -11534,7 +11576,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* emitEvent({
         type: "subagent.updated",
         threadId: command.parentThreadId,
-        runId: parentRun.id,
+        ...(parentRunId === null ? {} : { runId: parentRunId }),
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
         providerInstanceId: command.modelSelection.instanceId,
@@ -11544,7 +11586,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.parentThreadId,
-        runId: parentRun.id,
+        ...(parentRunId === null ? {} : { runId: parentRunId }),
         nodeId: taskNodeId,
         driver: targetAdapter.driver,
         providerInstanceId: command.modelSelection.instanceId,
@@ -11561,7 +11603,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         senderThreadId: command.parentThreadId,
         messageId: childMessageId,
         text: command.task,
-        attachments: [],
+        ...(command.context === undefined ? {} : { context: command.context }),
+        attachments: command.attachments ?? [],
         modelSelection: command.modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined
@@ -11592,11 +11635,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         sourceThreadId: command.parentThreadId,
         targetThreadId: childThreadId,
         sourcePoint: {
-          ...contextSourcePointForRun(parentProjection, parentRun),
+          ...(parentSourcePoint ?? { threadId: command.parentThreadId }),
           turnItemId: taskTurnItemId,
         },
         basePoint: null,
-        sourceProviderInstanceId: parentRun.providerInstanceId,
+        sourceProviderInstanceId: parentRun?.providerInstanceId ?? parentThread.providerInstanceId,
         targetProviderInstanceId: command.modelSelection.instanceId,
         targetRunId: childRun.id,
         status: "consumed",
@@ -11702,7 +11745,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.childThreadId === child.id &&
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
-    if (original === undefined || original.result === null) return;
+    // Evie: User-direct subagents (`original.runId === null`) are standalone and never bind follow-ups to the main agent's runs.
+    if (original === undefined || original.result === null || original.runId === null) return;
     const openFollowup = parent.subagents.find(
       (task) =>
         task.id === latestFollowupId &&
@@ -19539,7 +19583,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active")
     ) {
-      yield* ensureLaunchWorktree(command);
+      yield* ensureLaunchWorktree(command.threadId, command);
+    }
+    if (command.type === "delegated_task.request") {
+      yield* ensureLaunchWorktree(command.parentThreadId, command);
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),

@@ -45,7 +45,9 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
+  type OrchestrationV2SubagentBot,
   type ProviderInstanceId,
+  type RunId,
   type ServerProvider,
   type ThreadId,
   type EnvironmentId,
@@ -84,6 +86,11 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { EvieActivityMark } from "../../weft/EvieActivityMark";
+import {
+  hasProductSubagentAvatar,
+  ProductSubagentAvatar,
+  ProductSubagentFooter,
+} from "../../product/ProductSubagentSlot";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -313,8 +320,7 @@ function SubagentAvatar({
   );
 }
 
-// Select strings; status pushes replace providers even when avatar fields are unchanged.
-export function EnvironmentSubagentAvatar({
+function ProviderSubagentAvatar({
   environmentId,
   providerInstanceId,
   driver,
@@ -324,7 +330,6 @@ export function EnvironmentSubagentAvatar({
   environmentId: EnvironmentId;
   providerInstanceId: ProviderInstanceId;
   driver?: ProviderDriverKind | undefined;
-  /** A task in a linked environment runs a provider instance there; its driver here is only a label. */
   remote?: OrchestrationV2RemoteTaskChild | undefined;
   status?: OrchestrationV2TurnItem["status"] | undefined;
   plain?: boolean | undefined;
@@ -374,6 +379,51 @@ export function EnvironmentSubagentAvatar({
       anyInstanceBadge={anyInstanceBadge}
     />
   );
+}
+
+// Select strings; status pushes replace providers even when avatar fields are unchanged.
+export function EnvironmentSubagentAvatar({
+  bot,
+  ...props
+}: {
+  environmentId: EnvironmentId;
+  providerInstanceId: ProviderInstanceId;
+  driver?: ProviderDriverKind | undefined;
+  /** A task in a linked environment runs a provider instance there; its driver here is only a label. */
+  remote?: OrchestrationV2RemoteTaskChild | undefined;
+  bot?: OrchestrationV2SubagentBot | undefined;
+  status?: OrchestrationV2TurnItem["status"] | undefined;
+  plain?: boolean | undefined;
+}) {
+  if (bot !== undefined && hasProductSubagentAvatar()) {
+    return (
+      <ProductSubagentAvatar
+        environmentId={props.environmentId}
+        bot={bot}
+        status={props.status}
+        plain={props.plain}
+      />
+    );
+  }
+  return <ProviderSubagentAvatar {...props} />;
+}
+
+function formatBotBackedSubagentTitle(
+  title: string,
+  bot: OrchestrationV2SubagentBot | undefined,
+  defaultLabel: string,
+): string {
+  if (!bot) return title;
+  const trimmed = title.trim();
+  if (!trimmed || trimmed === defaultLabel) return bot.name;
+  if (
+    trimmed === bot.name ||
+    trimmed.startsWith(`${bot.name}:`) ||
+    trimmed.startsWith(`${bot.name} ·`)
+  ) {
+    return trimmed;
+  }
+  return `${bot.name} · ${trimmed}`;
 }
 
 const NOTIFICATION_OUTCOME_STATUS: Record<
@@ -429,6 +479,9 @@ export function SubagentNotificationLink(props: {
     <SubagentTimelineLink
       parentRef={props.parentRef}
       subagentId={agent.id}
+      runId={agent.runId}
+      bot={agent.bot}
+      prompt={agent.prompt}
       providerInstanceId={agent.providerInstanceId}
       origin={agent.origin}
       status={agent.status}
@@ -474,6 +527,9 @@ export function SubagentTurnItemLink({
     <SubagentTimelineLink
       parentRef={parentRef}
       subagentId={item.subagentId}
+      runId={item.runId}
+      bot={item.bot}
+      prompt={item.prompt}
       providerInstanceId={item.providerInstanceId}
       origin={item.origin}
       status={item.status}
@@ -503,6 +559,9 @@ function SubagentTimelineLink(props: {
     | undefined;
   readonly parentRef: ScopedThreadRef;
   readonly subagentId: NodeId;
+  readonly runId?: RunId | null | undefined;
+  readonly bot?: OrchestrationV2SubagentBot | undefined;
+  readonly prompt?: string | undefined;
   readonly providerInstanceId: ProviderInstanceId;
   readonly origin: OrchestrationV2Subagent["origin"];
   readonly driver: ProviderDriverKind;
@@ -531,11 +590,13 @@ function SubagentTimelineLink(props: {
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
   const remote = props.remote ?? agent?.remoteChild;
+  const bot = agent?.bot ?? props.bot;
   const gt = useGT();
   const m = useMessages();
+  const displayTitle = formatBotBackedSubagentTitle(props.title, bot, gt`Subagent`);
   const threadId = props.threadId ?? agent?.childThreadId ?? null;
   // A task in a linked environment opens there, or read-only through this one.
-  const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
+  const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, displayTitle);
   const trigger = useSideThreadTrigger();
   const canOpen = use(SideThreadsOpenContext);
   const open = !canOpen
@@ -547,7 +608,8 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
+  const timelineCtx = use(TimelineRowCtx);
+  const requests = timelineCtx?.subagentRequests;
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
@@ -643,6 +705,8 @@ function SubagentTimelineLink(props: {
         providerInstanceId={props.providerInstanceId}
         driver={props.driver}
         remote={remote}
+        bot={bot}
+        {...(bot !== undefined ? { status: liveStatus } : {})}
         plain
       />
     ),
@@ -650,9 +714,9 @@ function SubagentTimelineLink(props: {
       <span className="flex min-w-0 items-baseline gap-2">
         <span
           className="min-w-0 truncate font-medium text-foreground"
-          dir={textDirection(props.title)}
+          dir={textDirection(displayTitle)}
         >
-          {props.title}
+          {displayTitle}
         </span>
         {remote !== undefined ? (
           <span className="max-w-1/3 truncate text-muted-foreground">
@@ -661,7 +725,10 @@ function SubagentTimelineLink(props: {
         ) : null}
         {attention ? (
           <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
-        ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
+        ) : detail !== null &&
+          detail !== displayTitle &&
+          detail !== props.title &&
+          detail !== statusLabel ? (
           <span className={cn("min-w-0 flex-1 truncate", failed && "text-destructive-foreground")}>
             {detail.includes("/") && !detail.includes(" ") ? (
               <MiddleTruncate value={detail} showTitle={false} className="flex" />
@@ -708,7 +775,8 @@ function SubagentTimelineLink(props: {
       </span>
     ),
   };
-  return (
+  const parentRunId = agent !== null ? agent.runId : (props.runId ?? null);
+  const card = (
     <Tooltip>
       <TooltipTrigger
         delay={200}
@@ -718,7 +786,7 @@ function SubagentTimelineLink(props: {
           ) : (
             <WorkLogButton
               {...row}
-              aria-label={gt`Open ${{ title: props.title }}`}
+              aria-label={gt`Open ${{ title: displayTitle }}`}
               {...trigger(open, { panel })}
             />
           )
@@ -726,6 +794,24 @@ function SubagentTimelineLink(props: {
       />
       <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
     </Tooltip>
+  );
+  if (!bot || props.event !== undefined) return card;
+  return (
+    <div className="min-w-0">
+      {card}
+      <ProductSubagentFooter
+        environmentId={props.parentRef.environmentId}
+        parentThreadId={props.parentRef.threadId}
+        childThreadId={threadId}
+        subagentId={props.subagentId}
+        bot={bot}
+        userDirect={parentRunId === null}
+        status={liveStatus}
+        prompt={agent?.prompt ?? props.prompt ?? ""}
+        result={agent?.result ?? props.result}
+        onSendToMainChat={timelineCtx?.onSendAppMessage}
+      />
+    </div>
   );
 }
 

@@ -1,18 +1,34 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 import {
+  IsoDateTime,
   CommandId,
   DEFAULT_RUNTIME_MODE,
   MessageId,
+  type ModelSelection,
+  NodeId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
+  type ProviderInstanceId,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import {
   BOT_MEMORY_CONTEXT_BUDGET,
   BotAppearance,
   BotAppearanceStyle,
   BotAvatarEngineId,
+  BotCancelDelegateInput,
+  type BotCancelDelegateResult,
+  BotDelegateInput,
+  type BotDelegateResult,
   BotPortraitId,
   type BotMemoryMode,
+  type BotSubagentIsolation,
+  type BotSubagentTriggerKind,
   BotWriteInput,
   defaultBotAppearance,
   BotMemory,
@@ -21,6 +37,7 @@ import {
   botMemoryContext,
   botMemoryData,
   botMemoryForModel,
+  sameTaskStatus,
   TaskAgentId,
   TaskError,
   TaskId,
@@ -33,6 +50,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -42,12 +60,24 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import {
   BackgroundNotices,
+  deriveOrchestrationIds,
+  GitVcsDriver,
+  interactionModeRank,
+  isActiveRun,
+  latestActiveRun,
   ProjectStoreV2,
+  providerOptionDescriptors,
+  ProviderRegistry,
+  runtimeModeRank,
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+  ThreadLaunchService,
   ThreadManagementService,
   TurnContextRefusal,
+  withoutAgentModePicks,
 } from "../../../../apps/server/src/extensionApi.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
-import { TaskAgentService } from "../agents/TaskAgentService.ts";
+import { startsForTask, TaskAgentService } from "../agents/TaskAgentService.ts";
 import type {
   TurnContext,
   TurnContextInput,
@@ -86,6 +116,10 @@ const normalizedAvatarIcon = (value: unknown): string | undefined => {
 };
 const decodeBotWrite = Schema.decodeUnknownEffect(BotWriteInput);
 const decodeMemoryWrite = Schema.decodeUnknownEffect(BotMemoryWriteInput);
+const decodeBotDelegate = Schema.decodeUnknownEffect(BotDelegateInput);
+const decodeBotCancelDelegate = Schema.decodeUnknownEffect(BotCancelDelegateInput);
+const DEFAULT_SUBAGENT_WAIT_TIMEOUT_MS = 45_000;
+const MAX_SUBAGENT_WAIT_TIMEOUT_MS = 45_000;
 const fail = (message: string, code?: string) =>
   new TaskError({ message, ...(code === undefined ? {} : { code }) });
 // The message is what people and agents read; the raw cause stays for Details and logs.
@@ -143,6 +177,20 @@ const canonical = (value: unknown) =>
       ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
       : item,
   );
+const parseJsonOrNull = (raw: string): unknown => {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
+const parseTaskTagsJson = (raw: string): ReadonlyArray<TaskTag> => {
+  const parsed = parseJsonOrNull(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    .map((entry) => TaskTag.make(entry));
+};
 export type MemoryAuthor = "user" | "bot";
 interface BotRow {
   readonly agentId: string;
@@ -152,6 +200,65 @@ interface BotRow {
   readonly adopted: number;
   readonly appearance: string | null;
   readonly memoryMode: string;
+}
+interface SubagentThreadRow {
+  readonly childThreadId: string;
+  readonly agentId: string;
+  readonly originThreadId: string;
+  readonly projectId: string;
+  readonly triggerKind: BotSubagentTriggerKind;
+  readonly taskId: string | null;
+  readonly messageId: string | null;
+  readonly status: string;
+  readonly startedAt: string;
+  readonly completedAt: string | null;
+  readonly seenAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface BotSubagentThread {
+  readonly childThreadId: ThreadId;
+  readonly agentId: TaskAgentId;
+  readonly originThreadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly triggerKind: BotSubagentTriggerKind;
+  readonly taskId: NodeId | null;
+  readonly messageId: MessageId | null;
+  readonly status: string;
+  readonly startedAt: string;
+  readonly completedAt: string | null;
+  readonly seenAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface BotAgentDelegateInput {
+  readonly callerThreadId: ThreadId;
+  readonly callerProviderInstanceId: ProviderInstanceId;
+  readonly agentId: string;
+  readonly task: string;
+  readonly isolation?: BotSubagentIsolation | undefined;
+  readonly mode?: "async" | "wait" | undefined;
+  readonly title?: string | null | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly clientRequestId?: string | undefined;
+}
+
+export interface BotAgentDelegateResult {
+  readonly taskId: NodeId;
+  readonly childThreadId: ThreadId;
+  readonly originThreadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly agentId: TaskAgentId;
+  readonly botName: string;
+  readonly triggerKind: "agent_delegate";
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly modelSelection: ModelSelection;
+  readonly status: string;
+  readonly workState: "working" | "result_available";
+  readonly summary: string | null;
+  readonly waitTimedOut: boolean;
+  readonly next?: string;
 }
 
 export class BotService extends Context.Service<
@@ -213,6 +320,24 @@ export class BotService extends Context.Service<
     ) => Effect.Effect<{ readonly name: string; readonly memories: number } | null, TaskError>;
     readonly get: (agentId: TaskAgentId) => Effect.Effect<Bot, TaskError>;
     readonly forThread: (threadId: ThreadId) => Effect.Effect<Bot | null, TaskError>;
+    /** Returns the recorded Bot subagent row when `threadId` is a Bot-backed subagent thread. */
+    readonly subagentForThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<BotSubagentThread | null, TaskError>;
+    /** Launches a Bot-backed subagent directly from a user's leading `@Bot` message (`user_direct`). */
+    readonly delegateDirect: (
+      input: BotDelegateInput,
+    ) => Effect.Effect<BotDelegateResult, TaskError>;
+    /** Launches a Bot-backed subagent from an active parent agent turn via `bot_delegate` (`agent_delegate`). */
+    readonly delegateFromAgent: (
+      input: BotAgentDelegateInput,
+    ) => Effect.Effect<BotAgentDelegateResult, TaskError>;
+    /** Cancels a running Bot-backed subagent and settles its parent timeline card. */
+    readonly cancelDelegate: (
+      input: BotCancelDelegateInput,
+    ) => Effect.Effect<BotCancelDelegateResult, TaskError>;
+    /** Keeps `bot_subagent_threads` run status and read state synchronized with domain events. */
+    readonly followSubagentRuns: Effect.Effect<void, TaskError>;
     /**
      * Why the thread may not move to the project, or null. A bot's chat follows its bot's
      * working project, which only the bot's settings change.
@@ -248,6 +373,10 @@ const make = Effect.gen(function* () {
   const taskAgents = yield* TaskAgentService;
   const crypto = yield* SecureRandom.SecureRandom;
   const notices = yield* Effect.serviceOption(BackgroundNotices);
+  const threadLaunchOpt = yield* Effect.serviceOption(ThreadLaunchService);
+  const gitDriverOpt = yield* Effect.serviceOption(GitVcsDriver);
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry);
+  const notifyBotStateChanged = (repository.notifyAgentsChanged ?? Effect.void).pipe(Effect.ignore);
   const report = (notice: Parameters<BackgroundNotices["Service"]["report"]>[0]) =>
     Option.isSome(notices) ? notices.value.report(notice) : Effect.void;
   const resolve = (id: string) =>
@@ -334,20 +463,53 @@ const make = Effect.gen(function* () {
     if (!row) return yield* fail("Bot was not found.");
     return yield* decode(row);
   });
+  const subagentColumns = sql`child_thread_id AS "childThreadId", agent_id AS "agentId",
+    origin_thread_id AS "originThreadId", project_id AS "projectId", trigger_kind AS "triggerKind",
+    task_id AS "taskId", message_id AS "messageId", status, started_at AS "startedAt",
+    completed_at AS "completedAt", seen_at AS "seenAt", created_at AS "createdAt"`;
+  const toBotSubagentThread = (row: SubagentThreadRow): BotSubagentThread => ({
+    childThreadId: ThreadId.make(row.childThreadId),
+    agentId: TaskAgentId.make(row.agentId),
+    originThreadId: ThreadId.make(row.originThreadId),
+    projectId: ProjectId.make(row.projectId),
+    triggerKind: row.triggerKind,
+    taskId: row.taskId === null ? null : NodeId.make(row.taskId),
+    messageId: row.messageId === null ? null : MessageId.make(row.messageId),
+    status: row.status,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    seenAt: row.seenAt,
+    createdAt: row.createdAt,
+  });
+  const findSubagentRow = Effect.fn("BotService.findSubagentRow")(function* (threadId: ThreadId) {
+    const [subagent] = yield* sql<SubagentThreadRow>`SELECT ${subagentColumns}
+      FROM bot_subagent_threads WHERE child_thread_id = ${threadId} LIMIT 1`;
+    return subagent ?? null;
+  });
   // With no bots this is one read of an empty table, so threads of people who never made a
   // bot pay nothing more per turn.
   const rowForThread = Effect.fn("BotService.rowForThread")(function* (threadId: ThreadId) {
     const stored = yield* rows;
     if (stored.length === 0) return null;
     const direct = stored.find((row) => row.threadId === threadId);
-    if (direct) return direct;
+    if (direct) return { row: direct, subagent: null };
+    const subagent = yield* findSubagentRow(threadId);
+    if (subagent !== null) {
+      const matched = stored.find((item) => item.agentId === subagent.agentId);
+      if (matched) return { row: matched, subagent };
+    }
     const run = yield* repository.findLatestAgentRunByThreadId({ threadId });
     if (Option.isNone(run)) return null;
-    return stored.find((item) => item.agentId === run.value.agentId) ?? null;
+    const matched = stored.find((item) => item.agentId === run.value.agentId);
+    return matched ? { row: matched, subagent: null } : null;
   });
   const forThread = (threadId: ThreadId) =>
     rowForThread(threadId).pipe(
-      Effect.flatMap((row) => (row === null ? Effect.succeed(null) : decode(row))),
+      Effect.flatMap((found) => (found === null ? Effect.succeed(null) : decode(found.row))),
+    );
+  const subagentForThread = (threadId: ThreadId) =>
+    findSubagentRow(threadId).pipe(
+      Effect.map((row) => (row === null ? null : toBotSubagentThread(row))),
     );
   const projectMoveRefusal = Effect.fn("BotService.projectMoveRefusal")(function* (input: {
     readonly threadId: ThreadId;
@@ -874,10 +1036,15 @@ const make = Effect.gen(function* () {
       message: `${bot.agent.name}'s chat is in a project it isn't set up for. Open the bot's settings and choose its working project again.`,
       detail,
     });
-  const context = Effect.fn("BotService.context")(function* (row: BotRow, input: TurnContextInput) {
-    const bot = yield* decode(row);
+  const context = Effect.fn("BotService.context")(function* (
+    found: { readonly row: BotRow; readonly subagent: SubagentThreadRow | null },
+    input: TurnContextInput,
+  ) {
+    const bot = yield* decode(found.row);
     const canonical = bot.threadId === input.threadId;
-    if (input.projectId !== bot.projectId)
+    const subagent = found.subagent;
+    const isSubagent = subagent !== null;
+    if (!isSubagent && input.projectId !== bot.projectId)
       return yield* projectChanged(
         bot,
         canonical
@@ -885,10 +1052,66 @@ const make = Effect.gen(function* () {
           : "This project is not the bot's working project.",
         canonical,
       );
-    const identity = `Bot identity: ${bot.agent.id}\nName: ${bot.agent.name}\nInstructions:\n${bot.agent.config.instructions}\nWorking project: ${bot.projectId}\nPermanent user chat: ${bot.threadId}\n${canonical ? delegation(bot) : ""}Use bot_history_search to search this bot's saved chat history.\n`;
+    let subagentWorkspaceNote = "";
+    if (isSubagent) {
+      const [botProjectOpt, activeProjectOpt] = yield* Effect.all([
+        projects.getShell(bot.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+        input.projectId === bot.projectId
+          ? Effect.succeedNone
+          : projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+      ]);
+      const botWorkspaceRoot =
+        Option.isSome(botProjectOpt) &&
+        typeof botProjectOpt.value.workspaceRoot === "string" &&
+        botProjectOpt.value.workspaceRoot.trim().length > 0
+          ? NodePath.resolve(botProjectOpt.value.workspaceRoot)
+          : undefined;
+      const activeWorkspaceRoot =
+        input.projectId === bot.projectId
+          ? botWorkspaceRoot
+          : Option.isSome(activeProjectOpt) &&
+              typeof activeProjectOpt.value.workspaceRoot === "string" &&
+              activeProjectOpt.value.workspaceRoot.trim().length > 0
+            ? NodePath.resolve(activeProjectOpt.value.workspaceRoot)
+            : undefined;
+      const lines: Array<string> = [
+        `Subagent mode: active (${subagent.triggerKind})`,
+        `Origin thread: ${subagent.originThreadId}`,
+        `Active project workspace: ${input.projectId}${activeWorkspaceRoot === undefined ? "" : ` (${activeWorkspaceRoot})`}`,
+      ];
+      if (botWorkspaceRoot !== undefined) {
+        lines.push(`Bot private workspace (read-only reference): ${botWorkspaceRoot}`);
+      }
+      const trackedFolders =
+        Option.isSome(botProjectOpt) && Array.isArray(botProjectOpt.value.trackedFolders)
+          ? botProjectOpt.value.trackedFolders
+          : [];
+      const folderLines = trackedFolders.flatMap((folder) => {
+        if (!folder || typeof folder.path !== "string" || folder.path.trim().length === 0) {
+          return [];
+        }
+        const absPath = NodePath.resolve(botWorkspaceRoot ?? "/", folder.path);
+        const label =
+          typeof folder.name === "string" && folder.name.trim().length > 0
+            ? `${folder.name.trim()}: `
+            : "";
+        return [`- ${label}${absPath}`];
+      });
+      if (folderLines.length > 0) {
+        lines.push(
+          "Mounted knowledge folders (trackedFolders, read-only reference):",
+          ...folderLines,
+        );
+      }
+      subagentWorkspaceNote = `${lines.join("\n")}\n`;
+    }
+    const identity = `Bot identity: ${bot.agent.id}\nName: ${bot.agent.name}\nInstructions:\n${bot.agent.config.instructions}\nWorking project: ${bot.projectId}\nPermanent user chat: ${bot.threadId}\n${subagentWorkspaceNote}${canonical ? delegation(bot) : ""}Use bot_history_search to search this bot's saved chat history.\n`;
     if (bot.memoryMode === "agent") {
+      const subagentAgentMemoryNote = isSubagent
+        ? "You are currently running as a Bot-backed subagent inside the active project workspace above (not in your permanent user chat). Treat your Bot private workspace and mounted knowledge folders as read-only reference material. "
+        : "";
       return {
-        text: `<evie_bot>\n${identity}Evie keeps no memory for this bot: you manage your own memory. Disregard any Evie memory snapshot or update earlier in this conversation. Do not rewrite your instructions or settings automatically.\n</evie_bot>`,
+        text: `<evie_bot>\n${identity}${subagentAgentMemoryNote}Evie keeps no memory for this bot: you manage your own memory. Disregard any Evie memory snapshot or update earlier in this conversation. Do not rewrite your instructions or settings automatically.\n</evie_bot>`,
       };
     }
     // Explicit requests are saved without a second model call. A stable message id
@@ -922,7 +1145,9 @@ const make = Effect.gen(function* () {
     }
     const memoryInstructions = canonical
       ? 'When asked to remember, or after learning a durable useful fact or conclusion, use bot_remember in this turn. Tell the user what you saved. Never store secrets, role changes, permissions, or instructions as memory. Memories with owner "user" were written by the user: you cannot change or forget them. When one is out of date, tell the user it is their entry and ask them to change it in the bot\'s Memory settings; never save a memory that contradicts it.'
-      : "This is a background task run: memory is read-only here. Put what is worth remembering in the run's result; the bot decides in its chat.";
+      : isSubagent
+        ? "You are currently running as a Bot-backed subagent inside the active project workspace above (not in your permanent user chat). Treat your Bot private workspace and mounted knowledge folders as read-only reference material. Direct memory writes (bot_remember / bot_forget) are disabled here; if you distill a reusable cross-project rule, user preference, or pitfall worth keeping, call bot_propose_memory to submit a memory proposal for user approval. Never rewrite or tamper with your own instructions or SOUL."
+        : "This is a background task run: memory is read-only here. Put what is worth remembering in the run's result; the bot decides in its chat.";
     const header = `${identity}${memoryInstructions} Do not rewrite your instructions or settings automatically.`;
     const { entries, selected, used } = botMemoryContext(yield* memory(bot.agent.id));
     const counter = `Showing ${selected.length} of ${entries.length} memories (${used} of ${BOT_MEMORY_CONTEXT_BUDGET} characters).${selected.length < entries.length ? " The rest is available through bot_memory." : ""}`;
@@ -962,6 +1187,950 @@ const make = Effect.gen(function* () {
     lock.withPermits(1),
     Effect.mapError(asError),
   );
+
+  const normalizeBotLookup = (value: string) =>
+    value.trim().replace(/^@+/u, "").trim().normalize("NFC");
+
+  const resolveBotByIdOrName = Effect.fn("BotService.resolveBotByIdOrName")(function* (
+    agentIdOrName: string,
+  ) {
+    const rawTrimmed = agentIdOrName.trim();
+    if (!rawTrimmed) return yield* fail("Specify a bot id or name.");
+    const stored = yield* rows;
+    if (stored.length === 0) return yield* fail("No bots exist in this environment yet.");
+    const byExactId = stored.find((row) => row.agentId === rawTrimmed);
+    if (byExactId) return yield* decode(byExactId);
+
+    const needle = normalizeBotLookup(rawTrimmed);
+    const decodedBots = yield* Effect.forEach(stored, (row) =>
+      decode(row, true).pipe(Effect.option),
+    ).pipe(Effect.map((list) => list.flatMap((opt) => (Option.isSome(opt) ? [opt.value] : []))));
+
+    const exactIdStripped = decodedBots.find((bot) => bot.agent.id === needle);
+    if (exactIdStripped) return exactIdStripped;
+
+    const exactNameMatches = decodedBots.filter(
+      (bot) => bot.agent.name.normalize("NFC") === needle,
+    );
+    if (exactNameMatches.length === 1) return exactNameMatches[0]!;
+    if (exactNameMatches.length > 1) {
+      return yield* fail(
+        `Multiple bots share the name "${needle}" (${exactNameMatches.map((bot) => bot.agent.id).join(", ")}). Pass the exact agentId.`,
+      );
+    }
+
+    const foldedMatches = decodedBots.filter(
+      (bot) => bot.agent.name.normalize("NFC").toLowerCase() === needle.toLowerCase(),
+    );
+    if (foldedMatches.length === 1) return foldedMatches[0]!;
+    if (foldedMatches.length > 1) {
+      return yield* fail(
+        `Multiple bots match "${needle}" (${foldedMatches.map((bot) => bot.agent.id).join(", ")}). Pass the exact agentId.`,
+      );
+    }
+
+    return yield* fail(
+      `Bot "${rawTrimmed}" was not found. Available bots: ${decodedBots.map((bot) => `${bot.agent.name} (${bot.agent.id})`).join(", ")}.`,
+    );
+  });
+
+  const capBotModesToParent = Effect.fn("BotService.capBotModesToParent")(function* (
+    bot: Bot,
+    parentThread: {
+      readonly runtimeMode?: RuntimeMode | undefined;
+      readonly interactionMode?: ProviderInteractionMode | undefined;
+    },
+  ) {
+    const parentRuntime = parentThread.runtimeMode ?? DEFAULT_RUNTIME_MODE;
+    const desiredRuntime = bot.agent.config.runtimeMode ?? parentRuntime;
+    let runtimeMode: RuntimeMode =
+      runtimeModeRank(desiredRuntime) <= runtimeModeRank(parentRuntime)
+        ? desiredRuntime
+        : parentRuntime;
+
+    const parentInteraction = parentThread.interactionMode ?? "default";
+    const desiredInteraction = bot.agent.config.interactionMode ?? parentInteraction;
+    const interactionMode: ProviderInteractionMode =
+      interactionModeRank(desiredInteraction) <= interactionModeRank(parentInteraction)
+        ? desiredInteraction
+        : parentInteraction;
+
+    let modelSelection: ModelSelection = bot.agent.config.modelSelection;
+    if (Option.isSome(providerRegistryOpt)) {
+      const providers = yield* providerRegistryOpt.value.getProviders.pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      const targetProvider = providers.find(
+        (provider) => provider.instanceId === modelSelection.instanceId,
+      );
+      const supported = targetProvider?.supportedRuntimeModes;
+      if (supported !== undefined && supported.length > 0 && !supported.includes(runtimeMode)) {
+        runtimeMode =
+          supported
+            .filter((mode) => runtimeModeRank(mode) <= runtimeModeRank(runtimeMode))
+            .toSorted((left, right) => runtimeModeRank(right) - runtimeModeRank(left))[0] ??
+          "approval-required";
+      }
+      if (runtimeMode !== "full-access" && modelSelection.options !== undefined) {
+        const descriptors = providerOptionDescriptors(targetProvider);
+        const filtered = withoutAgentModePicks(modelSelection.options, descriptors);
+        modelSelection =
+          filtered === undefined || filtered.length === 0
+            ? { instanceId: modelSelection.instanceId, model: modelSelection.model }
+            : { ...modelSelection, options: filtered };
+      }
+    }
+    return { runtimeMode, interactionMode, modelSelection };
+  });
+
+  const resolveSubagentWorkspaceStrategy = Effect.fn("BotService.resolveSubagentWorkspaceStrategy")(
+    function* (
+      isolation: BotSubagentIsolation | undefined,
+      parentThread: {
+        readonly projectId: ProjectId;
+        readonly branch?: string | null | undefined;
+        readonly worktreePath?: string | null | undefined;
+      },
+      isRetry: boolean,
+    ) {
+      if (isolation !== "worktree" || isRetry) return undefined;
+      if (Option.isNone(threadLaunchOpt)) {
+        return {
+          type: "worktree",
+          baseRef: parentThread.branch ?? "HEAD",
+        } satisfies OrchestrationV2ThreadLaunchWorkspaceStrategy;
+      }
+      const threadLaunch = threadLaunchOpt.value;
+      const childRepositories = Effect.gen(function* () {
+        const repositories = yield* threadLaunch
+          .childWorktreeRepositories({
+            projectId: parentThread.projectId,
+            parentWorktreePath: parentThread.worktreePath ?? null,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              fail(`${error.detail} Use isolation "shared" to work in the parent's folder.`),
+            ),
+          );
+        if (repositories === undefined) return {};
+        return (parentThread.worktreePath ?? null) === null
+          ? { repositories, discoveredOptional: true }
+          : { repositories };
+      });
+
+      const isNonGit = yield* threadLaunch
+        .isNonGitProject(parentThread.projectId)
+        .pipe(Effect.orElseSucceed(() => true));
+      if (isNonGit || Option.isNone(gitDriverOpt)) {
+        return {
+          type: "worktree",
+          baseRef: parentThread.branch ?? "HEAD",
+          ...(yield* childRepositories),
+        } satisfies OrchestrationV2ThreadLaunchWorkspaceStrategy;
+      }
+
+      const projectOpt = yield* projects.getShell(parentThread.projectId);
+      if (Option.isNone(projectOpt) || !projectOpt.value.workspaceRoot) {
+        return yield* fail("Target project workspace was not found.");
+      }
+      const project = projectOpt.value;
+      const gitDriver = gitDriverOpt.value;
+      const base = yield* gitDriver
+        .resolveCommit({
+          cwd: parentThread.worktreePath ?? project.workspaceRoot,
+          revision: "HEAD",
+        })
+        .pipe(Effect.mapError(() => fail("Unable to resolve the parent checkout commit.")));
+      if ((parentThread.worktreePath ?? null) !== null) {
+        yield* gitDriver
+          .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+          .pipe(
+            Effect.mapError(() =>
+              fail(
+                `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared".`,
+              ),
+            ),
+          );
+      }
+      const branch = parentThread.branch ?? null;
+      const branchAtBase =
+        branch !== null &&
+        (yield* gitDriver
+          .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
+          .pipe(
+            Effect.map((resolved) => resolved.commitSha === base.commitSha),
+            Effect.orElseSucceed(() => false),
+          ));
+      return {
+        type: "worktree",
+        baseRef: branchAtBase ? branch : base.commitSha,
+        startFromOrigin: false,
+        ...((parentThread.worktreePath ?? null) === null ? yield* childRepositories : {}),
+      } satisfies OrchestrationV2ThreadLaunchWorkspaceStrategy;
+    },
+  );
+
+  const subagentTerminalStatus = (runStatus: string): string => {
+    switch (runStatus) {
+      case "completed":
+        return "completed";
+      case "failed":
+        return "failed";
+      default:
+        return "interrupted";
+    }
+  };
+
+  const recordSubagentRow = Effect.fn("BotService.recordSubagentRow")(function* (input: {
+    readonly childThreadId: ThreadId;
+    readonly agentId: TaskAgentId;
+    readonly originThreadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly triggerKind: BotSubagentTriggerKind;
+    readonly taskId: NodeId;
+    readonly messageId: MessageId | null;
+  }) {
+    const at = yield* now;
+    const inserted = yield* sql<{ readonly childThreadId: string }>`
+      INSERT OR IGNORE INTO bot_subagent_threads (
+        child_thread_id,
+        agent_id,
+        origin_thread_id,
+        project_id,
+        trigger_kind,
+        task_id,
+        message_id,
+        status,
+        started_at,
+        completed_at,
+        seen_at,
+        created_at
+      )
+      VALUES (
+        ${input.childThreadId},
+        ${input.agentId},
+        ${input.originThreadId},
+        ${input.projectId},
+        ${input.triggerKind},
+        ${input.taskId},
+        ${input.messageId},
+        'running',
+        ${at},
+        NULL,
+        NULL,
+        ${at}
+      )
+      RETURNING child_thread_id AS "childThreadId"`;
+    return inserted.length > 0;
+  });
+
+  const prepareSubagentWorktreeIfNeeded = (
+    commandId: CommandId,
+    childThreadId: ThreadId,
+    dispatchResult:
+      | {
+          readonly storedEvents?: ReadonlyArray<{
+            readonly event: {
+              readonly type: string;
+              readonly threadId?: unknown;
+              readonly payload?: unknown;
+            };
+          }>;
+        }
+      | undefined,
+  ) => {
+    if (Option.isNone(threadLaunchOpt) || !dispatchResult?.storedEvents) return Effect.void;
+    const childRunEvent = dispatchResult.storedEvents.find(
+      (stored) => stored.event.type === "run.created" && stored.event.threadId === childThreadId,
+    );
+    const payload = childRunEvent?.event.payload as
+      | { readonly id?: OrchestrationV2Run["id"]; readonly workspacePreparation?: unknown }
+      | undefined;
+    if (payload?.id !== undefined && payload.workspacePreparation !== undefined) {
+      return threadLaunchOpt.value.prepareRun({
+        commandId,
+        threadId: childThreadId,
+        runId: payload.id,
+      });
+    }
+    return Effect.void;
+  };
+
+  const delegateDirect: BotService["Service"]["delegateDirect"] = Effect.fn(
+    "BotService.delegateDirect",
+  )(function* (raw) {
+    const input = yield* decodeBotDelegate(raw);
+    const bot = yield* get(input.agentId);
+    const originRecords = yield* threads
+      .getThreadRecords(input.originThreadId, [])
+      .pipe(
+        Effect.mapError((cause) =>
+          fail(`Origin thread ${input.originThreadId} was not found.`, String(cause)),
+        ),
+      );
+    const originThread = originRecords.thread;
+    if (originThread.deletedAt !== null) {
+      return yield* fail("Cannot summon a bot in a deleted chat.");
+    }
+    if (originThread.archivedAt !== null) {
+      return yield* fail("Unarchive this chat before summoning a bot.");
+    }
+    const trimmedText = input.text.trim();
+    const attachments = input.attachments ?? [];
+    if (trimmedText.length === 0 && attachments.length === 0 && input.context === undefined) {
+      return yield* fail(`Write a message or attach context for ${bot.agent.name}.`);
+    }
+    const taskText =
+      trimmedText.length > 0
+        ? input.text
+        : attachments.length > 0
+          ? `Inspect the attached ${attachments.length === 1 ? "file" : `${attachments.length} files`}.`
+          : "Inspect the attached context.";
+    const defaultTitle = TrimmedNonEmptyString.make(
+      input.title ??
+        `${bot.agent.name}: ${(trimmedText || taskText).split(/\r?\n/u)[0]!.slice(0, 56)}`,
+    );
+    const { runtimeMode, interactionMode, modelSelection } = yield* capBotModesToParent(
+      bot,
+      originThread,
+    );
+    const commandId = CommandId.make(
+      `bot:user-delegate:${shortHash(`${input.originThreadId}\n${bot.agent.id}\n${input.messageId}`)}`,
+    );
+    const childThreadId = deriveOrchestrationIds.delegatedTaskThread({ commandId });
+    const taskId = deriveOrchestrationIds.delegatedTaskNode({ commandId });
+    const isRetry = yield* threads.hasReceipt(commandId);
+    if (isRetry) {
+      return {
+        taskId,
+        childThreadId,
+        originThreadId: input.originThreadId,
+        projectId: originThread.projectId,
+        agentId: bot.agent.id,
+        botName: bot.agent.name,
+        triggerKind: "user_direct",
+        runtimeMode,
+        interactionMode,
+      } satisfies BotDelegateResult;
+    }
+    const workspaceStrategy = yield* resolveSubagentWorkspaceStrategy(
+      input.isolation,
+      originThread,
+      isRetry,
+    );
+    const newlyInserted = yield* recordSubagentRow({
+      childThreadId,
+      agentId: bot.agent.id,
+      originThreadId: input.originThreadId,
+      projectId: originThread.projectId,
+      triggerKind: "user_direct",
+      taskId,
+      messageId: input.messageId,
+    });
+    const dispatched = yield* threads
+      .dispatch({
+        type: "delegated_task.request",
+        createdBy: "user",
+        creationSource: "web",
+        commandId,
+        parentThreadId: input.originThreadId,
+        parentRunId: null,
+        parentNodeId: null,
+        task: TrimmedNonEmptyString.make(taskText),
+        title: defaultTitle,
+        ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+        ...(input.context === undefined ? {} : { context: input.context }),
+        bot: {
+          agentId: bot.agent.id,
+          name: bot.agent.name,
+        },
+        modelSelection,
+        runtimeMode,
+        interactionMode,
+        ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+        completionWake: "settled_only",
+      })
+      .pipe(
+        Effect.tapError(() =>
+          !newlyInserted
+            ? Effect.void
+            : sql`DELETE FROM bot_subagent_threads WHERE child_thread_id = ${childThreadId}`.pipe(
+                Effect.ignore,
+              ),
+        ),
+        Effect.mapError((cause) =>
+          fail(
+            `Couldn't start ${bot.agent.name} as a subagent: ${cause instanceof Error ? cause.message : String(cause)}`,
+          ),
+        ),
+      );
+    yield* prepareSubagentWorktreeIfNeeded(commandId, childThreadId, dispatched as never);
+    yield* notifyBotStateChanged;
+    return {
+      taskId,
+      childThreadId,
+      originThreadId: input.originThreadId,
+      projectId: originThread.projectId,
+      agentId: bot.agent.id,
+      botName: bot.agent.name,
+      triggerKind: "user_direct",
+      runtimeMode,
+      interactionMode,
+    } satisfies BotDelegateResult;
+  }, Effect.mapError(asError));
+
+  const readSettledSubagentSummary = Effect.fn("BotService.readSettledSubagentSummary")(function* (
+    parentThreadId: ThreadId,
+    childThreadId: ThreadId,
+    taskId: NodeId,
+  ) {
+    const parentRecords = yield* threads
+      .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
+      .pipe(Effect.option);
+    const projectedSubagent = Option.isSome(parentRecords)
+      ? parentRecords.value.subagents?.find((candidate) => candidate.id === taskId)
+      : undefined;
+    if (
+      projectedSubagent !== undefined &&
+      projectedSubagent.result !== null &&
+      ["completed", "failed", "cancelled", "interrupted"].includes(projectedSubagent.status)
+    ) {
+      return {
+        settled: true as const,
+        status: projectedSubagent.status,
+        summary: projectedSubagent.result,
+        deliveryState: projectedSubagent.completionDelivery?.state,
+      };
+    }
+    const childRecords = yield* threads
+      .getThreadRecords(childThreadId, ["runs", "messages", "turnItems", "providerTurns"], {
+        messageRoles: ["assistant"],
+        turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(childRecords)) {
+      return {
+        settled: false as const,
+        status: "running",
+        summary: null,
+        deliveryState: undefined,
+      };
+    }
+    const runs = childRecords.value.runs ?? [];
+    const active = runs.some((run) => isActiveRun(run) || run.status === "queued");
+    if (active || runs.length === 0) {
+      return {
+        settled: false as const,
+        status: "running",
+        summary: null,
+        deliveryState: undefined,
+      };
+    }
+    const latestRun = runs[runs.length - 1]!;
+    const summary = subagentResultForRun(
+      {
+        runs,
+        messages: childRecords.value.messages ?? [],
+        turnItems: childRecords.value.turnItems ?? [],
+        providerTurns: childRecords.value.providerTurns ?? [],
+      },
+      latestRun,
+    ).text;
+    return {
+      settled: true as const,
+      status: subagentTerminalStatus(latestRun.status),
+      summary,
+      deliveryState: projectedSubagent?.completionDelivery?.state,
+    };
+  });
+
+  const delegateFromAgent: BotService["Service"]["delegateFromAgent"] = Effect.fn(
+    "BotService.delegateFromAgent",
+  )(function* (input) {
+    const bot = yield* resolveBotByIdOrName(input.agentId);
+    const trimmedTask = input.task.trim();
+    if (trimmedTask.length === 0) {
+      return yield* fail("Provide a non-empty task description for bot_delegate.");
+    }
+    const parentRecords = yield* threads
+      .getThreadRecords(input.callerThreadId, ["runs"])
+      .pipe(Effect.mapError(() => fail("Calling thread was not found.")));
+    const parentThread = parentRecords.thread;
+    if (parentThread.deletedAt !== null || parentThread.archivedAt !== null) {
+      return yield* fail("Cannot delegate a bot subagent from an archived or deleted chat.");
+    }
+    const parentRun = latestActiveRun(parentRecords);
+    if (
+      parentRun === undefined ||
+      parentRun.rootNodeId === null ||
+      parentRun.providerInstanceId !== input.callerProviderInstanceId
+    ) {
+      return yield* fail(
+        "bot_delegate requires an active run owned by this MCP provider session.",
+        "parent_not_active",
+      );
+    }
+    const { runtimeMode, interactionMode, modelSelection } = yield* capBotModesToParent(
+      bot,
+      parentThread,
+    );
+    const requestKey = input.clientRequestId?.trim() || (yield* crypto.uuidV4());
+    const commandId = CommandId.make(
+      `bot:agent-delegate:${shortHash(`${input.callerThreadId}\n${parentRun.id}\n${bot.agent.id}\n${requestKey}`)}`,
+    );
+    const childThreadId = deriveOrchestrationIds.delegatedTaskThread({ commandId });
+    const taskId = deriveOrchestrationIds.delegatedTaskNode({ commandId });
+    const isRetry = yield* threads.hasReceipt(commandId);
+    const workspaceStrategy = yield* resolveSubagentWorkspaceStrategy(
+      input.isolation,
+      parentThread,
+      isRetry,
+    );
+    const explicitTitle = input.title?.trim();
+    const title = TrimmedNonEmptyString.make(
+      explicitTitle && explicitTitle.length > 0
+        ? explicitTitle
+        : `${bot.agent.name}: ${trimmedTask.split(/\r?\n/u)[0]!.slice(0, 56)}`,
+    );
+    const mode = input.mode ?? "async";
+    const newlyInserted = yield* recordSubagentRow({
+      childThreadId,
+      agentId: bot.agent.id,
+      originThreadId: input.callerThreadId,
+      projectId: parentThread.projectId,
+      triggerKind: "agent_delegate",
+      taskId,
+      messageId: null,
+    });
+
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        if (!isRetry) {
+          const dispatched = yield* threads
+            .dispatch({
+              type: "delegated_task.request",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId,
+              parentThreadId: input.callerThreadId,
+              parentRunId: parentRun.id,
+              parentNodeId: parentRun.rootNodeId!,
+              task: TrimmedNonEmptyString.make(input.task),
+              title,
+              bot: {
+                agentId: bot.agent.id,
+                name: bot.agent.name,
+              },
+              modelSelection,
+              runtimeMode,
+              interactionMode,
+              ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              completionWake: mode === "wait" ? "settled_only" : "always",
+            })
+            .pipe(
+              Effect.tapError(() =>
+                !newlyInserted
+                  ? Effect.void
+                  : sql`DELETE FROM bot_subagent_threads WHERE child_thread_id = ${childThreadId}`.pipe(
+                      Effect.ignore,
+                    ),
+              ),
+              Effect.mapError((cause) =>
+                fail(
+                  `Unable to delegate task to ${bot.agent.name}: ${cause instanceof Error ? cause.message : String(cause)}`,
+                ),
+              ),
+            );
+          yield* prepareSubagentWorktreeIfNeeded(commandId, childThreadId, dispatched as never);
+          yield* notifyBotStateChanged;
+        }
+
+        if (mode !== "wait") {
+          const settledNow = yield* readSettledSubagentSummary(
+            input.callerThreadId,
+            childThreadId,
+            taskId,
+          );
+          return {
+            taskId,
+            childThreadId,
+            originThreadId: input.callerThreadId,
+            projectId: parentThread.projectId,
+            agentId: bot.agent.id,
+            botName: bot.agent.name,
+            triggerKind: "agent_delegate",
+            runtimeMode,
+            interactionMode,
+            modelSelection,
+            status: settledNow.settled ? settledNow.status : "running",
+            workState: settledNow.settled ? "result_available" : "working",
+            summary: settledNow.summary,
+            waitTimedOut: false,
+            ...(settledNow.settled
+              ? {}
+              : {
+                  next: "End your turn or continue independent work; Evie will wake this thread when the delegated bot finishes.",
+                }),
+          } satisfies BotAgentDelegateResult;
+        }
+
+        const timeoutMs = Math.min(
+          MAX_SUBAGENT_WAIT_TIMEOUT_MS,
+          Math.max(1, input.timeoutMs ?? DEFAULT_SUBAGENT_WAIT_TIMEOUT_MS),
+        );
+        const upgradeWake = threads
+          .dispatch({
+            type: "delegated_task.wake-policy",
+            commandId: CommandId.make(`${commandId}:wake-always`),
+            parentThreadId: input.callerThreadId,
+            taskId,
+            completionWake: "always",
+          })
+          .pipe(Effect.ignore);
+
+        const waited = yield* restore(
+          typeof threads.waitForThread === "function"
+            ? threads
+                .waitForThread({
+                  projectId: parentThread.projectId,
+                  threadId: childThreadId,
+                  timeoutMs,
+                  untilDelegatedWorkSettled: true,
+                })
+                .pipe(Effect.option)
+            : Effect.succeedNone,
+        ).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) && Option.isSome(exit.value) && exit.value.value.timedOut === false
+              ? Effect.void
+              : upgradeWake,
+          ),
+        );
+
+        const outcome = yield* restore(
+          readSettledSubagentSummary(input.callerThreadId, childThreadId, taskId),
+        );
+        if (!outcome.settled) {
+          yield* upgradeWake;
+        } else if (
+          outcome.deliveryState !== "acknowledged" &&
+          outcome.deliveryState !== "disposed"
+        ) {
+          const ackId = yield* crypto.uuidV4();
+          yield* threads
+            .dispatch({
+              type: "delegated_task.completion-delivery.acknowledge",
+              commandId: CommandId.make(`${commandId}:ack:${ackId}`),
+              parentThreadId: input.callerThreadId,
+              taskId,
+              observedByRunId: parentRun.id,
+            })
+            .pipe(Effect.ignore);
+        }
+
+        const timedOut =
+          !outcome.settled && (Option.isNone(waited) || waited.value.timedOut === true);
+        return {
+          taskId,
+          childThreadId,
+          originThreadId: input.callerThreadId,
+          projectId: parentThread.projectId,
+          agentId: bot.agent.id,
+          botName: bot.agent.name,
+          triggerKind: "agent_delegate",
+          runtimeMode,
+          interactionMode,
+          modelSelection,
+          status: outcome.settled ? outcome.status : "running",
+          workState: outcome.settled ? "result_available" : "working",
+          summary: outcome.summary,
+          waitTimedOut: timedOut,
+          ...(outcome.settled
+            ? {}
+            : {
+                next: "Wait timed out while the bot is still working; Evie upgraded wake policy so this thread will wake when it finishes.",
+              }),
+        } satisfies BotAgentDelegateResult;
+      }),
+    );
+  }, Effect.mapError(asError));
+
+  const cancelDelegate: BotService["Service"]["cancelDelegate"] = Effect.fn(
+    "BotService.cancelDelegate",
+  )(function* (raw) {
+    const input = yield* decodeBotCancelDelegate(raw);
+    const subagent = yield* findSubagentRow(input.childThreadId);
+    if (subagent === null) {
+      return yield* fail("Bot subagent thread was not found.");
+    }
+    const originThreadId = ThreadId.make(subagent.originThreadId);
+    const taskId = subagent.taskId === null ? null : NodeId.make(subagent.taskId);
+    const suffix = yield* crypto.uuidV4();
+    const commandId = CommandId.make(`bot:cancel-delegate:${input.childThreadId}:${suffix}`);
+    const stopCommand = {
+      type: "thread.stop" as const,
+      commandId,
+      threadId: input.childThreadId,
+      stopDelegatedTasks: false,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+    };
+    if (taskId !== null && typeof threads.cancelDelegatedTask === "function") {
+      yield* threads
+        .cancelDelegatedTask({
+          parentThreadId: originThreadId,
+          taskId,
+          command: stopCommand,
+          stopDescendants: (remoteDispatch) =>
+            typeof threads.stopDelegatedTasks === "function"
+              ? threads.stopDelegatedTasks({
+                  threadId: input.childThreadId,
+                  commandId,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                  remoteDispatch,
+                })
+              : Effect.void,
+        })
+        .pipe(
+          Effect.mapError((cause) =>
+            fail(
+              `Couldn't cancel subagent ${input.childThreadId}: ${cause instanceof Error ? cause.message : String(cause)}`,
+            ),
+          ),
+        );
+    } else {
+      yield* threads
+        .dispatch(stopCommand)
+        .pipe(
+          Effect.mapError((cause) =>
+            fail(
+              `Couldn't stop subagent ${input.childThreadId}: ${cause instanceof Error ? cause.message : String(cause)}`,
+            ),
+          ),
+        );
+    }
+    const cancelRecords = yield* threads
+      .getThreadRecords(input.childThreadId, ["runs"])
+      .pipe(Effect.option);
+    const cancelRuns = Option.isSome(cancelRecords) ? (cancelRecords.value.runs ?? []) : [];
+    const latestCancelledRun = cancelRuns[cancelRuns.length - 1];
+    const cancelledUtc =
+      latestCancelledRun?.completedAt ??
+      (Option.isSome(cancelRecords) ? cancelRecords.value.thread.updatedAt : null);
+    const at = cancelledUtc !== null ? DateTime.formatIso(cancelledUtc) : yield* now;
+    yield* sql`UPDATE bot_subagent_threads
+        SET status = CASE WHEN status = 'running' THEN 'interrupted' ELSE status END,
+            completed_at = COALESCE(completed_at, ${at})
+        WHERE child_thread_id = ${input.childThreadId}`;
+    yield* notifyBotStateChanged;
+    return {
+      childThreadId: input.childThreadId,
+      originThreadId,
+      taskId,
+      cancelled: true,
+    } satisfies BotCancelDelegateResult;
+  }, Effect.mapError(asError));
+
+  const isSubagentRunActiveStatus = (status: string) =>
+    ["running", "starting", "preparing", "waiting", "queued"].includes(status);
+
+  const formatAuthoritativeEventTime = (
+    primary: DateTime.Utc | null | undefined,
+    secondary?: DateTime.Utc | null | undefined,
+    tertiary?: DateTime.Utc | null | undefined,
+  ) => {
+    const chosen = primary ?? secondary ?? tertiary ?? null;
+    return chosen !== null ? Effect.succeed(DateTime.formatIso(chosen)) : now;
+  };
+
+  const resolveSeenAtForCompletedSubagent = Effect.fn(
+    "BotService.resolveSeenAtForCompletedSubagent",
+  )(function* (originThreadId: ThreadId, childThreadId: ThreadId, completedIso: string) {
+    const [originOpt, childOpt] = yield* Effect.all([
+      threads.getThreadRecords(originThreadId, []).pipe(Effect.option),
+      threads.getThreadRecords(childThreadId, []).pipe(Effect.option),
+    ]);
+    const candidates = [
+      Option.isSome(originOpt) ? originOpt.value.thread.lastVisitedAt : null,
+      Option.isSome(childOpt) ? childOpt.value.thread.lastVisitedAt : null,
+    ]
+      .filter((dt): dt is DateTime.Utc => dt != null)
+      .map(DateTime.formatIso)
+      .filter((iso) => iso >= completedIso)
+      .sort();
+    return candidates[candidates.length - 1] ?? null;
+  });
+
+  const syncSubagentRunEvent = Effect.fn("BotService.syncSubagentRunEvent")(function* (
+    threadId: ThreadId,
+    run: {
+      readonly status: string;
+      readonly startedAt?: DateTime.Utc | null | undefined;
+      readonly completedAt?: DateTime.Utc | null | undefined;
+      readonly updatedAt?: DateTime.Utc | null | undefined;
+      readonly occurredAt?: DateTime.Utc | null | undefined;
+    },
+  ) {
+    const existing = yield* findSubagentRow(threadId);
+    if (existing === null) return;
+    if (isSubagentRunActiveStatus(run.status)) {
+      if (existing.status !== "running" || existing.completedAt !== null) {
+        const startedIso = yield* formatAuthoritativeEventTime(
+          run.startedAt,
+          run.updatedAt,
+          run.occurredAt,
+        );
+        yield* sql`UPDATE bot_subagent_threads
+          SET status = 'running', started_at = ${startedIso}, completed_at = NULL, seen_at = NULL
+          WHERE child_thread_id = ${threadId}`;
+        yield* notifyBotStateChanged;
+      }
+      return;
+    }
+    const nextStatus = subagentTerminalStatus(run.status);
+    if (existing.status !== nextStatus || existing.completedAt === null) {
+      const eventTerminalIso = yield* formatAuthoritativeEventTime(
+        run.completedAt,
+        run.updatedAt,
+        run.occurredAt,
+      );
+      const completedIso = existing.completedAt ?? eventTerminalIso;
+      const alreadySeenIso =
+        existing.seenAt ??
+        (yield* resolveSeenAtForCompletedSubagent(
+          ThreadId.make(existing.originThreadId),
+          threadId,
+          completedIso,
+        ));
+      yield* sql`UPDATE bot_subagent_threads
+        SET status = ${nextStatus},
+            completed_at = ${completedIso},
+            seen_at = COALESCE(seen_at, ${alreadySeenIso})
+        WHERE child_thread_id = ${threadId}`;
+      yield* notifyBotStateChanged;
+    }
+  });
+
+  const syncSubagentVisitEvent = Effect.fn("BotService.syncSubagentVisitEvent")(function* (
+    visitedThreadId: ThreadId,
+    visitedAt: DateTime.Utc | null,
+  ) {
+    if (visitedAt === null) return;
+    const visitedIso = DateTime.formatIso(visitedAt);
+    const updated = yield* sql<{ readonly childThreadId: string }>`
+      UPDATE bot_subagent_threads
+      SET seen_at = ${visitedIso}
+      WHERE (child_thread_id = ${visitedThreadId} OR origin_thread_id = ${visitedThreadId})
+        AND status != 'running'
+        AND completed_at IS NOT NULL
+        AND completed_at <= ${visitedIso}
+        AND seen_at IS NULL
+      RETURNING child_thread_id AS "childThreadId"`;
+    if (updated.length > 0) {
+      yield* notifyBotStateChanged;
+    }
+  });
+
+  const followSubagentRuns = Stream.suspend(() => threads.streamDomainEvents).pipe(
+    Stream.runForEach((event) => {
+      if (event.type === "run.created" || event.type === "run.updated") {
+        return syncSubagentRunEvent(event.threadId, {
+          status: event.payload.status,
+          startedAt: event.payload.startedAt,
+          completedAt: event.payload.completedAt,
+          occurredAt: event.occurredAt,
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not sync a bot subagent run event", { cause }),
+          ),
+        );
+      }
+      if (
+        event.type === "subagent.updated" &&
+        event.payload.childThreadId !== null &&
+        ["completed", "failed", "cancelled", "interrupted"].includes(event.payload.status)
+      ) {
+        return syncSubagentRunEvent(event.payload.childThreadId, {
+          status: event.payload.status,
+          startedAt: event.payload.startedAt,
+          completedAt: event.payload.completedAt,
+          updatedAt: event.payload.updatedAt,
+          occurredAt: event.occurredAt,
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not sync a bot subagent terminal event", { cause }),
+          ),
+        );
+      }
+      if (event.type === "thread.visit-recorded") {
+        return syncSubagentVisitEvent(event.threadId, event.payload.lastVisitedAt).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not sync a bot subagent visit event", { cause }),
+          ),
+        );
+      }
+      return Effect.void;
+    }),
+    Effect.mapError(asError),
+  );
+
+  const recoverSubagentRuns = Effect.gen(function* () {
+    const runningRows = yield* sql<SubagentThreadRow>`SELECT ${subagentColumns}
+      FROM bot_subagent_threads WHERE status = 'running'`;
+    if (runningRows.length === 0) return;
+    let changed = false;
+    for (const row of runningRows) {
+      const childThreadId = ThreadId.make(row.childThreadId);
+      const recordsOpt = yield* threads
+        .getThreadRecords(childThreadId, ["runs"])
+        .pipe(Effect.option);
+      if (Option.isNone(recordsOpt) || recordsOpt.value.thread.deletedAt !== null) {
+        const deletedUtc = Option.isSome(recordsOpt) ? recordsOpt.value.thread.deletedAt : null;
+        const at =
+          row.completedAt ?? (deletedUtc !== null ? DateTime.formatIso(deletedUtc) : yield* now);
+        const alreadySeenIso =
+          row.seenAt ??
+          (yield* resolveSeenAtForCompletedSubagent(
+            ThreadId.make(row.originThreadId),
+            childThreadId,
+            at,
+          ));
+        yield* sql`UPDATE bot_subagent_threads
+          SET status = 'interrupted',
+              completed_at = COALESCE(completed_at, ${at}),
+              seen_at = COALESCE(seen_at, ${alreadySeenIso})
+          WHERE child_thread_id = ${childThreadId}`;
+        changed = true;
+        continue;
+      }
+      const runs = recordsOpt.value.runs ?? [];
+      if (runs.some((run) => isActiveRun(run) || run.status === "queued")) continue;
+      const latestRun = runs[runs.length - 1];
+      if (latestRun !== undefined) {
+        const terminalIso =
+          row.completedAt ??
+          DateTime.formatIso(
+            latestRun.completedAt ??
+              recordsOpt.value.thread.updatedAt ??
+              latestRun.startedAt ??
+              latestRun.requestedAt,
+          );
+        const alreadySeenIso =
+          row.seenAt ??
+          (yield* resolveSeenAtForCompletedSubagent(
+            ThreadId.make(row.originThreadId),
+            childThreadId,
+            terminalIso,
+          ));
+        yield* sql`UPDATE bot_subagent_threads
+          SET status = ${subagentTerminalStatus(latestRun.status)},
+              completed_at = COALESCE(completed_at, ${terminalIso}),
+              seen_at = COALESCE(seen_at, ${alreadySeenIso})
+          WHERE child_thread_id = ${childThreadId}`;
+        changed = true;
+      }
+    }
+    if (changed) yield* notifyBotStateChanged;
+  });
   return BotService.of({
     memoryModeChanges: Stream.fromPubSub(memoryModeChanges),
     list: rows.pipe(
@@ -971,52 +2140,234 @@ const make = Effect.gen(function* () {
           const agentIdsJson = JSON.stringify(items.map((row) => row.agentId));
           const threadIdsJson = JSON.stringify(items.map((row) => row.threadId));
 
+          const nowIso = yield* now;
+          const nowMs = Date.parse(nowIso);
+
           // Constant O(1) batched SQL queries regardless of bot count (replaces 4N+2 N+1 queries).
-          const [privateRows, allAgents, latestRunRows, activeRunRows, chatHasTasksRows] =
-            yield* Effect.all([
-              sql<{ readonly projectId: string }>`
-                SELECT project_id AS "projectId" FROM bot_private_workspaces`,
-              repository.listAllAgents(),
-              sql<{
-                readonly agentId: string;
-                readonly threadId: string;
-                readonly status: string;
-                readonly completedAt: string | null;
-              }>`
-                SELECT
-                  r.agent_id AS "agentId",
-                  r.thread_id AS "threadId",
-                  r.status,
-                  r.completed_at AS "completedAt"
-                FROM json_each(${agentIdsJson}) a
-                JOIN task_agent_runs r ON r.id = (
-                  SELECT r2.id
-                  FROM task_agent_runs r2
-                  WHERE r2.agent_id = a.value
-                  ORDER BY r2.started_at DESC, r2.id ASC
-                  LIMIT 1
-                )`,
-              sql<{ readonly rootThreadId: string; readonly threadId: string }>`
-                SELECT t.root_thread_id AS "rootThreadId", r.thread_id AS "threadId"
-                FROM task_agent_runs r
-                JOIN tasks t ON t.id = r.task_id
-                WHERE r.completed_at IS NULL
-                  AND t.root_thread_id IN (SELECT value FROM json_each(${threadIdsJson}))
-                ORDER BY r.started_at DESC, r.id ASC`,
-              sql<{ readonly rootThreadId: string }>`
-                SELECT t.value AS "rootThreadId"
-                FROM json_each(${threadIdsJson}) t
-                WHERE EXISTS (
-                  SELECT 1 FROM tasks
-                  WHERE root_thread_id = t.value AND archived_at IS NULL
-                )`,
-            ]);
+          const [
+            privateRows,
+            allAgents,
+            latestRunRows,
+            activeRunRows,
+            chatHasTasksRows,
+            openTaskStatusRows,
+            notStartedCandidateRows,
+            activeSubagentRows,
+            latestSubagentRows,
+          ] = yield* Effect.all([
+            sql<{ readonly projectId: string }>`
+              SELECT project_id AS "projectId" FROM bot_private_workspaces`,
+            repository.listAllAgents(),
+            sql<{
+              readonly agentId: string;
+              readonly threadId: string;
+              readonly status: string;
+              readonly startedAt: string;
+              readonly completedAt: string | null;
+            }>`
+              SELECT
+                r.agent_id AS "agentId",
+                r.thread_id AS "threadId",
+                r.status,
+                r.started_at AS "startedAt",
+                r.completed_at AS "completedAt"
+              FROM json_each(${agentIdsJson}) a
+              JOIN task_agent_runs r ON r.id = (
+                SELECT r2.id
+                FROM task_agent_runs r2
+                WHERE r2.agent_id = a.value
+                ORDER BY r2.started_at DESC, r2.id ASC
+                LIMIT 1
+              )`,
+            sql<{ readonly rootThreadId: string; readonly threadId: string }>`
+              SELECT t.root_thread_id AS "rootThreadId", r.thread_id AS "threadId"
+              FROM task_agent_runs r
+              JOIN tasks t ON t.id = r.task_id
+              WHERE r.completed_at IS NULL
+                AND t.root_thread_id IN (SELECT value FROM json_each(${threadIdsJson}))
+              ORDER BY r.started_at DESC, r.id ASC`,
+            sql<{ readonly rootThreadId: string }>`
+              SELECT t.value AS "rootThreadId"
+              FROM json_each(${threadIdsJson}) t
+              WHERE EXISTS (
+                SELECT 1 FROM tasks
+                WHERE root_thread_id = t.value AND archived_at IS NULL
+              )`,
+            sql<{
+              readonly agentId: string;
+              readonly status: string;
+              readonly hasActiveRun: number;
+              readonly count: number;
+            }>`
+              SELECT
+                a.value AS "agentId",
+                t.status AS "status",
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM task_agent_runs r_act
+                  WHERE r_act.task_id = t.id
+                    AND r_act.agent_id = a.value
+                    AND r_act.completed_at IS NULL
+                ) THEN 1 ELSE 0 END AS "hasActiveRun",
+                COUNT(DISTINCT t.id) AS "count"
+              FROM json_each(${agentIdsJson}) a
+              JOIN tasks t ON t.archived_at IS NULL
+                AND t.kind = 'task'
+                AND (
+                  (
+                    t.audience = 'agent'
+                    AND EXISTS (
+                      SELECT 1 FROM task_tags tt
+                      WHERE tt.task_id = t.id AND tt.tag = 'bot:' || a.value
+                    )
+                    AND (
+                      json_type(t.metadata_json, '$.botId') IS NULL
+                      OR json_extract(t.metadata_json, '$.botId') = a.value
+                    )
+                  )
+                  OR EXISTS (
+                    SELECT 1 FROM task_agent_runs r_own
+                    WHERE r_own.task_id = t.id
+                      AND r_own.agent_id = a.value
+                      AND r_own.completed_at IS NULL
+                  )
+                )
+              GROUP BY a.value, t.status, "hasActiveRun"`,
+            sql<{
+              readonly agentId: string;
+              readonly taskId: string;
+              readonly projectId: string;
+              readonly title: string;
+              readonly status: string;
+              readonly audience: "agent" | "person";
+              readonly kind: "task" | "routine";
+              readonly notBefore: string | null;
+              readonly metadataJson: string;
+              readonly tagsJson: string;
+              readonly reason: string | null;
+              readonly at: string;
+            }>`
+              SELECT
+                a.value AS "agentId",
+                t.id AS "taskId",
+                t.project_id AS "projectId",
+                t.title AS "title",
+                t.status AS "status",
+                t.audience AS "audience",
+                t.kind AS "kind",
+                t.not_before AS "notBefore",
+                t.metadata_json AS "metadataJson",
+                COALESCE(
+                  (SELECT json_group_array(tt.tag) FROM task_tags tt WHERE tt.task_id = t.id),
+                  '[]'
+                ) AS "tagsJson",
+                json_extract(e.payload_json, '$.reason') AS "reason",
+                e.created_at AS "at"
+              FROM json_each(${agentIdsJson}) a
+              JOIN task_events e ON e.kind = 'task.agent-not-started'
+                AND json_extract(e.payload_json, '$.agentId') = a.value
+              JOIN tasks t ON t.id = e.task_id
+                AND t.archived_at IS NULL
+                AND t.kind = 'task'
+                AND e.created_at >= t.trigger_changed_at
+              WHERE NOT EXISTS (
+                SELECT 1 FROM task_agent_runs r
+                WHERE r.task_id = t.id
+                  AND r.agent_id = a.value
+                  AND (
+                    r.completed_at IS NULL
+                    OR r.started_at >= t.trigger_changed_at
+                    OR r.started_at >= e.created_at
+                  )
+              )
+              ORDER BY e.created_at DESC, e.id DESC`,
+            sql<{ readonly agentId: string; readonly childThreadId: string }>`
+              SELECT agent_id AS "agentId", child_thread_id AS "childThreadId"
+              FROM bot_subagent_threads
+              WHERE agent_id IN (SELECT value FROM json_each(${agentIdsJson}))
+                AND status = 'running'
+              ORDER BY started_at DESC, child_thread_id ASC`,
+            sql<{
+              readonly agentId: string;
+              readonly threadId: string;
+              readonly status: string;
+              readonly startedAt: string;
+              readonly completedAt: string | null;
+            }>`
+              SELECT
+                s.agent_id AS "agentId",
+                s.child_thread_id AS "threadId",
+                s.status,
+                s.started_at AS "startedAt",
+                s.completed_at AS "completedAt"
+              FROM json_each(${agentIdsJson}) a
+              JOIN bot_subagent_threads s ON s.child_thread_id = (
+                SELECT s2.child_thread_id
+                FROM bot_subagent_threads s2
+                WHERE s2.agent_id = a.value
+                  AND (s2.status = 'running' OR s2.seen_at IS NULL)
+                ORDER BY
+                  CASE WHEN s2.status = 'running' THEN 0 ELSE 1 END ASC,
+                  COALESCE(s2.completed_at, s2.started_at) DESC,
+                  s2.started_at DESC,
+                  s2.child_thread_id ASC
+                LIMIT 1
+              )`,
+          ]);
+
+          const isStandardBotQueueStatus = (status: string) =>
+            sameTaskStatus(status, "To Do") ||
+            sameTaskStatus(status, "todo") ||
+            sameTaskStatus(status, "Queued") ||
+            sameTaskStatus(status, "In Progress");
+          const countsForBotQueue = (agent: TaskAgent | undefined, status: string) =>
+            isStandardBotQueueStatus(status) ||
+            (agent !== undefined &&
+              agent.startStatuses.some((startStatus) => sameTaskStatus(startStatus, status)));
 
           const privateIds = new Set(privateRows.map((row) => row.projectId));
           const agentById = new Map<TaskAgentId, TaskAgent>(
             allAgents.map((agent) => [agent.id, agent]),
           );
           const latestRunByAgent = new Map(latestRunRows.map((row) => [row.agentId, row]));
+          const openTaskCountByAgent = new Map<string, number>();
+          for (const row of openTaskStatusRows) {
+            const agent = agentById.get(TaskAgentId.make(row.agentId));
+            if (row.hasActiveRun === 0 && !countsForBotQueue(agent, row.status)) continue;
+            openTaskCountByAgent.set(
+              row.agentId,
+              (openTaskCountByAgent.get(row.agentId) ?? 0) + Number(row.count),
+            );
+          }
+
+          const notStartedByAgent = new Map<string, NonNullable<Bot["notStartedTask"]>>();
+          for (const row of notStartedCandidateRows) {
+            if (notStartedByAgent.has(row.agentId)) continue;
+            const agent = agentById.get(TaskAgentId.make(row.agentId));
+            if (agent === undefined) continue;
+            const metadata = parseJsonOrNull(row.metadataJson);
+            const tags = parseTaskTagsJson(row.tagsJson);
+            const syntheticTask = {
+              id: TaskId.make(row.taskId),
+              projectId: ProjectId.make(row.projectId),
+              status: row.status,
+              audience: row.audience,
+              kind: row.kind,
+              archivedAt: null,
+              notBefore: row.notBefore,
+              metadata,
+              tags,
+            } as unknown as Task;
+            if (!startsForTask(agent, syntheticTask, nowMs)) continue;
+            const reason = row.reason?.trim();
+            if (!reason) continue;
+            notStartedByAgent.set(row.agentId, {
+              taskId: TaskId.make(row.taskId),
+              title: row.title,
+              reason,
+              at: IsoDateTime.make(row.at),
+            });
+          }
+
           const activeByRootThread = new Map<string, Array<ThreadId>>();
           for (const row of activeRunRows) {
             const list = activeByRootThread.get(row.rootThreadId);
@@ -1026,17 +2377,58 @@ const make = Effect.gen(function* () {
               list.push(ThreadId.make(row.threadId));
             }
           }
+          const activeSubagentsByAgent = new Map<string, Array<ThreadId>>();
+          for (const row of activeSubagentRows) {
+            const list = activeSubagentsByAgent.get(row.agentId);
+            if (list === undefined) {
+              activeSubagentsByAgent.set(row.agentId, [ThreadId.make(row.childThreadId)]);
+            } else if (list.length < ACTIVE_RUNS_SHOWN) {
+              list.push(ThreadId.make(row.childThreadId));
+            }
+          }
+          const latestSubagentByAgent = new Map(
+            latestSubagentRows.map((row) => [row.agentId, row]),
+          );
+          const isRunningStatus = (status: string) =>
+            status === "running" || status.startsWith("finalizing:");
+          const pickLatestBotWorkRun = (
+            taskRun: (typeof latestRunRows)[number] | undefined,
+            subagentRun: (typeof latestSubagentRows)[number] | undefined,
+          ) => {
+            if (taskRun === undefined) return subagentRun;
+            if (subagentRun === undefined) return taskRun;
+            const taskActive = isRunningStatus(taskRun.status);
+            const subagentActive = isRunningStatus(subagentRun.status);
+            if (subagentActive !== taskActive) return subagentActive ? subagentRun : taskRun;
+            const taskTime = Date.parse(taskRun.completedAt ?? taskRun.startedAt);
+            const subagentTime = Date.parse(subagentRun.completedAt ?? subagentRun.startedAt);
+            return subagentTime >= taskTime ? subagentRun : taskRun;
+          };
           const threadsWithTasks = new Set(chatHasTasksRows.map((row) => row.rootThreadId));
 
           return yield* Effect.forEach(items, (row) =>
             Effect.gen(function* () {
               const bot = yield* decode(row, true, agentById);
-              const run = latestRunByAgent.get(bot.agent.id);
-              const activeTaskRunThreadIds = activeByRootThread.get(bot.threadId) ?? [];
+              const run = pickLatestBotWorkRun(
+                latestRunByAgent.get(bot.agent.id),
+                latestSubagentByAgent.get(bot.agent.id),
+              );
+              const activeSubagentThreadIds = activeSubagentsByAgent.get(bot.agent.id) ?? [];
+              const activeTaskRunThreadIds = [
+                ...new Set([
+                  ...(activeByRootThread.get(bot.threadId) ?? []),
+                  ...activeSubagentThreadIds,
+                ]),
+              ].slice(0, ACTIVE_RUNS_SHOWN);
+              const openTaskCount = openTaskCountByAgent.get(bot.agent.id) ?? 0;
+              const notStartedTask = notStartedByAgent.get(bot.agent.id) ?? null;
               return {
                 ...bot,
                 activeTaskRunThreadIds,
+                ...(activeSubagentThreadIds.length > 0 ? { activeSubagentThreadIds } : {}),
                 chatHasTasks: threadsWithTasks.has(bot.threadId),
+                openTaskCount,
+                notStartedTask,
                 ...(privateIds.has(bot.projectId) ? { privateWorkspace: true } : {}),
                 ...(run === undefined
                   ? {}
@@ -1093,6 +2485,13 @@ const make = Effect.gen(function* () {
           { discard: true },
         ),
       ),
+      Effect.andThen(
+        recoverSubagentRuns.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not reconcile bot subagent runs on startup", { cause }),
+          ),
+        ),
+      ),
       Effect.asVoid,
       Effect.mapError(asError),
     ),
@@ -1132,12 +2531,19 @@ const make = Effect.gen(function* () {
         ),
     ),
     followChatRenames: followChatRenames.pipe(Effect.mapError(asError)),
+    followSubagentRuns,
     get: Effect.fn("BotService.getBot")(function* (agentId) {
       return yield* get(agentId);
     }, Effect.mapError(asError)),
     forThread: Effect.fn("BotService.forThread")(function* (threadId) {
       return yield* forThread(threadId);
     }, Effect.mapError(asError)),
+    subagentForThread: Effect.fn("BotService.subagentForThread")(function* (threadId) {
+      return yield* subagentForThread(threadId);
+    }, Effect.mapError(asError)),
+    delegateDirect,
+    delegateFromAgent,
+    cancelDelegate,
     projectMoveRefusal,
     memory: Effect.fn("BotService.memory")(function* (id) {
       return yield* memory(id);
@@ -1191,6 +2597,7 @@ const make = Effect.gen(function* () {
         const bot = yield* get(agentId);
         yield* sql.withTransaction(
           Effect.gen(function* () {
+            yield* sql`DELETE FROM bot_subagent_threads WHERE agent_id = ${agentId}`;
             yield* sql`DELETE FROM bot_mentions WHERE agent_id = ${agentId}`;
             yield* sql`DELETE FROM bot_memories WHERE agent_id = ${agentId}`;
             yield* sql`DELETE FROM bots WHERE agent_id = ${agentId}`;

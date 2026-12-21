@@ -4,6 +4,7 @@ import {
   MessageId,
   RunId,
   ThreadId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
@@ -11,6 +12,8 @@ import {
   botMemoryData,
   TaskAgentId,
   TaskError,
+  type BotListMentionOriginsInput,
+  type BotListMentionOriginsResult,
   type BotMentionInput,
   type BotMentionResult,
 } from "@t3tools/tasks-contracts/v1";
@@ -32,6 +35,7 @@ import { BotService } from "./BotService.ts";
 /** The origin's latest messages the bot reads with the mention, and how much of each. */
 const EXCERPT_ITEMS = 8;
 const EXCERPT_CHARACTERS = 600;
+const MAX_TRACKED_MCP_DIRECT_SENDS = 512;
 
 interface MentionRow {
   readonly messageId: string;
@@ -40,6 +44,15 @@ interface MentionRow {
   readonly originThreadId: string;
   readonly runId: string | null;
   readonly context: string;
+}
+
+interface McpDirectTrack {
+  readonly messageId: MessageId;
+  readonly agentId: TaskAgentId;
+  readonly botThreadId: ThreadId;
+  readonly originThreadId: ThreadId;
+  runId: RunId | null;
+  replied: boolean;
 }
 
 const shortHash = (value: string) =>
@@ -92,6 +105,10 @@ export class BotMentions extends Context.Service<
      * the thread it came from, which shows the message now and the bot's reply when it ends.
      */
     readonly mention: (input: BotMentionInput) => Effect.Effect<BotMentionResult, TaskError>;
+    /** Lists recorded `@bot` message origins for a bot's permanent chat thread. */
+    readonly listOrigins: (
+      input: BotListMentionOriginsInput,
+    ) => Effect.Effect<BotListMentionOriginsResult, TaskError>;
     /** Where the bot's mentioned turn came from, for its turn context; empty for other turns. */
     readonly note: (input: TurnContextInput) => Effect.Effect<string>;
     /** Relays replies as bot runs end and says when one waits for the person. Runs forever. */
@@ -109,6 +126,51 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const columns = sql`message_id AS "messageId", agent_id AS "agentId",
     bot_thread_id AS "botThreadId", origin_thread_id AS "originThreadId", run_id AS "runId", context`;
+  // Purely in-memory tracker for inter-bot `t3_thread_send` MCP exchanges so they emit quiet
+  // timeline whispers (`sent` / `request` / `reply`) without writing `bot_mentions` or injecting
+  // `<bot_mention>`. Not persisted across server restarts (unlike explicit human `@Bot` rows).
+  const mcpDirectByMessageId = new Map<MessageId, McpDirectTrack>();
+  // Bounded cache of `userMessageId -> { threadId, runId }` so out-of-order `run.created` events
+  // arriving before `message.updated` (when `message.runId` is initially null) still backfill `runId`.
+  const recentRunIdByUserMessageId = new Map<
+    MessageId,
+    { readonly threadId: ThreadId; runId: RunId }
+  >();
+
+  const rememberRecentUserMessageRun = (
+    userMessageId: MessageId,
+    threadId: ThreadId,
+    runId: RunId,
+  ) => {
+    recentRunIdByUserMessageId.delete(userMessageId);
+    recentRunIdByUserMessageId.set(userMessageId, { threadId, runId });
+    while (recentRunIdByUserMessageId.size > MAX_TRACKED_MCP_DIRECT_SENDS) {
+      const oldest = recentRunIdByUserMessageId.keys().next().value;
+      if (oldest === undefined) break;
+      recentRunIdByUserMessageId.delete(oldest);
+    }
+  };
+
+  const resolveMcpDirectRunId = (message: OrchestrationV2ConversationMessage): RunId | null => {
+    if (message.runId !== null) return message.runId;
+    const cached = recentRunIdByUserMessageId.get(message.id);
+    return cached !== undefined && cached.threadId === message.threadId ? cached.runId : null;
+  };
+
+  const pruneMcpDirectTracks = () => {
+    if (mcpDirectByMessageId.size <= MAX_TRACKED_MCP_DIRECT_SENDS) return;
+    for (const [key, track] of mcpDirectByMessageId) {
+      if (track.replied) {
+        mcpDirectByMessageId.delete(key);
+        if (mcpDirectByMessageId.size <= MAX_TRACKED_MCP_DIRECT_SENDS) return;
+      }
+    }
+    while (mcpDirectByMessageId.size > MAX_TRACKED_MCP_DIRECT_SENDS) {
+      const oldest = mcpDirectByMessageId.keys().next().value;
+      if (oldest === undefined) break;
+      mcpDirectByMessageId.delete(oldest);
+    }
+  };
 
   /** Records a notification in the origin; it starts no turn there. */
   const record = (
@@ -316,6 +378,83 @@ const make = Effect.gen(function* () {
       AND bot_thread_id = ${run.threadId}
       AND (run_id = ${run.id} OR message_id = ${run.userMessageId})`;
 
+  const onMcpDirectMessage = Effect.fn("BotMentions.onMcpDirectMessage")(function* (
+    message: OrchestrationV2ConversationMessage,
+  ) {
+    if (
+      message.role !== "user" ||
+      message.createdBy !== "agent" ||
+      message.creationSource !== "mcp" ||
+      message.streaming ||
+      message.senderThreadId === undefined ||
+      message.senderThreadId === message.threadId
+    ) {
+      return;
+    }
+
+    const existingTrack = mcpDirectByMessageId.get(message.id);
+    if (existingTrack !== undefined) {
+      if (existingTrack.runId === null) {
+        existingTrack.runId = resolveMcpDirectRunId(message);
+      }
+      return;
+    }
+
+    const targetBot = yield* bots
+      .forThread(message.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (targetBot === null || message.senderThreadId === targetBot.threadId) return;
+
+    // Skip messages sent from a background task-agent run thread (same boundary as TaskAgentService).
+    const senderRunRows = yield* sql<{ readonly one: number }>`
+      SELECT 1 AS one FROM task_agent_runs WHERE thread_id = ${message.senderThreadId} LIMIT 1`;
+    if (senderRunRows.length > 0) return;
+
+    // Never duplicate an explicit human `@Bot` mention recorded in `bot_mentions`.
+    const mentionRows = yield* sql<{ readonly one: number }>`
+      SELECT 1 AS one FROM bot_mentions WHERE message_id = ${message.id} LIMIT 1`;
+    if (mentionRows.length > 0) return;
+
+    const senderThread = yield* threads.getThreadRecords(message.senderThreadId, []).pipe(
+      Effect.map(({ thread }) => (thread.deletedAt === null ? thread : null)),
+      Effect.orElseSucceed(() => null),
+    );
+    if (senderThread === null) return;
+
+    // Re-check after async lookups in case a concurrent update arrived for the same messageId.
+    if (mcpDirectByMessageId.has(message.id)) {
+      const raced = mcpDirectByMessageId.get(message.id)!;
+      if (raced.runId === null) raced.runId = resolveMcpDirectRunId(message);
+      return;
+    }
+
+    mcpDirectByMessageId.set(message.id, {
+      messageId: message.id,
+      agentId: targetBot.agent.id,
+      botThreadId: targetBot.threadId,
+      originThreadId: message.senderThreadId,
+      runId: resolveMcpDirectRunId(message),
+      replied: false,
+    });
+    pruneMcpDirectTracks();
+
+    yield* record(
+      {
+        agentId: targetBot.agent.id,
+        botThreadId: targetBot.threadId,
+        originThreadId: message.senderThreadId,
+      },
+      targetBot.agent.name,
+      message.id,
+      "sent",
+      {
+        outcome: "updated",
+        summary: `Sent to ${targetBot.agent.name}`,
+        detail: message.text,
+      },
+    );
+  });
+
   const onRunCreated = Effect.fn("BotMentions.onRunCreated")(function* (run: OrchestrationV2Run) {
     // A continuation picks up a run that stopped; its answer still belongs to the mention.
     const continued = [
@@ -323,16 +462,72 @@ const make = Effect.gen(function* () {
       run.usageLimitContinuationOfRunId,
       run.manualContinuationOfRunId,
     ].filter((id): id is RunId => id !== undefined);
-    if (continued.length > 0)
+    if (continued.length > 0) {
       yield* sql`UPDATE bot_mentions SET run_id = ${run.id}, status = 'pending'
         WHERE bot_thread_id = ${run.threadId} AND ${sql.in("run_id", continued)}`;
+      const continuedSet = new Set<RunId>(continued);
+      for (const track of mcpDirectByMessageId.values()) {
+        if (
+          track.botThreadId === run.threadId &&
+          track.runId !== null &&
+          continuedSet.has(track.runId)
+        ) {
+          track.runId = run.id;
+          track.replied = false;
+        }
+      }
+      for (const cached of recentRunIdByUserMessageId.values()) {
+        if (cached.threadId === run.threadId && continuedSet.has(cached.runId)) {
+          cached.runId = run.id;
+        }
+      }
+    }
+    rememberRecentUserMessageRun(run.userMessageId, run.threadId, run.id);
     yield* sql`UPDATE bot_mentions SET run_id = ${run.id}
       WHERE message_id = ${run.userMessageId} AND bot_thread_id = ${run.threadId}
       AND run_id IS NULL`;
+    const directTrack = mcpDirectByMessageId.get(run.userMessageId);
+    if (
+      directTrack !== undefined &&
+      directTrack.botThreadId === run.threadId &&
+      directTrack.runId === null
+    ) {
+      directTrack.runId = run.id;
+    }
+  });
+
+  const answerMcpDirect = Effect.fn("BotMentions.answerMcpDirect")(function* (
+    track: McpDirectTrack,
+    run: OrchestrationV2Run,
+  ) {
+    const origin = yield* threads.getThreadRecords(track.originThreadId, []).pipe(Effect.option);
+    if (Option.isNone(origin) || origin.value.thread.deletedAt !== null) {
+      track.replied = true;
+      return;
+    }
+    const { reply, failure } =
+      run.status === "completed" || run.status === "failed"
+        ? yield* replyText(track.botThreadId, run)
+        : { reply: undefined, failure: undefined };
+    const name = yield* botName(track.agentId);
+    const notification = mentionReply(name, run, reply, failure);
+    if (notification === null) return;
+    yield* record(track, name, `${track.messageId}\n${run.id}`, "reply", notification);
+    track.runId = run.id;
+    track.replied = true;
   });
 
   const onRunEnded = Effect.fn("BotMentions.onRunEnded")(function* (run: OrchestrationV2Run) {
     for (const row of yield* pendingFor(run)) yield* answer(row, run);
+    for (const track of mcpDirectByMessageId.values()) {
+      if (
+        !track.replied &&
+        track.botThreadId === run.threadId &&
+        (track.runId === run.id || track.messageId === run.userMessageId)
+      ) {
+        yield* answerMcpDirect(track, run);
+      }
+    }
   });
 
   /** A question or approval waits in the bot's chat; the origin links there, once per request. */
@@ -342,33 +537,70 @@ const make = Effect.gen(function* () {
   ) {
     const rows = yield* sql<MentionRow>`SELECT ${columns} FROM bot_mentions
       WHERE status = 'pending' AND bot_thread_id = ${threadId} AND run_id IS NOT NULL`;
-    if (rows.length === 0) return;
-    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
-      runIds: rows.map((row) => RunId.make(row.runId!)),
-    });
+    const pendingDirectTracks = [...mcpDirectByMessageId.values()].filter(
+      (track) => !track.replied && track.botThreadId === threadId,
+    );
+    for (const track of pendingDirectTracks) {
+      if (track.runId === null) {
+        const cached = recentRunIdByUserMessageId.get(track.messageId);
+        if (cached !== undefined && cached.threadId === threadId) {
+          track.runId = cached.runId;
+        }
+      }
+    }
+    if (rows.length === 0 && pendingDirectTracks.length === 0) return;
+    const hasUnlinkedDirectTrack = pendingDirectTracks.some((track) => track.runId === null);
+    const candidateRunIds = [
+      ...new Set([
+        ...rows.map((row) => RunId.make(row.runId!)),
+        ...pendingDirectTracks.map((track) => track.runId).filter((id): id is RunId => id !== null),
+      ]),
+    ];
+    if (!hasUnlinkedDirectTrack && candidateRunIds.length === 0) return;
+    const { runs } = yield* threads.getThreadRecords(
+      threadId,
+      ["runs"],
+      hasUnlinkedDirectTrack ? undefined : { runIds: candidateRunIds },
+    );
     const active = runs.find((run) => isActiveRun(run) && run.status !== "queued");
-    const row = rows.find((candidate) => candidate.runId === active?.id);
-    if (row === undefined) return;
-    const name = yield* botName(row.agentId);
-    yield* record(row, name, requestId, "request", {
-      outcome: "updated",
-      summary: `${name} is waiting for you in its chat`,
-      detail: "Open its chat to approve or answer. Its reply comes back here when it finishes.",
-    });
+    if (active === undefined) return;
+    const row = rows.find((candidate) => candidate.runId === active.id);
+    if (row !== undefined) {
+      const name = yield* botName(row.agentId);
+      yield* record(row, name, requestId, "request", {
+        outcome: "updated",
+        summary: `${name} is waiting for you in its chat`,
+        detail: "Open its chat to approve or answer. Its reply comes back here when it finishes.",
+      });
+    }
+    for (const track of pendingDirectTracks) {
+      if (track.runId === null && active.userMessageId === track.messageId) {
+        track.runId = active.id;
+      }
+      if (track.runId !== active.id) continue;
+      const name = yield* botName(track.agentId);
+      yield* record(track, name, `${track.messageId}\n${requestId}`, "request", {
+        outcome: "updated",
+        summary: `${name} is waiting for you in its chat`,
+        detail: "Open its chat to approve or answer. Its reply comes back here when it finishes.",
+      });
+    }
   });
 
   const relay = Stream.suspend(() => threads.streamDomainEvents).pipe(
     Stream.runForEach((event) => {
       const handled =
-        event.type === "run.created"
-          ? onRunCreated(event.payload)
-          : event.type === "run.updated" &&
-              !isActiveRun(event.payload) &&
-              event.payload.status !== "queued"
-            ? onRunEnded(event.payload)
-            : event.type === "runtime-request.updated" && event.payload.status === "pending"
-              ? onRequest(event.threadId, event.payload.id)
-              : Effect.void;
+        event.type === "message.updated"
+          ? onMcpDirectMessage(event.payload)
+          : event.type === "run.created"
+            ? onRunCreated(event.payload)
+            : event.type === "run.updated" &&
+                !isActiveRun(event.payload) &&
+                event.payload.status !== "queued"
+              ? onRunEnded(event.payload)
+              : event.type === "runtime-request.updated" && event.payload.status === "pending"
+                ? onRequest(event.threadId, event.payload.id)
+                : Effect.void;
       return handled.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not relay a bot's reply to the chat it was asked from", {
@@ -453,6 +685,29 @@ const make = Effect.gen(function* () {
     Effect.mapError(asError),
   );
 
+  const listOrigins = Effect.fn("BotMentions.listOrigins")(
+    function* (input: BotListMentionOriginsInput) {
+      const rows = yield* sql<{
+        readonly messageId: string;
+        readonly originThreadId: string;
+      }>`SELECT message_id AS "messageId", origin_thread_id AS "originThreadId"
+        FROM bot_mentions
+        WHERE bot_thread_id = ${input.botThreadId}
+        ORDER BY created_at ASC, message_id ASC`;
+      return {
+        origins: rows.map((row) => ({
+          messageId: MessageId.make(row.messageId),
+          originThreadId: ThreadId.make(row.originThreadId),
+        })),
+      };
+    },
+    Effect.mapError((cause) =>
+      cause instanceof TaskError
+        ? cause
+        : new TaskError({ message: "Evie couldn't read the bot's mention origins.", cause }),
+    ),
+  );
+
   const note = Effect.fn("BotMentions.note")(
     function* (input: TurnContextInput) {
       const [row] = yield* sql<MentionRow>`SELECT ${columns} FROM bot_mentions
@@ -468,7 +723,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return BotMentions.of({ mention, note, relay, recover: recover() });
+  return BotMentions.of({ mention, listOrigins, note, relay, recover: recover() });
 });
 
 export const layer = Layer.effect(BotMentions, make);

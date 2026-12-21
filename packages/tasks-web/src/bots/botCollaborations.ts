@@ -10,6 +10,7 @@ import type { MessageResolver } from "../../../../apps/web/src/i18n/messages.ts"
 import { useQuietThreadProjection } from "../../../../apps/web/src/state/entities.ts";
 import { readTasksWebAccess, readTasksWebClient } from "../environmentApi.ts";
 import { useBots } from "./botData.tsx";
+import type { PendingBotTaskBrief } from "./botConversationStore.ts";
 import {
   isTaskCompletedStatus,
   mergeBotWorkbenchTasks,
@@ -35,6 +36,8 @@ export interface BotCollaborationItem {
   readonly replyPreview: string | null;
   readonly targetThreadId: ThreadId | null;
   readonly peerChatThreadId: ThreadId | null;
+  readonly pendingTaskBrief?: PendingBotTaskBrief | null | undefined;
+  readonly allowedOriginThreadIds?: ReadonlyArray<ThreadId> | null | undefined;
   readonly exchangeCount: number;
   readonly updatedAt: string;
 }
@@ -90,6 +93,20 @@ function taskStatusToCollaborationStatus(
   return "queued";
 }
 
+/**
+ * Resolves a genuine start-refusal reason for an unstarted delegated task.
+ * Only an active `notStartedTask` recorded against `task.id` counts as a refusal; ordinary
+ * `task.output` notes on `Queued` / `To Do` tasks must never mark the card as `failed`.
+ */
+export function resolveUnstartedBlockedReason(
+  task: Pick<WorkbenchTaskItem, "id" | "latestRun">,
+  assigneeBot: Pick<Bot, "notStartedTask"> | null | undefined,
+): string | null {
+  if ((task.latestRun?.threadId ?? null) !== null) return null;
+  if (assigneeBot?.notStartedTask?.taskId !== task.id) return null;
+  return assigneeBot.notStartedTask.reason.trim() || null;
+}
+
 function subagentStatusToCollaborationStatus(status: string): BotCollaborationStatus {
   switch (status) {
     case "running":
@@ -118,8 +135,27 @@ interface MutableEntry {
   replyPreview: string | null;
   targetThreadId: ThreadId | null;
   peerChatThreadId: ThreadId | null;
+  pendingTaskBrief?: PendingBotTaskBrief | null | undefined;
+  allowedOriginThreadIds?: ReadonlyArray<ThreadId> | null | undefined;
   exchangeCount: number;
   updatedAt: string;
+}
+
+function mergeUniqueThreadIds(
+  ...lists: ReadonlyArray<ReadonlyArray<ThreadId> | null | undefined>
+): ReadonlyArray<ThreadId> | undefined {
+  const seen = new Set<ThreadId>();
+  const merged: ThreadId[] = [];
+  for (const list of lists) {
+    if (!list) continue;
+    for (const id of list) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        merged.push(id);
+      }
+    }
+  }
+  return merged.length > 0 ? merged : undefined;
 }
 
 /**
@@ -147,9 +183,24 @@ export function buildBotCollaborations(
   botsByThreadId.set(input.currentBot.threadId, input.currentBot);
 
   const runThreadToBot = new Map<string, Bot>();
+  const runThreadsByAgentId = new Map<string, ThreadId[]>();
+  const registerBotRunThread = (botEntry: Bot, runThreadId: ThreadId) => {
+    runThreadToBot.set(runThreadId, botEntry);
+    const existing = runThreadsByAgentId.get(botEntry.agent.id);
+    if (existing) {
+      if (!existing.includes(runThreadId)) existing.push(runThreadId);
+    } else {
+      runThreadsByAgentId.set(botEntry.agent.id, [runThreadId]);
+    }
+  };
+  for (const botEntry of botsByAgentId.values()) {
+    if (botEntry.latestTaskRun?.threadId) {
+      registerBotRunThread(botEntry, botEntry.latestTaskRun.threadId);
+    }
+  }
   for (const run of input.runs) {
     const matched = botsByAgentId.get(run.agentId);
-    if (matched) runThreadToBot.set(run.threadId, matched);
+    if (matched) registerBotRunThread(matched, run.threadId);
   }
 
   const byKey = new Map<string, MutableEntry>();
@@ -157,7 +208,12 @@ export function buildBotCollaborations(
   const upsert = (candidate: Omit<MutableEntry, "exchangeCount">) => {
     const prev = byKey.get(candidate.key);
     if (!prev) {
-      byKey.set(candidate.key, { ...candidate, exchangeCount: 1 });
+      const normalizedOrigins = mergeUniqueThreadIds(candidate.allowedOriginThreadIds);
+      byKey.set(candidate.key, {
+        ...candidate,
+        ...(normalizedOrigins !== undefined ? { allowedOriginThreadIds: normalizedOrigins } : {}),
+        exchangeCount: 1,
+      });
       return;
     }
     const newer = candidate.updatedAt >= prev.updatedAt;
@@ -176,6 +232,17 @@ export function buildBotCollaborations(
     }
     if (candidate.peerChatThreadId && !prev.peerChatThreadId) {
       prev.peerChatThreadId = candidate.peerChatThreadId;
+    }
+    if (prev.targetThreadId !== null) {
+      prev.pendingTaskBrief = null;
+    } else if (candidate.pendingTaskBrief && (newer || !prev.pendingTaskBrief)) {
+      prev.pendingTaskBrief = candidate.pendingTaskBrief;
+    }
+    if (candidate.allowedOriginThreadIds || prev.allowedOriginThreadIds) {
+      prev.allowedOriginThreadIds = mergeUniqueThreadIds(
+        prev.allowedOriginThreadIds,
+        candidate.allowedOriginThreadIds,
+      );
     }
     if (newer) {
       prev.updatedAt = candidate.updatedAt;
@@ -205,13 +272,27 @@ export function buildBotCollaborations(
     if (externalAssignees.length > 0) {
       const primary = externalAssignees[0]!;
       const peerBot = primary.bot;
-      const targetThreadId = task.latestRun?.threadId ?? peerBot?.threadId ?? null;
+      // Never fall back to peerBot.threadId for an unstarted task: doing so opens the peer's
+      // permanent main chat under swapped Bot avatars.
+      const targetThreadId = task.latestRun?.threadId ?? null;
+      const blockedReason = resolveUnstartedBlockedReason(task, peerBot);
+      const pendingTaskBrief: PendingBotTaskBrief | null =
+        targetThreadId === null
+          ? {
+              taskId: task.id,
+              title: task.title,
+              description: task.description.trim() || null,
+              statusLabel: task.status,
+              blockedReason,
+              updatedAt,
+            }
+          : null;
       const key = task.latestRun ? `thread:${task.latestRun.threadId}` : `task:${task.id}`;
       upsert({
         key,
         kind: "delegated_task",
         direction: "outgoing",
-        status,
+        status: blockedReason ? "failed" : status,
         peerBot,
         peerName: peerBot?.agent.name ?? "Bot",
         title: task.title,
@@ -219,6 +300,7 @@ export function buildBotCollaborations(
         replyPreview: trimSnippet(task.output),
         targetThreadId,
         peerChatThreadId: peerBot?.threadId ?? null,
+        pendingTaskBrief,
         updatedAt,
       });
       continue;
@@ -239,14 +321,27 @@ export function buildBotCollaborations(
     if (isAssignedToCurrentBot && (fromAnotherOrigin || isLiveStandaloneRun)) {
       const originBot =
         originThreadId !== null ? (botsByThreadId.get(originThreadId) ?? null) : null;
-      const targetThreadId =
-        task.latestRun?.threadId ?? originBot?.threadId ?? originThreadId ?? null;
+      // Never fall back to originBot.threadId or originThreadId for an unstarted task: doing so
+      // opens the PM's permanent main chat with the user inside the receiver Bot's overlay!
+      const targetThreadId = task.latestRun?.threadId ?? null;
+      const blockedReason = resolveUnstartedBlockedReason(task, input.currentBot);
+      const pendingTaskBrief: PendingBotTaskBrief | null =
+        targetThreadId === null
+          ? {
+              taskId: task.id,
+              title: task.title,
+              description: task.description.trim() || null,
+              statusLabel: task.status,
+              blockedReason,
+              updatedAt,
+            }
+          : null;
       const key = task.latestRun ? `thread:${task.latestRun.threadId}` : `task:${task.id}`;
       upsert({
         key,
         kind: "delegated_task",
         direction: "incoming",
-        status,
+        status: blockedReason ? "failed" : status,
         peerBot: originBot,
         peerName: originBot?.agent.name ?? input.currentBot.agent.name,
         title: task.title,
@@ -254,6 +349,7 @@ export function buildBotCollaborations(
         replyPreview: trimSnippet(task.output),
         targetThreadId,
         peerChatThreadId: originBot?.threadId ?? originThreadId,
+        pendingTaskBrief,
         updatedAt,
       });
     }
@@ -354,9 +450,9 @@ export function buildBotCollaborations(
         if (senderThreadId === input.currentBot.threadId) continue;
         const peerBot =
           botsByThreadId.get(senderThreadId) ?? runThreadToBot.get(senderThreadId) ?? null;
-        if (peerBot === null) continue;
+        if (peerBot === null || peerBot.agent.id === input.currentBot.agent.id) continue;
         upsert({
-          key: `thread:${senderThreadId}`,
+          key: `incoming-direct:${peerBot.agent.id}`,
           kind: "direct_message",
           direction: "incoming",
           status: "done",
@@ -365,8 +461,12 @@ export function buildBotCollaborations(
           title: peerBot.agent.config.role || peerBot.agent.name,
           sentPreview: null,
           replyPreview: trimSnippet(item.text),
-          targetThreadId: senderThreadId,
+          targetThreadId: input.currentBot.threadId,
           peerChatThreadId: peerBot.threadId,
+          allowedOriginThreadIds: mergeUniqueThreadIds(
+            [peerBot.threadId, senderThreadId],
+            runThreadsByAgentId.get(peerBot.agent.id),
+          ),
           updatedAt: isoOf(item.updatedAt ?? item.startedAt ?? item.completedAt),
         });
       }
@@ -375,15 +475,19 @@ export function buildBotCollaborations(
     // 3. Delegated subagent conversations with an inspectable child thread
     for (const subagent of input.projection.subagents) {
       if (subagent.childThreadId === null) continue;
-      const peerBot = botsByThreadId.get(subagent.childThreadId) ?? null;
-      const fallbackSubagentTitle = subagent.title?.trim() || resolve(msg("Subagent"));
+      const peerBot =
+        (subagent.bot ? (botsByAgentId.get(subagent.bot.agentId) ?? null) : null) ??
+        botsByThreadId.get(subagent.childThreadId) ??
+        null;
+      const fallbackSubagentTitle =
+        subagent.title?.trim() || subagent.bot?.name || resolve(msg("Subagent"));
       upsert({
         key: `thread:${subagent.childThreadId}`,
         kind: "subagent",
         direction: "outgoing",
         status: subagentStatusToCollaborationStatus(subagent.status),
         peerBot,
-        peerName: peerBot?.agent.name ?? fallbackSubagentTitle,
+        peerName: peerBot?.agent.name ?? subagent.bot?.name ?? fallbackSubagentTitle,
         title: fallbackSubagentTitle,
         sentPreview: trimSnippet(subagent.prompt),
         replyPreview: trimSnippet(subagent.result ?? subagent.progress),
@@ -408,6 +512,7 @@ const EMPTY_RUNS: ReadonlyArray<TaskAgentRun> = [];
 interface CachedBotTasksSnapshot {
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly runs: ReadonlyArray<TaskAgentRun>;
+  readonly peerLookupRuns: ReadonlyArray<TaskAgentRun>;
 }
 
 const botTasksSnapshotCache = new Map<string, CachedBotTasksSnapshot>();
@@ -432,6 +537,7 @@ export function useBotTasksSnapshot(
 ): {
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly runs: ReadonlyArray<TaskAgentRun>;
+  readonly peerLookupRuns: ReadonlyArray<TaskAgentRun>;
   readonly loading: boolean;
   readonly reload: () => Promise<void>;
 } {
@@ -444,11 +550,13 @@ export function useBotTasksSnapshot(
     readonly key: string;
     readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
     readonly runs: ReadonlyArray<TaskAgentRun>;
+    readonly peerLookupRuns: ReadonlyArray<TaskAgentRun>;
     readonly loaded: boolean;
   }>(() => ({
     key: cacheKey,
     tasks: cached?.tasks ?? EMPTY_TASKS,
     runs: cached?.runs ?? EMPTY_RUNS,
+    peerLookupRuns: cached?.peerLookupRuns ?? EMPTY_RUNS,
     loaded: cached !== undefined,
   }));
 
@@ -456,6 +564,7 @@ export function useBotTasksSnapshot(
     if (!canReadTasks)
       return {
         runs: EMPTY_RUNS,
+        peerLookupRuns: EMPTY_RUNS,
         tasks: EMPTY_TASKS,
       };
     const [threadRes, taggedRes, ownRunsRes, recentRunsRes] = await Promise.all([
@@ -471,10 +580,15 @@ export function useBotTasksSnapshot(
       ...taggedRes.tasks.map((task) => task.id),
     ]);
     const mergedRunsById = new Map<string, TaskAgentRun>();
+    const lookupRunsById = new Map<string, TaskAgentRun>();
     for (const run of ownRunsRes.runs) {
       mergedRunsById.set(run.id, run);
+      lookupRunsById.set(run.id, run);
     }
     for (const run of recentRunsRes.runs) {
+      if (!lookupRunsById.has(run.id)) {
+        lookupRunsById.set(run.id, run);
+      }
       if (taskIds.has(run.taskId) && !mergedRunsById.has(run.id)) {
         mergedRunsById.set(run.id, run);
       }
@@ -482,8 +596,12 @@ export function useBotTasksSnapshot(
     const relatedRuns = [...mergedRunsById.values()].sort((a, b) =>
       b.startedAt.localeCompare(a.startedAt),
     );
+    const peerLookupRuns = [...lookupRunsById.values()].sort((a, b) =>
+      b.startedAt.localeCompare(a.startedAt),
+    );
     const snapshot: CachedBotTasksSnapshot = {
       runs: relatedRuns,
+      peerLookupRuns,
       tasks: mergeBotWorkbenchTasks({
         threadTasks: threadRes.tasks,
         taggedTasks: taggedRes.tasks,
@@ -496,7 +614,13 @@ export function useBotTasksSnapshot(
 
   const reload = useCallback(async () => {
     const next = await fetchSnapshot();
-    setSnapshotState({ key: cacheKey, tasks: next.tasks, runs: next.runs, loaded: true });
+    setSnapshotState({
+      key: cacheKey,
+      tasks: next.tasks,
+      runs: next.runs,
+      peerLookupRuns: next.peerLookupRuns,
+      loaded: true,
+    });
   }, [cacheKey, fetchSnapshot]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads tasks/runs and subscribes to live task changes for this bot
@@ -507,7 +631,13 @@ export function useBotTasksSnapshot(
     const sync = () => {
       void fetchSnapshot().then((next) => {
         if (!active) return;
-        setSnapshotState({ key: cacheKey, tasks: next.tasks, runs: next.runs, loaded: true });
+        setSnapshotState({
+          key: cacheKey,
+          tasks: next.tasks,
+          runs: next.runs,
+          peerLookupRuns: next.peerLookupRuns,
+          loaded: true,
+        });
       });
     };
     sync();
@@ -536,9 +666,19 @@ export function useBotTasksSnapshot(
     snapshotState.key === cacheKey ? snapshotState.tasks : (cached?.tasks ?? EMPTY_TASKS);
   const activeRuns =
     snapshotState.key === cacheKey ? snapshotState.runs : (cached?.runs ?? EMPTY_RUNS);
+  const activePeerLookupRuns =
+    snapshotState.key === cacheKey
+      ? snapshotState.peerLookupRuns
+      : (cached?.peerLookupRuns ?? EMPTY_RUNS);
   const loaded = snapshotState.key === cacheKey ? snapshotState.loaded : cached !== undefined;
 
-  return { tasks: activeTasks, runs: activeRuns, loading: canReadTasks && !loaded, reload };
+  return {
+    tasks: activeTasks,
+    runs: activeRuns,
+    peerLookupRuns: activePeerLookupRuns,
+    loading: canReadTasks && !loaded,
+    reload,
+  };
 }
 
 /** Reactive inter-bot collaboration list for a Bot's chat header or cockpit. */
@@ -569,7 +709,7 @@ export function useBotCollaborations(
 
   const bots = provided?.bots ?? liveBots;
   const tasks = needsTasks ? fallbackSnapshot.tasks : (provided?.tasks ?? EMPTY_TASKS);
-  const runs = needsTasks ? fallbackSnapshot.runs : (provided?.runs ?? EMPTY_RUNS);
+  const runs = needsTasks ? fallbackSnapshot.peerLookupRuns : (provided?.runs ?? EMPTY_RUNS);
 
   const items = useMemo(
     () =>

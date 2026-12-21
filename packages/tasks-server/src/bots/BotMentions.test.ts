@@ -153,8 +153,23 @@ const harness = Effect.gen(function* () {
         return new Map(ids.flatMap((id) => (store.has(id) ? [[id, store.get(id)!]] : []))) as never;
       }),
   });
+  const otherBotId = TaskAgentId.make("bot:c");
+  const otherBotThread = ThreadId.make("bot-chat:c");
   const bots = Layer.mock(BotService)({
-    get: () => Effect.succeed({ agent: { id: botId, name: "Bea" }, threadId: botThread } as never),
+    get: (id: TaskAgentId) =>
+      Effect.succeed(
+        (id === otherBotId
+          ? { agent: { id: otherBotId, name: "Cody" }, threadId: otherBotThread }
+          : { agent: { id: botId, name: "Bea" }, threadId: botThread }) as never,
+      ),
+    forThread: (threadId: ThreadId) =>
+      Effect.succeed(
+        threadId === botThread
+          ? ({ agent: { id: botId, name: "Bea" }, threadId: botThread } as never)
+          : threadId === otherBotThread
+            ? ({ agent: { id: otherBotId, name: "Cody" }, threadId: otherBotThread } as never)
+            : null,
+      ),
   });
   const database = Layer.effectDiscard(
     runExperimentalFeatureMigrations([TASK_MIGRATION_CONTRIBUTION]),
@@ -443,4 +458,337 @@ it.effect("treats a mention in the bot's own chat as an ordinary message", () =>
       assert.strictEqual(yield* mentions.note({ threadId: botThread, messageId } as never), "");
     }).pipe(Effect.provide(service), Effect.provide(dependencies));
   }),
+);
+
+it.effect(
+  "records idempotent sent, request, and reply notifications for MCP t3_thread_send without injecting <bot_mention> or duplicating task-agent / @Bot messages",
+  () =>
+    Effect.gen(function* () {
+      const { chat, sends, dispatched, domainEvents, dependencies, service, notifications } =
+        yield* harness;
+      const mcpMessageId = MessageId.make("mcp-msg-1");
+      const mcpRunId = RunId.make("mcp-run-1");
+      const taskRunThread = ThreadId.make("task-agent-thread-99");
+      const plainTargetThread = ThreadId.make("plain-chat-target");
+
+      const mcpMessageEvent = (overrides: Record<string, unknown> = {}) =>
+        ({
+          type: "message.updated",
+          threadId: (overrides.threadId as ThreadId | undefined) ?? botThread,
+          payload: {
+            id: mcpMessageId,
+            threadId: botThread,
+            runId: mcpRunId,
+            nodeId: null,
+            role: "user",
+            text: "请核对侧边栏动效回归用例。",
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: botAThread,
+            createdAt: at,
+            updatedAt: at,
+            ...overrides,
+          },
+        }) as unknown as OrchestrationV2DomainEvent;
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // Seed a task-agent run row so messages sent from `taskRunThread` are ignored.
+        yield* sql`INSERT INTO tasks
+          (id, rank, project_id, title, description, status, created_by, metadata_json, created_at, updated_at, trigger_changed_at, audience, kind)
+          VALUES ('task-bg', '0000000000000001', ${project}, 'BG', '', 'In Progress', 'user', '{}', '2026-11-22T09:00:00.000Z', '2026-11-22T09:00:00.000Z', '2026-11-22T09:00:00.000Z', 'agent', 'task')`;
+        yield* sql`INSERT INTO task_agents
+          (id, project_id, name, enabled, start_statuses_json, start_tags_json, start_run_statuses_json, config_json, created_at, updated_at)
+          VALUES (${botId}, ${project}, 'Bea', 1, '["To Do"]', '[]', '[]', '{}', '2026-11-22T09:00:00.000Z', '2026-11-22T09:00:00.000Z')`;
+        yield* sql`INSERT INTO task_agent_runs
+          (id, task_id, agent_id, thread_id, model_selection_json, status, started_at, completed_at)
+          VALUES ('task-run-99', 'task-bg', ${botId}, ${taskRunThread}, '{}', 'running', '2026-11-22T09:00:00.000Z', NULL)`;
+
+        // Seed an explicit `@Bot` row so an identically-keyed message never duplicates.
+        yield* sql`INSERT INTO bot_mentions
+          (message_id, agent_id, bot_thread_id, origin_thread_id, status, context, created_at)
+          VALUES ('already-mentioned', ${botId}, ${botThread}, ${botAThread}, 'pending', '{}', '2026-11-22T09:00:00.000Z')`;
+
+        const mentions = yield* BotMentions;
+        const relay = yield* Effect.forkChild(mentions.relay);
+
+        // 1. Ignored cases: non-bot target, task-agent run sender, self-send, existing @Bot mention.
+        yield* Queue.offer(
+          domainEvents,
+          mcpMessageEvent({ id: MessageId.make("m-plain"), threadId: plainTargetThread }),
+        );
+        yield* Queue.offer(
+          domainEvents,
+          mcpMessageEvent({ id: MessageId.make("m-task-sender"), senderThreadId: taskRunThread }),
+        );
+        yield* Queue.offer(
+          domainEvents,
+          mcpMessageEvent({ id: MessageId.make("m-self"), senderThreadId: botThread }),
+        );
+        yield* Queue.offer(
+          domainEvents,
+          mcpMessageEvent({ id: MessageId.make("already-mentioned") }),
+        );
+
+        // 2. Valid inter-bot MCP t3_thread_send -> emits one idempotent "sent" notification to botAThread.
+        yield* Queue.offer(domainEvents, mcpMessageEvent());
+        // Duplicate message.updated for the same messageId must not emit a second "sent".
+        yield* Queue.offer(domainEvents, mcpMessageEvent());
+
+        const sent = yield* notifications;
+        assert.strictEqual(sent.threadId, botAThread);
+        assert.deepStrictEqual(sent.notification, {
+          source: {
+            kind: "bot_mention",
+            agentId: botId,
+            name: "Bea",
+            botThreadId: botThread,
+            step: "sent",
+          },
+          outcome: "updated",
+          summary: "Sent to Bea",
+          detail: "请核对侧边栏动效回归用例。",
+        } as never);
+        assert.strictEqual(yield* Queue.size(dispatched), 0);
+
+        // 3. Must NOT inject `<bot_mention>` ("The user wrote this message...") into targetBot's turn context!
+        const note = yield* mentions.note({
+          threadId: botThread,
+          messageId: mcpMessageId,
+        } as never);
+        assert.strictEqual(note, "");
+
+        // 4. Pending runtime request on the MCP run emits a "request" whisper to botAThread.
+        chat.runs = [run("running", mcpRunId, { userMessageId: mcpMessageId })];
+        yield* Queue.offer(domainEvents, {
+          type: "runtime-request.updated",
+          threadId: botThread,
+          payload: { id: "req-mcp-1", status: "pending" },
+        } as unknown as OrchestrationV2DomainEvent);
+        const reqNotif = yield* notifications;
+        assert.strictEqual(reqNotif.threadId, botAThread);
+        assert.strictEqual(reqNotif.notification?.source.step, "request");
+
+        // 5. Ending the run emits a non-waking "reply" whisper to botAThread with Bea's reply.
+        chat.replyRunId = mcpRunId;
+        chat.reply = "侧边栏 3D 忙碌动效与蓝光旋转已核对通过。";
+        yield* Queue.offer(
+          domainEvents,
+          runEvent("run.updated", run("completed", mcpRunId, { userMessageId: mcpMessageId })),
+        );
+        const reply = yield* notifications;
+        assert.strictEqual(reply.threadId, botAThread);
+        assert.deepStrictEqual(reply.notification, {
+          source: {
+            kind: "bot_mention",
+            agentId: botId,
+            name: "Bea",
+            botThreadId: botThread,
+            step: "reply",
+          },
+          outcome: "completed",
+          summary: "Bea replied",
+          detail: "侧边栏 3D 忙碌动效与蓝光旋转已核对通过。",
+        } as never);
+        // Never started a new turn on botAThread.
+        assert.deepStrictEqual(sends, []);
+
+        yield* Fiber.interrupt(relay);
+      }).pipe(Effect.provide(service), Effect.provide(dependencies));
+    }),
+);
+
+it.effect(
+  "backfills MCP direct runId when run.created arrives before message.updated and follows usage-limit / manual continuations",
+  () =>
+    Effect.gen(function* () {
+      const { chat, sends, domainEvents, dependencies, service, notifications } = yield* harness;
+      const outOfOrderMsgId = MessageId.make("mcp-msg-out-of-order");
+      const initialRunId = RunId.make("mcp-run-initial");
+      const limitContRunId = RunId.make("mcp-run-limit-cont");
+      const manualContRunId = RunId.make("mcp-run-manual-cont");
+
+      yield* Effect.gen(function* () {
+        const mentions = yield* BotMentions;
+        const relay = yield* Effect.forkChild(mentions.relay);
+
+        // 1. Out-of-order arrival: `run.created` arrives FIRST, followed by `message.updated` with `runId: null`.
+        yield* Queue.offer(
+          domainEvents,
+          runEvent("run.created", run("running", initialRunId, { userMessageId: outOfOrderMsgId })),
+        );
+        yield* Queue.offer(domainEvents, {
+          type: "message.updated",
+          threadId: botThread,
+          payload: {
+            id: outOfOrderMsgId,
+            threadId: botThread,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: "乱序到达的 MCP 直聊请求",
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: botAThread,
+            createdAt: at,
+            updatedAt: at,
+          },
+        } as unknown as OrchestrationV2DomainEvent);
+
+        const sent = yield* notifications;
+        assert.strictEqual(sent.threadId, botAThread);
+        assert.strictEqual(sent.notification?.source.step, "sent");
+
+        // 2. Runtime request on `initialRunId` still delivers the `request` whisper even though `message.runId` was null!
+        chat.runs = [run("running", initialRunId, { userMessageId: outOfOrderMsgId })];
+        yield* Queue.offer(domainEvents, {
+          type: "runtime-request.updated",
+          threadId: botThread,
+          payload: { id: "req-ooo-1", status: "pending" },
+        } as unknown as OrchestrationV2DomainEvent);
+        const reqInitial = yield* notifications;
+        assert.strictEqual(reqInitial.threadId, botAThread);
+        assert.strictEqual(reqInitial.notification?.source.step, "request");
+
+        // 3. Usage-limit continuation (`usageLimitContinuationOfRunId`) followed by manual continuation
+        // (`manualContinuationOfRunId`), each with its own continuation userMessageId.
+        yield* Queue.offer(
+          domainEvents,
+          runEvent(
+            "run.created",
+            run("running", limitContRunId, {
+              userMessageId: MessageId.make("limit-resume:1"),
+              usageLimitContinuationOfRunId: initialRunId,
+            }),
+          ),
+        );
+        yield* Queue.offer(
+          domainEvents,
+          runEvent(
+            "run.created",
+            run("running", manualContRunId, {
+              userMessageId: MessageId.make("manual-resume:2"),
+              manualContinuationOfRunId: limitContRunId,
+            }),
+          ),
+        );
+
+        // Request and final reply on the chained continuation run still relay back to `botAThread`.
+        chat.runs = [
+          run("running", manualContRunId, {
+            userMessageId: MessageId.make("manual-resume:2"),
+            manualContinuationOfRunId: limitContRunId,
+          }),
+        ];
+        yield* Queue.offer(domainEvents, {
+          type: "runtime-request.updated",
+          threadId: botThread,
+          payload: { id: "req-cont-2", status: "pending" },
+        } as unknown as OrchestrationV2DomainEvent);
+        const reqCont = yield* notifications;
+        assert.strictEqual(reqCont.threadId, botAThread);
+        assert.strictEqual(reqCont.notification?.source.step, "request");
+
+        chat.replyRunId = manualContRunId;
+        chat.reply = "额度恢复并续跑完成，一切全绿！";
+        yield* Queue.offer(
+          domainEvents,
+          runEvent(
+            "run.updated",
+            run("completed", manualContRunId, {
+              userMessageId: MessageId.make("manual-resume:2"),
+              manualContinuationOfRunId: limitContRunId,
+            }),
+          ),
+        );
+        const reply = yield* notifications;
+        assert.strictEqual(reply.threadId, botAThread);
+        assert.strictEqual(reply.notification?.source.step, "reply");
+        assert.strictEqual(reply.notification?.outcome, "completed");
+        assert.strictEqual(reply.notification?.detail, "额度恢复并续跑完成，一切全绿！");
+        assert.deepStrictEqual(sends, []);
+
+        yield* Fiber.interrupt(relay);
+      }).pipe(Effect.provide(service), Effect.provide(dependencies));
+    }),
+);
+
+it.effect(
+  "listOrigins returns exact messageId -> originThreadId mappings across pending and completed mentions without leaking other bots",
+  () =>
+    Effect.gen(function* () {
+      const { domainEvents, dependencies, service } = yield* harness;
+      const otherBotId = TaskAgentId.make("bot:c");
+      const otherBotThread = ThreadId.make("bot-chat:c");
+      const qaOriginThread = ThreadId.make("bot-chat:qa");
+      const msgFromA = MessageId.make("mention-from-a");
+      const msgFromQa = MessageId.make("mention-from-qa");
+      const msgToOtherBot = MessageId.make("mention-to-c");
+      const msgSelfChat = MessageId.make("mention-in-own-chat");
+
+      yield* Effect.gen(function* () {
+        const mentions = yield* BotMentions;
+        const relay = yield* Effect.forkChild(mentions.relay);
+
+        // 1. Mention from bot A to bot B -> later completed (`status = 'done'`).
+        yield* mentions.mention({
+          agentId: botId,
+          threadId: botAThread,
+          messageId: msgFromA,
+          text: "Question from PM",
+        });
+        yield* Queue.offer(
+          domainEvents,
+          runEvent("run.updated", run("completed", runId, { userMessageId: msgFromA })),
+        );
+
+        // 2. Mention from QA to bot B -> stays `pending`.
+        yield* mentions.mention({
+          agentId: botId,
+          threadId: qaOriginThread,
+          messageId: msgFromQa,
+          text: "Question from QA",
+        });
+
+        // 3. Mention in bot B's own chat -> ordinary turn, not recorded as a cross-thread mention.
+        yield* mentions.mention({
+          agentId: botId,
+          threadId: botThread,
+          messageId: msgSelfChat,
+          text: "Direct talk inside B's own chat",
+        });
+
+        // 4. Mention to a different bot C -> stored under `otherBotThread`, must never leak into B.
+        yield* mentions.mention({
+          agentId: otherBotId,
+          threadId: botAThread,
+          messageId: msgToOtherBot,
+          text: "Question for Cody",
+        });
+
+        const forBotB = yield* mentions.listOrigins({ botThreadId: botThread });
+        assert.deepStrictEqual(forBotB, {
+          origins: [
+            { messageId: msgFromA, originThreadId: botAThread },
+            { messageId: msgFromQa, originThreadId: qaOriginThread },
+          ],
+        });
+
+        const forBotC = yield* mentions.listOrigins({ botThreadId: otherBotThread });
+        assert.deepStrictEqual(forBotC, {
+          origins: [{ messageId: msgToOtherBot, originThreadId: botAThread }],
+        });
+
+        const forUnmentioned = yield* mentions.listOrigins({
+          botThreadId: ThreadId.make("bot-chat:none"),
+        });
+        assert.deepStrictEqual(forUnmentioned, { origins: [] });
+
+        yield* Fiber.interrupt(relay);
+      }).pipe(Effect.provide(service), Effect.provide(dependencies));
+    }),
 );

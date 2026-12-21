@@ -44,7 +44,7 @@ export function BotCollaborationStripView({
   const isWaiting = primary.status === "waiting";
   const isFailed = primary.status === "failed";
   const isQueued = primary.status === "queued";
-  const canOpen = primary.targetThreadId !== null;
+  const canOpen = primary.targetThreadId !== null || Boolean(primary.pendingTaskBrief);
   const remainingCount = visibleItems.length - 1;
   const statusPrefix = isLive
     ? gt`Handling task from`
@@ -160,7 +160,7 @@ function BotCollaborationStripConnected({
       items={items}
       isEmptyMainChat={isEmptyMainChat}
       onOpenItem={(item) => {
-        if (!item.targetThreadId) return;
+        if (item.targetThreadId === null && !item.pendingTaskBrief) return;
         openBotConversation({
           environmentId,
           hostThreadId: bot.threadId,
@@ -169,6 +169,8 @@ function BotCollaborationStripConnected({
           peerBot: item.peerBot,
           peerName: item.peerName,
           direction: item.direction,
+          pendingTaskBrief: item.pendingTaskBrief,
+          allowedOriginThreadIds: item.allowedOriginThreadIds,
         });
       }}
     />

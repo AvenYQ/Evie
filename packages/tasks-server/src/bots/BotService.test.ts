@@ -12,7 +12,9 @@ import {
   botMemoryContext,
   TaskAgentId,
   TaskAgentRunId,
+  TaskEventId,
   TaskId,
+  TaskTag,
   type TaskChange,
 } from "@t3tools/tasks-contracts/v1";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1304,4 +1306,132 @@ it.effect("a first message's title seed and generated title leave the bot's name
       assert.equal(yield* agentName(botId), "Career Coach");
     }).pipe(Effect.provide(services));
   }),
+);
+
+it.effect(
+  "bots.list batches openTaskCount and notStartedTask, and appendEvent notifies subscribers on task.agent-not-started",
+  () =>
+    runRecorded(() =>
+      Effect.gen(function* () {
+        const bots = yield* BotService;
+        const repository = yield* TaskRepository;
+        const saved = yield* bots.save(newBot());
+        const tag = TaskTag.make(`bot:${saved.agent.id}`);
+        const otherProject = ProjectId.make("project-unallowed");
+
+        const putTask = (
+          id: string,
+          status: string,
+          extra: {
+            readonly projectId?: ProjectId;
+            readonly archivedAt?: string | null;
+          } = {},
+        ) =>
+          repository.upsert({
+            id: TaskId.make(id),
+            projectId: extra.projectId ?? project,
+            title: `Task ${id}`,
+            description: "Do work",
+            output: null,
+            status,
+            priority: null,
+            createdBy: "user",
+            assigneeAgentRunId: null,
+            sourceThreadId: null,
+            sourceRunId: null,
+            metadata: null,
+            tags: [tag],
+            createdAt: "2026-10-23T10:01:00.000Z",
+            updatedAt: "2026-10-23T10:01:00.000Z",
+            archivedAt: extra.archivedAt ?? null,
+            audience: "agent",
+            kind: "task",
+          });
+
+        // Open tasks: To Do, Queued, In Progress -> 3 open tasks.
+        const blockedByPerm = yield* putTask("t-todo", "To Do", { projectId: otherProject });
+        yield* putTask("t-queued", "Queued");
+        yield* putTask("t-in-progress", "In Progress");
+        // Non-actionable / parked / terminal / handed-off / archived tasks -> excluded from openTaskCount.
+        yield* putTask("t-idea", "Idea");
+        yield* putTask("t-backlog", "Backlog");
+        yield* putTask("t-blocked", "Blocked");
+        yield* putTask("t-failed", "Failed");
+        yield* putTask("t-needs-you", "Needs You");
+        yield* putTask("t-needs-input", "Needs Input");
+        yield* putTask("t-in-review", "In Review");
+        yield* putTask("t-restored", "Restored");
+        yield* putTask("t-verify", "To Verify");
+        yield* putTask("t-review", "Needs Review");
+        yield* putTask("t-done", "Done");
+        yield* putTask("t-completed", "Completed");
+        yield* putTask("t-cancelled", "Cancelled");
+        yield* putTask("t-archived", "To Do", { archivedAt: "2026-10-23T10:02:00.000Z" });
+
+        const [initial] = yield* bots.list;
+        assert.equal(initial?.openTaskCount, 3);
+        assert.isNull(initial?.notStartedTask);
+
+        // Subscribe to repository.changes and verify task.agent-not-started emits runsChanged.
+        const subscribed = yield* Deferred.make<void>();
+        const notified = yield* Deferred.make<TaskChange>();
+        yield* repository.changes.pipe(
+          Stream.runForEach((change) =>
+            change.kind === "sync"
+              ? Deferred.succeed(subscribed, undefined)
+              : change.runsChanged && change.taskIds.includes(blockedByPerm.id)
+                ? Deferred.succeed(notified, change)
+                : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(subscribed);
+
+        const reason =
+          "This is a bot, and this task's project is not one of its projects. Add the project in the bot's settings.";
+        yield* repository.appendEvent({
+          id: TaskEventId.make(`${blockedByPerm.id}:agent-not-started:${saved.agent.id}`),
+          taskId: blockedByPerm.id,
+          kind: "task.agent-not-started",
+          payload: {
+            agentId: saved.agent.id,
+            agentName: saved.agent.name,
+            reason,
+          },
+          createdAt: "2026-10-23T10:03:00.000Z",
+        });
+
+        const change = yield* Deferred.await(notified);
+        assert.equal(change.kind, "changed");
+        if (change.kind === "changed") {
+          assert.isTrue(change.runsChanged);
+        }
+
+        const [withRefusal] = yield* bots.list;
+        assert.deepStrictEqual(withRefusal?.notStartedTask, {
+          taskId: blockedByPerm.id,
+          title: "Task t-todo",
+          reason,
+          at: "2026-10-23T10:03:00.000Z",
+        });
+
+        // Once a run starts on that task (or the task leaves its trigger status), notStartedTask clears.
+        yield* repository.createAgentRun({
+          id: TaskAgentRunId.make("run-started-later"),
+          taskId: blockedByPerm.id,
+          agentId: saved.agent.id,
+          threadId: ThreadId.make("thread-run-later"),
+          modelSelection,
+          status: "running",
+          startedAt: "2026-10-23T10:04:00.000Z",
+          completedAt: null,
+          triggerRunId: null,
+          continuesRunId: null,
+        });
+
+        const [afterStart] = yield* bots.list;
+        assert.isNull(afterStart?.notStartedTask);
+        assert.equal(afterStart?.openTaskCount, 3);
+      }),
+    ),
 );

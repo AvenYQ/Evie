@@ -32,6 +32,9 @@ export const BotContextLive = Layer.effectDiscard(
         Effect.andThen(retryOperational(bots.followChatRenames, { operation: "bot-chat-renames" })),
       ),
     );
+    yield* forkParked(
+      retryOperational(bots.followSubagentRuns, { operation: "bot-subagent-runs" }),
+    );
     // A reply's command id names the mention and run, so both posting one records it once.
     yield* forkParked(retryOperational(mentions.relay, { operation: "bot-mention-replies" }));
     yield* forkParked(
@@ -61,6 +64,9 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.assign]: AuthOrchestrationOperateScope,
     [M.extract]: AuthOrchestrationOperateScope,
     [M.mention]: AuthOrchestrationOperateScope,
+    [M.listMentionOrigins]: AuthOrchestrationReadScope,
+    [M.delegate]: AuthOrchestrationOperateScope,
+    [M.cancelDelegate]: AuthOrchestrationOperateScope,
     [M.createWorkspace]: AuthOrchestrationOperateScope,
     [M.privateWorkspaces]: AuthOrchestrationReadScope,
   },
@@ -92,6 +98,11 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
         [M.extract]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.extract(input.agentId, input.requestId)),
         [M.mention]: (input) => Effect.flatMap(BotMentions, (mentions) => mentions.mention(input)),
+        [M.listMentionOrigins]: (input) =>
+          Effect.flatMap(BotMentions, (mentions) => mentions.listOrigins(input)),
+        [M.delegate]: (input) => Effect.flatMap(BotService, (bots) => bots.delegateDirect(input)),
+        [M.cancelDelegate]: (input) =>
+          Effect.flatMap(BotService, (bots) => bots.cancelDelegate(input)),
         [M.createWorkspace]: (input) =>
           Effect.flatMap(BotWorkspaceService, (workspaces) => workspaces.createWorkspace(input)),
         [M.privateWorkspaces]: () =>

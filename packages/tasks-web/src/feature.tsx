@@ -8,6 +8,8 @@ import { msg } from "gt-react";
 import {
   defineExperimentalWebFeature,
   type ExperimentalWebNotificationCardProps,
+  type ExperimentalWebSubagentAvatarProps,
+  type ExperimentalWebSubagentFooterProps,
   type ExperimentalWebThreadAccessoryProps,
 } from "../../../apps/web/src/product/WebFeature.ts";
 import { RememberedBotChatsHold } from "./bots/rememberedBotChats.ts";
@@ -89,6 +91,34 @@ function BotMentionNotificationCardSlot(props: ExperimentalWebNotificationCardPr
   );
 }
 
+const LazyBotSubagentAvatar = lazy(() =>
+  import("./bots/BotSubagentCard.tsx").then((module) => ({
+    default: module.BotSubagentAvatar,
+  })),
+);
+
+function BotSubagentAvatarSlot(props: ExperimentalWebSubagentAvatarProps) {
+  return (
+    <Suspense fallback={<span className="inline-flex size-6 shrink-0" />}>
+      <LazyBotSubagentAvatar {...props} />
+    </Suspense>
+  );
+}
+
+const LazyBotSubagentFooter = lazy(() =>
+  import("./bots/BotSubagentCard.tsx").then((module) => ({
+    default: module.BotSubagentFooter,
+  })),
+);
+
+function BotSubagentFooterSlot(props: ExperimentalWebSubagentFooterProps) {
+  return (
+    <Suspense fallback={null}>
+      <LazyBotSubagentFooter {...props} />
+    </Suspense>
+  );
+}
+
 function SidebarBots() {
   return (
     <Suspense fallback={<RememberedBotChatsHold />}>
@@ -125,6 +155,10 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   notificationCard: {
     kinds: ["bot_mention", "task_agent_run"],
     component: BotMentionNotificationCardSlot,
+  },
+  subagentCard: {
+    avatar: BotSubagentAvatarSlot,
+    footer: BotSubagentFooterSlot,
   },
   sidebarSection: SidebarBots,
   rightPanelSurfaces: [

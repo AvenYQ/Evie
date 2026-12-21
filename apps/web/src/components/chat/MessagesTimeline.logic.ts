@@ -1046,6 +1046,12 @@ function liveSubagentCardEntryIds(entries: ReadonlyArray<TimelineEntry>): Readon
   return visible;
 }
 
+function isUserDirectBotSubagentItem(
+  item: Extract<TimelineEntry, { kind: "event" }>["projectedItem"]["item"],
+): boolean {
+  return item.type === "subagent" && item.bot !== undefined && item.runId === null;
+}
+
 function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
   if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
   if (entry.kind === "message" && entry.message.role === "assistant") {
@@ -1053,6 +1059,10 @@ function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null):
   }
   if (entry.kind === "work") {
     return entry.entry.runId ?? runlessKey;
+  }
+  if (entry.kind === "event" && isUserDirectBotSubagentItem(entry.projectedItem.item)) {
+    // Evie: User-direct `@Bot` subagents (`bot !== undefined && runId === null`) stand alone in the timeline and never fold into a turn summary.
+    return null;
   }
   if (
     entry.kind === "event" &&
@@ -2812,8 +2822,10 @@ export function deriveMessagesTimelineRows(
       const previous = nextRows.at(-1);
       if (
         timelineEntry.projectedItem.item.type === "subagent" &&
+        !isUserDirectBotSubagentItem(timelineEntry.projectedItem.item) &&
         previous?.kind === "event" &&
         previous.projectedItem.item.type === "subagent" &&
+        !isUserDirectBotSubagentItem(previous.projectedItem.item) &&
         previous.projectedItem.item.runId === timelineEntry.projectedItem.item.runId &&
         previous.projectedItem.item.providerTurnId ===
           timelineEntry.projectedItem.item.providerTurnId

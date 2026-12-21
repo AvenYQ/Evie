@@ -521,6 +521,8 @@ export interface TaskRepositoryShape {
   readonly searchAutomationRuns: (
     input: TaskAutomationRunSearchInput,
   ) => Effect.Effect<ReadonlyArray<TaskAutomationRun>, TaskRepositoryError>;
+  /** Emits an `agentsChanged` notification so subscribed UIs refetch live bot states. */
+  readonly notifyAgentsChanged?: Effect.Effect<void, TaskRepositoryError>;
 }
 
 export class TaskRepository extends Context.Service<TaskRepository, TaskRepositoryShape>()(

@@ -163,3 +163,18 @@ export function useTasksWebAccess(environmentId: EnvironmentId): TasksWebAccess 
   const availability = useSyncExternalStore(subscribeTasksWebAccess, read, read);
   return resolveTasksWebAccess({ availability });
 }
+
+export function seedTasksWebEnvironmentForTests(
+  environmentId: EnvironmentId,
+  client: TasksWebRpcClient,
+  availability: TasksWebAvailability = "enabled",
+): Disposable {
+  clients.set(environmentId, client);
+  setProbe(environmentId, { availability });
+  return {
+    [Symbol.dispose]() {
+      clients.delete(environmentId);
+      setProbe(environmentId, undefined);
+    },
+  };
+}

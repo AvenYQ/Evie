@@ -1,16 +1,27 @@
 import * as DateTime from "effect/DateTime";
 import {
+  IsoDateTime,
   MessageId,
+  ProjectId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import type { Bot } from "@t3tools/tasks-contracts/v1";
+import {
+  TaskAgentId,
+  TaskAgentRunId,
+  TaskId,
+  type Bot,
+  type TaskAgentRun,
+} from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it } from "vite-plus/test";
+import { buildBotCollaborations } from "./botCollaborations.ts";
 import {
   buildBotDialogueState,
+  buildPendingTaskDialogueState,
   cleanInitiatorMessageText,
   cleanResponderMessageText,
   formatDialogueTimestamp,
@@ -18,13 +29,32 @@ import {
 } from "./botConversationMessages.ts";
 
 function makeBot(id: string, name: string, color: string): Bot {
+  const agentId = TaskAgentId.make(id);
+  const projectId = ProjectId.make("proj-1");
   return {
     agent: {
-      id,
+      id: agentId,
+      projectId,
       name,
-      role: name,
+      enabled: true,
+      startStatuses: ["todo"],
+      startTags: [`bot:${agentId}`],
+      startRunStatuses: [],
+      config: {
+        role: name,
+        instructions: "Helpful",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon",
+        },
+      },
+      createdAt: "2026-12-05T00:00:00.000Z",
+      updatedAt: "2026-12-05T00:00:00.000Z",
+      archivedAt: null,
     },
     threadId: ThreadId.make(`thread-${id}`),
+    projectId,
+    allowedProjectIds: [projectId],
     appearance: {
       shape: "round",
       color: "blue",
@@ -523,5 +553,738 @@ Finish as before: release the task in your final task_update, or end with a fenc
     expect(shouldShowTimestampDivider(t1, t2)).toBe(false);
     expect(shouldShowTimestampDivider(t1, t3)).toBe(true);
     expect(formatDialogueTimestamp(t1, "zh")).toBe("12月6日周日 04:49");
+  });
+
+  it("builds a clean read-only single-bubble pending task dialogue without loading any main chat", () => {
+    const pm = makeBot("agent-pm", "项目经理·小鲸鱼", "#38BDF8");
+    const coder = makeBot("agent-coder", "八爪码农·小章鱼", "#8B6CE8");
+
+    const queuedDialogue = buildPendingTaskDialogueState({
+      currentBot: coder,
+      peerBot: pm,
+      peerName: pm.agent.name,
+      direction: "incoming",
+      pendingTaskBrief: {
+        taskId: "task-queued",
+        title: "修复协作条串台",
+        description: "未开工任务严禁回退主聊天室。",
+        statusLabel: "Queued",
+        blockedReason: null,
+        updatedAt: "2026-12-21T02:10:00.000Z",
+      },
+    });
+    expect(queuedDialogue.initiator.name).toBe("项目经理·小鲸鱼");
+    expect(queuedDialogue.responder.name).toBe("八爪码农·小章鱼");
+    expect(queuedDialogue.isResponderWorking).toBe(false);
+    expect(queuedDialogue.messages).toHaveLength(1);
+    expect(queuedDialogue.messages[0]?.speaker.name).toBe("项目经理·小鲸鱼");
+    expect(queuedDialogue.messages[0]?.text).toBe(
+      "**修复协作条串台**\n\n未开工任务严禁回退主聊天室。",
+    );
+    expect(queuedDialogue.pendingFooter).toEqual({
+      statusLabel: "Queued",
+      blockedReason: null,
+    });
+
+    const blockedDialogue = buildPendingTaskDialogueState({
+      currentBot: pm,
+      peerBot: coder,
+      peerName: coder.agent.name,
+      direction: "outgoing",
+      pendingTaskBrief: {
+        taskId: "task-not-started",
+        title: "后台跑全量门禁",
+        description: null,
+        statusLabel: "To Do",
+        blockedReason: "This is a bot, and this task's project is not one of its projects.",
+      },
+    });
+    expect(blockedDialogue.messages).toHaveLength(1);
+    expect(blockedDialogue.messages[0]?.text).toBe("后台跑全量门禁");
+    expect(blockedDialogue.pendingFooter?.blockedReason).toContain(
+      "task's project is not one of its projects",
+    );
+  });
+
+  it("isolates permanent Bot main-chat turns across PM, QA, and disjoint DINO views without leaking human private chats or other Bots' @Bot / MCP turns", () => {
+    const pm = makeBot("agent-pm", "项目经理·小鲸鱼", "#38BDF8");
+    const coder = makeBot("agent-coder", "八爪码农·小章鱼", "#8B6CE8");
+    const qa = makeBot("agent-qa", "鹰眼挑刺·猫头鹰", "#E09F3E");
+    const dino = makeBot("agent-dino", "发版护航·小恐龙", "#4E9A74");
+
+    // Shared CODER permanent chat mixing ① human private chat, ② PM @CODER, ③ PM MCP, and ④ QA MCP.
+    const turnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "human-u",
+        ordinal: 1,
+        runId: RunId.make("run-human"),
+        type: "user_message",
+        messageId: MessageId.make("msg-human-1"),
+        text: "小章鱼，帮我私下查一下本地草稿配置，别同步给别人。",
+      }),
+      makeTurnItem({
+        id: "human-a",
+        ordinal: 2,
+        runId: RunId.make("run-human"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-human-2"),
+        text: "收到，本地私密草稿仅在咱们主聊处理。",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "mention-u",
+        ordinal: 3,
+        runId: RunId.make("run-pm-mention"),
+        type: "user_message",
+        messageId: MessageId.make("msg-pm-mention-1"),
+        // `@Bot` dispatched by BotMentions.mention uses `createdBy: "user", creationSource: "web"` with no `senderThreadId`.
+        text: "@八爪码农·小章鱼 这轮返修几个文件？",
+      }),
+      makeTurnItem({
+        id: "mention-a",
+        ordinal: 4,
+        runId: RunId.make("run-pm-mention"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-pm-mention-2"),
+        text: "一共涉及 8 个核心模块文件。",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "pm-u",
+        ordinal: 5,
+        runId: RunId.make("run-pm-mcp"),
+        type: "user_message",
+        messageId: MessageId.make("msg-pm-mcp-1"),
+        senderThreadId: pm.threadId,
+        text: "这版侧边栏 3D 动效预计多久能提测？",
+      }),
+      makeTurnItem({
+        id: "pm-a",
+        ordinal: 6,
+        runId: RunId.make("run-pm-mcp"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-pm-mcp-2"),
+        text: "已经改完正在跑前台自测，5 分钟内提测！",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "qa-u",
+        ordinal: 7,
+        runId: RunId.make("run-qa-mcp"),
+        type: "user_message",
+        messageId: MessageId.make("msg-qa-mcp-1"),
+        senderThreadId: qa.threadId,
+        text: "请确认单测覆盖率。",
+      }),
+      makeTurnItem({
+        id: "qa-a",
+        ordinal: 8,
+        runId: RunId.make("run-qa-mcp"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-qa-mcp-2"),
+        text: "单测已全部补齐。",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "human-live-u",
+        ordinal: 9,
+        runId: RunId.make("run-human-live"),
+        type: "user_message",
+        messageId: MessageId.make("msg-human-live-1"),
+        text: "我现在单独在主聊问个新问题...",
+      }),
+    ];
+
+    const projection = {
+      thread: { id: coder.threadId },
+      messages: [
+        {
+          id: MessageId.make("msg-human-1"),
+          role: "user",
+          runId: RunId.make("run-human"),
+          text: "小章鱼，帮我私下查一下本地草稿配置，别同步给别人。",
+        },
+        {
+          id: MessageId.make("msg-pm-mention-1"),
+          role: "user",
+          runId: RunId.make("run-pm-mention"),
+          text: "@八爪码农·小章鱼 这轮返修几个文件？",
+        },
+        {
+          id: MessageId.make("msg-pm-mcp-1"),
+          role: "user",
+          runId: RunId.make("run-pm-mcp"),
+          senderThreadId: pm.threadId,
+          text: "这版侧边栏 3D 动效预计多久能提测？",
+        },
+        {
+          id: MessageId.make("msg-qa-mcp-1"),
+          role: "user",
+          runId: RunId.make("run-qa-mcp"),
+          senderThreadId: qa.threadId,
+          text: "请确认单测覆盖率。",
+        },
+        {
+          id: MessageId.make("msg-human-live-1"),
+          role: "user",
+          runId: RunId.make("run-human-live"),
+          text: "我现在单独在主聊问个新问题...",
+        },
+      ],
+      turnItems,
+      visibleTurnItems: turnItems.map((item) => ({ item, visibility: "local" as const })),
+      runs: [
+        { id: RunId.make("run-human"), ordinal: 1, status: "completed" },
+        { id: RunId.make("run-pm-mention"), ordinal: 2, status: "completed" },
+        { id: RunId.make("run-pm-mcp"), ordinal: 3, status: "completed" },
+        { id: RunId.make("run-qa-mcp"), ordinal: 4, status: "completed" },
+        { id: RunId.make("run-human-live"), ordinal: 5, status: "running" },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const mentionOriginByMessageId = new Map<string, ThreadId>([["msg-pm-mention-1", pm.threadId]]);
+
+    // 1. PM ↔ CODER perspective (outgoing & incoming): shows ONLY ② (PM @CODER) + ③ (PM MCP),
+    //    strictly zero leakage of ① (human private chats / live status) or ④ (QA MCP).
+    for (const pmView of [
+      buildBotDialogueState(
+        projection,
+        { currentBot: pm, peerBot: coder, peerName: coder.agent.name, direction: "outgoing" },
+        { mentionOriginByMessageId },
+      ),
+      buildBotDialogueState(
+        projection,
+        { currentBot: coder, peerBot: pm, peerName: pm.agent.name, direction: "incoming" },
+        { mentionOriginByMessageId },
+      ),
+    ]) {
+      expect(pmView.isResponderWorking).toBe(false);
+      expect(pmView.endedWithoutReply).toBeNull();
+      expect(pmView.closureStatus).toBe("replied");
+      expect(pmView.messages.map((msg) => msg.text)).toEqual([
+        "@八爪码农·小章鱼 这轮返修几个文件？",
+        "一共涉及 8 个核心模块文件。",
+        "这版侧边栏 3D 动效预计多久能提测？",
+        "已经改完正在跑前台自测，5 分钟内提测！",
+      ]);
+      expect(pmView.messages.map((msg) => msg.speaker.name)).toEqual([
+        "项目经理·小鲸鱼",
+        "八爪码农·小章鱼",
+        "项目经理·小鲸鱼",
+        "八爪码农·小章鱼",
+      ]);
+    }
+
+    // 2. QA ↔ CODER perspective (outgoing & incoming): shows ONLY ④ (QA MCP),
+    //    strictly zero leakage of ① (human private chat), ② (PM @CODER), or ③ (PM MCP).
+    for (const qaView of [
+      buildBotDialogueState(
+        projection,
+        { currentBot: qa, peerBot: coder, peerName: coder.agent.name, direction: "outgoing" },
+        { mentionOriginByMessageId },
+      ),
+      buildBotDialogueState(
+        projection,
+        { currentBot: coder, peerBot: qa, peerName: qa.agent.name, direction: "incoming" },
+        { mentionOriginByMessageId },
+      ),
+    ]) {
+      expect(qaView.isResponderWorking).toBe(false);
+      expect(qaView.endedWithoutReply).toBeNull();
+      expect(qaView.closureStatus).toBe("replied");
+      expect(qaView.messages.map((msg) => msg.text)).toEqual([
+        "请确认单测覆盖率。",
+        "单测已全部补齐。",
+      ]);
+      expect(qaView.messages.map((msg) => msg.speaker.name)).toEqual([
+        "鹰眼挑刺·猫头鹰",
+        "八爪码农·小章鱼",
+      ]);
+    }
+
+    // 3. Disjoint DINO ↔ CODER perspective (no direct messages, no @CODER):
+    //    must render 0 messages and idle status, never leaking human chats or other Bots' turns.
+    const dinoView = buildBotDialogueState(
+      projection,
+      { currentBot: dino, peerBot: coder, peerName: coder.agent.name, direction: "outgoing" },
+      { mentionOriginByMessageId },
+    );
+    expect(dinoView.messages).toEqual([]);
+    expect(dinoView.isResponderWorking).toBe(false);
+    expect(dinoView.endedWithoutReply).toBeNull();
+    expect(dinoView.closureStatus).toBeNull();
+
+    // 4. Fallback when `mentionOriginByMessageId` is absent/empty (e.g. older server or RPC error):
+    //    still NEVER leaks human private chat ① into PM or QA views, only matching explicit `senderThreadId`.
+    const degradedPmView = buildBotDialogueState(projection, {
+      currentBot: pm,
+      peerBot: coder,
+      peerName: coder.agent.name,
+      direction: "outgoing",
+    });
+    expect(degradedPmView.isResponderWorking).toBe(false);
+    expect(degradedPmView.messages.map((msg) => msg.text)).toEqual([
+      "这版侧边栏 3D 动效预计多久能提测？",
+      "已经改完正在跑前台自测，5 分钟内提测！",
+    ]);
+  });
+
+  it("preserves continuation replies on attributed @Bot mentions without leaking them to unrelated Bot views", () => {
+    const pm = makeBot("agent-pm", "项目经理·小鲸鱼", "#38BDF8");
+    const coder = makeBot("agent-coder", "八爪码农·小章鱼", "#8B6CE8");
+    const qa = makeBot("agent-qa", "鹰眼挑刺·猫头鹰", "#E09F3E");
+
+    const turnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "cont-u",
+        ordinal: 1,
+        runId: RunId.make("run-initial"),
+        type: "user_message",
+        messageId: MessageId.make("msg-mention-cont"),
+        text: "@八爪码农·小章鱼 请汇总全量验证结果。",
+      }),
+      makeTurnItem({
+        id: "cont-a",
+        ordinal: 2,
+        runId: RunId.make("run-resumed"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-reply-resumed"),
+        text: "额度恢复后续跑完成，8/8 门禁全部通过！",
+        streaming: false,
+      }),
+    ];
+
+    const projection = {
+      thread: { id: coder.threadId },
+      messages: [
+        {
+          id: MessageId.make("msg-mention-cont"),
+          role: "user",
+          runId: RunId.make("run-initial"),
+          text: "@八爪码农·小章鱼 请汇总全量验证结果。",
+        },
+        {
+          id: MessageId.make("limit-resume:1"),
+          role: "user",
+          runId: RunId.make("run-resumed"),
+          text: "Continue where you left off.",
+        },
+      ],
+      turnItems,
+      visibleTurnItems: turnItems.map((item) => ({ item, visibility: "local" as const })),
+      runs: [
+        {
+          id: RunId.make("run-initial"),
+          ordinal: 1,
+          userMessageId: MessageId.make("msg-mention-cont"),
+          status: "interrupted",
+        },
+        {
+          id: RunId.make("run-resumed"),
+          ordinal: 2,
+          userMessageId: MessageId.make("limit-resume:1"),
+          usageLimitContinuationOfRunId: RunId.make("run-initial"),
+          status: "completed",
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const mentionOriginByMessageId = new Map<string, ThreadId>([["msg-mention-cont", pm.threadId]]);
+
+    const pmState = buildBotDialogueState(
+      projection,
+      { currentBot: pm, peerBot: coder, peerName: coder.agent.name, direction: "outgoing" },
+      { mentionOriginByMessageId },
+    );
+    expect(pmState.messages.map((msg) => msg.text)).toEqual([
+      "@八爪码农·小章鱼 请汇总全量验证结果。",
+      "额度恢复后续跑完成，8/8 门禁全部通过！",
+    ]);
+    expect(pmState.closureStatus).toBe("replied");
+
+    const qaState = buildBotDialogueState(
+      projection,
+      { currentBot: qa, peerBot: coder, peerName: coder.agent.name, direction: "outgoing" },
+      { mentionOriginByMessageId },
+    );
+    expect(qaState.messages).toEqual([]);
+    expect(qaState.closureStatus).toBeNull();
+  });
+
+  it("wires buildBotCollaborations incoming direct-message cards end-to-end into buildBotDialogueState for both PM main chat and PM background task threads", () => {
+    const pm = makeBot("bot:pm", "项目经理·小鲸鱼", "#38BDF8");
+    const coder = makeBot("bot:coder", "八爪码农·小章鱼", "#8B6CE8");
+    const qa = makeBot("bot:qa", "鹰眼挑刺·猫头鹰", "#E09F3E");
+    const pmTaskRunThreadId = ThreadId.make("task-agent-pm-1");
+
+    const pmTaskRun = {
+      id: TaskAgentRunId.make("run-pm-task-1"),
+      taskId: TaskId.make("task-pm-orchestrate"),
+      agentId: pm.agent.id,
+      threadId: pmTaskRunThreadId,
+      status: "running",
+      startedAt: IsoDateTime.make("2026-12-21T03:00:00.000Z"),
+      completedAt: null,
+    } as unknown as TaskAgentRun;
+
+    // Decoy 1: PM's permanent main chat (contains only human<->PM talk; would render [] if opened by mistake).
+    const pmMainTurnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "pm-human-u",
+        ordinal: 1,
+        threadId: pm.threadId,
+        runId: RunId.make("run-pm-human"),
+        type: "user_message",
+        messageId: MessageId.make("msg-pm-human-1"),
+        text: "小鲸鱼，帮我盯紧第 1 阶段收口。",
+      }),
+      makeTurnItem({
+        id: "pm-human-a",
+        ordinal: 2,
+        threadId: pm.threadId,
+        runId: RunId.make("run-pm-human"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-pm-human-2"),
+        text: "收到老大，马上找小章鱼同步进度。",
+        streaming: false,
+      }),
+    ];
+    const pmMainProjection = {
+      thread: { id: pm.threadId },
+      messages: [
+        {
+          id: MessageId.make("msg-pm-human-1"),
+          role: "user",
+          runId: RunId.make("run-pm-human"),
+          text: "小鲸鱼，帮我盯紧第 1 阶段收口。",
+        },
+      ],
+      turnItems: pmMainTurnItems,
+      visibleTurnItems: pmMainTurnItems.map((item) => ({ item, visibility: "local" as const })),
+      runs: [{ id: RunId.make("run-pm-human"), ordinal: 1, status: "completed" }],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    // Decoy 2: PM's background task run thread `task-agent-pm-1` (contains PM's secret task brief
+    // and PM's own reply, which would be misattributed to CODER if targetThreadId pointed here!).
+    const pmTaskTurnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "pm-task-u",
+        ordinal: 1,
+        threadId: pmTaskRunThreadId,
+        runId: RunId.make("run-pm-bg"),
+        type: "user_message",
+        messageId: MessageId.make("task-agent-message:run-pm-bg"),
+        text: "Assigned task:\n- title: PM 内部调度单\n\nDescription:\n绝密 PM 任务书，严禁泄露给小章鱼浮层。\n\nMetadata:\n(none)",
+      }),
+      makeTurnItem({
+        id: "pm-task-a",
+        ordinal: 2,
+        threadId: pmTaskRunThreadId,
+        runId: RunId.make("run-pm-bg"),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-pm-bg-reply"),
+        text: "这是 PM 自己的后台复盘总结，绝不能张冠李戴署名为八爪码农·小章鱼。",
+        streaming: false,
+      }),
+    ];
+    const pmTaskProjection = {
+      thread: { id: pmTaskRunThreadId },
+      messages: [],
+      turnItems: pmTaskTurnItems,
+      visibleTurnItems: pmTaskTurnItems.map((item) => ({ item, visibility: "local" as const })),
+      runs: [{ id: RunId.make("run-pm-bg"), ordinal: 1, status: "completed" }],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    // Scenario A: PM sends direct message from PM main chat (`pm.threadId`) into `coder.threadId`.
+    const coderScenarioATurnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "a-human-u",
+        ordinal: 1,
+        threadId: coder.threadId,
+        runId: RunId.make("a-run-human"),
+        type: "user_message",
+        messageId: MessageId.make("a-msg-human"),
+        text: "人类私聊草稿：勿外泄。",
+      }),
+      makeTurnItem({
+        id: "a-human-a",
+        ordinal: 2,
+        threadId: coder.threadId,
+        runId: RunId.make("a-run-human"),
+        type: "assistant_message",
+        messageId: MessageId.make("a-msg-human-reply"),
+        text: "好的，私聊内容已隔离。",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "a-pm-u",
+        ordinal: 3,
+        threadId: coder.threadId,
+        runId: RunId.make("a-run-pm"),
+        type: "user_message",
+        messageId: MessageId.make("a-msg-pm"),
+        senderThreadId: pm.threadId,
+        text: "小章鱼，主聊直聊确认下 P1-B targetThreadId 修好了吗？",
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:10:00.000Z"),
+      }),
+      makeTurnItem({
+        id: "a-pm-a",
+        ordinal: 4,
+        threadId: coder.threadId,
+        runId: RunId.make("a-run-pm"),
+        type: "assistant_message",
+        messageId: MessageId.make("a-msg-pm-reply"),
+        text: "报告小鲸鱼，入向直聊已精准指向小章鱼主聊！",
+        streaming: false,
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:10:05.000Z"),
+      }),
+      makeTurnItem({
+        id: "a-qa-u",
+        ordinal: 5,
+        threadId: coder.threadId,
+        runId: RunId.make("a-run-qa"),
+        type: "user_message",
+        messageId: MessageId.make("a-msg-qa"),
+        senderThreadId: qa.threadId,
+        text: "猫头鹰探针：准备跑 R4 终验。",
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:11:00.000Z"),
+      }),
+      makeTurnItem({
+        id: "a-qa-a",
+        ordinal: 6,
+        threadId: coder.threadId,
+        runId: RunId.make("a-run-qa"),
+        type: "assistant_message",
+        messageId: MessageId.make("a-msg-qa-reply"),
+        text: "随时欢迎猫头鹰复验！",
+        streaming: false,
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:11:05.000Z"),
+      }),
+    ];
+    const coderScenarioAProjection = {
+      thread: { id: coder.threadId },
+      messages: [
+        {
+          id: MessageId.make("a-msg-human"),
+          role: "user",
+          runId: RunId.make("a-run-human"),
+          text: "人类私聊草稿：勿外泄。",
+        },
+        {
+          id: MessageId.make("a-msg-pm"),
+          role: "user",
+          runId: RunId.make("a-run-pm"),
+          senderThreadId: pm.threadId,
+          text: "小章鱼，主聊直聊确认下 P1-B targetThreadId 修好了吗？",
+        },
+        {
+          id: MessageId.make("a-msg-qa"),
+          role: "user",
+          runId: RunId.make("a-run-qa"),
+          senderThreadId: qa.threadId,
+          text: "猫头鹰探针：准备跑 R4 终验。",
+        },
+      ],
+      turnItems: coderScenarioATurnItems,
+      visibleTurnItems: coderScenarioATurnItems.map((item) => ({
+        item,
+        visibility: "local" as const,
+      })),
+      runs: [
+        { id: RunId.make("a-run-human"), ordinal: 1, status: "completed" },
+        { id: RunId.make("a-run-pm"), ordinal: 2, status: "completed" },
+        { id: RunId.make("a-run-qa"), ordinal: 3, status: "completed" },
+      ],
+      subagents: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const scenarioAThreads = new Map<ThreadId, OrchestrationV2ThreadProjection>([
+      [pm.threadId, pmMainProjection],
+      [pmTaskRunThreadId, pmTaskProjection],
+      [coder.threadId, coderScenarioAProjection],
+    ]);
+
+    const scenarioACards = buildBotCollaborations({
+      currentBot: coder,
+      bots: [pm, coder, qa],
+      tasks: [],
+      runs: [],
+      projection: coderScenarioAProjection,
+    });
+    const pmCardA = scenarioACards.find((card) => card.peerBot?.agent.id === pm.agent.id);
+    expect(pmCardA).toBeDefined();
+    expect(pmCardA?.direction).toBe("incoming");
+    expect(pmCardA?.targetThreadId).toBe(coder.threadId);
+    expect(pmCardA?.allowedOriginThreadIds).toContain(pm.threadId);
+
+    // Feed card output verbatim into ConnectedBotThreadDialogue's lookup + buildBotDialogueState.
+    const openedProjectionA = scenarioAThreads.get(pmCardA!.targetThreadId!);
+    expect(openedProjectionA).toBe(coderScenarioAProjection);
+    const dialogueA = buildBotDialogueState(openedProjectionA!, {
+      currentBot: coder,
+      peerBot: pmCardA!.peerBot,
+      peerName: pmCardA!.peerName,
+      direction: pmCardA!.direction,
+      allowedOriginThreadIds: pmCardA!.allowedOriginThreadIds,
+    });
+    expect(dialogueA.closureStatus).toBe("replied");
+    expect(
+      dialogueA.messages.map((msg) => ({ speaker: msg.speaker.name, text: msg.text })),
+    ).toEqual([
+      {
+        speaker: "项目经理·小鲸鱼",
+        text: "小章鱼，主聊直聊确认下 P1-B targetThreadId 修好了吗？",
+      },
+      {
+        speaker: "八爪码农·小章鱼",
+        text: "报告小鲸鱼，入向直聊已精准指向小章鱼主聊！",
+      },
+    ]);
+
+    // Scenario B: PM sends direct message from PM background task thread `task-agent-pm-1`.
+    const coderScenarioBTurnItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "b-human-u",
+        ordinal: 1,
+        threadId: coder.threadId,
+        runId: RunId.make("b-run-human"),
+        type: "user_message",
+        messageId: MessageId.make("b-msg-human"),
+        text: "人类私聊敏感配置：API_KEY_DRAFT。",
+      }),
+      makeTurnItem({
+        id: "b-human-a",
+        ordinal: 2,
+        threadId: coder.threadId,
+        runId: RunId.make("b-run-human"),
+        type: "assistant_message",
+        messageId: MessageId.make("b-msg-human-reply"),
+        text: "已保存在本地草稿。",
+        streaming: false,
+      }),
+      makeTurnItem({
+        id: "b-pm-task-u",
+        ordinal: 3,
+        threadId: coder.threadId,
+        runId: RunId.make("b-run-pm-task"),
+        type: "user_message",
+        messageId: MessageId.make("b-msg-pm-task"),
+        senderThreadId: pmTaskRunThreadId,
+        text: "小章鱼，我是从后台调度线程发来的直聊：verify.sh 8/8 全绿了吗？",
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:20:00.000Z"),
+      }),
+      makeTurnItem({
+        id: "b-pm-task-a",
+        ordinal: 4,
+        threadId: coder.threadId,
+        runId: RunId.make("b-run-pm-task"),
+        type: "assistant_message",
+        messageId: MessageId.make("b-msg-pm-task-reply"),
+        text: "8/8 全绿通过，0 改动上游 apps/server/！",
+        streaming: false,
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:20:08.000Z"),
+      }),
+      makeTurnItem({
+        id: "b-qa-u",
+        ordinal: 5,
+        threadId: coder.threadId,
+        runId: RunId.make("b-run-qa"),
+        type: "user_message",
+        messageId: MessageId.make("b-msg-qa"),
+        senderThreadId: qa.threadId,
+        text: "QA 独立问询：浏览器回归跑了吗？",
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:21:00.000Z"),
+      }),
+      makeTurnItem({
+        id: "b-qa-a",
+        ordinal: 6,
+        threadId: coder.threadId,
+        runId: RunId.make("b-run-qa"),
+        type: "assistant_message",
+        messageId: MessageId.make("b-msg-qa-reply"),
+        text: "浏览器回归也全绿！",
+        streaming: false,
+        updatedAt: DateTime.makeUnsafe("2026-12-21T03:21:04.000Z"),
+      }),
+    ];
+    const coderScenarioBProjection = {
+      thread: { id: coder.threadId },
+      messages: [
+        {
+          id: MessageId.make("b-msg-human"),
+          role: "user",
+          runId: RunId.make("b-run-human"),
+          text: "人类私聊敏感配置：API_KEY_DRAFT。",
+        },
+        {
+          id: MessageId.make("b-msg-pm-task"),
+          role: "user",
+          runId: RunId.make("b-run-pm-task"),
+          senderThreadId: pmTaskRunThreadId,
+          text: "小章鱼，我是从后台调度线程发来的直聊：verify.sh 8/8 全绿了吗？",
+        },
+        {
+          id: MessageId.make("b-msg-qa"),
+          role: "user",
+          runId: RunId.make("b-run-qa"),
+          senderThreadId: qa.threadId,
+          text: "QA 独立问询：浏览器回归跑了吗？",
+        },
+      ],
+      turnItems: coderScenarioBTurnItems,
+      visibleTurnItems: coderScenarioBTurnItems.map((item) => ({
+        item,
+        visibility: "local" as const,
+      })),
+      runs: [
+        { id: RunId.make("b-run-human"), ordinal: 1, status: "completed" },
+        { id: RunId.make("b-run-pm-task"), ordinal: 2, status: "completed" },
+        { id: RunId.make("b-run-qa"), ordinal: 3, status: "completed" },
+      ],
+      subagents: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    const scenarioBThreads = new Map<ThreadId, OrchestrationV2ThreadProjection>([
+      [pm.threadId, pmMainProjection],
+      [pmTaskRunThreadId, pmTaskProjection],
+      [coder.threadId, coderScenarioBProjection],
+    ]);
+
+    const scenarioBCards = buildBotCollaborations({
+      currentBot: coder,
+      bots: [pm, coder, qa],
+      tasks: [],
+      runs: [pmTaskRun],
+      projection: coderScenarioBProjection,
+    });
+    const pmCardB = scenarioBCards.find((card) => card.peerBot?.agent.id === pm.agent.id);
+    expect(pmCardB).toBeDefined();
+    expect(pmCardB?.direction).toBe("incoming");
+    expect(pmCardB?.targetThreadId).toBe(coder.threadId);
+    expect(pmCardB?.targetThreadId).not.toBe(pmTaskRunThreadId);
+    expect(pmCardB?.allowedOriginThreadIds).toEqual([pm.threadId, pmTaskRunThreadId]);
+
+    const openedProjectionB = scenarioBThreads.get(pmCardB!.targetThreadId!);
+    expect(openedProjectionB).toBe(coderScenarioBProjection);
+    const dialogueB = buildBotDialogueState(openedProjectionB!, {
+      currentBot: coder,
+      peerBot: pmCardB!.peerBot,
+      peerName: pmCardB!.peerName,
+      direction: pmCardB!.direction,
+      allowedOriginThreadIds: pmCardB!.allowedOriginThreadIds,
+    });
+    expect(dialogueB.closureStatus).toBe("replied");
+    expect(
+      dialogueB.messages.map((msg) => ({ speaker: msg.speaker.name, text: msg.text })),
+    ).toEqual([
+      {
+        speaker: "项目经理·小鲸鱼",
+        text: "小章鱼，我是从后台调度线程发来的直聊：verify.sh 8/8 全绿了吗？",
+      },
+      {
+        speaker: "八爪码农·小章鱼",
+        text: "8/8 全绿通过，0 改动上游 apps/server/！",
+      },
+    ]);
   });
 });

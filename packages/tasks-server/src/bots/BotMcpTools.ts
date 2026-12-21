@@ -31,16 +31,20 @@ const handlers = McpToolAccess.toLayer(
       const { threadId } = invocation.thread;
       const bot = yield* bots.forThread(threadId);
       if (!bot) return yield* new TaskError({ message: "This chat does not belong to a bot." });
+      const subagent =
+        typeof bots.subagentForThread === "function"
+          ? yield* bots.subagentForThread(threadId)
+          : null;
       const { thread } = yield* threads.getThreadRecords(threadId, []);
       if (write && thread.interactionMode === "plan")
         return yield* new TaskError({
           message: "Memory and task writes are unavailable in plan mode.",
         });
-      if (bot.threadId !== threadId && thread.projectId !== bot.projectId)
+      if (subagent === null && bot.threadId !== threadId && thread.projectId !== bot.projectId)
         return yield* new TaskError({
           message: `This chat is in a project ${bot.agent.name} isn't set up for, so its memory and tasks are unavailable here. Ask the user to open the bot's settings and choose its working project again.`,
         });
-      return { bot, thread };
+      return { bot, thread, subagent };
     });
     const result = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
@@ -77,14 +81,19 @@ const handlers = McpToolAccess.toLayer(
       bot_remember: McpToolAccess.writes((input) =>
         result(
           Effect.gen(function* () {
-            const { bot, thread } = yield* caller(true);
+            const { bot, thread, subagent } = yield* caller(true);
+            if (subagent !== null)
+              return yield* new TaskError({
+                message:
+                  "Bot subagents cannot save memories directly. Call bot_propose_memory to submit a memory suggestion for user approval.",
+              });
             // Task runs read untrusted pages and repositories; the bot's chat decides what stays.
             if (
               Option.isSome(yield* repository.findLatestAgentRunByThreadId({ threadId: thread.id }))
             )
               return yield* new TaskError({
                 message:
-                  "Background task runs cannot save memories. Put what is worth remembering in the run's result; the bot decides in its chat.",
+                  "Background task runs cannot save memories. Call bot_propose_memory to suggest a memory, or put what is worth remembering in the run's result; the bot decides in its chat.",
               });
             return yield* bots.remember(
               {
@@ -102,7 +111,12 @@ const handlers = McpToolAccess.toLayer(
       bot_forget: McpToolAccess.writes((input) =>
         result(
           Effect.gen(function* () {
-            const { bot, thread } = yield* caller(true);
+            const { bot, thread, subagent } = yield* caller(true);
+            if (subagent !== null)
+              return yield* new TaskError({
+                message:
+                  "Bot subagents cannot remove memories directly. Ask the user in the bot's chat.",
+              });
             if (
               Option.isSome(yield* repository.findLatestAgentRunByThreadId({ threadId: thread.id }))
             )
@@ -112,6 +126,46 @@ const handlers = McpToolAccess.toLayer(
               });
             yield* bots.forget(bot.agent.id, input.id, "bot");
             return { forgotten: input.id };
+          }),
+        ),
+      ),
+      bot_propose_memory: McpToolAccess.writes((input) =>
+        result(
+          Effect.gen(function* () {
+            const { bot, thread, subagent } = yield* caller(true);
+            if (bot.memoryMode === "agent")
+              return yield* new TaskError({
+                message: `${bot.agent.name} manages its own memory; Evie memory suggestions are disabled.`,
+              });
+            if (subagent !== null) {
+              const proposal = yield* bots.propose({
+                agentId: bot.agent.id,
+                id: input.id,
+                text: input.text,
+                projectId: null,
+                source: `subagent:${thread.id}`,
+                runId: `subagent:${thread.id}`,
+              });
+              return { proposed: proposal };
+            }
+            const agentRun = yield* repository.findLatestAgentRunByThreadId({
+              threadId: thread.id,
+            });
+            if (Option.isSome(agentRun)) {
+              const proposal = yield* bots.propose({
+                agentId: bot.agent.id,
+                id: input.id,
+                text: input.text,
+                projectId: null,
+                source: `task-run:${agentRun.value.id}`,
+                runId: agentRun.value.id,
+              });
+              return { proposed: proposal };
+            }
+            return yield* new TaskError({
+              message:
+                "bot_propose_memory is for Bot subagents and background task runs. In the bot's permanent chat, save memories directly with bot_remember.",
+            });
           }),
         ),
       ),
@@ -155,10 +209,34 @@ const handlers = McpToolAccess.toLayer(
           }),
         ),
       ),
+      bot_delegate: McpToolAccess.actsAsCaller((input) =>
+        result(
+          Effect.gen(function* () {
+            const invocation = yield* McpInvocationContext;
+            if (!invocation.thread)
+              return yield* new TaskError({
+                message: "bot_delegate must be called from an active thread session.",
+              });
+            return yield* bots.delegateFromAgent({
+              callerThreadId: invocation.thread.threadId,
+              callerProviderInstanceId: invocation.thread.providerInstanceId,
+              agentId: input.agentId,
+              task: input.task,
+              ...(input.isolation === undefined ? {} : { isolation: input.isolation }),
+              ...(input.mode === undefined ? {} : { mode: input.mode }),
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+              ...(input.clientRequestId === undefined
+                ? {}
+                : { clientRequestId: input.clientRequestId }),
+            });
+          }),
+        ),
+      ),
     };
   }),
 );
-const memoryTools = new Set(["bot_memory", "bot_remember", "bot_forget"]);
+const memoryTools = new Set(["bot_memory", "bot_remember", "bot_forget", "bot_propose_memory"]);
 
 /**
  * A bot whose agent keeps its own memory gets no memory tools, in its chat or its task runs: they

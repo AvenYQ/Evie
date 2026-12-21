@@ -59,14 +59,15 @@ function argsShape(schema: ObjectSchema, fields: ReadonlyArray<HintField>): stri
 }
 
 /** The chat's hints, from the tool definitions themselves. */
-export const CHAT_TOOL_CALL_HINTS: ReadonlyArray<ToolCallHint> = CHAT_TOOLS.flatMap(
-  ([name, fields]) => {
+export const CHAT_TOOL_CALL_HINTS: ReadonlyArray<ToolCallHint> = [
+  ...CHAT_TOOLS.flatMap(([name, fields]) => {
     const spec = TASK_TOOL_SPECS.find((candidate) => candidate.name === name);
     return spec === undefined
       ? []
       : [{ name, args: argsShape(spec.inputSchema as ObjectSchema, fields) }];
-  },
-);
+  }),
+  { name: "bot_delegate", args: "{agentId, task, isolation?, mode?, title?}" },
+];
 
 /** Chats get the hints; a task-agent run's thread does not, since its runs gain little from it. */
 export const taskChatToolHints = (repository: TaskRepositoryShape, threadId: ThreadId) =>

@@ -90,8 +90,17 @@ import { cn, randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import { botStatusToAvatarState, resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
-import { botPage, botsChanged, errorReason, useBots, useBotStatus } from "./botData.tsx";
 import {
+  botPage,
+  botsChanged,
+  errorReason,
+  notifyBotMemorySync,
+  subscribeBotMemorySync,
+  useBots,
+  useBotStatus,
+} from "./botData.tsx";
+import {
+  resolveUnstartedBlockedReason,
   useBotCollaborations,
   useBotTasksSnapshot,
   type BotCollaborationItem,
@@ -186,6 +195,10 @@ function writeBotMemoryCache(key: string, value: CachedBotMemory) {
   botMemoryCache.set(key, value);
 }
 
+export function invalidateBotMemoryCache(environmentId: EnvironmentId, agentId: string) {
+  botMemoryCache.delete(`${environmentId}:${agentId}`);
+}
+
 function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
   const client = readTasksWebClient(environmentId).bots;
   const thread = useQuietThreadShell(scopeThreadRef(environmentId, bot.threadId));
@@ -219,30 +232,36 @@ function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
     });
   }, [cacheKey, client, bot.agent.id]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes memories and proposals when bot mounts or turns finish
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes memories and proposals when bot mounts, turns finish, or sibling card mutates proposals
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      client.memory({ agentId: bot.agent.id }).catch(() => [] as ReadonlyArray<BotMemory>),
-      client
-        .proposals({ agentId: bot.agent.id })
-        .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
-    ]).then(([nextEntries, nextProposals]) => {
-      if (!active) return;
-      writeBotMemoryCache(cacheKey, { entries: nextEntries, proposals: nextProposals });
-      setMemoryState({
-        key: cacheKey,
-        entries: nextEntries,
-        proposals: nextProposals,
-        loaded: true,
+    const fetchLatest = () => {
+      void Promise.all([
+        client.memory({ agentId: bot.agent.id }).catch(() => [] as ReadonlyArray<BotMemory>),
+        client
+          .proposals({ agentId: bot.agent.id })
+          .catch(() => [] as ReadonlyArray<BotMemoryProposal>),
+      ]).then(([nextEntries, nextProposals]) => {
+        if (!active) return;
+        writeBotMemoryCache(cacheKey, { entries: nextEntries, proposals: nextProposals });
+        setMemoryState({
+          key: cacheKey,
+          entries: nextEntries,
+          proposals: nextProposals,
+          loaded: true,
+        });
       });
-    });
+    };
+    fetchLatest();
+    const stopSync = subscribeBotMemorySync(environmentId, bot.agent.id, fetchLatest);
     return () => {
       active = false;
+      stopSync();
     };
   }, [
     cacheKey,
     client,
+    environmentId,
     bot.agent.id,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- refresh after turns finish
     thread?.latestRun?.runId,
@@ -317,7 +336,7 @@ export function BotCockpitContent({
   const collaborationsLive = useBotCollaborations(environmentId, bot, {
     bots: allBots,
     tasks: tasksLive.tasks,
-    runs: tasksLive.runs,
+    runs: tasksLive.peerLookupRuns,
   });
   const collaborations =
     initialCollaborations !== undefined && collaborationsLive.items.length === 0
@@ -746,8 +765,13 @@ function OverviewTab({
       } else {
         await client.bots.rejectProposal({ agentId: bot.agent.id, id: proposal.id });
       }
+      invalidateBotMemoryCache(environmentId, bot.agent.id);
       await onReloadMemory();
+      notifyBotMemorySync(environmentId, bot.agent.id);
     } catch (cause) {
+      invalidateBotMemoryCache(environmentId, bot.agent.id);
+      void onReloadMemory();
+      notifyBotMemorySync(environmentId, bot.agent.id);
       toastManager.add({
         type: "error",
         title: gt`Memory action failed`,
@@ -824,14 +848,15 @@ function OverviewTab({
           <div className="flex flex-col gap-0.5">
             {collaborations.slice(0, 5).map((item) => {
               const isLive = item.status === "live" || item.status === "waiting";
+              const canOpen = item.targetThreadId !== null || Boolean(item.pendingTaskBrief);
               return (
                 <button
                   key={item.key}
                   type="button"
                   data-testid="bot-overview-collaboration-row"
-                  disabled={item.targetThreadId === null}
+                  disabled={!canOpen}
                   onClick={() => {
-                    if (!item.targetThreadId) return;
+                    if (!canOpen) return;
                     openBotConversation({
                       environmentId,
                       hostThreadId: bot.threadId as ThreadId,
@@ -840,6 +865,8 @@ function OverviewTab({
                       peerBot: item.peerBot,
                       peerName: item.peerName,
                       direction: item.direction,
+                      pendingTaskBrief: item.pendingTaskBrief,
+                      allowedOriginThreadIds: item.allowedOriginThreadIds,
                     });
                   }}
                   className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1.5 text-left transition-colors hover:bg-accent/55 disabled:cursor-default disabled:opacity-65"
@@ -1746,9 +1773,8 @@ function TasksAndRoutinesTab({
                         const peerAssignee = assignedBots.find(
                           (entry) => entry.agentId !== bot.agent.id && entry.bot !== null,
                         )?.bot;
-                        const inspectThreadId =
-                          task.latestRun?.threadId ?? peerAssignee?.threadId ?? null;
-                        if (!inspectThreadId) return null;
+                        const runThreadId = task.latestRun?.threadId ?? null;
+                        if (!peerAssignee && !runThreadId) return null;
                         return (
                           <Tooltip>
                             <TooltipTrigger
@@ -1757,21 +1783,36 @@ function TasksAndRoutinesTab({
                                   size="icon-xs"
                                   variant="ghost"
                                   aria-label={
-                                    task.latestRun ? gt`Open background run` : gt`Open bot chat`
+                                    runThreadId ? gt`Open background run` : gt`View task brief`
                                   }
                                   onClick={() => {
                                     if (peerAssignee) {
+                                      const blockedReason = resolveUnstartedBlockedReason(
+                                        task,
+                                        peerAssignee,
+                                      );
                                       openBotConversation({
                                         environmentId,
                                         hostThreadId: bot.threadId as ThreadId,
-                                        targetThreadId: inspectThreadId,
+                                        targetThreadId: runThreadId,
                                         currentBot: bot,
                                         peerBot: peerAssignee,
                                         peerName: peerAssignee.agent.name,
                                         direction: "outgoing",
+                                        pendingTaskBrief:
+                                          runThreadId === null
+                                            ? {
+                                                taskId: task.id,
+                                                title: task.title,
+                                                description: task.description.trim() || null,
+                                                statusLabel: task.status,
+                                                blockedReason,
+                                                updatedAt: task.updatedAt,
+                                              }
+                                            : null,
                                       });
-                                    } else {
-                                      openThread(threadRef, inspectThreadId);
+                                    } else if (runThreadId) {
+                                      openThread(threadRef, runThreadId);
                                     }
                                   }}
                                 >
@@ -1780,7 +1821,7 @@ function TasksAndRoutinesTab({
                               }
                             />
                             <TooltipPopup side="top">
-                              {task.latestRun ? gt`Inspect run thread` : gt`Open bot conversation`}
+                              {runThreadId ? gt`Inspect run thread` : gt`View task brief`}
                             </TooltipPopup>
                           </Tooltip>
                         );
@@ -2203,8 +2244,13 @@ function MemoryTab({
     setBusy(true);
     try {
       await work();
+      invalidateBotMemoryCache(environmentId, bot.agent.id);
       await onReload();
+      notifyBotMemorySync(environmentId, bot.agent.id);
     } catch (cause) {
+      invalidateBotMemoryCache(environmentId, bot.agent.id);
+      void onReload();
+      notifyBotMemorySync(environmentId, bot.agent.id);
       toastManager.add({
         type: "error",
         title: gt`Memory action failed`,

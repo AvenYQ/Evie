@@ -17,6 +17,21 @@ export {
   latestActiveRun,
   ThreadManagementService,
 } from "./orchestration-v2/ThreadManagementService.ts";
+export { ThreadLaunchService } from "./orchestration-v2/ThreadLaunchService.ts";
+export { GitVcsDriver } from "./vcs/GitVcsDriver.ts";
+export {
+  interactionModeRank,
+  providerOptionDescriptors,
+  runtimeModeRank,
+  withoutAgentModePicks,
+} from "./mcp/delegatedTaskModes.ts";
+export { derive as deriveOrchestrationIds } from "@t3tools/provider-core/server/IdAllocator";
+export {
+  delegatedTaskProgress,
+  delegatedTaskReportRuns,
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
 export { ProviderRegistry } from "./provider/ProviderRegistry.ts";
 export {
   namesOrchestrationTool,

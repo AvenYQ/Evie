@@ -385,6 +385,7 @@ function RemoteSubagentRow(props: {
             providerInstanceId={subagent.providerInstanceId}
             driver={provider?.driver}
             remote={remoteChild}
+            bot={subagent.bot}
             status={row.status}
           />
         }

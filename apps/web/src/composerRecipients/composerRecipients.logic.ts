@@ -1,8 +1,17 @@
+import { ComposerContextId, type UnknownContextRecord } from "@t3tools/contracts";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+
 const MAX_MENU_RECIPIENTS = 8;
 
-interface NamedRecipient {
+export interface NamedRecipient {
   readonly id?: string | undefined;
+  readonly agentId?: string | undefined;
   readonly name: string;
+  readonly role?: string | undefined;
 }
 
 const fold = (text: string) => text.normalize("NFC").toLowerCase();
@@ -69,7 +78,7 @@ export const findComposerRecipient = <R extends NamedRecipient>(
 
 /**
  * The recipient a mention chip shows: only one picked from the `@` menu, which writes its id.
- * A typed `@Name` stays an ordinary mention, since it addresses the bot only at the start.
+ * A typed `@Name` stays an ordinary mention.
  */
 export const findComposerRecipientChip = <R extends NamedRecipient>(
   recipients: ReadonlyArray<R>,
@@ -81,7 +90,9 @@ const WORD_CHARACTER = /[\p{L}\p{N}\p{M}_]/u;
 // Punctuation that ends a sentence after the mention, unless a word follows it, as in a file name.
 const JOINING_PUNCTUATION = /[./\\]/u;
 // What follows a mention that opens the message, such as "@Nova, check the build".
-const LEADING_SEPARATOR = /^[\s,;:.!?]*/u;
+const LEADING_SEPARATOR = /^[\s,;:.!?、，；：。！？]*/u;
+// Connectors that join multiple leading `@Bot` mentions before any task prose (e.g. "@BotA, @BotB hi" or "@BotA and @BotB hi").
+const LEADING_CONJUNCTION = /^(?:[\s,;+&、，；]+|\s+(?:and|or)\s+)$/iu;
 
 const startsMention = (text: string, at: number) =>
   text.charAt(at) === "@" && (at === 0 || !WORD_CHARACTER.test(text.charAt(at - 1)));
@@ -141,15 +152,72 @@ function mentionAt<R extends NamedRecipient>(
     : { recipient: best.recipient, start: at, end: at + 1 + best.length, picked: best.byId };
 }
 
+/** Removes inline `t3-context://v1/...` attachment/annotation links so leading chips don't mask a leading `@Bot` or empty prompt. */
+export function stripInlineContextReferencesText(text: string): string {
+  const occurrences = collectComposerContextReferences(text);
+  if (occurrences.length === 0) return text;
+  let stripped = "";
+  let cursor = 0;
+  for (const occurrence of occurrences) {
+    stripped += text.slice(cursor, occurrence.start);
+    cursor = occurrence.end;
+  }
+  return stripped + text.slice(cursor);
+}
+
+/** True when `text` contains user prose beyond `t3-context://v1/...` attachment/annotation chips. */
+export const hasNonContextRecipientText = (text: string): boolean =>
+  stripInlineContextReferencesText(text).trim().length > 0;
+
+/** Ranges where `@` tokens must not be treated as live bot mentions (code spans/fences and markdown links). */
+function protectedMarkdownRanges(
+  text: string,
+): ReadonlyArray<{ readonly start: number; readonly end: number }> {
+  const ranges: Array<{ readonly start: number; readonly end: number }> = [];
+  for (const occurrence of collectComposerContextReferences(text)) {
+    ranges.push({ start: occurrence.start, end: occurrence.end });
+  }
+  // Fenced code blocks ```...``` and inline code `...`
+  const codePattern = /```[\s\S]*?(?:```|$)|`+[^`\r\n]*`+/gu;
+  for (const match of text.matchAll(codePattern)) {
+    const start = match.index ?? 0;
+    ranges.push({ start, end: start + match[0].length });
+  }
+  // Ordinary markdown links `[label](url)`
+  const linkPattern = /!?\[[^\]\r\n]*\]\([^)\r\n]*\)/gu;
+  for (const match of text.matchAll(linkPattern)) {
+    const start = match.index ?? 0;
+    ranges.push({ start, end: start + match[0].length });
+  }
+  return ranges;
+}
+
+function scanRecipientMentions<R extends NamedRecipient>(
+  text: string,
+  recipients: ReadonlyArray<R>,
+): Array<Mention<R>> {
+  const protectedRanges = protectedMarkdownRanges(text);
+  const isProtected = (index: number) =>
+    protectedRanges.some((range) => index >= range.start && index < range.end);
+  const mentions: Array<Mention<R>> = [];
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    if (isProtected(at) || !startsMention(text, at)) continue;
+    const mention = mentionAt(text, at, recipients);
+    if (mention === null) continue;
+    mentions.push(mention);
+    at = mention.end - 1;
+  }
+  return mentions;
+}
+
 export type ComposerRecipientMessage<R> =
   | { readonly recipient: R; readonly text: string }
-  /** More than one recipient is addressed, so the message goes to none of them. */
+  /** More than one recipient is addressed at the start, so the message goes to none of them. */
   | { readonly recipients: ReadonlyArray<R> };
 
 /**
- * The recipient a prompt is addressed to: a chip picked from the `@` menu anywhere, or an `@Name`
- * that opens the message; any other `@Name` is ordinary text. The opening mention is dropped with
- * the punctuation after it; a chip elsewhere becomes the plain name.
+ * Leading `@Bot` intercepts send for direct subagent dispatch (`user_direct`).
+ * Mid-sentence `@Bot` returns `null` so the main agent orchestrates it via `bot_delegate`.
  */
 export function parseComposerRecipientMessage<R extends NamedRecipient>(
   prompt: string,
@@ -157,33 +225,139 @@ export function parseComposerRecipientMessage<R extends NamedRecipient>(
 ): ComposerRecipientMessage<R> | null {
   if (recipients.length === 0) return null;
   const text = prompt.normalize("NFC");
-  const mentions: Array<Mention<R>> = [];
-  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-    if (!startsMention(text, at)) continue;
-    const mention = mentionAt(text, at, recipients);
-    if (mention === null) continue;
-    mentions.push(mention);
-    at = mention.end - 1;
+  const mentions = scanRecipientMentions(text, recipients);
+  const first = mentions[0];
+  if (first === undefined) return null;
+  // Leading attachment/annotation chips (e.g. `[Slide 3](t3-context://v1/...) @Owl review this`)
+  // count as attached context, not prose before the opening `@Bot`.
+  if (stripInlineContextReferencesText(text.slice(0, first.start)).trim() !== "") {
+    return null;
   }
-  const opening =
-    mentions[0] !== undefined && text.slice(0, mentions[0].start).trim() === ""
-      ? mentions[0]
-      : null;
-  const addressing = mentions.filter((mention) => mention === opening || mention.picked);
-  const named = [...new Set(addressing.map((mention) => mention.recipient))];
-  if (named.length === 0) return null;
-  if (named.length > 1) return { recipients: named };
-  const recipient = named[0]!;
-  let message = "";
-  let from = 0;
-  for (const mention of addressing) {
+
+  const openingMentions: Array<Mention<R>> = [first];
+  for (let index = 1; index < mentions.length; index += 1) {
+    const previous = openingMentions[openingMentions.length - 1]!;
+    const candidate = mentions[index]!;
+    const between = text.slice(previous.end, candidate.start);
+    if (!LEADING_CONJUNCTION.test(between)) break;
+    openingMentions.push(candidate);
+  }
+  const openingRecipients = [...new Set(openingMentions.map((mention) => mention.recipient))];
+  if (openingRecipients.length > 1) {
+    return { recipients: openingRecipients };
+  }
+
+  const recipient = openingRecipients[0]!;
+  let message = text.slice(0, first.start);
+  const lastOpening = openingMentions[openingMentions.length - 1]!;
+  let from = lastOpening.end + LEADING_SEPARATOR.exec(text.slice(lastOpening.end))![0].length;
+
+  // Any mid-sentence menu chips (`@"feature:..."`) inside the task body become readable `@Name`.
+  for (const mention of mentions.slice(openingMentions.length)) {
+    if (!mention.picked) continue;
     message += text.slice(from, mention.start);
-    if (mention === opening) {
-      from = mention.end + LEADING_SEPARATOR.exec(text.slice(mention.end))![0].length;
-    } else {
-      message += recipient.name;
-      from = mention.end;
-    }
+    message += `@${mention.recipient.name}`;
+    from = mention.end;
   }
   return { recipient, text: (message + text.slice(from)).trim() };
+}
+
+export const BOT_MENTION_CONTEXT_KIND = "bot-mention";
+
+export interface PreparedInlineRecipientMentions<R> {
+  readonly prompt: string;
+  readonly mentioned: ReadonlyArray<R>;
+  readonly contextRecords: ReadonlyArray<UnknownContextRecord>;
+}
+
+function sanitizeContextIdSegment(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]+/gu, "-").replace(/^-+|-+$/gu, "");
+  return (cleaned || "bot").slice(0, 64);
+}
+
+/**
+ * Rewrites mid-sentence `@Bot` mentions into `bot-mention` inline context references and
+ * `UnknownContextRecord` entries carrying `bot_delegate` metadata for the main agent.
+ */
+export function prepareInlineComposerRecipientMentions<R extends NamedRecipient>(
+  prompt: string,
+  recipients: ReadonlyArray<R>,
+  reservedContextIds?: Iterable<string> | undefined,
+): PreparedInlineRecipientMentions<R> {
+  if (recipients.length === 0 || !prompt.includes("@")) {
+    return { prompt, mentioned: [], contextRecords: [] };
+  }
+  const text = prompt.normalize("NFC");
+  const mentions = scanRecipientMentions(text, recipients);
+  if (mentions.length === 0) {
+    return { prompt, mentioned: [], contextRecords: [] };
+  }
+
+  const usedIds = new Set<string>(collectInlineContextIds(text));
+  if (reservedContextIds) {
+    for (const id of reservedContextIds) usedIds.add(id);
+  }
+
+  const recordByRecipient = new Map<
+    R,
+    { readonly contextId: ComposerContextId; readonly record: UnknownContextRecord }
+  >();
+  const mentioned: R[] = [];
+  const contextRecords: UnknownContextRecord[] = [];
+
+  for (const mention of mentions) {
+    if (recordByRecipient.has(mention.recipient)) continue;
+    const rawAgentId = (
+      mention.recipient.agentId ??
+      mention.recipient.id ??
+      mention.recipient.name
+    ).trim();
+    const baseSegment = sanitizeContextIdSegment(rawAgentId);
+    let candidateId = `bot-mention_${baseSegment}`;
+    let suffix = 2;
+    while (usedIds.has(candidateId)) {
+      candidateId = `bot-mention_${baseSegment}_${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(candidateId);
+    const contextId = ComposerContextId.make(candidateId);
+    const role = mention.recipient.role?.trim();
+    const record: UnknownContextRecord = {
+      version: 1,
+      contextId,
+      kind: BOT_MENTION_CONTEXT_KIND,
+      label: `@${mention.recipient.name}`,
+      payload: {
+        agentId: rawAgentId,
+        name: mention.recipient.name,
+        ...(role ? { role } : {}),
+        tool: "bot_delegate",
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- machine-facing provider context hint for the main agent's bot_delegate tool, never shown in UI
+        hint: `The user mentioned @${mention.recipient.name} mid-sentence for orchestration. Call bot_delegate({ agentId: ${JSON.stringify(rawAgentId)}, task: "..." }) at the appropriate step to run this Bot as a subagent in the current project.`,
+      },
+    };
+    recordByRecipient.set(mention.recipient, { contextId, record });
+    mentioned.push(mention.recipient);
+    contextRecords.push(record);
+  }
+
+  let rewritten = "";
+  let cursor = 0;
+  for (const mention of mentions) {
+    const entry = recordByRecipient.get(mention.recipient)!;
+    rewritten += text.slice(cursor, mention.start);
+    rewritten += formatInlineContextReference({
+      kind: BOT_MENTION_CONTEXT_KIND,
+      contextId: entry.contextId,
+      label: `@${mention.recipient.name}`,
+    });
+    cursor = mention.end;
+  }
+  rewritten += text.slice(cursor);
+
+  return {
+    prompt: rewritten,
+    mentioned,
+    contextRecords,
+  };
 }
