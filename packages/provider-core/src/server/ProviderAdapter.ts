@@ -625,6 +625,8 @@ export interface ProviderAdapterOpenSessionInput {
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
+  /** Providers that negotiate suggestions at initialization need the opening turn's eligibility. */
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
   readonly promptSuggestions?: Effect.Effect<boolean>;
   /** Optional signal when a provider skipped or failed a native prompt suggestion for a completed run. */
@@ -706,6 +708,11 @@ export interface ProviderAdapterSteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterTurnInput["appContext"];
+  /**
+   * The orchestrator sends this steer again as a turn if the provider never reads it. Report one
+   * that could not be submitted as `cancelled`, and tell nobody to resend one dropped unread.
+   */
+  readonly requeuedIfUnread?: boolean;
 }
 
 export interface ProviderAdapterInterruptInput {

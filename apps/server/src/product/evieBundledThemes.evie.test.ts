@@ -49,6 +49,7 @@ describe("evie bundled themes", () => {
     assert.include(byId.get("dune-dunes")?.css ?? "", "--weft-tick-color: #c8573a");
     assert.include(byId.get("dune-dunes")?.css ?? "", "--weft-suggestion-style: dunes");
     assert.include(byId.get("evie")?.css ?? "", "--weft-suggestion-style: stardust");
+    assert.include(byId.get("evie")?.css ?? "", "--evie-card-radius: 9px;");
     assert.include(byId.get("evie-craft")?.css ?? "", "--weft-tick-color: #242426");
     assert.include(byId.get("evie-craft")?.css ?? "", "--weft-suggestion-style: craft");
   });

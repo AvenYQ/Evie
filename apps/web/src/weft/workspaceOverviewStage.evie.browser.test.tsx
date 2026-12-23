@@ -147,13 +147,19 @@ describe("Evie Overview Command Center (zero-mock)", () => {
       expect(window.getComputedStyle(activeRow).borderLeftWidth).toBe("0px");
     }
 
-    // 2. evie sticker theme: active row wears the 9px lime beak corner; inactive row does not.
+    // 2. evie sticker theme: concentric 9px outer card radius + 9px lime beak corner on active row.
     {
       using _evie = mountThemeSkin(
         "evie",
         `:root { --evie-lime: rgb(189, 247, 43); }\n${evieSkinCss}`,
       );
       await using screen = await render(overviewShellFixture);
+      const insetStyle = window.getComputedStyle(
+        screen.container.querySelector('[data-slot="sidebar-inset"]')!,
+      );
+      expect(insetStyle.borderTopLeftRadius).toBe("9px");
+      expect(insetStyle.borderBottomLeftRadius).toBe("9px");
+
       const activeAfter = window.getComputedStyle(
         screen.container.querySelector('[data-weft-overview-row][data-selected="true"]')!,
         "::after",

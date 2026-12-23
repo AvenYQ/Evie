@@ -28,6 +28,9 @@
 /* —— Stickers: sidebar and main area are two die-cut cards on the pale tile —— */
 :root {
   --evie-gap: 8px;
+  /* Concentric with macOS ~17px window corner (17px outer - 8px gap = 9px,
+     matching evie-craft's measured concentric corner calibration). */
+  --evie-card-radius: 9px;
   /* Snapshot of the app's top bar height, before the cards shrink it below. */
   --evie-bar: var(--workspace-topbar-height);
 }
@@ -53,7 +56,7 @@
 [data-slot="sidebar-inner"],
 [data-slot="sidebar-inset"] {
   --workspace-topbar-height: calc(var(--evie-bar) - 2 * var(--evie-gap));
-  border-radius: 18px !important;
+  border-radius: var(--evie-card-radius) !important;
   box-shadow:
     0 0 0 1px var(--evie-edge),
     0 1px 0 var(--evie-edge),
