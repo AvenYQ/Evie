@@ -22,6 +22,20 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       : null;
   if (item.type === "subagent") {
     const disclosure = row.agentDisclosure;
+    const isStandaloneBotCard =
+      item.bot !== undefined && (row.subagents === undefined || row.subagents.length <= 1);
+    if (isStandaloneBotCard && disclosure === undefined) {
+      return (
+        <div className="my-2 min-w-0">
+          <V2LifecycleRow
+            environmentId={ctx.activeThreadEnvironmentId}
+            item={item}
+            runs={ctx.runs}
+            onOpenThread={ctx.onOpenThread}
+          />
+        </div>
+      );
+    }
     const Chevron = disclosure?.expanded ? ChevronUpIcon : ChevronDownIcon;
     return (
       <WorkLogBlock continues={row.continuesWorkLog}>

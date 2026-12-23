@@ -333,7 +333,7 @@ export function prepareInlineComposerRecipientMentions<R extends NamedRecipient>
         ...(role ? { role } : {}),
         tool: "bot_delegate",
         // oxlint-disable-next-line t3code/no-untranslated-copy -- machine-facing provider context hint for the main agent's bot_delegate tool, never shown in UI
-        hint: `The user mentioned @${mention.recipient.name} mid-sentence for orchestration. Call bot_delegate({ agentId: ${JSON.stringify(rawAgentId)}, task: "..." }) at the appropriate step to run this Bot as a subagent in the current project.`,
+        hint: `The user mentioned @${mention.recipient.name} mid-sentence for orchestration. Call bot_delegate({ agentId: ${JSON.stringify(rawAgentId)}, task: "..." }) at the appropriate step to run this Bot as a subagent in the current project. By default Evie displays the bot's live progress and full report in the chat and pauses for the user to review before proceeding, so end your turn concisely after delegating in async mode.`,
       },
     };
     recordByRecipient.set(mention.recipient, { contextId, record });

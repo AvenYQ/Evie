@@ -26,6 +26,14 @@ export type TaskAgentRunId = typeof TaskAgentRunId.Type;
 export const TaskAgentRunTriggerStatus = Schema.Literals(["failed", "interrupted", "blocked"]);
 export type TaskAgentRunTriggerStatus = typeof TaskAgentRunTriggerStatus.Type;
 
+/**
+ * Whether a Bot launched as a delegated subagent (`bot_delegate`) pauses after finishing so
+ * the user can inspect its report in the main timeline before proceeding, or wakes the main
+ * chat automatically. Defaults to `"pause_for_user"` when absent.
+ */
+export const BotDelegateCompletionPolicy = Schema.Literals(["pause_for_user", "auto_wake"]);
+export type BotDelegateCompletionPolicy = typeof BotDelegateCompletionPolicy.Type;
+
 export const TaskAgentConfig = Schema.Struct({
   role: TrimmedNonEmptyString,
   modelSelection: ModelSelection,
@@ -33,6 +41,8 @@ export const TaskAgentConfig = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionMode),
   /** Server-enforced read-only execution: blocks file writes, mutating commands, and write MCP tools. */
   readOnly: Schema.optional(Schema.Boolean),
+  /** Controls whether `bot_delegate` pauses for user review or wakes the main thread automatically. */
+  delegateCompletionPolicy: Schema.optional(BotDelegateCompletionPolicy),
   /** Non-terminal statuses a worker run may transition a task into when finishing. */
   releaseStatuses: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Maximum automatic failure/blocked escalations allowed on a single task before blocking. */

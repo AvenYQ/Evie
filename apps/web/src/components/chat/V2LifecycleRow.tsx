@@ -37,6 +37,7 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import {
   ProviderDriverKind,
   type OrchestrationV2ModelSwitch,
@@ -49,6 +50,7 @@ import {
   type RunId,
   type ServerProvider,
   type ThreadId,
+  type TurnItemId,
   type EnvironmentId,
   type NodeId,
   type ScopedThreadRef,
@@ -87,7 +89,9 @@ import { Button, InlineButton } from "../ui/button";
 import { EvieActivityMark } from "../../weft/EvieActivityMark";
 import {
   hasProductSubagentAvatar,
+  hasProductSubagentCard,
   ProductSubagentAvatar,
+  ProductSubagentCard,
   ProductSubagentFooter,
 } from "../../product/ProductSubagentSlot";
 
@@ -526,6 +530,9 @@ export function SubagentTurnItemLink({
     <SubagentTimelineLink
       parentRef={parentRef}
       subagentId={item.subagentId}
+      turnItemId={item.id}
+      turnItemRevision={turnItemDetailRevision(item)}
+      resultOmitted={item.resultOmitted === true}
       runId={item.runId}
       bot={item.bot}
       prompt={item.prompt}
@@ -558,6 +565,9 @@ function SubagentTimelineLink(props: {
     | undefined;
   readonly parentRef: ScopedThreadRef;
   readonly subagentId: NodeId;
+  readonly turnItemId?: TurnItemId | undefined;
+  readonly turnItemRevision?: string | undefined;
+  readonly resultOmitted?: boolean | undefined;
   readonly runId?: RunId | null | undefined;
   readonly bot?: OrchestrationV2SubagentBot | undefined;
   readonly prompt?: string | undefined;
@@ -775,6 +785,50 @@ function SubagentTimelineLink(props: {
     ),
   };
   const parentRunId = agent !== null ? agent.runId : (props.runId ?? null);
+  if (
+    bot !== undefined &&
+    !props.background &&
+    props.event === undefined &&
+    hasProductSubagentCard()
+  ) {
+    return (
+      <ProductSubagentCard
+        environmentId={props.parentRef.environmentId}
+        parentThreadId={props.parentRef.threadId}
+        sourceThreadId={props.parentRef.threadId}
+        turnItemId={props.turnItemId ?? null}
+        turnItemRevision={props.turnItemRevision ?? null}
+        resultOmitted={props.resultOmitted === true || agent?.resultOmitted === true}
+        childThreadId={threadId}
+        subagentId={props.subagentId}
+        bot={bot}
+        userDirect={parentRunId === null}
+        completionWake={agent?.completionWake}
+        status={liveStatus}
+        attention={attention}
+        title={displayTitle}
+        rawTitle={props.title}
+        prompt={agent?.prompt ?? props.prompt ?? ""}
+        result={agent?.result ?? props.result}
+        progress={agent?.progress ?? props.progress ?? null}
+        providerInstanceId={props.providerInstanceId}
+        model={agent?.executedModel ?? agent?.model ?? null}
+        modelSelection={agent?.modelSelection}
+        elapsed={<AgentElapsed agent={timing} />}
+        onOpenChildThread={open}
+        onSendToMainChat={timelineCtx?.onSendAppMessage}
+        renderMarkdown={(text) => (
+          <ChatMarkdown
+            text={text}
+            cwd={timelineCtx?.markdownCwd}
+            threadRef={timelineCtx?.threadRef ?? undefined}
+            skills={timelineCtx?.skills}
+          />
+        )}
+        turnItemDetailSource={timelineCtx?.turnItemSource?.detail}
+      />
+    );
+  }
   const card = (
     <Tooltip>
       <TooltipTrigger

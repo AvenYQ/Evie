@@ -965,6 +965,7 @@ function deriveSupersededAttemptFolds(
       entry.kind === "mcp-app" ||
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
+      (entry.kind === "event" && isBotSubagentItem(entry.projectedItem.item)) ||
       liveSubagentEntryIds.has(entry.id) ||
       (entry.kind === "work" && entry.entry.itemType === "system_notice")
     ) {
@@ -1044,6 +1045,12 @@ function liveSubagentCardEntryIds(entries: ReadonlyArray<TimelineEntry>): Readon
   }
   flush();
   return visible;
+}
+
+function isBotSubagentItem(
+  item: Extract<TimelineEntry, { kind: "event" }>["projectedItem"]["item"],
+): boolean {
+  return item.type === "subagent" && item.bot !== undefined;
 }
 
 function isUserDirectBotSubagentItem(
@@ -1525,6 +1532,7 @@ function deriveTurnFolds(input: {
       if (
         entry.id === visibleCompactionId ||
         timelineEntryIsPersistentResourceCard(entry) ||
+        (entry.kind === "event" && isBotSubagentItem(entry.projectedItem.item)) ||
         input.liveSubagentEntryIds.has(entry.id) ||
         input.retainedAssistantReplyEntryIds.has(entry.id) ||
         isLongInterimAssistantText(entry)
@@ -2162,6 +2170,13 @@ export function deriveMessagesTimelineRows(
     for (const entry of group.entries) {
       if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
       const item = entry.projectedItem.item;
+      if (isBotSubagentItem(item)) {
+        // Evie: Bot-backed subagents stay visible as standalone first-class cards in the main
+        // timeline (never collapsed by agent disclosure limits or turn folds).
+        collapsedEntryIds.delete(entry.id);
+        collapsedSupersededEntryIds.delete(entry.id);
+        continue;
+      }
       agentIds.push(entry.id);
       items.push(item);
       const isLive = isLiveSubagentTurnItem(item);
@@ -2824,10 +2839,10 @@ export function deriveMessagesTimelineRows(
       const previous = nextRows.at(-1);
       if (
         timelineEntry.projectedItem.item.type === "subagent" &&
-        !isUserDirectBotSubagentItem(timelineEntry.projectedItem.item) &&
+        !isBotSubagentItem(timelineEntry.projectedItem.item) &&
         previous?.kind === "event" &&
         previous.projectedItem.item.type === "subagent" &&
-        !isUserDirectBotSubagentItem(previous.projectedItem.item) &&
+        !isBotSubagentItem(previous.projectedItem.item) &&
         previous.projectedItem.item.runId === timelineEntry.projectedItem.item.runId &&
         previous.projectedItem.item.providerTurnId ===
           timelineEntry.projectedItem.item.providerTurnId

@@ -153,9 +153,16 @@ import { BotMentionNotificationCard } from "./BotMentionNotificationCard.tsx";
 import {
   BotSubagentAvatar,
   BotSubagentFooter,
+  BotSubagentTimelineCard,
   buildApplyBotSubagentResultPrompt,
   resetBotSubagentProposalsForTests,
 } from "./BotSubagentCard.tsx";
+import {
+  deriveBotSubagentLiveActivity,
+  deriveUserMemoryId,
+  shouldCollapseReportPreview,
+  stripDuplicateBotPrefix,
+} from "./botSubagentActivity.ts";
 import {
   closeBotConversation,
   useActiveBotConversation,
@@ -180,6 +187,7 @@ export {
   BotMentionNotificationCard,
   BotSubagentAvatar,
   BotSubagentFooter,
+  BotSubagentTimelineCard,
   BOTS_ORDER_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
   botComposerRecipients,
@@ -187,7 +195,11 @@ export {
   botsChanged,
   buildApplyBotSubagentResultPrompt,
   buildPendingTaskDialogueState,
+  deriveBotSubagentLiveActivity,
+  deriveUserMemoryId,
   formatBotVisitAckKey,
+  shouldCollapseReportPreview,
+  stripDuplicateBotPrefix,
   resetBotAvatarProximityForTests,
   resetBotOrganizationCacheForTests,
   resetBotsStoreForTests,
