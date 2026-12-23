@@ -1804,4 +1804,177 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
       });
     },
   );
+
+  it.live(
+    "injects pending memory proposals and recent cross-project subagent ledger into the Bot's permanent chat, and resolves matching proposals when saved via bot_remember",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const rpc = yield* makeBotsRpcClient;
+
+          yield* seedProjects([]);
+          const bot = yield* bots.save({
+            id: TaskAgentId.make("bot:permanent-context-sync"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "材料把关·小企鹅",
+            config: {
+              role: "材料审核官",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              instructions: "严把 PPT 术语与数据红线。",
+            },
+          });
+
+          // Baseline permanent-chat context with no proposals & no subagent runs stays clean.
+          const baselineCtx = yield* bots.context({
+            threadId: bot.threadId,
+            projectId: botHomeProject,
+            messageId: MessageId.make("msg:perm-baseline"),
+            text: "你好",
+            createdBy: "user",
+            interactionMode: "default",
+          });
+          assert.isDefined(baselineCtx);
+          assert.notInclude(baselineCtx!.text, "Pending memory proposals");
+          assert.notInclude(baselineCtx!.text, "Recent cross-project subagent runs");
+
+          const originThreadId = ThreadId.make("thread:ppt-annual-review");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-origin-ppt-annual"),
+            threadId: originThreadId,
+            projectId: externalProject,
+            title: "检查开关年度规划 PPT",
+            modelSelection: parentModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const sub = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId,
+            messageId: MessageId.make("msg:delegate-term-gate"),
+            text: `固化术语规则并复验 PPT ${HOLD}`,
+          });
+          const subHeld = yield* eventually(
+            "subagent turn held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(sub.childThreadId))),
+          );
+
+          const proposeResult = yield* callMcpTool(sub.childThreadId, "bot_propose_memory", {
+            id: "term-kaimo-not-famo",
+            text: "禁用「发模」，统一改为「开模」；禁用「手板」，统一改为「手工样件」。",
+          });
+          assert.isFalse(proposeResult.isError, proposeResult.text);
+
+          heldByThread.delete(sub.childThreadId);
+          yield* completeTurn(subHeld, "9 份 PPT 复验全部 PASS，两条术语提案已提交。");
+
+          yield* eventually(
+            "subagent status settled in bot_subagent_threads",
+            bots.list.pipe(
+              Effect.map(([b]) =>
+                b?.latestTaskRun?.threadId === sub.childThreadId &&
+                b.latestTaskRun.status === "completed"
+                  ? Option.some(true)
+                  : Option.none(),
+              ),
+            ),
+          );
+
+          // Permanent chat context now sees BOTH the pending proposal AND the recent cross-project run!
+          const permCtx = yield* bots.context({
+            threadId: bot.threadId,
+            projectId: botHomeProject,
+            messageId: MessageId.make("msg:perm-ask-terms"),
+            text: "刚刚在另一条对话让你记住两条术语，你这边收到了吗？",
+            createdBy: "user",
+            interactionMode: "default",
+          });
+          assert.isDefined(permCtx);
+          assert.include(permCtx!.text, "Pending memory proposals");
+          assert.include(permCtx!.text, "term-kaimo-not-famo");
+          assert.include(permCtx!.text, "禁用「发模」，统一改为「开模」");
+          assert.include(permCtx!.text, "Recent cross-project subagent runs");
+          assert.include(permCtx!.text, sub.childThreadId);
+          assert.include(permCtx!.text, originThreadId);
+          assert.include(permCtx!.text, "检查开关年度规划 PPT");
+          assert.include(permCtx!.text, "9 份 PPT 复验全部 PASS");
+
+          // Subagent context itself should NOT receive the permanent-chat-only ledgers.
+          const subCtx = yield* bots.context({
+            threadId: sub.childThreadId,
+            projectId: externalProject,
+            messageId: MessageId.make("msg:sub-followup"),
+            text: "继续复核",
+            createdBy: "user",
+            interactionMode: "default",
+          });
+          assert.isDefined(subCtx);
+          assert.notInclude(subCtx!.text, "Pending memory proposals");
+          assert.notInclude(subCtx!.text, "Recent cross-project subagent runs");
+
+          // When the user confirms in permanent chat and the Bot saves via bot_remember with the same targetId,
+          // the active memory is saved AND the matching pending proposal is resolved cleanly!
+          const saved = yield* bots.remember(
+            {
+              agentId: bot.agent.id,
+              id: "term-kaimo-not-famo",
+              projectId: null,
+              text: "禁用「发模」，统一改为「开模」；禁用「手板」，统一改为「手工样件」。",
+              source: `chat:${bot.threadId}`,
+            },
+            "bot",
+          );
+          assert.isNotNull(saved);
+          assert.equal((yield* bots.proposals(bot.agent.id)).length, 0);
+
+          const postSaveCtx = yield* bots.context({
+            threadId: bot.threadId,
+            projectId: botHomeProject,
+            messageId: MessageId.make("msg:perm-after-save"),
+            text: "确认一下",
+            createdBy: "user",
+            interactionMode: "default",
+          });
+          assert.isDefined(postSaveCtx);
+          assert.notInclude(postSaveCtx!.text, "Pending memory proposals");
+          assert.include(postSaveCtx!.text, "term-kaimo-not-famo");
+          assert.include(postSaveCtx!.text, "Recent cross-project subagent runs");
+
+          // Even in agent memoryMode, permanent chat still receives the recent subagent ledger
+          // while omitting Evie memory proposals.
+          yield* bots.save({
+            id: bot.agent.id,
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: bot.agent.name,
+            memoryMode: "agent",
+            config: bot.agent.config,
+          });
+          const agentModeCtx = yield* bots.context({
+            threadId: bot.threadId,
+            projectId: botHomeProject,
+            messageId: MessageId.make("msg:perm-agent-mode"),
+            text: "刚才去了哪个项目",
+            createdBy: "user",
+            interactionMode: "default",
+          });
+          assert.isDefined(agentModeCtx);
+          assert.notInclude(agentModeCtx!.text, "Pending memory proposals");
+          assert.include(agentModeCtx!.text, "Recent cross-project subagent runs");
+          assert.include(agentModeCtx!.text, "检查开关年度规划 PPT");
+        }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
 });
