@@ -224,6 +224,9 @@ const handlers = McpToolAccess.toLayer(
               task: input.task,
               ...(input.isolation === undefined ? {} : { isolation: input.isolation }),
               ...(input.mode === undefined ? {} : { mode: input.mode }),
+              ...(input.completionPolicy === undefined
+                ? {}
+                : { completionPolicy: input.completionPolicy }),
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
               ...(input.clientRequestId === undefined

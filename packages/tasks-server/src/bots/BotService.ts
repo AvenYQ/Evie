@@ -238,6 +238,7 @@ export interface BotAgentDelegateInput {
   readonly task: string;
   readonly isolation?: BotSubagentIsolation | undefined;
   readonly mode?: "async" | "wait" | undefined;
+  readonly completionPolicy?: "pause_for_user" | "auto_wake" | undefined;
   readonly title?: string | null | undefined;
   readonly timeoutMs?: number | undefined;
   readonly clientRequestId?: string | undefined;
@@ -251,6 +252,7 @@ export interface BotAgentDelegateResult {
   readonly agentId: TaskAgentId;
   readonly botName: string;
   readonly triggerKind: "agent_delegate";
+  readonly completionPolicy: "pause_for_user" | "auto_wake";
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly modelSelection: ModelSelection;
@@ -1548,7 +1550,7 @@ const make = Effect.gen(function* () {
         runtimeMode,
         interactionMode,
         ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-        completionWake: "settled_only",
+        completionWake: "never",
       })
       .pipe(
         Effect.tapError(() =>
@@ -1693,6 +1695,10 @@ const make = Effect.gen(function* () {
         : `${bot.agent.name}: ${trimmedTask.split(/\r?\n/u)[0]!.slice(0, 56)}`,
     );
     const mode = input.mode ?? "async";
+    const completionPolicy: "pause_for_user" | "auto_wake" =
+      input.completionPolicy ?? bot.agent.config.delegateCompletionPolicy ?? "pause_for_user";
+    const initialCompletionWake =
+      completionPolicy === "auto_wake" ? (mode === "wait" ? "settled_only" : "always") : "never";
     const newlyInserted = yield* recordSubagentRow({
       childThreadId,
       agentId: bot.agent.id,
@@ -1725,7 +1731,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-              completionWake: mode === "wait" ? "settled_only" : "always",
+              completionWake: initialCompletionWake,
             })
             .pipe(
               Effect.tapError(() =>
@@ -1759,6 +1765,7 @@ const make = Effect.gen(function* () {
             agentId: bot.agent.id,
             botName: bot.agent.name,
             triggerKind: "agent_delegate",
+            completionPolicy,
             runtimeMode,
             interactionMode,
             modelSelection,
@@ -1769,7 +1776,10 @@ const make = Effect.gen(function* () {
             ...(settledNow.settled
               ? {}
               : {
-                  next: "End your turn or continue independent work; Evie will wake this thread when the delegated bot finishes.",
+                  next:
+                    completionPolicy === "pause_for_user"
+                      ? "End your turn concisely and let the user know the bot is working; Evie will show the bot's live progress and full report in the chat and pause for the user's review before you make further changes."
+                      : "End your turn or continue independent work; Evie will wake this thread when the delegated bot finishes.",
                 }),
           } satisfies BotAgentDelegateResult;
         }
@@ -1778,15 +1788,18 @@ const make = Effect.gen(function* () {
           MAX_SUBAGENT_WAIT_TIMEOUT_MS,
           Math.max(1, input.timeoutMs ?? DEFAULT_SUBAGENT_WAIT_TIMEOUT_MS),
         );
-        const upgradeWake = threads
-          .dispatch({
-            type: "delegated_task.wake-policy",
-            commandId: CommandId.make(`${commandId}:wake-always`),
-            parentThreadId: input.callerThreadId,
-            taskId,
-            completionWake: "always",
-          })
-          .pipe(Effect.ignore);
+        const upgradeWake =
+          completionPolicy === "auto_wake"
+            ? threads
+                .dispatch({
+                  type: "delegated_task.wake-policy",
+                  commandId: CommandId.make(`${commandId}:wake-always`),
+                  parentThreadId: input.callerThreadId,
+                  taskId,
+                  completionWake: "always",
+                })
+                .pipe(Effect.ignore)
+            : Effect.void;
 
         const waited = yield* restore(
           typeof threads.waitForThread === "function"
@@ -1838,6 +1851,7 @@ const make = Effect.gen(function* () {
           agentId: bot.agent.id,
           botName: bot.agent.name,
           triggerKind: "agent_delegate",
+          completionPolicy,
           runtimeMode,
           interactionMode,
           modelSelection,
@@ -1848,7 +1862,10 @@ const make = Effect.gen(function* () {
           ...(outcome.settled
             ? {}
             : {
-                next: "Wait timed out while the bot is still working; Evie upgraded wake policy so this thread will wake when it finishes.",
+                next:
+                  completionPolicy === "pause_for_user"
+                    ? "Wait timed out while the bot is still working; end your turn now. Evie will show the bot's live progress and full report in the chat and pause for the user to review before you proceed."
+                    : "Wait timed out while the bot is still working; Evie upgraded wake policy so this thread will wake when it finishes.",
               }),
         } satisfies BotAgentDelegateResult;
       }),

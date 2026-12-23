@@ -85,12 +85,13 @@ export const BotToolkit = Toolkit.make(
     .addDependency(ThreadManagementService),
   Tool.make("bot_delegate", {
     description:
-      "Launch a saved Bot as a native subagent in this thread's project workspace (shared or isolated worktree), inheriting that bot's instructions, memories, mounted knowledge folders, and model while capping permissions to this thread. Pass `agentId` as the bot's id or exact bot name. `mode:'async'` (default) wakes this thread when the bot finishes; `mode:'wait'` waits up to 45 s.",
+      "Launch a saved Bot as a native subagent in this thread's project workspace (shared or isolated worktree), inheriting that bot's instructions, memories, mounted knowledge folders, and model while capping permissions to this thread. Pass `agentId` as the bot's id or exact bot name. `mode:'async'` (default) runs in the background; by default `completionPolicy` follows the bot's setting (`'pause_for_user'` unless configured as `'auto_wake'`), pausing after completion so the user inspects the bot's full report in the timeline before the main chat acts. Pass `mode:'wait'` to wait up to 45 s synchronously.",
     parameters: Schema.Struct({
       agentId: botTarget,
       task: taskPromptText,
       isolation: Schema.optional(Schema.Literals(["shared", "worktree"])),
       mode: Schema.optional(Schema.Literals(["async", "wait"])),
+      completionPolicy: Schema.optional(Schema.Literals(["pause_for_user", "auto_wake"])),
       title: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(200)))),
       timeoutMs: Schema.optional(Schema.Number),
       clientRequestId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),

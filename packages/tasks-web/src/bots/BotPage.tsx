@@ -39,6 +39,7 @@ import {
   type Bot,
   type BotAppearance,
   type BotAvatarEngineId,
+  type BotDelegateCompletionPolicy,
   type BotWriteInput,
 } from "@t3tools/tasks-contracts/v1";
 import {
@@ -339,6 +340,10 @@ function BotStudioForm({
   const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(
     bot?.agent.config.runtimeMode ?? source?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
   );
+  const [delegateCompletionPolicy, setDelegateCompletionPolicy] =
+    useState<BotDelegateCompletionPolicy>(
+      bot?.agent.config.delegateCompletionPolicy ?? "pause_for_user",
+    );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [adoptRefusal, setAdoptRefusal] = useState<string | null>(null);
@@ -417,6 +422,7 @@ function BotStudioForm({
             instructions,
             modelSelection: selection,
             runtimeMode,
+            delegateCompletionPolicy,
           },
         }
       : null;
@@ -451,6 +457,7 @@ function BotStudioForm({
   const choiceKey = JSON.stringify([
     selection,
     runtimeMode,
+    delegateCompletionPolicy,
     projectId,
     avatarEngine,
     avatarIcon,
@@ -1192,6 +1199,52 @@ function BotStudioForm({
                 void handlePickLocalFolder();
               }}
             />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 px-3.5 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {gt`When called from a project chat`}
+              </span>
+              <span className="text-xs text-secondary-label">
+                {delegateCompletionPolicy === "pause_for_user"
+                  ? gt`Show full findings and pause for your review before the main chat makes changes.`
+                  : gt`Automatically hand findings back and wake the main chat to continue.`}
+              </span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label={gt`When called from a project chat`}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-muted/70 p-0.5"
+            >
+              {(
+                [
+                  { id: "pause_for_user", label: gt`Pause for review` },
+                  { id: "auto_wake", label: gt`Auto-resume chat` },
+                ] as const
+              ).map((option) => {
+                const selected = delegateCompletionPolicy === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={!editable}
+                    data-testid={`studio-delegate-policy-${option.id}`}
+                    onClick={() => setDelegateCompletionPolicy(option.id)}
+                    className={cn(
+                      "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
+                      selected
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <BotMountedFolders

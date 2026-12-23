@@ -9,6 +9,7 @@ import {
   defineExperimentalWebFeature,
   type ExperimentalWebNotificationCardProps,
   type ExperimentalWebSubagentAvatarProps,
+  type ExperimentalWebSubagentCardProps,
   type ExperimentalWebSubagentFooterProps,
   type ExperimentalWebThreadAccessoryProps,
 } from "../../../apps/web/src/product/WebFeature.ts";
@@ -105,6 +106,20 @@ function BotSubagentAvatarSlot(props: ExperimentalWebSubagentAvatarProps) {
   );
 }
 
+const LazyBotSubagentCard = lazy(() =>
+  import("./bots/BotSubagentCard.tsx").then((module) => ({
+    default: module.BotSubagentTimelineCard,
+  })),
+);
+
+function BotSubagentCardSlot(props: ExperimentalWebSubagentCardProps) {
+  return (
+    <Suspense fallback={null}>
+      <LazyBotSubagentCard {...props} />
+    </Suspense>
+  );
+}
+
 const LazyBotSubagentFooter = lazy(() =>
   import("./bots/BotSubagentCard.tsx").then((module) => ({
     default: module.BotSubagentFooter,
@@ -158,6 +173,7 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   },
   subagentCard: {
     avatar: BotSubagentAvatarSlot,
+    card: BotSubagentCardSlot,
     footer: BotSubagentFooterSlot,
   },
   sidebarSection: SidebarBots,

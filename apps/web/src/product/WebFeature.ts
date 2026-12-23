@@ -3,22 +3,28 @@
  * Adapted from Up.computer (`apps/web/src/product/WebFeature.ts`, MIT License, krl-gr/upcomputer).
  */
 import type { ComponentType, ReactNode } from "react";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type {
   ChatAttachment,
   EnvironmentId,
   MessageId,
+  ModelSelection,
   NodeId,
   OrchestrationMessageContext,
   OrchestrationV2NotificationSource,
+  OrchestrationV2Subagent,
   OrchestrationV2SubagentBot,
   OrchestrationV2TurnItem,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { NavigateOptions } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
+import type { TurnItemDetailSource } from "../state/queries";
 
 const STABLE_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const ROUTE_PATH = /^\/[a-z0-9][a-z0-9._-]*$/;
@@ -171,8 +177,39 @@ export interface ExperimentalWebSubagentFooterProps {
   readonly onSendToMainChat: ((text: string) => Promise<void>) | undefined;
 }
 
+export interface ExperimentalWebSubagentCardProps {
+  readonly environmentId: EnvironmentId;
+  readonly parentThreadId: ThreadId;
+  readonly sourceThreadId: ThreadId;
+  readonly turnItemId: TurnItemId | null;
+  readonly turnItemRevision: string | null;
+  readonly resultOmitted: boolean;
+  readonly childThreadId: ThreadId | null;
+  readonly subagentId: NodeId;
+  readonly bot: OrchestrationV2SubagentBot;
+  /** True when launched directly by a user's leading `@Bot` (`runId === null`). */
+  readonly userDirect: boolean;
+  readonly completionWake: OrchestrationV2Subagent["completionWake"] | undefined;
+  readonly status: OrchestrationV2TurnItem["status"];
+  readonly attention: string | null;
+  readonly title: string;
+  readonly rawTitle: string;
+  readonly prompt: string;
+  readonly result: string | null;
+  readonly progress: string | null;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly model: string | null;
+  readonly modelSelection: ModelSelection | undefined;
+  readonly elapsed: ReactNode;
+  readonly onOpenChildThread: ((intent: SideThreadOpenIntent) => void) | null;
+  readonly onSendToMainChat: ((text: string) => Promise<void>) | undefined;
+  readonly renderMarkdown: (text: string) => ReactNode;
+  readonly turnItemDetailSource: TurnItemDetailSource | undefined;
+}
+
 export interface ExperimentalWebSubagentContribution {
   readonly avatar: ComponentType<ExperimentalWebSubagentAvatarProps>;
+  readonly card?: ComponentType<ExperimentalWebSubagentCardProps>;
   readonly footer?: ComponentType<ExperimentalWebSubagentFooterProps>;
 }
 

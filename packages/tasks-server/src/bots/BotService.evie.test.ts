@@ -874,34 +874,97 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
           assert.include(waitChildTurn!.text, "OWL-SOUL: inspect edge cases sharply.");
           assert.include(waitChildTurn!.text, "- QA Checklist: /tmp/evie-kb/qa");
 
-          // 2) mode: "async" matching by agentId wakes the parent turn after completion!
-          const asyncCall = yield* callMcpTool(mainThreadId, "bot_delegate", {
+          // 2) mode: "async" defaults to pause_for_user (`completionWake: "never"`): finishes with full
+          //    result on the parent subagent card WITHOUT auto-waking the parent main chat!
+          const pausedCall = yield* callMcpTool(mainThreadId, "bot_delegate", {
             agentId: owl.agent.id,
-            task: `Run async regression sweep ${HOLD}`,
+            task: `Run paused review sweep ${HOLD}`,
             mode: "async",
           });
-          assert.isFalse(asyncCall.isError, asyncCall.text);
-          const asyncPayload = JSON.parse(asyncCall.text) as {
+          assert.isFalse(pausedCall.isError, pausedCall.text);
+          const pausedPayload = JSON.parse(pausedCall.text) as {
             readonly taskId: string;
             readonly childThreadId: ThreadId;
             readonly workState: string;
+            readonly completionPolicy: string;
+            readonly next?: string;
           };
-          assert.equal(asyncPayload.workState, "working");
+          assert.equal(pausedPayload.workState, "working");
+          assert.equal(pausedPayload.completionPolicy, "pause_for_user");
+          assert.include(pausedPayload.next ?? "", "pause for the user");
 
-          const asyncHeld = yield* eventually(
-            "async child turn held",
-            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(asyncPayload.childThreadId))),
+          const pausedHeld = yield* eventually(
+            "paused async child turn held",
+            Effect.sync(() =>
+              Option.fromUndefinedOr(heldByThread.get(pausedPayload.childThreadId)),
+            ),
           );
-          // Finish the parent's initial turn first, then finish the async bot subagent and verify parent wakes!
+
+          // 3) Explicit completionPolicy: "auto_wake" still wakes the parent turn after completion!
+          const autoWakeCall = yield* callMcpTool(mainThreadId, "bot_delegate", {
+            agentId: owl.agent.id,
+            task: `Run auto-wake regression sweep ${HOLD}`,
+            mode: "async",
+            completionPolicy: "auto_wake",
+          });
+          assert.isFalse(autoWakeCall.isError, autoWakeCall.text);
+          const autoWakePayload = JSON.parse(autoWakeCall.text) as {
+            readonly taskId: string;
+            readonly childThreadId: ThreadId;
+            readonly workState: string;
+            readonly completionPolicy: string;
+          };
+          assert.equal(autoWakePayload.workState, "working");
+          assert.equal(autoWakePayload.completionPolicy, "auto_wake");
+
+          const autoWakeHeld = yield* eventually(
+            "auto-wake child turn held",
+            Effect.sync(() =>
+              Option.fromUndefinedOr(heldByThread.get(autoWakePayload.childThreadId)),
+            ),
+          );
+
+          // Finish the parent's initial turn first.
           const mainHeld = heldByThread.get(mainThreadId)!;
           heldByThread.delete(mainThreadId);
-          yield* completeTurn(mainHeld, "Waiting for Owl's async report.");
+          yield* completeTurn(mainHeld, "Waiting for Owl's review.");
 
-          heldByThread.delete(asyncPayload.childThreadId);
-          yield* completeTurn(asyncHeld, "Async QA sweep PASS: 0 regressions.");
+          // Complete the default pause_for_user bot first -> parent receives full report on the
+          // subagent projection (`completionWake: "never"`), but does NOT auto-wake!
+          heldByThread.delete(pausedPayload.childThreadId);
+          yield* completeTurn(pausedHeld, "Paused QA report: P0-1 fix title hierarchy.");
+
+          const pausedSubagent = yield* eventually(
+            "paused bot subagent completed with full result",
+            threads.getThreadRecords(mainThreadId, ["subagents"]).pipe(
+              Effect.map((records) => {
+                const matched = records.subagents.find((s) => s.id === pausedPayload.taskId);
+                return matched?.status === "completed" && matched.result !== null
+                  ? Option.some(matched)
+                  : Option.none();
+              }),
+            ),
+          );
+          assert.equal(pausedSubagent.completionWake, "never");
+          assert.equal(pausedSubagent.completionDelivery?.state, "disposed");
+          assert.include(
+            pausedSubagent.result ?? "",
+            "Paused QA report: P0-1 fix title hierarchy.",
+          );
+
+          // Give the orchestrator a brief tick and verify the parent was NOT woken by the paused run.
+          yield* Effect.sleep("120 millis");
+          const turnsBeforeAutoWake = (yield* Ref.get(started)).filter(
+            (t) => t.threadId === mainThreadId,
+          );
+          assert.equal(turnsBeforeAutoWake.length, 1);
+
+          // Now complete the explicit auto_wake bot -> parent wakes with ONLY the auto_wake report!
+          heldByThread.delete(autoWakePayload.childThreadId);
+          yield* completeTurn(autoWakeHeld, "Async QA sweep PASS: 0 regressions.");
 
           const wakeTurn = yield* eventually(
-            "parent woken by async bot_delegate completion",
+            "parent woken by auto_wake bot_delegate completion",
             Ref.get(started).pipe(
               Effect.map((turns) => {
                 const mainTurns = turns.filter((t) => t.threadId === mainThreadId);
@@ -910,6 +973,7 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
             ),
           );
           assert.include(wakeTurn.text, "Async QA sweep PASS: 0 regressions.");
+          assert.notInclude(wakeTurn.text, "Paused QA report: P0-1 fix title hierarchy.");
         }).pipe(Effect.provide(makeTestLayer(started, heldByThread)));
       });
     },
