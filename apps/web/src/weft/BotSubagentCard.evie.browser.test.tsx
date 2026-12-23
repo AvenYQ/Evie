@@ -208,6 +208,7 @@ function makeProjectedSubagent(overrides: {
   readonly status: OrchestrationV2TurnItem["status"];
   readonly runId: RunId | null;
   readonly completionWake?: OrchestrationV2Subagent["completionWake"];
+  readonly completionWakeSuppressed?: OrchestrationV2Subagent["completionWakeSuppressed"];
   readonly result?: string | null;
   readonly childId?: ThreadId;
 }): OrchestrationV2Subagent {
@@ -231,6 +232,9 @@ function makeProjectedSubagent(overrides: {
     title: "帮我审一下这版 PPT 排版",
     model: "gpt-5.4",
     ...(overrides.completionWake === undefined ? {} : { completionWake: overrides.completionWake }),
+    ...(overrides.completionWakeSuppressed === undefined
+      ? {}
+      : { completionWakeSuppressed: overrides.completionWakeSuppressed }),
     status: overrides.status,
     result: overrides.result ?? null,
     startedAt: DateTime.makeUnsafe("2026-12-21T05:10:00.000Z"),
@@ -383,7 +387,7 @@ describe("Bot-backed subagent transparent card, live progress, review gate, and 
           makeProjectedSubagent({
             status: "running",
             runId: null,
-            completionWake: "never",
+            completionWakeSuppressed: true,
           }),
         ],
       },
@@ -484,7 +488,7 @@ describe("Bot-backed subagent transparent card, live progress, review gate, and 
           makeProjectedSubagent({
             status: "completed",
             runId: null,
-            completionWake: "never",
+            completionWakeSuppressed: true,
             result: "第 3 页留白不足，建议将副标题字号从 14pt 提升至 18pt 并收紧行宽。",
           }),
         ],
@@ -627,7 +631,7 @@ describe("Bot-backed subagent transparent card, live progress, review gate, and 
     const pausedAgent = makeProjectedSubagent({
       status: "completed",
       runId: RunId.make("run-main-ppt"),
-      completionWake: "never",
+      completionWakeSuppressed: true,
       result: longReport,
       childId: reviewChildId,
     });
@@ -715,7 +719,7 @@ describe("Bot-backed subagent transparent card, live progress, review gate, and 
     const pausedAgent = makeProjectedSubagent({
       status: "completed",
       runId: RunId.make("run-main-wire"),
-      completionWake: "never",
+      completionWakeSuppressed: true,
       result: wirePreview,
       childId: omittedChildId,
     });

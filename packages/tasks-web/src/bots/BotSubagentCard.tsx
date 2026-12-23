@@ -294,7 +294,7 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
     subagentId,
     bot,
     userDirect,
-    completionWake,
+    completionWakeSuppressed,
     status,
     attention,
     rawTitle,
@@ -323,7 +323,7 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
   const isRunning = ACTIVE_SUBAGENT_STATUSES.has(status);
   const settled = SETTLED_SUBAGENT_STATUSES.has(status);
   const failed = status === "failed";
-  const pausedForReview = userDirect || completionWake === "never";
+  const pausedForReview = userDirect || completionWakeSuppressed === true;
 
   const applyKey = appliedSubagentKey(environmentId, childThreadId, prompt);
   const [appliedKey, setAppliedKey] = useState<string | null>(() =>

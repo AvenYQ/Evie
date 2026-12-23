@@ -190,6 +190,7 @@ export interface ExperimentalWebSubagentCardProps {
   /** True when launched directly by a user's leading `@Bot` (`runId === null`). */
   readonly userDirect: boolean;
   readonly completionWake: OrchestrationV2Subagent["completionWake"] | undefined;
+  readonly completionWakeSuppressed?: OrchestrationV2Subagent["completionWakeSuppressed"];
   readonly status: OrchestrationV2TurnItem["status"];
   readonly attention: string | null;
   readonly title: string;

@@ -1188,58 +1188,102 @@ export const OrchestrationV2SubagentBot = Schema.Struct({
 });
 export type OrchestrationV2SubagentBot = typeof OrchestrationV2SubagentBot.Type;
 
-export const OrchestrationV2Subagent = Schema.Struct({
-  id: NodeId,
-  threadId: ThreadId,
-  runId: Schema.NullOr(RunId),
-  parentNodeId: NodeId,
-  origin: Schema.Literals(["provider_native", "app_owned"]),
-  createdBy: OrchestrationV2Actor,
-  driver: ProviderDriverKind,
-  providerInstanceId: ProviderInstanceId,
-  providerThreadId: Schema.NullOr(ProviderThreadId),
-  childThreadId: Schema.NullOr(ThreadId),
-  remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
-  /** Evie: Bot identity when a subagent is backed by a saved Bot. */
-  bot: Schema.optional(OrchestrationV2SubagentBot),
-  /** The remote run that answered this task, even if other sends joined that run. */
-  remoteResultRunId: Schema.optional(RunId),
-  nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
-  prompt: Schema.String,
-  title: Schema.NullOr(Schema.String),
-  model: Schema.NullOr(Schema.String),
-  modelSelection: Schema.optional(ModelSelection),
-  executedModel: Schema.optional(Schema.String),
-  completionWake: Schema.optional(Schema.Literals(["always", "settled_only", "never"])),
-  completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
-  // The run whose unfinished task was cancelled, committed with its Stop.
-  cancelledRunId: Schema.optional(RunId),
-  status: Schema.Literals([
-    "idle",
-    "pending",
-    "running",
-    "waiting",
-    "completed",
-    "failed",
-    "cancelled",
-    "interrupted",
-  ]),
-  /**
-   * An `idle` provider-native child that is still alive and waits to be woken, such as an
-   * Antigravity swarm worker on `swarm_wait`. It stays `idle` so it holds neither its run nor its
-   * thread open; clients show it as waiting.
-   */
-  parked: Schema.optional(Schema.Literal(true)),
-  progress: Schema.optional(Schema.String),
-  workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
-  result: Schema.NullOr(Schema.String),
-  startedAt: Schema.NullOr(Schema.DateTimeUtc),
-  completedAt: Schema.NullOr(Schema.DateTimeUtc),
-  updatedAt: Schema.DateTimeUtc,
-  /** Omitted or preview-compacted on the wire by body deduplication or `compactItemBodies` (non-failed settled records); a matching `subagent` turn item can fetch full detail via `getTurnItem`. */
-  promptOmitted: DedupedBodyMarker,
-  resultOmitted: DedupedBodyMarker,
+export const OrchestrationV2SubagentCompletionWake = Schema.Literals(["always", "settled_only"]);
+export type OrchestrationV2SubagentCompletionWake =
+  typeof OrchestrationV2SubagentCompletionWake.Type;
+
+const LegacyOrchestrationV2SubagentCompletionWake = Schema.Literals([
+  "always",
+  "settled_only",
+  "never",
+]);
+
+function subagentFields<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
+  return {
+    id: NodeId,
+    threadId: ThreadId,
+    runId: Schema.NullOr(RunId),
+    parentNodeId: NodeId,
+    origin: Schema.Literals(["provider_native", "app_owned"]),
+    createdBy: OrchestrationV2Actor,
+    driver: ProviderDriverKind,
+    providerInstanceId: ProviderInstanceId,
+    providerThreadId: Schema.NullOr(ProviderThreadId),
+    childThreadId: Schema.NullOr(ThreadId),
+    remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+    /** Evie: Bot identity when a subagent is backed by a saved Bot. */
+    bot: Schema.optional(OrchestrationV2SubagentBot),
+    /** The remote run that answered this task, even if other sends joined that run. */
+    remoteResultRunId: Schema.optional(RunId),
+    nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
+    prompt: Schema.String,
+    title: Schema.NullOr(Schema.String),
+    model: Schema.NullOr(Schema.String),
+    modelSelection: Schema.optional(ModelSelection),
+    executedModel: Schema.optional(Schema.String),
+    completionWake: Schema.optional(OrchestrationV2SubagentCompletionWake),
+    /**
+     * Evie: true when completion must not auto-wake the parent run (e.g. pause-for-user review gate
+     * or user-direct `@Bot` subagents). A flag, not a `completionWake` literal, so official clients
+     * that strictly decode `"always" | "settled_only"` still decode the subagent.
+     */
+    completionWakeSuppressed: Schema.optional(Schema.Literal(true)),
+    completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
+    // The run whose unfinished task was cancelled, committed with its Stop.
+    cancelledRunId: Schema.optional(RunId),
+    status: Schema.Literals([
+      "idle",
+      "pending",
+      "running",
+      "waiting",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted",
+    ]),
+    /**
+     * An `idle` provider-native child that is still alive and waits to be woken, such as an
+     * Antigravity swarm worker on `swarm_wait`. It stays `idle` so it holds neither its run nor its
+     * thread open; clients show it as waiting.
+     */
+    parked: Schema.optional(Schema.Literal(true)),
+    progress: Schema.optional(Schema.String),
+    workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
+    result: Schema.NullOr(Schema.String),
+    startedAt: Schema.NullOr(timestamp),
+    completedAt: Schema.NullOr(timestamp),
+    updatedAt: timestamp,
+    /** Omitted or preview-compacted on the wire by body deduplication or `compactItemBodies` (non-failed settled records); a matching `subagent` turn item can fetch full detail via `getTurnItem`. */
+    promptOmitted: DedupedBodyMarker,
+    resultOmitted: DedupedBodyMarker,
+  } as const;
+}
+
+const OrchestrationV2SubagentWire = Schema.Struct(subagentFields(Schema.DateTimeUtc));
+const OrchestrationV2SubagentLegacy = Schema.Struct({
+  ...subagentFields(Schema.DateTimeUtc),
+  completionWake: Schema.optional(LegacyOrchestrationV2SubagentCompletionWake),
 });
+
+function normalizeLegacySubagentCompletionWake(
+  row: typeof OrchestrationV2SubagentLegacy.Type,
+): typeof OrchestrationV2SubagentWire.Type {
+  const { completionWake, ...rest } = row;
+  if (completionWake === "never") {
+    return { ...rest, completionWakeSuppressed: true };
+  }
+  if (completionWake === undefined) {
+    return rest;
+  }
+  return { ...rest, completionWake };
+}
+
+export const OrchestrationV2Subagent = OrchestrationV2SubagentLegacy.pipe(
+  Schema.decodeTo(Schema.toType(OrchestrationV2SubagentWire), {
+    decode: SchemaGetter.transform(normalizeLegacySubagentCompletionWake),
+    encode: SchemaGetter.passthrough(),
+  }),
+);
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
 
 /** The status to show for a subagent: a parked child reads as waiting, not as finished. */
@@ -3228,12 +3272,18 @@ export const OrchestrationV2ExecutionNodeJson = OrchestrationV2ExecutionNode.map
 );
 export type OrchestrationV2ExecutionNodeJson = typeof OrchestrationV2ExecutionNodeJson.Type;
 
-export const OrchestrationV2SubagentJson = OrchestrationV2Subagent.mapFields((fields) => ({
-  ...fields,
-  startedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-  completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-  updatedAt: Schema.DateTimeUtcFromString,
-}));
+const OrchestrationV2SubagentJsonWire = Schema.Struct(subagentFields(Schema.DateTimeUtcFromString));
+const OrchestrationV2SubagentJsonLegacy = Schema.Struct({
+  ...subagentFields(Schema.DateTimeUtcFromString),
+  completionWake: Schema.optional(LegacyOrchestrationV2SubagentCompletionWake),
+});
+
+export const OrchestrationV2SubagentJson = OrchestrationV2SubagentJsonLegacy.pipe(
+  Schema.decodeTo(Schema.toType(OrchestrationV2SubagentJsonWire), {
+    decode: SchemaGetter.transform(normalizeLegacySubagentCompletionWake),
+    encode: SchemaGetter.passthrough(),
+  }),
+);
 export type OrchestrationV2SubagentJson = typeof OrchestrationV2SubagentJson.Type;
 
 export const OrchestrationV2CheckpointScopeJson = OrchestrationV2CheckpointScope.mapFields(

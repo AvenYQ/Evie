@@ -67,7 +67,6 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   GuestShareId,
-  ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
 } from "@t3tools/contracts";
@@ -101,6 +100,7 @@ import {
   CheckpointId,
   EnvironmentId,
   ThreadId,
+  ProviderThreadId,
   TurnItemId,
   NodeId,
   ProjectId,
@@ -414,12 +414,10 @@ export interface ProjectionCheckpointRefresh {
   }>;
 }
 
-const ProjectionRoutableSubagentSchema = OrchestrationV2SubagentJsonSchema.mapFields(
-  ({ childThreadId, providerThreadId }) => ({
-    childThreadId,
-    providerThreadId,
-  }),
-);
+const ProjectionRoutableSubagentSchema = Schema.Struct({
+  childThreadId: Schema.NullOr(ThreadId),
+  providerThreadId: Schema.NullOr(ProviderThreadId),
+});
 export type ProjectionRoutableSubagent = typeof ProjectionRoutableSubagentSchema.Type;
 const decodeRoutableSubagents = Schema.decodeUnknownEffect(
   Schema.Array(ProjectionRoutableSubagentSchema),
@@ -1959,7 +1957,7 @@ const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
 const decodeNodePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema),
 );
-const decodeSubagentPayload = Schema.decodeUnknownEffect(
+export const decodeSubagentPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
 );
 const decodeProviderSessionPayload = Schema.decodeUnknownEffect(

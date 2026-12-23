@@ -1048,12 +1048,19 @@ const layerBase: Layer.Layer<
       readStoredPayload: Effect.Effect<ReadonlyArray<{ readonly payload_json: string }>, E>,
       expectedJson: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      canonicalizeStored?: (stored: string) => Effect.Effect<string>,
     ) =>
       commitThenPublish(
         projectedThreadIds(events),
         Effect.gen(function* () {
           const rows = yield* readStoredPayload;
-          if (rows[0]?.payload_json !== expectedJson) {
+          const stored = rows[0]?.payload_json;
+          const matches =
+            stored === expectedJson ||
+            (stored !== undefined &&
+              canonicalizeStored !== undefined &&
+              (yield* canonicalizeStored(stored)) === expectedJson);
+          if (!matches) {
             return {
               committed: false as const,
               storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -1128,6 +1135,14 @@ const layerBase: Layer.Layer<
         `,
         expectedJson,
         input.events,
+        (stored) =>
+          // Legacy Evie rows persisted `"completionWake":"never"` before migrating to `completionWakeSuppressed: true`.
+          stored.includes('"never"')
+            ? ProjectionStore.decodeSubagentPayload(stored).pipe(
+                Effect.flatMap(ProjectionStore.encodeSubagentPayload),
+                Effect.orElseSucceed(() => stored),
+              )
+            : Effect.succeed(stored),
       );
     });
 

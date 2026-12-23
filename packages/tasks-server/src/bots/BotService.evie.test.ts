@@ -945,7 +945,8 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
               }),
             ),
           );
-          assert.equal(pausedSubagent.completionWake, "never");
+          assert.equal(pausedSubagent.completionWake, undefined);
+          assert.equal(pausedSubagent.completionWakeSuppressed, true);
           assert.equal(pausedSubagent.completionDelivery?.state, "disposed");
           assert.include(
             pausedSubagent.result ?? "",

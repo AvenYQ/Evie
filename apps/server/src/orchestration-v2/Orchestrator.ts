@@ -2612,7 +2612,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 task.runId === parentRun.id &&
                 task.completionDelivery?.state === "pending" &&
                 isTerminalDelegatedTaskStatus(task.status) &&
-                task.completionWake !== "never" &&
+                task.completionWakeSuppressed !== true &&
                 (!parentIsLive || task.completionWake === "always"),
             )
             .map((task) => task.id)
@@ -11811,7 +11811,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         title: command.title ?? null,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
-        ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(command.completionWake === "never"
+          ? { completionWakeSuppressed: true as const }
+          : command.completionWake === undefined
+            ? {}
+            : { completionWake: command.completionWake }),
         ...(parentRun === undefined || command.completionWake === "never"
           ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
           : {}),
@@ -12497,7 +12501,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         title: command.title ?? null,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
-        ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(command.completionWake === "never"
+          ? { completionWakeSuppressed: true as const }
+          : command.completionWake === undefined
+            ? {}
+            : { completionWake: command.completionWake }),
         status,
         result: null,
         startedAt: now,
@@ -12894,7 +12902,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Delegated task ${command.taskId} is not an app-owned task of thread ${command.parentThreadId}.`,
       });
     }
-    if (task.completionWake === command.completionWake) {
+    const currentCompletionWake =
+      task.completionWakeSuppressed === true ? "never" : task.completionWake;
+    if (currentCompletionWake === command.completionWake) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -12903,9 +12913,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const {
+      completionWake: _previousCompletionWake,
+      completionWakeSuppressed: _previousCompletionWakeSuppressed,
+      ...taskWithoutWake
+    } = task;
     const updatedTask: OrchestrationV2Subagent = {
-      ...task,
-      completionWake: command.completionWake,
+      ...taskWithoutWake,
+      ...(command.completionWake === "never"
+        ? { completionWakeSuppressed: true as const }
+        : { completionWake: command.completionWake }),
       updatedAt: now,
     };
     // Finalization already offered for ended parent runs; another offer would duplicate the wake.
@@ -17657,7 +17674,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const cohort = input.parentRun?.delegatedCompletion;
     if (
       input.parentRun === undefined ||
-      input.task.completionWake === "never" ||
+      input.task.completionWakeSuppressed === true ||
       input.parentProjection.thread.archivedAt !== null ||
       input.parentProjection.thread.deletedAt !== null ||
       (cohort !== undefined && cohort.disposition !== "open")

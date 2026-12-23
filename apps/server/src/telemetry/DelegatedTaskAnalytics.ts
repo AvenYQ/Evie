@@ -66,7 +66,11 @@ const make = Effect.gen(function* () {
         targetProvider: child.provider,
         ...(child.model === undefined ? {} : { targetModel: child.model }),
         ...(cross === undefined ? {} : { crossProvider: cross }),
-        ...(task.completionWake === undefined ? {} : { completionWake: task.completionWake }),
+        ...(task.completionWakeSuppressed === true
+          ? { completionWake: "never" as const }
+          : task.completionWake === undefined
+            ? {}
+            : { completionWake: task.completionWake }),
         ...(durationSeconds === undefined ? {} : { durationSeconds }),
       });
       // Only after recording: a failed lookup leaves the next final update to report it.

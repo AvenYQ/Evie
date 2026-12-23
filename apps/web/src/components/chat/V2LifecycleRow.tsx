@@ -804,6 +804,7 @@ function SubagentTimelineLink(props: {
         bot={bot}
         userDirect={parentRunId === null}
         completionWake={agent?.completionWake}
+        completionWakeSuppressed={agent?.completionWakeSuppressed}
         status={liveStatus}
         attention={attention}
         title={displayTitle}
