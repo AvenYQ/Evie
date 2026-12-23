@@ -334,6 +334,7 @@ function RecipientMenuHarness({
   return (
     <ComposerCommandMenu
       listId="test-recipient-menu"
+      composerFormRef={{ current: null }}
       items={items}
       resolvedTheme="light"
       isLoading={false}
@@ -341,6 +342,7 @@ function RecipientMenuHarness({
       activeItemId={items[0]?.id ?? null}
       onHighlightedItemChange={() => {}}
       onSelect={() => {}}
+      onDismiss={() => {}}
     />
   );
 }

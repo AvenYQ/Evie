@@ -85,7 +85,7 @@ import {
   TooltipTrigger,
 } from "../../../../apps/web/src/components/ui/tooltip.tsx";
 import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
-import { formatRelativeTimeLabel } from "../../../../apps/web/src/timestampFormat.ts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { cn, randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
@@ -660,6 +660,7 @@ function OverviewTab({
   ) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const client = readTasksWebClient(environmentId);
   const canAssign = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.assign);
@@ -897,7 +898,7 @@ function OverviewTab({
                   </span>
                   {item.updatedAt ? (
                     <span className="shrink-0 text-[10.5px] text-muted-foreground">
-                      {formatRelativeTimeLabel(item.updatedAt)}
+                      {formatRelativeTimeLabel(item.updatedAt, m)}
                     </span>
                   ) : null}
                 </button>
@@ -1345,6 +1346,7 @@ function TasksAndRoutinesTab({
   readonly onReloadTasks: () => Promise<void>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const environment = useEnvironment(environmentId);
   const client = readTasksWebClient(environmentId);
@@ -1765,7 +1767,7 @@ function TasksAndRoutinesTab({
                             #{tag}
                           </span>
                         ))}
-                        <span>{formatRelativeTimeLabel(task.updatedAt)}</span>
+                        <span>{formatRelativeTimeLabel(task.updatedAt, m)}</span>
                       </div>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5">
@@ -2073,7 +2075,7 @@ function TasksAndRoutinesTab({
                 <div className="flex items-center justify-between pt-0.5">
                   <span className="text-[10.5px] text-muted-foreground">
                     {task.lastRunAt
-                      ? gt`Last ran ${{ time: formatRelativeTimeLabel(task.lastRunAt) }}`
+                      ? gt`Last ran ${{ time: formatRelativeTimeLabel(task.lastRunAt, m) }}`
                       : gt`Never ran yet`}
                   </span>
                   <div className="flex items-center gap-1">
@@ -2194,7 +2196,7 @@ function TasksAndRoutinesTab({
                         </span>
                       </span>
                       <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
-                        <span>{formatRelativeTimeLabel(run.startedAt)}</span>
+                        <span>{formatRelativeTimeLabel(run.startedAt, m)}</span>
                         <ExternalLinkIcon className="size-3" />
                       </span>
                     </button>
@@ -2562,6 +2564,7 @@ function EditableMemoryCard({
   readonly onDelete: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [draft, setDraft] = useState<string | null>(null);
   const openRef = useRef(false);
   const editing = draft !== null;
@@ -2633,7 +2636,9 @@ function EditableMemoryCard({
             <span>{gt`Learned`}</span>
           )}
           <span>
-            {editing ? gt`Enter to save · Esc to cancel` : formatRelativeTimeLabel(entry.updatedAt)}
+            {editing
+              ? gt`Enter to save · Esc to cancel`
+              : formatRelativeTimeLabel(entry.updatedAt, m)}
           </span>
         </div>
       </div>

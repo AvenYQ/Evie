@@ -362,7 +362,6 @@ describe("Evie sidebar sections", () => {
     );
     vi.mocked(useEnvironments).mockReturnValue({
       isReady: true,
-      networkStatus: "online",
       environments: [
         {
           environmentId: mini,
@@ -478,7 +477,6 @@ describe("Evie sidebar sections", () => {
     );
     vi.mocked(useEnvironments).mockReturnValue({
       isReady: true,
-      networkStatus: "online",
       environments: [
         {
           environmentId: mini,
@@ -783,7 +781,6 @@ describe("Evie sidebar sections", () => {
     );
     vi.mocked(useEnvironments).mockReturnValue({
       isReady: true,
-      networkStatus: "online",
       environments: [
         {
           environmentId: mbp,

@@ -350,7 +350,7 @@ export const IDENTITY_SCAN_ROOTS: ReadonlyArray<string> = [
 /** 允许名单：每条都要写清为什么保留官方值，审阅时能一眼判断。 */
 export const IDENTITY_EXEMPTIONS: ReadonlyArray<IdentityExemption> = [
   {
-    path: /^apps\/server\/src\/device\/sshDeviceScript\.ts$/,
+    path: /^apps\/server\/src\/device\/(?:sshDeviceScript\.ts|sshDevice\.raw\.cjs)$/,
     rule: "official-home",
     pattern: /\.t3/,
     reason:
