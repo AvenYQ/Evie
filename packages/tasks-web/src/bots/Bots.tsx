@@ -1074,7 +1074,7 @@ function PinnedBotTile(props: {
             glow.pulse && "animate-pulse motion-reduce:animate-none",
           )}
         />
-        <div className="relative">
+        <div className="relative inline-flex">
           <BotAvatar
             botId={props.bot.agent.id}
             appearance={props.bot.appearance}
@@ -1087,7 +1087,8 @@ function PinnedBotTile(props: {
             <span
               aria-hidden
               className={cn(
-                "absolute right-0.5 bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar",
+                "absolute right-0.5 bottom-0.5 size-2.5 rounded-full ring-2",
+                props.active ? "ring-sidebar-row-active" : "ring-sidebar",
                 dotClass,
               )}
             />
@@ -1752,7 +1753,7 @@ export function BotRow({
                 : "opacity-0 group-hover/sidebar-row:opacity-40",
           )}
         />
-        <div className="relative">
+        <div className="relative flex size-[26px] items-center justify-center">
           <BotAvatar
             botId={bot.agent.id}
             appearance={bot.appearance}
@@ -1766,7 +1767,8 @@ export function BotRow({
               aria-hidden
               data-evie-bot-row-dot={status.label?.kind}
               className={cn(
-                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-[1.5px] ring-sidebar",
+                "absolute right-0 bottom-0 size-[7px] rounded-full ring-[1.5px]",
+                active ? "ring-sidebar-row-active" : "ring-sidebar",
                 dotClass,
               )}
             />

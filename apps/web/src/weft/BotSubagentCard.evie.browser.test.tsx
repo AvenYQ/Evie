@@ -19,6 +19,7 @@ import {
 import { TaskAgentId, type Bot, type BotMemoryProposal } from "@t3tools/tasks-contracts/v1";
 import { BotCockpitContent, invalidateBotMemoryCache } from "@t3tools/tasks-web/botInspector";
 import {
+  BotRow,
   botComposerRecipients,
   resetBotAvatarProximityForTests,
   resetBotsStoreForTests,
@@ -916,5 +917,58 @@ describe("Bot-backed subagent transparent card, live progress, review gate, and 
       ).toHaveLength(0);
       expect(timelineHost().textContent ?? "").not.toContain("陈旧提案 C");
     });
+  });
+
+  it("keeps the sidebar BotRow working status dot tightly inside the avatar and clear of the row border", async () => {
+    const scope = setupBotSubagentTestScope([]);
+    using _cleanup = scope.stack;
+    const workingBot: Bot = {
+      ...scope.bots[0]!,
+      agent: {
+        ...scope.bots[0]!.agent,
+        name: "材料把关·小企鹅",
+      },
+      latestTaskRun: {
+        threadId: childThreadId,
+        status: "running",
+        completedAt: null,
+      },
+    };
+
+    await using screen = await render(
+      <TooltipProvider delay={0}>
+        <div className="w-[260px] bg-sidebar p-2 text-sidebar-foreground">
+          <BotRow
+            environmentId={envId}
+            bot={workingBot}
+            active
+            onOpen={() => {}}
+            onSettings={() => {}}
+          />
+        </div>
+      </TooltipProvider>,
+      { locale: "zh", router: `/${envId}/${parentThreadId}` },
+    );
+
+    await vi.waitFor(() => {
+      const dot = screen.container.querySelector<HTMLElement>('[data-evie-bot-row-dot="working"]');
+      expect(dot).not.toBeNull();
+    });
+
+    const row = screen.container.querySelector<HTMLElement>('[data-testid="sidebar-bot-row"]')!;
+    const avatar = row.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    const dot = row.querySelector<HTMLElement>('[data-evie-bot-row-dot="working"]')!;
+    const rowRect = row.getBoundingClientRect();
+    const avatarRect = avatar.getBoundingClientRect();
+    const dotRect = dot.getBoundingClientRect();
+    const wrapperRect = dot.parentElement!.getBoundingClientRect();
+
+    // Wrapper must match the 26x26 avatar without inline-baseline descender bloat.
+    expect(wrapperRect.height).toBeLessThanOrEqual(27);
+    // Dot stays tucked against the avatar corner with >=4px clearance above the row's bottom edge
+    // so its 1.5px ring never touches or clips the row boundary.
+    expect(dotRect.bottom).toBeLessThanOrEqual(avatarRect.bottom + 0.5);
+    expect(dotRect.bottom).toBeLessThanOrEqual(rowRect.bottom - 4);
+    expect(dotRect.top).toBeGreaterThanOrEqual(rowRect.top + 3);
   });
 });
