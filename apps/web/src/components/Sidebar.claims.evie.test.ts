@@ -23,7 +23,7 @@ function partition(
     threads: [],
     scopedProjectKeys: null,
     delegatedUnderParent: new Set(),
-    serverConfigs: new Map(),
+    serverConfigs: new Set(),
     connectedEnvironmentIds: [],
     optimisticDrop: null,
     workingShelfEnabled: false,
