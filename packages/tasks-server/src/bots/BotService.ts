@@ -23,10 +23,16 @@ import {
   BotAvatarEngineId,
   BotCancelDelegateInput,
   type BotCancelDelegateResult,
+  type BotConsultInput,
+  type BotConsultResult,
   BotDelegateInput,
   type BotDelegateResult,
   BotListSubagentsInput,
   type BotListSubagentsResult,
+  type BotMemoryAuditInput,
+  type BotMemoryAuditResult,
+  type BotMemorySearchInput,
+  type BotMemorySearchResult,
   type BotSubagentRunSummary,
   BotPortraitId,
   type BotMemoryMode,
@@ -49,6 +55,7 @@ import {
   type Task,
   type TaskAgent,
 } from "@t3tools/tasks-contracts/v1";
+import { verifyQuoteInSourceText } from "@t3tools/shared/evieAssistContracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -81,6 +88,12 @@ import {
 } from "../../../../apps/server/src/extensionApi.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
 import { startsForTask, TaskAgentService } from "../agents/TaskAgentService.ts";
+import {
+  findDuplicateMemoryClusters,
+  searchBotMemories,
+  selectRelevantBotMemories,
+} from "./BotMemorySearch.ts";
+import { BotVoiceService } from "./BotVoiceService.ts";
 import type {
   TurnContext,
   TurnContextInput,
@@ -320,7 +333,10 @@ export class BotService extends Context.Service<
     ) => Effect.Effect<void, TaskError>;
     /** A memory a background task run suggests; it stays out of context until accepted. */
     readonly propose: (
-      input: BotMemoryWriteInput & { readonly runId: string },
+      input: BotMemoryWriteInput & {
+        readonly runId: string;
+        readonly sourceThreadId?: ThreadId | undefined;
+      },
     ) => Effect.Effect<BotMemoryProposal | null, TaskError>;
     readonly proposals: (
       agentId: TaskAgentId,
@@ -330,6 +346,16 @@ export class BotService extends Context.Service<
       id: string,
     ) => Effect.Effect<BotMemory, TaskError>;
     readonly rejectProposal: (agentId: TaskAgentId, id: string) => Effect.Effect<void, TaskError>;
+    /** Searches all memories of a bot (including entries beyond the 12k active budget). */
+    readonly searchMemory: (
+      input: BotMemorySearchInput,
+    ) => Effect.Effect<BotMemorySearchResult, TaskError>;
+    /** Finds overlapping memories and optionally emits reversible merge proposals. */
+    readonly auditMemory: (
+      input: BotMemoryAuditInput,
+    ) => Effect.Effect<BotMemoryAuditResult, TaskError>;
+    /** Fast single-turn, tool-less consultation with a bot without spawning a thread. */
+    readonly consult: (input: BotConsultInput) => Effect.Effect<BotConsultResult, TaskError>;
     readonly context: (
       input: TurnContextInput,
     ) => Effect.Effect<TurnContext, TaskError | TurnContextRefusal>;
@@ -553,7 +579,8 @@ const make = Effect.gen(function* () {
   const proposals = Effect.fn("BotService.proposals")(function* (agentId: TaskAgentId) {
     yield* get(agentId);
     return yield* sql`SELECT id, agent_id AS "agentId", project_id AS "projectId", text, source,
-      created_at AS "createdAt", updated_at AS "updatedAt", target_id AS "targetId" FROM bot_memories
+      created_at AS "createdAt", updated_at AS "updatedAt", target_id AS "targetId",
+      reason, quote, source_message_id AS "sourceMessageId" FROM bot_memories
       WHERE agent_id = ${agentId} AND status = 'proposed'
       ORDER BY updated_at DESC, id ASC LIMIT ${MEMORY_LIMIT}`.pipe(Effect.flatMap(decodeProposals));
   });
@@ -693,12 +720,30 @@ const make = Effect.gen(function* () {
     } satisfies MemoryPage;
   });
   const propose = Effect.fn("BotService.propose")(function* (
-    input: BotMemoryWriteInput & { readonly runId: string },
+    input: BotMemoryWriteInput & {
+      readonly runId: string;
+      readonly sourceThreadId?: ThreadId | undefined;
+    },
   ) {
     const bot = yield* get(input.agentId);
     const parsed = yield* decodeMemoryWrite(input);
     if (parsed.projectId !== null && parsed.projectId !== bot.projectId) {
       return yield* memoryProjectUnavailable(bot);
+    }
+    const reason = parsed.reason?.trim() || null;
+    const quote = parsed.quote?.trim() || null;
+    const sourceMessageId = parsed.sourceMessageId?.trim() || null;
+    if (quote !== null && sourceMessageId !== null && input.sourceThreadId !== undefined) {
+      const messages = yield* threads
+        .getMessagesById(input.sourceThreadId, [MessageId.make(sourceMessageId)])
+        .pipe(Effect.orElseSucceed(() => new Map()));
+      const sourceMsg = messages.get(MessageId.make(sourceMessageId));
+      if (!sourceMsg || !verifyQuoteInSourceText(quote, sourceMsg.text)) {
+        return yield* fail(
+          "The cited quote could not be verified as a substring of the referenced source message.",
+          "bot_memory_quote_unverified",
+        );
+      }
     }
     // One proposal per run and memory id, so a retried call updates it instead of piling up.
     const id = `proposal:${input.runId}:${parsed.id}`;
@@ -706,10 +751,11 @@ const make = Effect.gen(function* () {
     if (!pending.some((entry) => entry.id === id) && pending.length >= MEMORY_LIMIT)
       return yield* fail("Too many memory suggestions are waiting for review (200).");
     const at = yield* now;
-    yield* sql`INSERT INTO bot_memories (agent_id, id, project_id, text, source, created_at, updated_at, status, target_id)
-      VALUES (${input.agentId}, ${id}, ${parsed.projectId}, ${parsed.text}, ${parsed.source}, ${at}, ${at}, 'proposed', ${parsed.id})
+    yield* sql`INSERT INTO bot_memories (agent_id, id, project_id, text, source, created_at, updated_at, status, target_id, reason, quote, source_message_id)
+      VALUES (${input.agentId}, ${id}, ${parsed.projectId}, ${parsed.text}, ${parsed.source}, ${at}, ${at}, 'proposed', ${parsed.id}, ${reason}, ${quote}, ${sourceMessageId})
       ON CONFLICT(agent_id, id) DO UPDATE SET project_id = excluded.project_id, text = excluded.text,
-      updated_at = excluded.updated_at
+      updated_at = excluded.updated_at, reason = excluded.reason, quote = excluded.quote,
+      source_message_id = excluded.source_message_id
       WHERE bot_memories.status = 'proposed'`;
     return (yield* proposals(input.agentId)).find((entry) => entry.id === id) ?? null;
   });
@@ -2976,6 +3022,89 @@ const make = Effect.gen(function* () {
         name: Option.isSome(agent) ? agent.value.name : agentId,
         memories: count?.count ?? 0,
       };
+    }, Effect.mapError(asError)),
+    searchMemory: Effect.fn("BotService.searchMemory")(function* (input: BotMemorySearchInput) {
+      const entries = yield* memory(input.agentId);
+      return searchBotMemories({
+        memories: entries,
+        query: input.query,
+        onlyOutOfContext: input.onlyOutOfContext,
+        limit: input.limit,
+      });
+    }, Effect.mapError(asError)),
+    auditMemory: Effect.fn("BotService.auditMemory")(function* (input: BotMemoryAuditInput) {
+      const entries = yield* memory(input.agentId);
+      const audit = findDuplicateMemoryClusters(entries);
+      let proposalsCreated = 0;
+      if (input.proposeMerges === true) {
+        const runStamp = `audit-${(yield* now).slice(0, 10)}`;
+        for (const cluster of audit.clusters) {
+          const created = yield* propose({
+            agentId: input.agentId,
+            id: cluster.keepId,
+            projectId: null,
+            text: cluster.mergedPreview,
+            source: `memory-audit:${runStamp}`,
+            reason: `Suggested consolidation of ${cluster.duplicateIds.length} overlapping entries (${Math.round(cluster.similarity * 100)}% overlap): ${cluster.duplicateIds.join(", ")}`,
+            runId: runStamp,
+          }).pipe(Effect.orElseSucceed(() => null));
+          if (created !== null) proposalsCreated += 1;
+        }
+      }
+      return { ...audit, proposalsCreated } satisfies BotMemoryAuditResult;
+    }, Effect.mapError(asError)),
+    consult: Effect.fn("BotService.consult")(function* (input: BotConsultInput) {
+      const voiceOpt = yield* Effect.serviceOption(BotVoiceService);
+      if (Option.isNone(voiceOpt)) {
+        return yield* fail(
+          "Bot consultation voice service is unavailable in this server runtime.",
+          "bot_voice_unavailable",
+        );
+      }
+      const bot = yield* get(input.agentId);
+      const allMemories = bot.memoryMode === "agent" ? [] : yield* memory(bot.agent.id);
+      const pickedMemories = selectRelevantBotMemories({
+        memories: allMemories,
+        query: `${input.question}\n${input.contextSummary ?? ""}`,
+        maxBotChars: 4_000,
+      });
+      const memoryLines =
+        pickedMemories.length > 0
+          ? [
+              "<bot_memories>",
+              ...pickedMemories.map(
+                (entry) => `- [${entry.owner ?? "bot"}] (${entry.id}): ${entry.text}`,
+              ),
+              "</bot_memories>",
+            ].join("\n")
+          : "";
+      const systemPrompt = [
+        `You are ${bot.agent.name} (${bot.agent.id}), answering a quick 1-turn peer consultation.`,
+        "You have NO tools in this consultation. Answer directly, concisely, and in character based on your expertise and memories. Match the question's language.",
+        bot.agent.config.instructions
+          ? `\n<instructions>\n${bot.agent.config.instructions}\n</instructions>`
+          : "",
+        memoryLines,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const userPrompt = input.contextSummary?.trim()
+        ? `Context:\n${input.contextSummary.trim()}\n\nQuestion:\n${input.question.trim()}`
+        : input.question.trim();
+
+      const spoken = yield* voiceOpt.value.speak({
+        bot,
+        systemPrompt,
+        userPrompt,
+        timeoutMs: 20_000,
+      });
+      return {
+        agentId: bot.agent.id,
+        botName: bot.agent.name,
+        reply: spoken.text,
+        model: spoken.model,
+        durationMs: spoken.durationMs,
+      } satisfies BotConsultResult;
     }, Effect.mapError(asError)),
     assign,
     extract: Effect.fn("BotService.extract")(

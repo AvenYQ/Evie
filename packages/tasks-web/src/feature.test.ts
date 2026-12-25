@@ -11,6 +11,8 @@ describe("TASKS_WEB_FEATURE (Evie Bots UI registration)", () => {
       "/workers",
       "/agents",
       "/bots",
+      "/rooms",
+      "/prompt-apps",
     ]);
     expect(
       (feature.rightPanelSurfaces ?? []).map((surface) => [surface.id, surface.shortcut]),

@@ -57,8 +57,11 @@ import {
   addOverviewTriageRule,
   clearManualThreadPriority,
   setManualThreadPriority,
+  syncOverviewTriageWithServer,
   useOverviewTriageState,
 } from "./overviewTriageStore";
+import { computeAwayRecap, type AwayRecapSnapshot } from "./overviewAwayRecap.logic";
+import { SnapShotsTipCard } from "./SnapShotsTipCard";
 import { useSidebarDeviceSplit, type SidebarDeviceConnectionStatus } from "./sidebarDeviceSplit";
 import { useOverviewAutoTriage } from "./useOverviewAutoTriage";
 import {
@@ -649,6 +652,12 @@ export default function WorkspaceOverviewPage() {
 
   const [layout, setLayout] = useState<OverviewLayoutMode>(readInitialLayoutMode);
   const [stageMode, setStageMode] = useState<OverviewStageViewMode>(readInitialStageMode);
+  const [awayRecap, setAwayRecap] = useState<AwayRecapSnapshot | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs triage memory with SQLite backend on mount.
+  useEffect(() => {
+    void syncOverviewTriageWithServer();
+  }, []);
   const [lastQueueLayout, setLastQueueLayout] = useState<"split" | "stream">(() => {
     const initial = readInitialLayoutMode();
     return initial === "stream" ? "stream" : "split";
@@ -794,6 +803,29 @@ export default function WorkspaceOverviewPage() {
   };
 
   const visibleQueueItems = snapshot.orderedQueueItems;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks browser tab visibility transitions to surface a zero-LLM Away Recap banner when returning after >= 5 minutes.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let hiddenAtMs: number | null = null;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAtMs = Date.now();
+      } else if (document.visibilityState === "visible" && hiddenAtMs !== null) {
+        const recap = computeAwayRecap({
+          lastActiveAtMs: hiddenAtMs,
+          returnedAtMs: Date.now(),
+          attentionCount: snapshot.counts.attention,
+          doneCount: snapshot.counts.unread,
+          workingCount: snapshot.counts.working,
+        });
+        hiddenAtMs = null;
+        if (recap) setAwayRecap(recap);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [snapshot.counts.attention, snapshot.counts.unread, snapshot.counts.working]);
 
   const effectiveSelection: OverviewSelectionState | null =
     selection ?? (activeStageKey !== null ? { key: activeStageKey, followAttention: false } : null);
@@ -1438,6 +1470,33 @@ export default function WorkspaceOverviewPage() {
               ) : null}
             </div>
           ) : null}
+
+          <div className="flex flex-col gap-1.5 px-3 pt-2 empty:hidden">
+            {awayRecap ? (
+              <div
+                data-testid="evie-away-recap-banner"
+                className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/40 px-3.5 py-2 text-xs text-foreground"
+              >
+                <span className="truncate font-medium">
+                  {t.overviewAwaySummary(
+                    awayRecap.awayMinutes,
+                    awayRecap.attentionCount,
+                    awayRecap.doneCount,
+                    awayRecap.workingCount,
+                  )}
+                </span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={t.overviewAwayDismiss}
+                  onClick={() => setAwayRecap(null)}
+                >
+                  <XIcon className="size-3.5" aria-hidden />
+                </Button>
+              </div>
+            ) : null}
+            <SnapShotsTipCard />
+          </div>
 
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             {isQueueEmpty ? (

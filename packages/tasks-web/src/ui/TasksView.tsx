@@ -118,6 +118,7 @@ import {
 import { DetailAutocompleteInput } from "./DetailAutocompleteInput.tsx";
 import { pickerProjectFor, pickerProjects, sameProjectGroup } from "./taskProjects.ts";
 import { ListEmptyState } from "./ListEmptyState.tsx";
+import { TasksBoardModeSwitch, TasksKanbanView } from "./TasksKanbanView.tsx";
 import { useTaskArrivals } from "./taskArrivals.ts";
 import "./taskArrival.css";
 import { plainErrorSentence } from "@t3tools/client-runtime/errors";
@@ -501,6 +502,7 @@ export function TasksView(props: TasksViewProps) {
   const gt = useGT();
   const m = useMessages();
   const [createModeOpen, setCreateModeOpen] = useState(false);
+  const [boardViewMode, setBoardViewMode] = useState<"list" | "kanban">("list");
   const [detailRuns, setDetailRuns] = useState<readonly ScopedTaskAgentRun[]>([]);
   const [detailRunsStatus, setDetailRunsStatus] = useState<"idle" | "loading" | "ready" | "error">(
     "idle",
@@ -1432,6 +1434,7 @@ export function TasksView(props: TasksViewProps) {
                   tagOptions={tagOptions}
                   {...groupBySelect}
                 />
+                <TasksBoardModeSwitch mode={boardViewMode} onChange={setBoardViewMode} />
               </>
             )}
           </>
@@ -1907,7 +1910,20 @@ export function TasksView(props: TasksViewProps) {
                 ) : null}
               </div>
 
-              {listEmpty ? (
+              {boardViewMode === "kanban" ? (
+                <TasksKanbanView
+                  tasks={filteredTasks}
+                  primaryEnvironmentId={
+                    projectOptions[0]?.environmentId ?? filteredTasks[0]?.environmentId ?? null
+                  }
+                  activeProjectId={projectFilter?.projectRefs[0]?.projectId ?? null}
+                  onSelectTask={(task) => selectTaskKey(taskKey(task))}
+                  onMoveTaskStatus={(task, nextStatus) =>
+                    void updateTaskInline(task, "status", { status: nextStatus })
+                  }
+                  onOpenThread={props.onOpenThread}
+                />
+              ) : listEmpty ? (
                 // Blank while the list loads: it arrives within a moment.
                 props.status === "loading" ? null : props.status === "offline" ? (
                   <ListEmptyState title={gt`Tasks unavailable`} hint={m(TASKS_OFFLINE_TEXT)} />

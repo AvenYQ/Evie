@@ -1,17 +1,28 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
+import type { EvieExtractedThreadTodo } from "@t3tools/shared/evieAssistContracts";
 import { useNavigate } from "@tanstack/react-router";
+import { useLocale } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
   CircleCheckBigIcon,
   FolderIcon,
+  KanbanIcon,
+  ListChecksIcon,
   PlayIcon,
   PlusIcon,
+  QuoteIcon,
   StickyNoteIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
-import { useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useEffect,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
 import { ProjectFavicon } from "../components/ProjectFavicon";
@@ -24,10 +35,12 @@ import { cn } from "../lib/utils";
 import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import type { Project } from "../types";
+import { extractThreadTodos } from "./evieAssistClient";
 import {
   addEvieTodo,
   clearCompletedEvieTodos,
   removeEvieTodo,
+  syncEvieTodosWithServer,
   toggleEvieTodo,
   updateEvieTodo,
   useEvieTodos,
@@ -146,6 +159,16 @@ function TodoRow(props: {
           </p>
         ) : null}
 
+        {props.item.sourceQuote ? (
+          <p className="inline-flex items-start gap-1 rounded bg-muted/50 px-2 py-1 text-2xs text-muted-foreground">
+            <QuoteIcon className="mt-0.5 size-3 shrink-0 opacity-70" aria-hidden />
+            <span className="line-clamp-2">
+              <span className="mr-1 font-medium text-foreground/75">{t.todosSourceQuote}:</span>“
+              {props.item.sourceQuote}”
+            </span>
+          </p>
+        ) : null}
+
         {props.project || props.hasLiveLinkedThread ? (
           <div className="flex flex-wrap items-center gap-2 pt-0.5 text-2xs text-muted-foreground">
             {props.project ? (
@@ -206,6 +229,7 @@ function TodoRow(props: {
 
 export default function WorkspaceTodosPage() {
   const t = useWeftMessages();
+  const locale = useLocale();
   const navigate = useNavigate();
   const { handleNewThread, defaultProjectRef } = useHandleNewThread();
   const todos = useEvieTodos();
@@ -224,6 +248,49 @@ export default function WorkspaceTodosPage() {
   const [noteInput, setNoteInput] = useState("");
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [selectedProjectKey, setSelectedProjectKey] = useState("");
+  const [extractOpen, setExtractOpen] = useState(false);
+  const [extractThreadKey, setExtractThreadKey] = useState("");
+  const [extracting, setExtracting] = useState(false);
+  const [extractedCandidates, setExtractedCandidates] = useState<
+    ReadonlyArray<EvieExtractedThreadTodo>
+  >([]);
+  const [extractedRejectedCount, setExtractedRejectedCount] = useState(0);
+  const [extractCompletedOnce, setExtractCompletedOnce] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs localStorage todos with SQLite backend once when the page mounts.
+  useEffect(() => {
+    void syncEvieTodosWithServer();
+  }, []);
+
+  const recentExtractableThreads = threads
+    .filter((thread) => thread.archivedAt == null)
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 20);
+
+  const handleRunExtract = async () => {
+    const picked =
+      recentExtractableThreads.find(
+        (thread) => `${thread.environmentId}:${thread.id}` === extractThreadKey,
+      ) ?? recentExtractableThreads[0];
+    if (!picked) return;
+    setExtracting(true);
+    setExtractCompletedOnce(false);
+    try {
+      const res = await extractThreadTodos(picked.environmentId, {
+        threadId: picked.id,
+        targetLocale: locale,
+      });
+      setExtractedCandidates(res.todos);
+      setExtractedRejectedCount(res.rejectedUnverifiedCount);
+      setExtractCompletedOnce(true);
+    } catch {
+      setExtractedCandidates([]);
+      setExtractedRejectedCount(0);
+      setExtractCompletedOnce(true);
+    } finally {
+      setExtracting(false);
+    }
+  };
 
   const deviceById = new Map(
     deviceSplit.allDevices.map((device) => [device.environmentId, device] as const),
@@ -497,6 +564,26 @@ export default function WorkspaceTodosPage() {
                     <StickyNoteIcon className="size-3.5 opacity-75" aria-hidden />
                     {showNoteInput ? t.todosHideNoteToggle : t.todosAddNoteToggle}
                   </button>
+
+                  <button
+                    type="button"
+                    data-testid="todos-extract-toggle"
+                    onClick={() => setExtractOpen((prev) => !prev)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                  >
+                    <ListChecksIcon className="size-3.5 opacity-75" aria-hidden />
+                    {t.todosExtractButton}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="todos-open-kanban"
+                    onClick={() => void navigate({ to: "/$", params: { _splat: "tasks" } })}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                  >
+                    <KanbanIcon className="size-3.5 opacity-75" aria-hidden />
+                    {t.todosOpenKanban}
+                  </button>
                 </div>
 
                 <Button
@@ -510,6 +597,125 @@ export default function WorkspaceTodosPage() {
                 </Button>
               </div>
             </form>
+
+            {extractOpen ? (
+              <div
+                data-testid="todos-extract-panel"
+                className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/25 p-3.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">{t.todosExtractTitle}</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setExtractOpen(false)}
+                  >
+                    <XIcon className="size-3.5" aria-hidden />
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label={t.todosExtractPickThread}
+                    value={
+                      extractThreadKey ||
+                      (recentExtractableThreads[0]
+                        ? `${recentExtractableThreads[0].environmentId}:${recentExtractableThreads[0].id}`
+                        : "")
+                    }
+                    onChange={(event) => setExtractThreadKey(event.target.value)}
+                    className="min-w-48 flex-1 rounded-md border border-border/70 bg-background px-2 py-1 text-xs text-foreground outline-none"
+                  >
+                    {recentExtractableThreads.map((thread) => (
+                      <option
+                        key={`${thread.environmentId}:${thread.id}`}
+                        value={`${thread.environmentId}:${thread.id}`}
+                      >
+                        {thread.title}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={extracting || recentExtractableThreads.length === 0}
+                    onClick={() => void handleRunExtract()}
+                  >
+                    {extracting ? t.todosExtractRunning : t.todosExtractRun}
+                  </Button>
+                </div>
+                {extractedRejectedCount > 0 ? (
+                  <p className="text-2xs text-muted-foreground">
+                    {t.todosExtractRejected(extractedRejectedCount)}
+                  </p>
+                ) : null}
+                {extractCompletedOnce && extractedCandidates.length === 0 ? (
+                  <p className="text-muted-foreground">{t.todosExtractEmpty}</p>
+                ) : null}
+                {extractedCandidates.length > 0 ? (
+                  <ul className="space-y-2">
+                    {extractedCandidates.map((cand) => {
+                      const pickedThread =
+                        recentExtractableThreads.find(
+                          (thread) => `${thread.environmentId}:${thread.id}` === extractThreadKey,
+                        ) ?? recentExtractableThreads[0];
+                      return (
+                        <li
+                          key={`${cand.sourceMessageId}:${cand.title}`}
+                          className="flex items-start justify-between gap-2 rounded-lg border border-border/60 bg-background/70 p-2.5"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <p className="font-medium text-foreground">{cand.title}</p>
+                            {cand.note ? (
+                              <p className="text-muted-foreground">{cand.note}</p>
+                            ) : null}
+                            <p className="text-2xs text-muted-foreground">
+                              {t.todosSourceQuote}: “{cand.quote}”
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              addEvieTodo({
+                                title: cand.title,
+                                note: cand.note ?? "",
+                                projectRef: pickedThread
+                                  ? scopeProjectRef(
+                                      pickedThread.environmentId,
+                                      pickedThread.projectId,
+                                    )
+                                  : null,
+                                linkedThreadRef: pickedThread
+                                  ? {
+                                      environmentId: pickedThread.environmentId,
+                                      threadId: pickedThread.id,
+                                    }
+                                  : null,
+                                sourceQuote: cand.quote,
+                                sourceMessageId: cand.sourceMessageId,
+                              });
+                              setExtractedCandidates((prev) =>
+                                prev.filter(
+                                  (entry) =>
+                                    !(
+                                      entry.sourceMessageId === cand.sourceMessageId &&
+                                      entry.title === cand.title
+                                    ),
+                                ),
+                              );
+                            }}
+                          >
+                            {t.todosExtractAdd}
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
 
             {groupedSections.length === 0 ? (
               <div

@@ -321,6 +321,12 @@ export function botMemoryContext(memories: ReadonlyArray<BotMemory>) {
 export const BotMemoryProposal = Schema.Struct({
   ...BotMemory.fields,
   targetId: TrimmedNonEmptyString,
+  /** Why this fact remains durable (why-gate). */
+  reason: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Verbatim quote from the source message verifying this proposal. */
+  quote: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Message ID where `quote` was verified as a real substring. */
+  sourceMessageId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type BotMemoryProposal = typeof BotMemoryProposal.Type;
 export const BotMemoryWriteInput = Schema.Struct({
@@ -329,8 +335,74 @@ export const BotMemoryWriteInput = Schema.Struct({
   projectId: Schema.NullOr(ProjectId),
   text: BotMemory.fields.text,
   source: BotMemory.fields.source,
+  reason: Schema.optional(Schema.NullOr(Schema.String)),
+  quote: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceMessageId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type BotMemoryWriteInput = typeof BotMemoryWriteInput.Type;
+
+export const BotConsultInput = Schema.Struct({
+  agentId: TaskAgentId,
+  question: TrimmedNonEmptyString.check(Schema.isMaxLength(8000)),
+  contextSummary: Schema.optional(Schema.NullOr(Schema.String)),
+  originThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+});
+export type BotConsultInput = typeof BotConsultInput.Type;
+
+export const BotConsultResult = Schema.Struct({
+  agentId: TaskAgentId,
+  botName: TrimmedNonEmptyString,
+  reply: Schema.String,
+  model: Schema.String,
+  durationMs: Schema.Number,
+});
+export type BotConsultResult = typeof BotConsultResult.Type;
+
+export const BotMemorySearchInput = Schema.Struct({
+  agentId: TaskAgentId,
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  onlyOutOfContext: Schema.optional(Schema.Boolean),
+  limit: Schema.optional(Schema.Number),
+});
+export type BotMemorySearchInput = typeof BotMemorySearchInput.Type;
+
+export const BotMemorySearchHit = Schema.Struct({
+  entry: BotMemory,
+  score: Schema.Number,
+  inContext: Schema.Boolean,
+});
+export type BotMemorySearchHit = typeof BotMemorySearchHit.Type;
+
+export const BotMemorySearchResult = Schema.Struct({
+  totalMemories: Schema.Number,
+  inContextCount: Schema.Number,
+  truncatedCount: Schema.Number,
+  hits: Schema.Array(BotMemorySearchHit),
+});
+export type BotMemorySearchResult = typeof BotMemorySearchResult.Type;
+
+export const BotMemoryAuditInput = Schema.Struct({
+  agentId: TaskAgentId,
+  proposeMerges: Schema.optional(Schema.Boolean),
+});
+export type BotMemoryAuditInput = typeof BotMemoryAuditInput.Type;
+
+export const BotMemoryDuplicateCluster = Schema.Struct({
+  keepId: TrimmedNonEmptyString,
+  duplicateIds: Schema.Array(TrimmedNonEmptyString),
+  similarity: Schema.Number,
+  mergedPreview: Schema.String,
+});
+export type BotMemoryDuplicateCluster = typeof BotMemoryDuplicateCluster.Type;
+
+export const BotMemoryAuditResult = Schema.Struct({
+  totalMemories: Schema.Number,
+  inContextCount: Schema.Number,
+  truncatedCount: Schema.Number,
+  clusters: Schema.Array(BotMemoryDuplicateCluster),
+  proposalsCreated: Schema.Number,
+});
+export type BotMemoryAuditResult = typeof BotMemoryAuditResult.Type;
 /** The person's `@bot` message from `threadId`; the bot's reply comes back to that thread. */
 export const BotMentionInput = Schema.Struct({
   agentId: TaskAgentId,
@@ -477,6 +549,9 @@ export const BOTS_RPC_METHODS = {
   listSubagents: `${BOTS_RPC_NAMESPACE}.listSubagents`,
   createWorkspace: `${BOTS_RPC_NAMESPACE}.createWorkspace`,
   privateWorkspaces: `${BOTS_RPC_NAMESPACE}.privateWorkspaces`,
+  consult: `${BOTS_RPC_NAMESPACE}.consult`,
+  searchMemory: `${BOTS_RPC_NAMESPACE}.searchMemory`,
+  auditMemory: `${BOTS_RPC_NAMESPACE}.auditMemory`,
 } as const;
 const agentInput = Schema.Struct({ agentId: TaskAgentId });
 const entryInput = Schema.Struct({ ...agentInput.fields, id: TrimmedNonEmptyString });
@@ -557,6 +632,21 @@ export const BotsRpcGroup = RpcGroup.make(
   Rpc.make(BOTS_RPC_METHODS.privateWorkspaces, {
     payload: Schema.Struct({}),
     success: Schema.Array(ProjectId),
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.consult, {
+    payload: BotConsultInput,
+    success: BotConsultResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.searchMemory, {
+    payload: BotMemorySearchInput,
+    success: BotMemorySearchResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.auditMemory, {
+    payload: BotMemoryAuditInput,
+    success: BotMemoryAuditResult,
     error: TaskError,
   }),
 );

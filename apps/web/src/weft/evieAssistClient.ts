@@ -6,6 +6,12 @@ import {
   EvieAssistRpcGroup,
   type EvieEnhancePromptInput,
   type EvieEnhancePromptResult,
+  type EvieExtractThreadTodosInput,
+  type EvieExtractThreadTodosResult,
+  type EvieThreadRecapInput,
+  type EvieThreadRecapResult,
+  type EvieThreadResourcesInput,
+  type EvieThreadResourcesResult,
   type EvieTranslateInput,
   type EvieTranslateResult,
   type EvieTriageInput,
@@ -45,6 +51,18 @@ export interface EvieAssistTransport {
     environmentId: EnvironmentId,
     input: EvieTriageInput,
   ) => Promise<EvieTriageResult>;
+  readonly threadResources?: (
+    environmentId: EnvironmentId,
+    input: EvieThreadResourcesInput,
+  ) => Promise<EvieThreadResourcesResult>;
+  readonly extractThreadTodos?: (
+    environmentId: EnvironmentId,
+    input: EvieExtractThreadTodosInput,
+  ) => Promise<EvieExtractThreadTodosResult>;
+  readonly recapThread?: (
+    environmentId: EnvironmentId,
+    input: EvieThreadRecapInput,
+  ) => Promise<EvieThreadRecapResult>;
 }
 
 const defaultTransport: EvieAssistTransport = {
@@ -75,6 +93,27 @@ const defaultTransport: EvieAssistTransport = {
       EvieAssistRpcGroup,
       (client) => client[EVIE_ASSIST_RPC_METHODS.triage](input),
       { method: EVIE_ASSIST_RPC_METHODS.triage, input },
+    ),
+  threadResources: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.threadResources](input),
+      { method: EVIE_ASSIST_RPC_METHODS.threadResources, input },
+    ),
+  extractThreadTodos: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.extractThreadTodos](input),
+      { method: EVIE_ASSIST_RPC_METHODS.extractThreadTodos, input },
+    ),
+  recapThread: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.recapThread](input),
+      { method: EVIE_ASSIST_RPC_METHODS.recapThread, input },
     ),
 };
 
@@ -404,4 +443,53 @@ export async function requestEvieTriage(
     ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
   };
   return runner(targetEnvironmentId, payload);
+}
+
+export async function fetchThreadResources(
+  environmentId: EnvironmentId,
+  input: EvieThreadResourcesInput,
+): Promise<EvieThreadResourcesResult> {
+  const runner = activeTransport.threadResources ?? defaultTransport.threadResources;
+  if (!runner) {
+    throw new Error("Thread resources transport is unavailable.");
+  }
+  return runner(environmentId, input);
+}
+
+export async function extractThreadTodos(
+  environmentId: EnvironmentId,
+  input: EvieExtractThreadTodosInput,
+): Promise<EvieExtractThreadTodosResult> {
+  const runner = activeTransport.extractThreadTodos ?? defaultTransport.extractThreadTodos;
+  if (!runner) {
+    throw new Error("Todo extraction transport is unavailable.");
+  }
+  const sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
+    environmentId,
+    input.modelSelection,
+  );
+  const { modelSelection: _ignored, ...rest } = input;
+  return runner(environmentId, {
+    ...rest,
+    ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
+  });
+}
+
+export async function fetchThreadRecap(
+  environmentId: EnvironmentId,
+  input: EvieThreadRecapInput,
+): Promise<EvieThreadRecapResult> {
+  const runner = activeTransport.recapThread ?? defaultTransport.recapThread;
+  if (!runner) {
+    throw new Error("Thread recap transport is unavailable.");
+  }
+  const sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
+    environmentId,
+    input.modelSelection,
+  );
+  const { modelSelection: _ignored, ...rest } = input;
+  return runner(environmentId, {
+    ...rest,
+    ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
+  });
 }

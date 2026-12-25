@@ -250,6 +250,7 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
   const listRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(0);
   const [submitted, setSubmitted] = useState<ProviderApprovalDecision | null>(null);
+  const [hitstopActive, setHitstopActive] = useState(false);
   const [failed, setFailed] = useState(false);
   const live = approval.responseCapability === "live";
   const locked = !live || disabled || isResponding;
@@ -259,6 +260,8 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
     if (locked) return;
     setFailed(false);
     setSubmitted(decision);
+    setHitstopActive(true);
+    window.setTimeout(() => setHitstopActive(false), 45);
     const result = await onRespondToApproval(approval.requestId, decision);
     if (
       isAtomCommandResult(result) &&
@@ -330,6 +333,11 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
         density="spacious"
         data-chat-composer-top-drawer="true"
         data-weft-approval-card={live ? "live" : "expired"}
+        data-weft-approval-hitstop={hitstopActive ? "active" : "idle"}
+        className={cn(
+          "transition-[box-shadow,transform] duration-75 motion-reduce:transition-none",
+          hitstopActive && "ring-1 ring-foreground/45 scale-[0.996]",
+        )}
         role="region"
         aria-label={t.question[approval.requestKind]}
         aria-busy={isResponding}

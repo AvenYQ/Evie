@@ -12,9 +12,19 @@ import { TaskSourceWakeLive } from "./agents/TaskSourceWake.ts";
 import * as BotMentions from "./bots/BotMentions.ts";
 import { BotMcpToolsLive } from "./bots/BotMcpTools.ts";
 import * as Bots from "./bots/BotService.ts";
+import { BotVoiceServiceLive } from "./bots/BotVoiceService.ts";
 import { BotWorkspaceServiceLive } from "./bots/BotWorkspaceService.ts";
 import { BotContextLive, BOTS_RPC_CONTRIBUTION } from "./bots/contributions.ts";
+import {
+  BOT_ROOMS_RPC_CONTRIBUTION,
+  BotRoomService,
+  BotRoomServiceLive,
+} from "./bots/rooms/BotRoomService.ts";
 import { TaskToolContextResolverLive } from "./context/TaskToolContextResolver.ts";
+import {
+  CRYSTALLIZE_RPC_CONTRIBUTION,
+  CrystallizeServiceLive,
+} from "./crystallize/CrystallizeService.ts";
 import { TaskMcpToolsLive } from "./mcp/TaskMcpTools.ts";
 import {
   AllChatsInstructionsLive,
@@ -22,10 +32,19 @@ import {
   TaskPromptSettingsStoreLive,
   TaskRepositoryLive,
 } from "./persistence/index.ts";
+import {
+  PROMPT_APPS_RPC_CONTRIBUTION,
+  PromptAppServiceLive,
+} from "./promptApps/PromptAppService.ts";
 import { retryOperational } from "./retryOperational.ts";
 import { TASK_RPC_CONTRIBUTIONS } from "./rpc/contributions.ts";
 import { TaskChatToolHintsLive } from "./tools/TaskChatToolHints.ts";
 import { TaskToolServiceLive } from "./tools/TaskToolService.ts";
+import { EvieWorkspaceMcpToolsLive } from "./workspace/EvieWorkspaceMcpTools.ts";
+import {
+  EvieWorkspaceStateServiceLive,
+  WORKSPACE_STATE_RPC_CONTRIBUTION,
+} from "./workspace/EvieWorkspaceStateService.ts";
 
 const TASKS_FEATURE_ID = "evie.tasks";
 
@@ -36,13 +55,21 @@ const taskAgentsLive = TaskAgentServiceLive.pipe(
   Layer.provide(AllChatsInstructionsLive),
 );
 
-export const TaskServicesLive = TaskToolServiceLive.pipe(
+const coreBotServicesLive = BotMentions.layer.pipe(
+  Layer.provideMerge(Bots.layer),
+  Layer.provideMerge(BotVoiceServiceLive),
+);
+
+const evieWorkspaceServicesLive = Layer.mergeAll(
+  EvieWorkspaceStateServiceLive,
+  PromptAppServiceLive,
+  BotRoomServiceLive,
+  CrystallizeServiceLive.pipe(Layer.provideMerge(PromptAppServiceLive)),
+);
+
+export const TaskServicesLive = Layer.mergeAll(TaskToolServiceLive, evieWorkspaceServicesLive).pipe(
   Layer.provideMerge(
-    Layer.mergeAll(
-      TaskToolContextResolverLive,
-      BotWorkspaceServiceLive,
-      BotMentions.layer.pipe(Layer.provideMerge(Bots.layer)),
-    ),
+    Layer.mergeAll(TaskToolContextResolverLive, BotWorkspaceServiceLive, coreBotServicesLive),
   ),
   Layer.provideMerge(taskAgentsLive),
 );
@@ -51,7 +78,9 @@ export const TaskServicesLive = TaskToolServiceLive.pipe(
 const TaskRecoveryLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const agents = yield* TaskAgentService;
+    const rooms = yield* BotRoomService;
     yield* forkParked(retryOperational(agents.recover, { operation: "recover-task-agents" }));
+    yield* forkParked(rooms.recover.pipe(Effect.ignore));
   }),
 );
 
@@ -87,8 +116,17 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
       id: "task-tools",
       ownerId: TASKS_FEATURE_ID,
       version: 1,
-      layer: eraseExperimentalServerLayer(Layer.merge(TaskMcpToolsLive, BotMcpToolsLive)),
+      layer: eraseExperimentalServerLayer(
+        Layer.mergeAll(TaskMcpToolsLive, BotMcpToolsLive, EvieWorkspaceMcpToolsLive),
+      ),
     },
   ],
-  rpc: [...TASK_RPC_CONTRIBUTIONS, BOTS_RPC_CONTRIBUTION],
+  rpc: [
+    ...TASK_RPC_CONTRIBUTIONS,
+    BOTS_RPC_CONTRIBUTION,
+    WORKSPACE_STATE_RPC_CONTRIBUTION,
+    PROMPT_APPS_RPC_CONTRIBUTION,
+    CRYSTALLIZE_RPC_CONTRIBUTION,
+    BOT_ROOMS_RPC_CONTRIBUTION,
+  ],
 });

@@ -223,6 +223,12 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
     { id: "workers", path: "/workers", load: () => import("./ui/AgentsRoute.tsx") },
     { id: "agents", path: "/agents", load: () => import("./ui/AgentsRedirectRoute.tsx") },
     { id: "bots", path: "/bots", load: () => import("./bots/BotPage.tsx") },
+    { id: "rooms", path: "/rooms", load: () => import("./bots/rooms/BotRoomsRoute.tsx") },
+    {
+      id: "prompt-apps",
+      path: "/prompt-apps",
+      load: () => import("./promptApps/PromptAppsRoute.tsx"),
+    },
   ],
   navigation: [],
 });

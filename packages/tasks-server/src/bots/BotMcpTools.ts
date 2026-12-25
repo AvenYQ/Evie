@@ -145,6 +145,12 @@ const handlers = McpToolAccess.toLayer(
                 projectId: null,
                 source: `subagent:${thread.id}`,
                 runId: `subagent:${thread.id}`,
+                sourceThreadId: thread.id,
+                ...(input.reason === undefined ? {} : { reason: input.reason }),
+                ...(input.quote === undefined ? {} : { quote: input.quote }),
+                ...(input.sourceMessageId === undefined
+                  ? {}
+                  : { sourceMessageId: input.sourceMessageId }),
               });
               return { proposed: proposal };
             }
@@ -159,12 +165,59 @@ const handlers = McpToolAccess.toLayer(
                 projectId: null,
                 source: `task-run:${agentRun.value.id}`,
                 runId: agentRun.value.id,
+                sourceThreadId: thread.id,
+                ...(input.reason === undefined ? {} : { reason: input.reason }),
+                ...(input.quote === undefined ? {} : { quote: input.quote }),
+                ...(input.sourceMessageId === undefined
+                  ? {}
+                  : { sourceMessageId: input.sourceMessageId }),
               });
               return { proposed: proposal };
             }
             return yield* new TaskError({
               message:
                 "bot_propose_memory is for Bot subagents and background task runs. In the bot's permanent chat, save memories directly with bot_remember.",
+            });
+          }),
+        ),
+      ),
+      bot_memory_search: McpToolAccess.readsAsCaller((input) =>
+        result(
+          Effect.gen(function* () {
+            const { bot } = yield* caller(false);
+            return yield* bots.searchMemory({
+              agentId: bot.agent.id,
+              query: input.query,
+              ...(input.onlyOutOfContext === undefined
+                ? {}
+                : { onlyOutOfContext: input.onlyOutOfContext }),
+              ...(input.limit === undefined ? {} : { limit: input.limit }),
+            });
+          }),
+        ),
+      ),
+      bot_consult: McpToolAccess.readsAsCaller((input) =>
+        result(
+          Effect.gen(function* () {
+            const invocation = yield* McpInvocationContext;
+            const list = yield* bots.list;
+            const target =
+              list.find((b) => b.agent.id === input.agentId) ??
+              list.find((b) => b.agent.name.toLowerCase() === input.agentId.trim().toLowerCase());
+            if (!target) {
+              return yield* new TaskError({
+                message: `Unknown bot '${input.agentId}'. Pass an exact bot id or name.`,
+              });
+            }
+            return yield* bots.consult({
+              agentId: target.agent.id,
+              question: input.question,
+              ...(input.contextSummary === undefined
+                ? {}
+                : { contextSummary: input.contextSummary }),
+              ...(invocation.thread === undefined
+                ? {}
+                : { originThreadId: invocation.thread.threadId }),
             });
           }),
         ),
@@ -239,7 +292,13 @@ const handlers = McpToolAccess.toLayer(
     };
   }),
 );
-const memoryTools = new Set(["bot_memory", "bot_remember", "bot_forget", "bot_propose_memory"]);
+const memoryTools = new Set([
+  "bot_memory",
+  "bot_memory_search",
+  "bot_remember",
+  "bot_forget",
+  "bot_propose_memory",
+]);
 
 /**
  * A bot whose agent keeps its own memory gets no memory tools, in its chat or its task runs: they

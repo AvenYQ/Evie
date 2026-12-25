@@ -70,6 +70,9 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.listSubagents]: AuthOrchestrationReadScope,
     [M.createWorkspace]: AuthOrchestrationOperateScope,
     [M.privateWorkspaces]: AuthOrchestrationReadScope,
+    [M.consult]: AuthOrchestrationReadScope,
+    [M.searchMemory]: AuthOrchestrationReadScope,
+    [M.auditMemory]: AuthOrchestrationOperateScope,
   },
   handlers: () =>
     BotsRpcGroup.toLayer(
@@ -110,6 +113,9 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
           Effect.flatMap(BotWorkspaceService, (workspaces) => workspaces.createWorkspace(input)),
         [M.privateWorkspaces]: () =>
           Effect.flatMap(BotWorkspaceService, (workspaces) => workspaces.listPrivateWorkspaceIds),
+        [M.consult]: (input) => Effect.flatMap(BotService, (bots) => bots.consult(input)),
+        [M.searchMemory]: (input) => Effect.flatMap(BotService, (bots) => bots.searchMemory(input)),
+        [M.auditMemory]: (input) => Effect.flatMap(BotService, (bots) => bots.auditMemory(input)),
       }),
     ),
 });

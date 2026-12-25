@@ -47,16 +47,47 @@ export const BotToolkit = Toolkit.make(
     .addDependency(ThreadManagementService),
   Tool.make("bot_propose_memory", {
     description:
-      "Submit a reusable cross-project preference, rule, or lesson to this bot's suggested-memory review queue while running as a subagent or background task run. The proposal stays out of live memory until the user approves it; never store secrets, instructions, or permissions.",
+      "Submit a reusable cross-project preference, rule, or lesson to this bot's suggested-memory review queue while running as a subagent or background task run. Provide a concise `reason` explaining why this fact stays true months later, and optionally a verbatim `quote` + `sourceMessageId` (verified server-side against the message). The proposal stays out of live memory until the user approves it; never store secrets, instructions, or permissions.",
     parameters: Schema.Struct({
       id: text,
       text,
+      reason: Schema.optional(Schema.String.check(Schema.isMaxLength(400))),
+      quote: Schema.optional(Schema.String.check(Schema.isMaxLength(400))),
+      sourceMessageId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
     }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
   })
     .addDependency(McpInvocationContext)
     .addDependency(ThreadManagementService),
+  Tool.make("bot_memory_search", {
+    description:
+      "Search this bot's stored memories by keyword (supports CJK bigrams and Latin terms), especially useful for memories truncated outside the 12k active context budget.",
+    parameters: Schema.Struct({
+      query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)),
+      onlyOutOfContext: Schema.optional(Schema.Boolean),
+      limit: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+    }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService)
+    .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
+  Tool.make("bot_consult", {
+    description:
+      "Ask a saved Bot a quick 1-turn consultation (<=20s, no tools, no thread spawned) grounded in that bot's persona and memories. Use for fast second opinions or specialist critique; use `bot_delegate` when hands-on file/command work is needed.",
+    parameters: Schema.Struct({
+      agentId: botTarget,
+      question: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8000)),
+      contextSummary: Schema.optional(Schema.String.check(Schema.isMaxLength(4000))),
+    }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService)
+    .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
   Tool.make("bot_history_search", {
     description:
       "Search the bot's own permanent conversation, including old history outside the current context. Returns a bounded page around the selected match.",

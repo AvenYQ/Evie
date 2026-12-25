@@ -10,6 +10,9 @@ export const EVIE_ASSIST_RPC_METHODS = {
   translate: `${EVIE_ASSIST_RPC_NAMESPACE}.translate`,
   benchmark: `${EVIE_ASSIST_RPC_NAMESPACE}.benchmark`,
   triage: `${EVIE_ASSIST_RPC_NAMESPACE}.triage`,
+  threadResources: `${EVIE_ASSIST_RPC_NAMESPACE}.threadResources`,
+  extractThreadTodos: `${EVIE_ASSIST_RPC_NAMESPACE}.extractThreadTodos`,
+  recapThread: `${EVIE_ASSIST_RPC_NAMESPACE}.recapThread`,
 } as const;
 
 export class EvieAssistError extends Schema.TaggedError<
@@ -133,6 +136,85 @@ export const EvieTriageResult = Schema.Struct({
 });
 export type EvieTriageResult = typeof EvieTriageResult.Type;
 
+export const EvieThreadResourceFile = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  kind: Schema.Literals(["created", "modified", "deleted", "read"]),
+  additions: Schema.optional(Schema.Number),
+  deletions: Schema.optional(Schema.Number),
+  count: Schema.Number,
+  lastSeenAt: Schema.optional(Schema.String),
+});
+export type EvieThreadResourceFile = typeof EvieThreadResourceFile.Type;
+
+export const EvieThreadResourceUrl = Schema.Struct({
+  url: TrimmedNonEmptyString,
+  kind: Schema.Literals(["local", "web"]),
+  label: Schema.optional(Schema.String),
+  command: Schema.optional(Schema.String),
+});
+export type EvieThreadResourceUrl = typeof EvieThreadResourceUrl.Type;
+
+export const EvieThreadResourceAttachment = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  mimeType: Schema.optional(Schema.String),
+  sizeBytes: Schema.optional(Schema.Number),
+});
+export type EvieThreadResourceAttachment = typeof EvieThreadResourceAttachment.Type;
+
+export const EvieThreadResourcesInput = Schema.Struct({
+  threadId: ThreadId,
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+});
+export type EvieThreadResourcesInput = typeof EvieThreadResourcesInput.Type;
+
+export const EvieThreadResourcesResult = Schema.Struct({
+  files: Schema.Array(EvieThreadResourceFile),
+  urls: Schema.Array(EvieThreadResourceUrl),
+  attachments: Schema.Array(EvieThreadResourceAttachment),
+});
+export type EvieThreadResourcesResult = typeof EvieThreadResourcesResult.Type;
+
+export const EvieExtractThreadTodosInput = Schema.Struct({
+  threadId: ThreadId,
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+  targetLocale: Schema.optional(Schema.String),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+});
+export type EvieExtractThreadTodosInput = typeof EvieExtractThreadTodosInput.Type;
+
+export const EvieExtractedThreadTodo = Schema.Struct({
+  title: TrimmedNonEmptyString,
+  note: Schema.String,
+  quote: TrimmedNonEmptyString,
+  sourceMessageId: TrimmedNonEmptyString,
+  sourceThreadId: ThreadId,
+});
+export type EvieExtractedThreadTodo = typeof EvieExtractedThreadTodo.Type;
+
+export const EvieExtractThreadTodosResult = Schema.Struct({
+  todos: Schema.Array(EvieExtractedThreadTodo),
+  rejectedUnverifiedCount: Schema.Number,
+});
+export type EvieExtractThreadTodosResult = typeof EvieExtractThreadTodosResult.Type;
+
+export const EvieThreadRecapInput = Schema.Struct({
+  threadId: ThreadId,
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+  targetLocale: Schema.optional(Schema.String),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+});
+export type EvieThreadRecapInput = typeof EvieThreadRecapInput.Type;
+
+export const EvieThreadRecapResult = Schema.Struct({
+  summary: Schema.String,
+  bullets: Schema.Array(Schema.String),
+  anchorMessageId: Schema.NullOr(Schema.String),
+  generatedAt: Schema.String,
+  cached: Schema.Boolean,
+});
+export type EvieThreadRecapResult = typeof EvieThreadRecapResult.Type;
+
 export const EvieAssistRpcGroup = RpcGroup.make(
   Rpc.make(EVIE_ASSIST_RPC_METHODS.enhancePrompt, {
     payload: EvieEnhancePromptInput,
@@ -154,7 +236,39 @@ export const EvieAssistRpcGroup = RpcGroup.make(
     success: EvieTriageResult,
     error: EvieAssistError,
   }),
+  Rpc.make(EVIE_ASSIST_RPC_METHODS.threadResources, {
+    payload: EvieThreadResourcesInput,
+    success: EvieThreadResourcesResult,
+    error: EvieAssistError,
+  }),
+  Rpc.make(EVIE_ASSIST_RPC_METHODS.extractThreadTodos, {
+    payload: EvieExtractThreadTodosInput,
+    success: EvieExtractThreadTodosResult,
+    error: EvieAssistError,
+  }),
+  Rpc.make(EVIE_ASSIST_RPC_METHODS.recapThread, {
+    payload: EvieThreadRecapInput,
+    success: EvieThreadRecapResult,
+    error: EvieAssistError,
+  }),
 );
+
+/** Normalizes text for strict quote-substring verification (collapses whitespace, trims quotes). */
+export function normalizeQuoteForMatch(text: string): string {
+  return text
+    .replace(/^["'“”「」『』`]+|["'“”「」『』`]+$/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** Mechanical substring check: returns true iff `quote` actually appears in `sourceText`. */
+export function verifyQuoteInSourceText(quote: string, sourceText: string): boolean {
+  const needle = normalizeQuoteForMatch(quote);
+  if (needle.length < 4) return false;
+  const haystack = normalizeQuoteForMatch(sourceText);
+  return haystack.includes(needle);
+}
 
 const CJK_CHAR_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
 const HIRAGANA_KATAKANA_RE = /[\u3040-\u30ff]/g;

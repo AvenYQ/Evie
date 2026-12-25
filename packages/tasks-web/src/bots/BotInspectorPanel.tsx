@@ -116,6 +116,8 @@ import {
   useBotSubagentRuns,
 } from "./botSubagentRuns.ts";
 import { BotMountedFolders, countExtraMountedFolders } from "./BotMountedFolders.tsx";
+import { BotConsultPopover } from "./BotConsultPopover.tsx";
+import { BotMemoryToolsBar } from "./BotMemoryToolsBar.tsx";
 import { formatBotMemoryMarkdown } from "./botWorkbenchPref.ts";
 import {
   filterBotWorkbenchTasks,
@@ -488,7 +490,8 @@ export function BotCockpitContent({
               {bot.agent.config.role || gt`Personal assistant`}
             </p>
           </div>
-          <div className="flex shrink-0 items-center">
+          <div className="flex shrink-0 items-center gap-1">
+            <BotConsultPopover environmentId={environmentId} bot={bot} />
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -2676,6 +2679,14 @@ function MemoryTab({
               className="flex flex-col gap-2 rounded-xl border border-border/70 bg-background p-2.5"
             >
               <p className="whitespace-pre-wrap text-xs text-foreground">{proposal.text}</p>
+              {proposal.reason ? (
+                <p className="text-[11px] text-muted-foreground">{proposal.reason}</p>
+              ) : null}
+              {proposal.quote ? (
+                <blockquote className="rounded-md border-l-2 border-border bg-muted/45 px-2 py-1 text-[11px] text-muted-foreground">
+                  “{proposal.quote}”
+                </blockquote>
+              ) : null}
               <div className="flex items-center justify-end gap-1.5">
                 <Button
                   size="xs"
@@ -2706,6 +2717,14 @@ function MemoryTab({
           ))}
         </div>
       ) : null}
+
+      {/* Memory 4-Piece Tools: Truncation indicator, CJK/out-of-context search, and Duplicate audit */}
+      <BotMemoryToolsBar
+        environmentId={environmentId}
+        bot={bot}
+        entries={entries}
+        onProposalsChanged={() => notifyBotMemorySync(environmentId, bot.agent.id)}
+      />
 
       {/* Filter & Search */}
       {context.entries.length > 0 ? (

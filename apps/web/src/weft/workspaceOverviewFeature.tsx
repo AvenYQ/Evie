@@ -1,10 +1,13 @@
 import { msg } from "gt-react";
-import { ActivityIcon, CheckCircle2Icon, ListTodoIcon } from "lucide-react";
+import { ActivityIcon, CheckCircle2Icon, FolderOpenIcon, ListTodoIcon } from "lucide-react";
 import { lazy, Suspense } from "react";
 
 // Pure feature manifest: `productEntry.ts` imports this module while the connection runtime is
 // still initializing, so nothing here may import web state or stores at module load.
-import { defineExperimentalWebFeature } from "../product/WebFeature";
+import {
+  defineExperimentalWebFeature,
+  type ExperimentalWebThreadAccessoryProps,
+} from "../product/WebFeature";
 
 const LazyOverviewNavAccessory = lazy(() =>
   import("./WorkspaceNavAccessories").then((module) => ({
@@ -15,6 +18,12 @@ const LazyOverviewNavAccessory = lazy(() =>
 const LazyTodosNavAccessory = lazy(() =>
   import("./WorkspaceNavAccessories").then((module) => ({
     default: module.TodosNavAccessory,
+  })),
+);
+
+const LazyThreadRecapCard = lazy(() =>
+  import("./ThreadRecapCard").then((module) => ({
+    default: module.ThreadRecapCard,
   })),
 );
 
@@ -34,6 +43,14 @@ function TodosNavAccessorySlot() {
   );
 }
 
+function ThreadRecapCardSlot(props: ExperimentalWebThreadAccessoryProps) {
+  return (
+    <Suspense fallback={null}>
+      <LazyThreadRecapCard {...props} />
+    </Suspense>
+  );
+}
+
 /**
  * Evie's global top sidebar navigation: three device-agnostic task status views
  * ("In Progress", "Todos", "Completed") above the Bots section and device project tree.
@@ -41,6 +58,19 @@ function TodosNavAccessorySlot() {
 export const EVIE_WORKSPACE_WEB_FEATURE = defineExperimentalWebFeature({
   id: "evie.workspace",
   version: 1,
+  timelineFooter: ThreadRecapCardSlot,
+  rightPanelSurfaces: [
+    {
+      id: "evie.thread.resources",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- Evie feature surface label kept outside upstream GT catalogs.
+      label: "Outputs",
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- Evie feature surface description kept outside upstream GT catalogs.
+      description: "Modified files, local URLs, web sources, and attachments from this thread.",
+      shortcut: "R",
+      icon: FolderOpenIcon,
+      load: () => import("./ThreadResourcesPanel"),
+    },
+  ],
   routes: [
     {
       id: "overview",

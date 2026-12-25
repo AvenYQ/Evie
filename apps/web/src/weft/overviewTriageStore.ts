@@ -5,6 +5,7 @@ import type {
 import { useSyncExternalStore } from "react";
 
 import { randomUUID } from "../lib/utils";
+import { fetchServerTriageMemory, saveServerTriageMemory } from "./evieWorkspaceStateClient";
 import {
   EMPTY_OVERVIEW_TRIAGE_STATE,
   deriveLearnedProjectRule,
@@ -224,6 +225,56 @@ function emitChange(): void {
   for (const listener of listeners) listener();
 }
 
+let pendingServerSaveTimer: number | null = null;
+let triageServerSyncDone = false;
+
+function scheduleServerTriagePersist(serialized: string): void {
+  if (typeof window === "undefined") return;
+  if (pendingServerSaveTimer !== null) {
+    window.clearTimeout(pendingServerSaveTimer);
+  }
+  pendingServerSaveTimer = window.setTimeout(() => {
+    pendingServerSaveTimer = null;
+    void saveServerTriageMemory({ stateJson: serialized }).catch(() => {
+      // Offline fallback: localStorage keeps the latest state until next sync.
+    });
+  }, 400);
+}
+
+/**
+ * Syncs Triage memory with SQLite (`evie_triage_memory`) across devices/sessions.
+ * If server storage is empty and localStorage has data, migrates local state once.
+ */
+export async function syncOverviewTriageWithServer(): Promise<void> {
+  if (triageServerSyncDone) return;
+  const remote = await fetchServerTriageMemory().catch(() => null);
+  if (!remote) return;
+  triageServerSyncDone = true;
+
+  const remoteTrimmed = remote.stateJson.trim();
+  const remoteHasData = remoteTrimmed.length > 2 && remoteTrimmed !== "{}";
+  const local = getOverviewTriageState();
+  const localHasData =
+    Object.keys(local.manualByThreadKey).length > 0 ||
+    local.rules.length > 0 ||
+    local.corrections.length > 0;
+
+  if (remoteHasData) {
+    const parsed = parseState(remote.stateJson);
+    const serialized = JSON.stringify(parsed);
+    cachedRaw = serialized;
+    cachedState = parsed;
+    try {
+      getStorage()?.setItem(OVERVIEW_TRIAGE_STORAGE_KEY, serialized);
+    } catch {
+      // Ignore storage errors.
+    }
+    emitChange();
+  } else if (localHasData) {
+    void saveServerTriageMemory({ stateJson: JSON.stringify(local) }).catch(() => {});
+  }
+}
+
 function writeState(next: OverviewTriageState): void {
   const bounded: OverviewTriageState = {
     ...next,
@@ -246,6 +297,7 @@ function writeState(next: OverviewTriageState): void {
   } else {
     storageWritable = false;
   }
+  scheduleServerTriagePersist(serialized);
   emitChange();
 }
 
@@ -523,6 +575,11 @@ export function resetOverviewTriageStateForTests(): void {
   cachedRaw = undefined;
   cachedState = EMPTY_OVERVIEW_TRIAGE_STATE;
   storageWritable = true;
+  triageServerSyncDone = false;
+  if (pendingServerSaveTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(pendingServerSaveTimer);
+    pendingServerSaveTimer = null;
+  }
   const store = getStorage();
   if (store !== null) {
     try {

@@ -260,6 +260,47 @@ export interface WeftMessages {
   readonly vaAttachedToast: (count: number) => string;
   readonly vaSentToast: (count: number, pages: number) => string;
   readonly vaReadOnlySendHint: string;
+  // SnapShots tip & Away Recap
+  readonly snapShotsTipBody: string;
+  readonly snapShotsTipAction: string;
+  readonly snapShotsTipDismiss: string;
+  readonly overviewAwaySummary: (
+    minutes: number,
+    attention: number,
+    done: number,
+    working: number,
+  ) => string;
+  readonly overviewAwayDismiss: string;
+  // Outputs & Sources panel
+  readonly resourcesPanelTitle: string;
+  readonly resourcesRefresh: string;
+  readonly resourcesLoading: string;
+  readonly resourcesEmpty: string;
+  readonly resourcesModifiedFiles: string;
+  readonly resourcesLocalUrls: string;
+  readonly resourcesWebSources: string;
+  readonly resourcesAttachments: string;
+  readonly resourcesOpenDiff: string;
+  readonly resourcesCopyPath: string;
+  readonly resourcesCopied: string;
+  readonly resourcesOpenUrl: string;
+  // Quote-verified Todo extraction & server sync
+  readonly todosExtractButton: string;
+  readonly todosExtractTitle: string;
+  readonly todosExtractPickThread: string;
+  readonly todosExtractRun: string;
+  readonly todosExtractRunning: string;
+  readonly todosExtractEmpty: string;
+  readonly todosExtractRejected: (count: number) => string;
+  readonly todosExtractAdd: string;
+  readonly todosSourceQuote: string;
+  readonly todosOpenKanban: string;
+  // Thread Recap card
+  readonly recapButton: string;
+  readonly recapLoading: string;
+  readonly recapTitle: string;
+  readonly recapNextAction: string;
+  readonly recapDismiss: string;
 }
 
 const EN_MESSAGES: WeftMessages = {
@@ -527,6 +568,40 @@ const EN_MESSAGES: WeftMessages = {
       ? `Sent ${count} annotations across ${pages} pages to model`
       : `Sent ${count} visual annotation${count === 1 ? "" : "s"} to model`,
   vaReadOnlySendHint: "This session cannot send messages right now.",
+  snapShotsTipBody: "Enable SnapShots to capture screen areas or windows right into your prompt.",
+  snapShotsTipAction: "Open SnapShots",
+  snapShotsTipDismiss: "Dismiss SnapShots tip",
+  overviewAwaySummary: (minutes, attention, done, working) =>
+    `Away ${minutes}m: ${attention} waiting for you · ${done} completed · ${working} running`,
+  overviewAwayDismiss: "Dismiss away summary",
+  resourcesPanelTitle: "Outputs & Sources",
+  resourcesRefresh: "Refresh",
+  resourcesLoading: "Scanning thread outputs…",
+  resourcesEmpty: "No modified files, local URLs, web sources, or attachments recorded yet.",
+  resourcesModifiedFiles: "Modified files",
+  resourcesLocalUrls: "Local URLs",
+  resourcesWebSources: "Web sources",
+  resourcesAttachments: "Attachments",
+  resourcesOpenDiff: "Open Diff",
+  resourcesCopyPath: "Copy path",
+  resourcesCopied: "Copied",
+  resourcesOpenUrl: "Open",
+  todosExtractButton: "Extract from chat",
+  todosExtractTitle: "Extract quote-verified todos",
+  todosExtractPickThread: "Select a recent thread",
+  todosExtractRun: "Extract",
+  todosExtractRunning: "Extracting…",
+  todosExtractEmpty: "No explicit user follow-ups found with verbatim quote support.",
+  todosExtractRejected: (count) =>
+    `${count} unverified candidate${count === 1 ? "" : "s"} skipped (no verbatim quote).`,
+  todosExtractAdd: "Add to Todos",
+  todosSourceQuote: "Verified quote",
+  todosOpenKanban: "Kanban Board",
+  recapButton: "Recap",
+  recapLoading: "Summarizing…",
+  recapTitle: "Thread recap",
+  recapNextAction: "Next:",
+  recapDismiss: "Dismiss recap",
 };
 
 const CATALOG: Readonly<Record<string, WeftMessages>> = {
@@ -789,6 +864,40 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     vaSentToast: (count, pages) =>
       pages > 1 ? `已将 ${pages} 页共 ${count} 处标注发给模型` : `已将 ${count} 处视觉标注发给模型`,
     vaReadOnlySendHint: "当前会话暂不可发送消息。",
+    snapShotsTipBody:
+      "开启 SnapShots 后，可随时截取屏幕区域或窗口直接附到输入框（已签名应用权限跨版本保持）。",
+    snapShotsTipAction: "去开启 SnapShots",
+    snapShotsTipDismiss: "关闭 SnapShots 提示",
+    overviewAwaySummary: (minutes, attention, done, working) =>
+      `你离开 ${minutes} 分钟：${attention} 个等你决定 · ${done} 个已完成 · ${working} 个运行中`,
+    overviewAwayDismiss: "收起离开摘要",
+    resourcesPanelTitle: "产出与来源",
+    resourcesRefresh: "刷新",
+    resourcesLoading: "正在汇总本对话产出…",
+    resourcesEmpty: "本对话暂未产生修改文件、本地服务链接、网页来源或附件。",
+    resourcesModifiedFiles: "已修改文件",
+    resourcesLocalUrls: "本地运行地址",
+    resourcesWebSources: "参考网页来源",
+    resourcesAttachments: "对话附件",
+    resourcesOpenDiff: "看 Diff",
+    resourcesCopyPath: "复制路径",
+    resourcesCopied: "已复制",
+    resourcesOpenUrl: "打开",
+    todosExtractButton: "从对话提取待办",
+    todosExtractTitle: "从对话提取带原话校验的待办",
+    todosExtractPickThread: "选择一条最近对话",
+    todosExtractRun: "开始提取",
+    todosExtractRunning: "提取中…",
+    todosExtractEmpty: "未在这条对话中发现带原文依据的用户待办。",
+    todosExtractRejected: (count) => `已自动过滤 ${count} 条无原文依据的候选待办。`,
+    todosExtractAdd: "加入待办",
+    todosSourceQuote: "原文校验",
+    todosOpenKanban: "任务看板",
+    recapButton: "快速回顾",
+    recapLoading: "总结中…",
+    recapTitle: "对话回看摘要",
+    recapNextAction: "下一步：",
+    recapDismiss: "收起摘要",
   },
   de: {
     ...EN_MESSAGES,

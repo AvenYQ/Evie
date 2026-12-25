@@ -61,7 +61,11 @@ export {
   type FeatureProjectSummary,
 } from "./product/FeatureProjects.ts";
 export { BackgroundNotices } from "./background/BackgroundNotices.ts";
+export { ServerConfig } from "./config.ts";
+export { GitManager } from "./git/GitManager.ts";
 export { ServerSettingsService } from "./serverSettings.ts";
+export { TextGeneration } from "./textGeneration/TextGeneration.ts";
+export { TextGenerators } from "./textGeneration/TextGenerators.ts";
 export { AnalyticsService } from "./telemetry/AnalyticsService.ts";
 export { forkParked } from "./serverActivation.ts";
 export {

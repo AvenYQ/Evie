@@ -11,6 +11,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import type { ThreadRouteTarget } from "~/threadRoutes";
 import { WEB_PRODUCT } from "./productEntry";
 import { useShownProductRightPanelSurfaces } from "./ProductSlots";
+import { useEvieExtraCommandPaletteItems } from "../weft/evieCommandPaletteItems";
 
 /** The chat whose panel opens: a saved thread, or a new thread's draft, as the panel menu does. */
 function chatRef(target: ThreadRouteTarget): ScopedThreadRef | null {
@@ -65,5 +66,7 @@ export function useProductCommandPaletteItems(): CommandPaletteActionItem[] {
           };
         });
 
-  return [...navigationItems, ...panelSurfaceItems];
+  const evieExtraItems = useEvieExtraCommandPaletteItems();
+
+  return [...navigationItems, ...evieExtraItems, ...panelSurfaceItems];
 }

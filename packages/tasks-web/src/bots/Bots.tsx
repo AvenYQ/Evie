@@ -125,6 +125,7 @@ import {
   type BotOrganizationState,
 } from "./botOrganization.ts";
 import { setBotWorkbenchDismissed } from "./botWorkbenchPref.ts";
+import { SidebarBotExtrasBar } from "./SidebarBotExtrasBar.tsx";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
   botPage,
@@ -724,6 +725,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       {hasKnownBots ? (
         <BotsDisclosureBody open={open}>
           <div className="flex flex-col gap-1.5 pt-0.5">
+            <SidebarBotExtrasBar />
             {partitioned.pinned.length > 0 ? (
               <PinnedBotsStage
                 entries={partitioned.pinned}

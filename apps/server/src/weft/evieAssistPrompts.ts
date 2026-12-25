@@ -1,11 +1,14 @@
-import type {
-  EvieTranslateKind,
-  EvieTriageDecisionKind,
-  EvieTriageDecisionOption,
-  EvieTriageInput,
-  EvieTriagePriority,
-  EvieTriageResult,
+import {
+  verifyQuoteInSourceText,
+  type EvieExtractedThreadTodo,
+  type EvieTranslateKind,
+  type EvieTriageDecisionKind,
+  type EvieTriageDecisionOption,
+  type EvieTriageInput,
+  type EvieTriagePriority,
+  type EvieTriageResult,
 } from "@t3tools/shared/evieAssistContracts";
+import type { ThreadId } from "@t3tools/contracts";
 
 export interface PromptEnhanceContextBlock {
   readonly projectRules?: { readonly fileName: string; readonly content: string } | undefined;
@@ -334,4 +337,170 @@ export function parseEvieTriageResponse(
     ...(decisionKind === "question" && question ? { question } : {}),
     ...(options.length >= 2 ? { options } : {}),
   };
+}
+
+export interface ThreadTodoSourceMessage {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+
+export function buildEvieTodoExtractPrompt(input: {
+  readonly messages: ReadonlyArray<ThreadTodoSourceMessage>;
+  readonly targetLocale: string;
+}): string {
+  const languageName = resolveLocaleLanguageName(input.targetLocale || "zh");
+  const lines: string[] = [
+    "Extract ONLY explicit follow-up todos that the HUMAN USER personally committed to do later.",
+    "Strict anti-hallucination rules:",
+    "- ONLY extract commitments spoken by role=user (never assistant suggestions unless the user explicitly agreed to do it later).",
+    "- Every todo MUST include a verbatim `quote` copied character-for-character from that exact user message and its `sourceMessageId`.",
+    "- If the user made no explicit future commitment, return an empty array `[]`.",
+    `- Write concise 'title' (<= 36 Chinese chars / <= 72 Latin chars) and optional 'note' in ${languageName}.`,
+    "- Return at most 5 items.",
+    "",
+    "<conversation>",
+  ];
+  for (const message of input.messages) {
+    lines.push(`[${message.role} id=${message.id}]: ${message.text}`);
+  }
+  lines.push(
+    "</conversation>",
+    "",
+    'Output format: return ONLY a JSON object {"transcription": "<compact JSON string>"} where "transcription" is a valid JSON object {"todos":[{"title":"...","note":"...","quote":"verbatim user quote","sourceMessageId":"..."}]}. No Markdown fences.',
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Mechanically verifies every extracted todo's quote against the actual user messages.
+ * Candidates whose quote is missing or not a true substring of a real user message are dropped.
+ */
+export function parseEvieTodoExtractResponse(input: {
+  readonly raw: string;
+  readonly userMessages: ReadonlyArray<{ readonly id: string; readonly text: string }>;
+  readonly threadId: ThreadId;
+}): {
+  readonly todos: ReadonlyArray<EvieExtractedThreadTodo>;
+  readonly rejectedUnverifiedCount: number;
+} {
+  const trimmed = input.raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return { todos: [], rejectedUnverifiedCount: 0 };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed.slice(start, end + 1));
+  } catch {
+    return { todos: [], rejectedUnverifiedCount: 0 };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { todos: [], rejectedUnverifiedCount: 0 };
+  }
+  const rawList = (parsed as Record<string, unknown>).todos;
+  if (!Array.isArray(rawList)) return { todos: [], rejectedUnverifiedCount: 0 };
+
+  const byId = new Map(input.userMessages.map((msg) => [msg.id, msg]));
+  const todos: EvieExtractedThreadTodo[] = [];
+  const seenTitles = new Set<string>();
+  let rejectedUnverifiedCount = 0;
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const title = cleanTriageLine(rec.title, 100);
+    const note = cleanTriageLine(rec.note, 220);
+    const quote = typeof rec.quote === "string" ? rec.quote.trim() : "";
+    const hintedId = typeof rec.sourceMessageId === "string" ? rec.sourceMessageId.trim() : "";
+    if (!title || !quote) {
+      rejectedUnverifiedCount += 1;
+      continue;
+    }
+
+    let matched = hintedId ? byId.get(hintedId) : undefined;
+    if (!matched || !verifyQuoteInSourceText(quote, matched.text)) {
+      matched = input.userMessages.find((msg) => verifyQuoteInSourceText(quote, msg.text));
+    }
+    if (!matched) {
+      rejectedUnverifiedCount += 1;
+      continue;
+    }
+
+    const dedupeKey = title.toLowerCase();
+    if (seenTitles.has(dedupeKey)) continue;
+    seenTitles.add(dedupeKey);
+
+    todos.push({
+      title,
+      note,
+      quote: quote.slice(0, 240),
+      sourceMessageId: matched.id,
+      sourceThreadId: input.threadId,
+    });
+    if (todos.length >= 5) break;
+  }
+
+  return { todos, rejectedUnverifiedCount };
+}
+
+export function buildEvieThreadRecapPrompt(input: {
+  readonly messages: ReadonlyArray<ThreadTodoSourceMessage>;
+  readonly targetLocale: string;
+}): string {
+  const languageName = resolveLocaleLanguageName(input.targetLocale || "zh");
+  const lines: string[] = [
+    "Summarize where this coding/work thread currently stands for a user returning after stepping away.",
+    "Rules:",
+    `- Write in concise, direct ${languageName}. No fluff prefixes like '好的' or '总结如下'.`,
+    "- summary: 1 crisp sentence (<= 48 Chinese chars / <= 96 Latin chars) stating current state or latest conclusion.",
+    "- bullets: 1 to 3 short factual bullets (what completed, what changed, or what waits next).",
+    "",
+    "<recent_messages>",
+  ];
+  for (const message of input.messages) {
+    lines.push(`[${message.role}]: ${message.text}`);
+  }
+  lines.push(
+    "</recent_messages>",
+    "",
+    'Output format: return ONLY a JSON object {"transcription": "<compact JSON string>"} where "transcription" is {"summary":"...","bullets":["..."]}. No Markdown fences.',
+  );
+  return lines.join("\n");
+}
+
+export function parseEvieThreadRecapResponse(raw: string): {
+  readonly summary: string;
+  readonly bullets: ReadonlyArray<string>;
+} {
+  const trimmed = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
+      const summary = cleanTriageLine(parsed.summary, 140);
+      const bullets = Array.isArray(parsed.bullets)
+        ? parsed.bullets
+            .map((item) => cleanTriageLine(item, 120))
+            .filter(Boolean)
+            .slice(0, 3)
+        : [];
+      if (summary || bullets.length > 0) {
+        return { summary: summary || bullets[0] || "", bullets };
+      }
+    } catch {
+      // Fall through to plain-text fallback.
+    }
+  }
+  const fallback = cleanTriageLine(trimmed, 140);
+  return { summary: fallback, bullets: [] };
 }

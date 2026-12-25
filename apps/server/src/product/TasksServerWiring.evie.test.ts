@@ -342,11 +342,12 @@ describe("Evie tasks server wiring", () => {
       "bot_forget",
       "bot_history_search",
       "bot_memory",
+      "bot_memory_search",
       "bot_propose_memory",
       "bot_remember",
     ] as const;
-    // Cross-project Bot subagent delegation callable from any active project thread via BotToolkit.
-    const BOT_DELEGATION_TOOLKIT_TOOLS = ["bot_delegate"] as const;
+    // Cross-project Bot subagent delegation & quick consultation callable from any active project thread via BotToolkit.
+    const BOT_DELEGATION_TOOLKIT_TOOLS = ["bot_consult", "bot_delegate"] as const;
     // Any new dual-surface Bot capability (usable both from orchestrator chats and standalone BotMcpToolsLive sessions)
     // MUST be wired in BOTH TASK_TOOL_SPECS and BotToolkit and listed here.
     const SHARED_DUAL_SURFACE_BOT_TOOLS: ReadonlyArray<string> = [];
@@ -373,7 +374,7 @@ describe("Evie tasks server wiring", () => {
   });
 
   it.live(
-    "applies all 50 evie.tasks migrations once, serves task RPCs, and keeps both across a restart",
+    "applies all 53 evie.tasks migrations once, serves task RPCs, and keeps both across a restart",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -386,12 +387,12 @@ describe("Evie tasks server wiring", () => {
 
         const firstRun = Effect.gen(function* () {
           const applied = yield* migrations;
-          expect(applied).toHaveLength(50);
+          expect(applied).toHaveLength(53);
           expect(applied.map((row) => row.namespace)).toEqual(
-            Array.from({ length: 50 }, () => "evie.tasks"),
+            Array.from({ length: 53 }, () => "evie.tasks"),
           );
           expect(applied.map((row) => row.version)).toEqual(
-            Array.from({ length: 50 }, (_unused, index) => index + 1),
+            Array.from({ length: 53 }, (_unused, index) => index + 1),
           );
 
           const mcp = yield* McpServer.McpServer;
@@ -463,7 +464,7 @@ describe("Evie tasks server wiring", () => {
 
         // The same database in a new process: nothing applies twice and the task survives.
         const restarted = Effect.gen(function* () {
-          expect(yield* migrations).toHaveLength(50);
+          expect(yield* migrations).toHaveLength(53);
           const rpc = yield* makeRpcClient();
           const task = yield* rpc[TASKS_RPC_METHODS.get]({ id: taskId });
           expect(task?.title).toBe("Created over RPC");

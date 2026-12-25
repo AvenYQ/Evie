@@ -133,4 +133,29 @@ describe("check-evie-governance", () => {
       ["duplicate-bot-test-harness", "duplicate-bot-test-harness"],
     );
   });
+
+  it("负例｜Phase 0 守门：拦截在 orchestration-v2 或 orchestrationV2.ts 新增白名单外 Evie 漂移", () => {
+    const problems = withFixture({
+      "apps/server/src/orchestration-v2/BotRoomsHook.evie.test.ts": "export const ok = true;\n",
+      "apps/server/src/orchestration-v2/Orchestrator.ts":
+        'import { x } from "@t3tools/tasks-server/bots/rooms";\nexport const y = x;\n',
+      "packages/contracts/src/orchestrationV2.ts": `
+        /** Evie: 1 */
+        /** Evie: 2 */
+        /** Evie: 3 */
+        /** Evie: 4 */
+        /** Evie: 5 */
+        export const botRoomId = "room_1";
+      `,
+    });
+    assert.deepStrictEqual(
+      problems.map((p) => p.rule),
+      [
+        "upstream-orchestration-drift",
+        "upstream-orchestration-drift",
+        "upstream-orchestration-drift",
+        "upstream-orchestration-drift",
+      ],
+    );
+  });
 });

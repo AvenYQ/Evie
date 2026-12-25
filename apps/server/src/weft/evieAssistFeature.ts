@@ -28,6 +28,10 @@ import {
   EvieAssistError,
   EvieAssistRpcGroup,
   type EvieEnhancePromptInput,
+  type EvieExtractThreadTodosInput,
+  type EvieExtractThreadTodosResult,
+  type EvieThreadRecapInput,
+  type EvieThreadRecapResult,
   type EvieTranslateInput,
   type EvieTriageInput,
   type EvieTriagePriority,
@@ -38,6 +42,8 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -58,11 +64,16 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   buildEviePromptEnhancePrompt,
+  buildEvieThreadRecapPrompt,
+  buildEvieTodoExtractPrompt,
   buildEvieTranslationPrompt,
   buildEvieTriagePrompt,
+  parseEvieThreadRecapResponse,
+  parseEvieTodoExtractResponse,
   parseEvieTriageResponse,
   sanitizeEvieGeneratedText,
 } from "./evieAssistPrompts.ts";
+import { getThreadResources } from "./threadResources.ts";
 
 const EVIE_ASSIST_FEATURE_ID = "evie.assist" as const;
 const RULE_FILES = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"] as const;
@@ -71,10 +82,64 @@ const MAX_GIT_FILES = 15;
 const MAX_RECENT_TURNS_CHARS = 1_400;
 const CONTEXT_GATHER_TIMEOUT = "400 millis" as const;
 const CATALOG_PROBE_TIMEOUT = "4 seconds" as const;
+const ENHANCE_HEAD_START_DELAY = "2 seconds" as const;
+const THREAD_RECAP_COOLDOWN_MS = 60_000;
 const TEXT_GENERATOR_COOLDOWN_MS = 45_000;
 const MAX_TRANSLATE_INPUT_CHARS = 12_000;
 const MAX_DRAFT_INPUT_CHARS = 12_000;
 const MAX_SERVER_TRANSLATION_CACHE_ENTRIES = 256;
+
+const REASONING_OPTION_ID_RE = /^(?:reasoningEffort|effort|thought_level|thinking)$/i;
+
+/**
+ * Forces auxiliary EvieAssist calls onto the lowest supported reasoning tier whenever the caller
+ * did not explicitly pick custom options, preventing reasoning models from stalling fast UI paths.
+ */
+export function applyLowAssistReasoning(input: {
+  readonly selection: ModelSelection;
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
+  readonly purpose: AssistModelPurpose;
+}): ModelSelection {
+  if (input.selection.options && input.selection.options.length > 0) {
+    return input.selection;
+  }
+  const provider = input.providers?.find(
+    (candidate) => candidate.instanceId === input.selection.instanceId,
+  );
+  if (!provider) return input.selection;
+  const model = provider.models.find(
+    (candidate) =>
+      candidate.slug === input.selection.model ||
+      normalizeModelSlug(candidate.slug) === normalizeModelSlug(input.selection.model),
+  );
+  const descriptors = model?.capabilities?.optionDescriptors;
+  if (!descriptors || descriptors.length === 0) return input.selection;
+
+  const reasoningDescriptor = descriptors.find(
+    (descriptor) =>
+      descriptor.type === "select" &&
+      (descriptor.role === "reasoning" || REASONING_OPTION_ID_RE.test(descriptor.id)),
+  );
+  if (!reasoningDescriptor || reasoningDescriptor.type !== "select") {
+    return input.selection;
+  }
+
+  const preferredOrder =
+    input.purpose === "translate"
+      ? ["off", "none", "minimal", "low"]
+      : ["minimal", "low", "off", "none"];
+  const picked = preferredOrder.find((target) =>
+    reasoningDescriptor.options.some((opt) => opt.id.toLowerCase() === target),
+  );
+  if (!picked) return input.selection;
+  const matchedOption = reasoningDescriptor.options.find((opt) => opt.id.toLowerCase() === picked);
+  if (!matchedOption) return input.selection;
+
+  return {
+    ...input.selection,
+    options: [{ id: reasoningDescriptor.id, value: matchedOption.id }],
+  };
+}
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isEvieAssistError = Schema.is(EvieAssistError);
@@ -189,6 +254,18 @@ class BoundedTriageCache {
 }
 
 const serverTriageCache = new BoundedTriageCache();
+
+interface CachedThreadRecapEntry {
+  readonly expiresAtMs: number;
+  readonly anchorMessageId: string | null;
+  readonly result: EvieThreadRecapResult;
+}
+
+const threadRecapCache = new Map<string, CachedThreadRecapEntry>();
+
+export function resetEvieThreadRecapCacheForTest(): void {
+  threadRecapCache.clear();
+}
 
 function defaultFallbackTriagePriority(urgency: EvieTriageInput["urgency"]): EvieTriagePriority {
   if (
@@ -895,6 +972,8 @@ const runTextGenerationPrompt = Effect.fn("EvieAssist.runTextGenerationPrompt")(
   readonly purpose: AssistModelPurpose;
   readonly explicitSelection: ModelSelection | null | undefined;
   readonly preResolvedPlan?: ResolvedAssistModelPlan | undefined;
+  /** Interactive paths (enhancePrompt) race a fast fallback after a 2s head-start. */
+  readonly enableHeadStart?: boolean | undefined;
 }) {
   const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
@@ -924,9 +1003,73 @@ const runTextGenerationPrompt = Effect.fn("EvieAssist.runTextGenerationPrompt")(
     }
   }
 
+  const primarySelection = applyLowAssistReasoning({
+    selection: plan.selection,
+    providers: plan.providers,
+    purpose: input.purpose,
+  });
+
+  const resolveFallbackSelection = () => {
+    if (plan.isExplicit) return null;
+    const failedIds = new Set<ProviderInstanceId>([
+      ...plan.unreachableIds,
+      plan.selection.instanceId,
+    ]);
+    const candidate = pickFastAssistModelSelection({
+      settings: plan.settings,
+      providers: plan.providers,
+      textGeneratorCatalog: plan.textGeneratorCatalog,
+      projectId: input.projectId,
+      purpose: input.purpose,
+      explicitSelection: null,
+      unreachableGeneratorIds: failedIds,
+    });
+    if (failedIds.has(candidate.instanceId)) return null;
+    return applyLowAssistReasoning({
+      selection: candidate,
+      providers: plan.providers,
+      purpose: input.purpose,
+    });
+  };
+
+  if (input.enableHeadStart === true && !plan.isExplicit) {
+    const fallbackSelection = resolveFallbackSelection();
+    if (fallbackSelection !== null) {
+      const primaryFailed = yield* Deferred.make<void>();
+      const primaryEffect = executeAssistGeneration({
+        prompt: input.prompt,
+        modelSelection: primarySelection,
+        settings: plan.settings,
+        textGen: textGenOpt.value,
+        fs: fsOpt.value,
+      }).pipe(
+        Effect.tapError(() => Deferred.succeed(primaryFailed, undefined).pipe(Effect.ignore)),
+      );
+      const headStartFallback = Effect.race(
+        Effect.sleep(ENHANCE_HEAD_START_DELAY),
+        Deferred.await(primaryFailed),
+      ).pipe(
+        Effect.andThen(
+          executeAssistGeneration({
+            prompt: input.prompt,
+            modelSelection: fallbackSelection,
+            settings: plan.settings,
+            textGen: textGenOpt.value,
+            fs: fsOpt.value,
+          }),
+        ),
+      );
+      const raced = yield* Effect.race(primaryEffect, headStartFallback).pipe(Effect.result);
+      if (raced._tag === "Success") {
+        return raced.success;
+      }
+      return yield* raced.failure;
+    }
+  }
+
   const primaryOutcome = yield* executeAssistGeneration({
     prompt: input.prompt,
-    modelSelection: plan.selection,
+    modelSelection: primarySelection,
     settings: plan.settings,
     textGen: textGenOpt.value,
     fs: fsOpt.value,
@@ -938,31 +1081,17 @@ const runTextGenerationPrompt = Effect.fn("EvieAssist.runTextGenerationPrompt")(
 
   // In automatic mode, seamlessly fall back to the next healthy generator or ready CLI provider
   // when the primary model fails at runtime (e.g. outage, quota, or proxy disconnect).
-  if (!plan.isExplicit) {
-    const failedIds = new Set<ProviderInstanceId>([
-      ...plan.unreachableIds,
-      plan.selection.instanceId,
-    ]);
-    const fallbackSelection = pickFastAssistModelSelection({
+  const fallbackSelection = resolveFallbackSelection();
+  if (fallbackSelection !== null) {
+    const fallbackOutcome = yield* executeAssistGeneration({
+      prompt: input.prompt,
+      modelSelection: fallbackSelection,
       settings: plan.settings,
-      providers: plan.providers,
-      textGeneratorCatalog: plan.textGeneratorCatalog,
-      projectId: input.projectId,
-      purpose: input.purpose,
-      explicitSelection: null,
-      unreachableGeneratorIds: failedIds,
-    });
-    if (!failedIds.has(fallbackSelection.instanceId)) {
-      const fallbackOutcome = yield* executeAssistGeneration({
-        prompt: input.prompt,
-        modelSelection: fallbackSelection,
-        settings: plan.settings,
-        textGen: textGenOpt.value,
-        fs: fsOpt.value,
-      }).pipe(Effect.result);
-      if (fallbackOutcome._tag === "Success") {
-        return fallbackOutcome.success;
-      }
+      textGen: textGenOpt.value,
+      fs: fsOpt.value,
+    }).pipe(Effect.result);
+    if (fallbackOutcome._tag === "Success") {
+      return fallbackOutcome.success;
     }
   }
 
@@ -1032,6 +1161,7 @@ export const enhancePrompt = Effect.fn("EvieAssist.enhancePrompt")(function* (
     purpose: "enhance",
     explicitSelection: input.modelSelection,
     preResolvedPlan,
+    enableHeadStart: true,
   });
   const enhanced = sanitizeEvieGeneratedText(generated.transcription, "enhance");
   return {
@@ -1276,6 +1406,164 @@ export const triageThread = Effect.fn("EvieAssist.triageThread")(function* (
   );
 });
 
+export const extractThreadTodos = Effect.fn("EvieAssist.extractThreadTodos")(function* (
+  input: EvieExtractThreadTodosInput,
+) {
+  const threadsOpt = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  if (Option.isNone(threadsOpt)) {
+    return { todos: [], rejectedUnverifiedCount: 0 } satisfies EvieExtractThreadTodosResult;
+  }
+  const records = yield* threadsOpt.value
+    .getThreadRecords(input.threadId, ["messages", "runs"], {
+      messageRoles: ["user", "assistant"],
+    })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (!records) {
+    return { todos: [], rejectedUnverifiedCount: 0 } satisfies EvieExtractThreadTodosResult;
+  }
+
+  const chronological = selectChronologicalConversationMessages({
+    messages: records.messages,
+    runs: records.runs,
+  })
+    .flatMap((message) => {
+      const text =
+        message.role === "assistant"
+          ? assistantCitationsToPlainText(message.text).trim()
+          : message.text.trim();
+      return text.length > 0
+        ? [
+            {
+              id: message.id,
+              role: message.role as "user" | "assistant",
+              text: truncateSafe(redactSensitiveContext(text), 900),
+            },
+          ]
+        : [];
+    })
+    .slice(-14);
+
+  const userMessages = chronological
+    .filter((entry) => entry.role === "user")
+    .map((entry) => ({ id: entry.id, text: entry.text }));
+  if (userMessages.length === 0) {
+    return { todos: [], rejectedUnverifiedCount: 0 } satisfies EvieExtractThreadTodosResult;
+  }
+
+  const generated = yield* runTextGenerationPrompt({
+    prompt: buildEvieTodoExtractPrompt({
+      messages: chronological,
+      targetLocale: input.targetLocale?.trim() || "zh",
+    }),
+    projectId: input.projectId,
+    purpose: "translate",
+    explicitSelection: input.modelSelection,
+  });
+
+  return parseEvieTodoExtractResponse({
+    raw: generated.transcription,
+    userMessages,
+    threadId: input.threadId,
+  }) satisfies EvieExtractThreadTodosResult;
+});
+
+export const recapThread = Effect.fn("EvieAssist.recapThread")(function* (
+  input: EvieThreadRecapInput,
+) {
+  const nowIso = DateTime.formatIso(yield* DateTime.now);
+  const threadsOpt = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  if (Option.isNone(threadsOpt)) {
+    return {
+      summary: "",
+      bullets: [],
+      anchorMessageId: null,
+      generatedAt: nowIso,
+      cached: false,
+    } satisfies EvieThreadRecapResult;
+  }
+  const records = yield* threadsOpt.value
+    .getThreadRecords(input.threadId, ["messages", "runs"], {
+      messageRoles: ["user", "assistant"],
+    })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (!records) {
+    return {
+      summary: "",
+      bullets: [],
+      anchorMessageId: null,
+      generatedAt: nowIso,
+      cached: false,
+    } satisfies EvieThreadRecapResult;
+  }
+
+  const chronological = selectChronologicalConversationMessages({
+    messages: records.messages,
+    runs: records.runs,
+  })
+    .flatMap((message) => {
+      const text =
+        message.role === "assistant"
+          ? assistantCitationsToPlainText(message.text).trim()
+          : message.text.trim();
+      return text.length > 0
+        ? [
+            {
+              id: message.id,
+              role: message.role as "user" | "assistant",
+              text: truncateSafe(redactSensitiveContext(text), 700),
+            },
+          ]
+        : [];
+    })
+    .slice(-10);
+
+  if (chronological.length === 0) {
+    return {
+      summary: "",
+      bullets: [],
+      anchorMessageId: null,
+      generatedAt: nowIso,
+      cached: false,
+    } satisfies EvieThreadRecapResult;
+  }
+
+  const anchorMessageId = chronological[chronological.length - 1]?.id ?? null;
+  const cacheKey = `${input.threadId}:${(input.targetLocale ?? "zh").toLowerCase()}`;
+  const nowMs = yield* Clock.currentTimeMillis;
+  const cached = threadRecapCache.get(cacheKey);
+  if (cached && cached.anchorMessageId === anchorMessageId && nowMs < cached.expiresAtMs) {
+    return { ...cached.result, cached: true } satisfies EvieThreadRecapResult;
+  }
+
+  const generated = yield* runTextGenerationPrompt({
+    prompt: buildEvieThreadRecapPrompt({
+      messages: chronological,
+      targetLocale: input.targetLocale?.trim() || "zh",
+    }),
+    projectId: input.projectId,
+    purpose: "translate",
+    explicitSelection: input.modelSelection,
+  });
+  const parsed = parseEvieThreadRecapResponse(generated.transcription);
+  const result: EvieThreadRecapResult = {
+    summary: parsed.summary,
+    bullets: parsed.bullets,
+    anchorMessageId,
+    generatedAt: nowIso,
+    cached: false,
+  };
+  threadRecapCache.set(cacheKey, {
+    expiresAtMs: nowMs + THREAD_RECAP_COOLDOWN_MS,
+    anchorMessageId,
+    result,
+  });
+  if (threadRecapCache.size > 128) {
+    const oldest = threadRecapCache.keys().next().value;
+    if (oldest !== undefined) threadRecapCache.delete(oldest);
+  }
+  return result;
+});
+
 const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
   id: "evie-assist-rpc-v1",
   ownerId: EVIE_ASSIST_FEATURE_ID,
@@ -1287,6 +1575,9 @@ const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [EVIE_ASSIST_RPC_METHODS.translate]: AuthOrchestrationReadScope,
     [EVIE_ASSIST_RPC_METHODS.benchmark]: AuthOrchestrationReadScope,
     [EVIE_ASSIST_RPC_METHODS.triage]: AuthOrchestrationReadScope,
+    [EVIE_ASSIST_RPC_METHODS.threadResources]: AuthOrchestrationReadScope,
+    [EVIE_ASSIST_RPC_METHODS.extractThreadTodos]: AuthOrchestrationReadScope,
+    [EVIE_ASSIST_RPC_METHODS.recapThread]: AuthOrchestrationReadScope,
   },
   handlers: () =>
     EvieAssistRpcGroup.toLayer({
@@ -1294,6 +1585,9 @@ const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
       [EVIE_ASSIST_RPC_METHODS.translate]: (payload) => translateText(payload),
       [EVIE_ASSIST_RPC_METHODS.benchmark]: (payload) => benchmarkAssistModels(payload),
       [EVIE_ASSIST_RPC_METHODS.triage]: (payload) => triageThread(payload),
+      [EVIE_ASSIST_RPC_METHODS.threadResources]: (payload) => getThreadResources(payload.threadId),
+      [EVIE_ASSIST_RPC_METHODS.extractThreadTodos]: (payload) => extractThreadTodos(payload),
+      [EVIE_ASSIST_RPC_METHODS.recapThread]: (payload) => recapThread(payload),
     }),
 });
 

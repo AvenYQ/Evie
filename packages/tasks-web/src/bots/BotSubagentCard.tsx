@@ -52,6 +52,8 @@ import {
   useBots,
 } from "./botData.tsx";
 import { invalidateBotMemoryCache } from "./BotInspectorPanel.tsx";
+import { HonestReceiptBadge, SubagentCrystallizeButton } from "./HonestReceiptBadge.tsx";
+import type { HonestReceiptEvent } from "./honestReceipt.ts";
 import {
   buildApplyBotSubagentResultPrompt,
   deriveBotSubagentLiveActivity,
@@ -654,6 +656,22 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
             <span aria-hidden className={cn("size-1.5 rounded-full", statusPill.dotClass)} />
             {statusPill.label}
           </span>
+          {settled ? (
+            <HonestReceiptBadge
+              events={[
+                ...liveActivity.recentSteps.map((step): HonestReceiptEvent => ({
+                  kind: step.status === "failed" ? "tool_failed" : "check_passed",
+                  detail: step.label,
+                })),
+                {
+                  kind:
+                    status === "failed" || status === "cancelled" || status === "interrupted"
+                      ? "run_failed"
+                      : "run_completed",
+                },
+              ]}
+            />
+          ) : null}
           <span className="text-[11px] tabular-nums text-muted-foreground">{elapsed}</span>
           {onOpenChildThread !== null ? (
             <Tooltip>
@@ -848,21 +866,29 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
             </div>
 
             {fullResult.length > 0 ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                data-testid="bot-subagent-copy-report"
-                disabled={detailStillLoading}
-                onClick={() => void handleCopyReport()}
-              >
-                {copied ? (
-                  <CheckIcon aria-hidden className="size-3 text-success" />
-                ) : (
-                  <CopyIcon aria-hidden className="size-3 text-muted-foreground" />
-                )}
-                {copied ? gt`Copied` : gt`Copy`}
-              </Button>
+              <div className="flex items-center gap-1">
+                <SubagentCrystallizeButton
+                  environmentId={environmentId}
+                  botName={bot.name}
+                  reportText={fullResult}
+                  threadId={childThreadId}
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="bot-subagent-copy-report"
+                  disabled={detailStillLoading}
+                  onClick={() => void handleCopyReport()}
+                >
+                  {copied ? (
+                    <CheckIcon aria-hidden className="size-3 text-success" />
+                  ) : (
+                    <CopyIcon aria-hidden className="size-3 text-muted-foreground" />
+                  )}
+                  {copied ? gt`Copied` : gt`Copy`}
+                </Button>
+              </div>
             ) : null}
           </div>
         </div>

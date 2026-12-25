@@ -10,6 +10,7 @@ export interface EvieGovernanceProblem {
     | "burn-down-stale"
     | "feature-migration-isolation"
     | "frozen-upstream-surface"
+    | "upstream-orchestration-drift"
     | "upstream-identity-test"
     | "hardcoded-dev-origin"
     | "tool-layer-store-bypass"
@@ -122,6 +123,31 @@ export const UPSTREAM_IDENTITY_TEST_FILES: ReadonlyArray<string> = [
 
 const FROZEN_UPSTREAM_DIRS = ["apps/mobile/src", "apps/marketing/src", "infra/relay/src"] as const;
 const FEATURE_MIGRATION_DIRS = ["packages/tasks-server/src", "apps/server/src/product"] as const;
+
+/**
+ * Frozen burn-down allowlist of Evie-added files inside upstream `apps/server/src/orchestration-v2`.
+ * New Evie features (Bot Rooms, Prompt Apps, Crystallize, Resources, Todos, etc.) must live in
+ * `packages/tasks-*` or `apps/server/src/weft` with zero new additions here.
+ */
+const FROZEN_ORCHESTRATION_V2_EVIE_TESTS = new Set([
+  "apps/server/src/orchestration-v2/PromptSuggestionWorker.evie.test.ts",
+  "apps/server/src/orchestration-v2/ReadOnlyThreads.evie.test.ts",
+  "apps/server/src/orchestration-v2/assistantStreaming.evie.test.ts",
+  "apps/server/src/orchestration-v2/sidebarHidden.evie.test.ts",
+  "apps/server/src/orchestration-v2/subagentCompletionWakeCompat.evie.test.ts",
+  "apps/server/src/orchestration-v2/threadProjectMove.evie.test.ts",
+]);
+
+const ORCHESTRATION_V2_FORBIDDEN_FEATURE_RE =
+  /@t3tools\/tasks-|\/weft\/|\b(?:bot_room|botRoom|bot_consult|botConsult|prompt_app|promptApp|crystallize|threadResources|evie_triage|evie_todo)/;
+
+/** Legacy single-line hook in ProjectionStore.ts frozen at Phase 0 (burn-down: do not add more). */
+const FROZEN_ORCHESTRATION_V2_WEFT_HOOKS = new Set([
+  "apps/server/src/orchestration-v2/ProjectionStore.ts:../weft/evieImportedRecovery.ts",
+]);
+
+/** Frozen cap on Evie-specific schema markers in `packages/contracts/src/orchestrationV2.ts`. */
+const ORCHESTRATION_V2_CONTRACT_EVIE_MARKER_CAP = 4;
 
 const EVIE_MARKER_IN_TEST =
   /\b(?:Evie|EVIE_[A-Z0-9_]+|evie:\/\/|evie-dev|evie-backend-recovery|app\.evie\.desktop)\b|\/evie\/|\.evie\b/;
@@ -390,6 +416,66 @@ export const findEvieGovernanceProblems = (
             fix: "统一从 packages/tasks-server/src/bots/BotWorkspaceService.testkit.ts 导入共享 Harness",
           });
         }
+      });
+    }
+  }
+
+  for (const rel of walkFiles(repoRoot, "apps/server/src/orchestration-v2")) {
+    if (rel.includes(".evie.") && !FROZEN_ORCHESTRATION_V2_EVIE_TESTS.has(rel)) {
+      problems.push({
+        path: rel,
+        rule: "upstream-orchestration-drift",
+        why: "在 upstream orchestration-v2 目录下新增了白名单外的 Evie 文件，会放大后续 nightly 合并冲突",
+        fix: "将新能力放进 packages/tasks-server 或 apps/server/src/weft，保持上游编排层零新增",
+      });
+      continue;
+    }
+    if (!/\.[cm]?[jt]sx?$/.test(rel) || TEST_FILE.test(rel)) continue;
+    const lines = NodeFS.readFileSync(NodePath.join(repoRoot, rel), "utf8").split("\n");
+    lines.forEach((line, index) => {
+      if (COMMENT_LINE.test(line)) return;
+      if (ORCHESTRATION_V2_FORBIDDEN_FEATURE_RE.test(line)) {
+        const isFrozenHook = [...FROZEN_ORCHESTRATION_V2_WEFT_HOOKS].some((entry) => {
+          const [allowedPath, allowedSpec] = entry.split(":");
+          return rel === allowedPath && allowedSpec !== undefined && line.includes(allowedSpec);
+        });
+        if (isFrozenHook) return;
+        problems.push({
+          path: rel,
+          line: index + 1,
+          rule: "upstream-orchestration-drift",
+          why: "上游 orchestration-v2 生产代码新增了 Evie 私有特性耦合（tasks/weft/rooms/promptApps 等）",
+          fix: "将特性编排与状态隔离到 packages/tasks-server 或 apps/server/src/weft，通过 extensionApi/Feature 接口接入",
+        });
+      }
+    });
+  }
+
+  const orchV2ContractPath = NodePath.join(repoRoot, "packages/contracts/src/orchestrationV2.ts");
+  if (NodeFS.existsSync(orchV2ContractPath)) {
+    const lines = NodeFS.readFileSync(orchV2ContractPath, "utf8").split("\n");
+    let evieMarkerCount = 0;
+    lines.forEach((line, index) => {
+      if (/\bEvie:/.test(line)) {
+        evieMarkerCount += 1;
+      }
+      if (COMMENT_LINE.test(line)) return;
+      if (ORCHESTRATION_V2_FORBIDDEN_FEATURE_RE.test(line)) {
+        problems.push({
+          path: "packages/contracts/src/orchestrationV2.ts",
+          line: index + 1,
+          rule: "upstream-orchestration-drift",
+          why: "上游 orchestrationV2 线协议中新增了 Evie 私有特性字段/引用，会破坏官方手机端兼容性与 nightly 合并",
+          fix: "将新契约定义在 packages/tasks-contracts/src/v1 或 packages/shared/src/evie*Contracts.ts",
+        });
+      }
+    });
+    if (evieMarkerCount > ORCHESTRATION_V2_CONTRACT_EVIE_MARKER_CAP) {
+      problems.push({
+        path: "packages/contracts/src/orchestrationV2.ts",
+        rule: "upstream-orchestration-drift",
+        why: `orchestrationV2.ts 中的 Evie 私有标记数 (${evieMarkerCount}) 超过冻结上限 (${ORCHESTRATION_V2_CONTRACT_EVIE_MARKER_CAP})`,
+        fix: "不要继续向 orchestrationV2.ts 追加 Evie 字段，改用独立特征契约包",
       });
     }
   }
