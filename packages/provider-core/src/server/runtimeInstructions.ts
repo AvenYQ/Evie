@@ -1,4 +1,4 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import { EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";

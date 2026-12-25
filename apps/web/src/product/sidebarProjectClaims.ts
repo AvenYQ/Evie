@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * Projects claimed as Bot-private workspaces: they stay real projects for chat cwd, file

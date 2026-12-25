@@ -117,7 +117,10 @@ const CONTRACTS: ReadonlyArray<{
   {
     file: "components/ui/dialog.tsx",
     source: dialogSrc,
-    tokens: ['data-slot="dialog-popup"', 'data-slot="dialog-backdrop"'],
+    tokens: [
+      'data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}',
+      'data-slot="dialog-backdrop"',
+    ],
   },
   {
     file: "components/AppRouteModal.tsx",

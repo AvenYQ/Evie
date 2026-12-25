@@ -5,11 +5,9 @@ import {
   derivePendingThreadRequests,
   questionAnswerModel,
 } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  AuthOrchestrationOperateScope,
-  type ProviderApprovalDecision,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { ArrowUpRightIcon, CheckIcon, CornerDownRightIcon, SquareIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
 

@@ -5,7 +5,8 @@ import {
   resolveThreadListRowStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentId, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 
 import {
   filterSidebarV2VisibleThreads,

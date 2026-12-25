@@ -1,20 +1,18 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   AuthSessionId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  TextGenerationError,
-  TextGeneratorError,
   ThreadId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TextGeneratorError } from "@t3tools/contracts/settings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -33,7 +31,7 @@ import * as Ref from "effect/Ref";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcTest from "effect/rpc/RpcTest";
 import type * as Rpc from "effect/rpc/Rpc";
-import type { RpcScopeAuthorization } from "@t3tools/contracts";
+import type { RpcScopeAuthorization } from "@t3tools/contracts/rpc";
 
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as GitManager from "../git/GitManager.ts";

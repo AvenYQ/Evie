@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { BOTS_RPC_METHODS, type Bot, type BotAppearance } from "@t3tools/tasks-contracts/v1";
 import { mSource, msg } from "gt-react";
 import { createElement, type ComponentType } from "react";

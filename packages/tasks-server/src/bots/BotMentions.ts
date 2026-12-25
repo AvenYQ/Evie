@@ -1,13 +1,10 @@
 import * as NodeCrypto from "node:crypto";
-import {
-  CommandId,
-  MessageId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Notification,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Notification,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   botMemoryData,
   TaskAgentId,

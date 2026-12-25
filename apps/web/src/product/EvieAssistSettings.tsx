@@ -1,4 +1,6 @@
-import { type EnvironmentId, type ModelSelection, type ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EvieAssistBenchmarkResult } from "@t3tools/shared/evieAssistContracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
@@ -173,7 +175,11 @@ function ScopedAssistDedicatedModelRow(
     resolved.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === resolved.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "textGenerationModelSelection",
+    settings,
+    instanceEntries,
+  );
 
   const applySelection = (next: ModelSelection) => {
     const reason = modelDisabledReason(next.instanceId, next.model);

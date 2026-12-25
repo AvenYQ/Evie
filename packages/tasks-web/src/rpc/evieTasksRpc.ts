@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   BOT_ROOMS_RPC_METHODS as RM,
   BOTS_RPC_METHODS as BM,

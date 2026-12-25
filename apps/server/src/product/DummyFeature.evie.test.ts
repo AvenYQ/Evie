@@ -1,18 +1,22 @@
 import { expect, it } from "@effect/vitest";
-import {
-  AuthOrchestrationReadScope,
-  AuthSessionId,
-  type RpcScopeAuthorization,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { RpcScopeAuthorization } from "@t3tools/contracts/rpc";
 import * as SQLite from "@t3tools/shared/nodeSqliteClient";
 import { EVIE_PRODUCT_FLAGS } from "@t3tools/shared/productFlags";
 import * as Effect from "effect/Effect";
-import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { toolkitRegistration } from "../mcp/McpHttpServer.ts";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerResponse } from "effect/http";
-import { Rpc, RpcGroup, RpcTest } from "effect/rpc";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import {

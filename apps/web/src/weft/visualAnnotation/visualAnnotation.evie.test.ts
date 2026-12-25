@@ -1,7 +1,5 @@
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type PreviewAnnotationPayload,
-} from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   mergeDirectPreviewAnnotation,

@@ -1,4 +1,5 @@
-import type { ChatAttachment, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type {
   EvieTriageDecisionKind,
   EvieTriageDecisionOption,

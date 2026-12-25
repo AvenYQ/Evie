@@ -1,4 +1,5 @@
-import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   EVIE_ASSIST_RPC_METHODS,
   type EvieAssistBenchmarkInput,

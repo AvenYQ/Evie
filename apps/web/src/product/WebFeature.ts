@@ -5,22 +5,24 @@
 import type { ComponentType, ReactNode } from "react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type {
-  ChatAttachment,
   EnvironmentId,
   MessageId,
-  ModelSelection,
   NodeId,
-  OrchestrationMessageContext,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
   OrchestrationV2NotificationSource,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentBot,
   OrchestrationV2TurnItem,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import type { NavigateOptions } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";

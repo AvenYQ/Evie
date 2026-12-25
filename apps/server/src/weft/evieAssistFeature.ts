@@ -1,23 +1,23 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Fast synchronous SHA-256 digest for bounded in-memory translation cache keys.
 import * as NodeCrypto from "node:crypto";
 
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   isProviderAvailable,
   isProviderTextGenerationCapable,
-  isUnconfiguredDefaultInstanceEnabled,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInstanceId,
-  resolveProjectProviderInstanceEnabled,
   type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  isUnconfiguredDefaultInstanceEnabled,
+  resolveProjectProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValue,
-  TextGenerationError,
   type TextGeneratorConfig,
   type TextGeneratorModel,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   EVIE_ASSIST_RPC_METHODS,

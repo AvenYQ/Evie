@@ -12,11 +12,8 @@ import {
   personTaskStatusError,
   taskKindAudienceError,
 } from "@t3tools/tasks-contracts/v1";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  requiredScopesForServerSettingsPatch,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,14 +1,23 @@
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import {
   AuthSessionId,
-  type AuthEnvironmentScope,
-  EnvironmentAuthenticatedAuth,
-  EnvironmentAuthenticatedPrincipal,
-  EnvironmentHttpApi,
   EnvironmentId,
   EventId,
   NodeId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t3tools/contracts/environment";
+import {
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  EnvironmentHttpApi,
+} from "@t3tools/contracts/environmentHttp";
+import {
   OrchestrationV2AppThread,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentCompletionWake,
@@ -16,12 +25,8 @@ import {
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

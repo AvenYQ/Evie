@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

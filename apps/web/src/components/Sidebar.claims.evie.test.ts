@@ -2,7 +2,7 @@
  * Evie B6: a feature's own sidebar section lists some threads itself (a bot's chat), and claims
  * them so the Threads list leaves them out. Without claims the sidebar partitions as before.
  */
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { allSidebarThreadsClaimKey } from "../product/sidebarThreadClaims";

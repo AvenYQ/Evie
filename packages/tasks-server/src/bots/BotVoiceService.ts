@@ -1,4 +1,5 @@
-import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { TaskError, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

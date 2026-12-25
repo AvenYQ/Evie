@@ -3,24 +3,25 @@ import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContext
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import type { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   idleCompactionOf,
   isDelegatedAppThread,
-  isProviderAvailable,
-  isProviderTextGenerationCapable,
-  resolveProjectProviderInstanceEnabled,
-  textGeneratorForSelection,
-  type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
-  type ProjectId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type RunId,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
   type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
+  textGeneratorForSelection,
   type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { limitTitleMessage } from "@t3tools/provider-core/server/threadTitleContext";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";

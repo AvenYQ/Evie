@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Bot, BotSubagentRunSummary, TaskAgentRun } from "@t3tools/tasks-contracts/v1";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
 import { stripDuplicateBotPrefix } from "./botSubagentActivity.ts";

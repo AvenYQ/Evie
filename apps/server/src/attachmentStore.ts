@@ -7,7 +7,7 @@ import type * as FileSystem from "effect/FileSystem";
 
 import { attachmentFileExtension } from "@t3tools/shared/attachmentFileName";
 export { attachmentFileExtension };
-import type { ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,

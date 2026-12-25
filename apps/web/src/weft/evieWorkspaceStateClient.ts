@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   WORKSPACE_STATE_RPC_METHODS as M,
   WorkspaceStateRpcGroup,

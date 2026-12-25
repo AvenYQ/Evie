@@ -36,14 +36,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  DEFAULT_RUNTIME_MODE,
-  type EnvironmentId,
-  type ScheduledTask,
-  type ScheduledTaskUpsertInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
+import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import {
   BOT_MEMORY_CONTEXT_BUDGET,
   BOTS_RPC_METHODS,

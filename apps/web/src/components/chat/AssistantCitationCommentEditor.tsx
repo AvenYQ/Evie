@@ -2,7 +2,7 @@ import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   isTaskOutputCitation,
   type AssistantCitation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
 import { T, useGT, Var } from "gt-react";
 import {
   use,

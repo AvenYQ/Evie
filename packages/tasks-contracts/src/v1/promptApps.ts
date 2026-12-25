@@ -1,4 +1,4 @@
-import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";

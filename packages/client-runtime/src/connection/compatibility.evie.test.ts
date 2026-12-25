@@ -3,7 +3,7 @@ import {
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   LIVE_RESPONSE_STREAMING_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
 import { describe, expect, it } from "vite-plus/test";
 
 import { appendOrchestrationProtocol } from "./compatibility.ts";

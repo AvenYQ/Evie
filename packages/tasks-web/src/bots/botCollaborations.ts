@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { sameTaskStatus, type Bot, type TaskAgentRun } from "@t3tools/tasks-contracts/v1";
 import { mSource, msg, useMessages } from "gt-react";

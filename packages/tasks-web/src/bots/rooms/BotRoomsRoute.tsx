@@ -1,4 +1,4 @@
-import { TrimmedNonEmptyString, type EnvironmentId } from "@t3tools/contracts";
+import { TrimmedNonEmptyString, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type Bot,
   type BotRoomContextRef,

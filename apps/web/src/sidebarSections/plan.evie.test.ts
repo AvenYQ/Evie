@@ -5,7 +5,7 @@
  * and scratch/flat chats (`chats`), and the claim that keeps a bot's chat out of thread lists.
  */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { allSidebarThreadsClaimKey } from "../product/sidebarThreadClaims";

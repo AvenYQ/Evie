@@ -1,4 +1,4 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 import {
   EVIE_DEVELOPMENT_WINDOW_ORIGIN_SCHEME,
   EVIE_WINDOW_ORIGIN_SCHEME,

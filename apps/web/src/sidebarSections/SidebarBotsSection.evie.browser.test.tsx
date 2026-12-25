@@ -3,13 +3,8 @@
  * avatars, centered prominent Pinned Bots stage, custom collapsible groups, sectionOpenStore
  * persistence, and slim icon-rail compact visibility.
  */
-import {
-  EnvironmentId,
-  IsoDateTime,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

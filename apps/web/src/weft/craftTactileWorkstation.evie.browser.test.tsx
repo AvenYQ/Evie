@@ -6,7 +6,7 @@ import "../index.css";
 import "./sidebar-compact.css";
 import "./weft.css";
 import evieCraftSkinCss from "../../../../weft/themes/evie-craft/skin.css?raw";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 

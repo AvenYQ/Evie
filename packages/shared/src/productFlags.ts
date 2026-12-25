@@ -2,7 +2,7 @@
  * Upstream feature flags and UI surface variants for product builds.
  * Adapted from Up.computer (`productFlags.ts`, MIT License, krl-gr/upcomputer).
  */
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 
 export interface ProductFlags {
   /** Pull requests for users: the PR page, panels, badges, settings and shortcuts, review guides. */

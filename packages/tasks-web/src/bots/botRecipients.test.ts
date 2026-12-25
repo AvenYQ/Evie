@@ -1,11 +1,9 @@
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   ComposerContextId,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type ChatAttachment,
   type OrchestrationMessageContext,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import { BOTS_RPC_METHODS, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

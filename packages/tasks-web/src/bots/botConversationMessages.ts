@@ -1,19 +1,15 @@
 import * as DateTime from "effect/DateTime";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type { Bot } from "@t3tools/tasks-contracts/v1";
 import type { useGT } from "gt-react";
 import { gtFallback } from "../i18n/gtFallback.ts";
 import { resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
 import type { ActiveBotConversation } from "./botConversationStore.ts";
-import {
-  summarizeTurnItem,
-  type BotSubagentActivityStep,
-} from "./botSubagentActivity.ts";
+import { summarizeTurnItem, type BotSubagentActivityStep } from "./botSubagentActivity.ts";
 
 export interface BotDialogueSpeaker {
   readonly bot: Bot | null;

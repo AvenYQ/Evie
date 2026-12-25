@@ -4,31 +4,36 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
   AuthSessionId,
   CommandId,
-  ComposerContextId,
   EnvironmentId,
   EventId,
   IsoDateTime,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  type RpcScopeAuthorization,
   RuntimeRequestId,
   ThreadId,
-  type AuthEnvironmentScope,
-  type ChatAttachment,
-  type ModelSelection,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  ComposerContextId,
   type OrchestrationMessageContext,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ProviderThread,
-  type ProjectTrackedFolder,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RpcScopeAuthorization } from "@t3tools/contracts/rpc";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import {
   BOTS_RPC_METHODS,
@@ -1212,7 +1217,7 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
             sub.childThreadId,
             exposure.search("session:bot-subagents", "bot_propose_memory bot_memory bot_delegate"),
           );
-          const searchedNames = searched.map((item) => item.name);
+          const searchedNames = searched.tools.map((item) => item.name);
           assert.notInclude(searchedNames, "bot_propose_memory");
           assert.notInclude(searchedNames, "bot_memory");
           assert.notInclude(searchedNames, "bot_remember");
@@ -1392,7 +1397,22 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
 
           // 3) Visiting the origin thread with its real `origin.updatedAt` (no artificial +5000ms padding)
           // marks the subagent seen and clears the unread completion green dot!
-          const originAfterDone = yield* threads.getThreadRecords(originThreadId, []);
+          const originAfterDone = yield* eventually(
+            "origin thread projects completed subagent",
+            threads
+              .getThreadRecords(originThreadId, ["subagents"])
+              .pipe(
+                Effect.map((records) =>
+                  records.subagents.some(
+                    (entry) =>
+                      entry.childThreadId === delegated.childThreadId &&
+                      entry.status === "completed",
+                  )
+                    ? Option.some(records)
+                    : Option.none(),
+                ),
+              ),
+          );
           const visitIso = DateTime.formatIso(originAfterDone.thread.updatedAt);
           assert.isAtMost(
             Date.parse(completedBot.latestTaskRun!.completedAt!),
@@ -1893,23 +1913,35 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
           );
 
           // Permanent chat context now sees BOTH the pending proposal AND the recent cross-project run!
-          const permCtx = yield* bots.context({
-            threadId: bot.threadId,
-            projectId: botHomeProject,
-            messageId: MessageId.make("msg:perm-ask-terms"),
-            text: "刚刚在另一条对话让你记住两条术语，你这边收到了吗？",
-            createdBy: "user",
-            interactionMode: "default",
-          });
+          // Wait for the parent thread's subagent projection to finish recording the result preview.
+          const permCtx = yield* eventually(
+            "permanent chat context reflects settled cross-project subagent result",
+            bots
+              .context({
+                threadId: bot.threadId,
+                projectId: botHomeProject,
+                messageId: MessageId.make("msg:perm-ask-terms"),
+                text: "刚刚在另一条对话让你记住两条术语，你这边收到了吗？",
+                createdBy: "user",
+                interactionMode: "default",
+              })
+              .pipe(
+                Effect.map((ctx) =>
+                  ctx !== undefined && ctx.text.includes("9 份 PPT 复验全部 PASS")
+                    ? Option.some(ctx)
+                    : Option.none(),
+                ),
+              ),
+          );
           assert.isDefined(permCtx);
-          assert.include(permCtx!.text, "Pending memory proposals");
-          assert.include(permCtx!.text, "term-kaimo-not-famo");
-          assert.include(permCtx!.text, "禁用「发模」，统一改为「开模」");
-          assert.include(permCtx!.text, "Recent cross-project subagent runs");
-          assert.include(permCtx!.text, sub.childThreadId);
-          assert.include(permCtx!.text, originThreadId);
-          assert.include(permCtx!.text, "检查开关年度规划 PPT");
-          assert.include(permCtx!.text, "9 份 PPT 复验全部 PASS");
+          assert.include(permCtx.text, "Pending memory proposals");
+          assert.include(permCtx.text, "term-kaimo-not-famo");
+          assert.include(permCtx.text, "禁用「发模」，统一改为「开模」");
+          assert.include(permCtx.text, "Recent cross-project subagent runs");
+          assert.include(permCtx.text, sub.childThreadId);
+          assert.include(permCtx.text, originThreadId);
+          assert.include(permCtx.text, "检查开关年度规划 PPT");
+          assert.include(permCtx.text, "9 份 PPT 复验全部 PASS");
 
           // Subagent context itself should NOT receive the permanent-chat-only ledgers.
           const subCtx = yield* bots.context({
@@ -2085,14 +2117,16 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
           heldByThread.delete(subCompleted.childThreadId);
           yield* completeTurn(completedHeld, "极氪009与问界M9手册复核清单已整理完毕。");
 
-          yield* eventually(
-            "second subagent settled as completed",
+          const both = yield* eventually(
+            "second subagent settled as completed with result preview",
             rpc[BOTS_RPC_METHODS.listSubagents]({ agentId: bot.agent.id }).pipe(
               Effect.map((result) => {
                 const settled = result.runs.find(
                   (entry) => entry.childThreadId === subCompleted.childThreadId,
                 );
-                return settled?.status === "completed" && settled.completedAt !== null
+                return settled?.status === "completed" &&
+                  settled.completedAt !== null &&
+                  settled.resultPreview !== null
                   ? Option.some(result)
                   : Option.none();
               }),
@@ -2100,7 +2134,6 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
           );
 
           // Active running subagent ALWAYS sorts ahead of newer completed subagent, even with limit=1.
-          const both = yield* rpc[BOTS_RPC_METHODS.listSubagents]({ agentId: bot.agent.id });
           assert.equal(both.runs.length, 2);
           assert.equal(both.runs[0]?.childThreadId, subRunning.childThreadId);
           assert.equal(both.runs[0]?.status, "running");

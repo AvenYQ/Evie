@@ -1,6 +1,6 @@
 // Adapted from Up.computer (MIT).
 import * as Layer from "effect/Layer";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Schema from "effect/Schema";
 
 type HttpRouteMethod = Parameters<typeof HttpRouter.add>[0];

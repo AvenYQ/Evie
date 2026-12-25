@@ -2,7 +2,7 @@
  * Web product feature composition, slot lookup, and RPC group merging.
  * Adapted from Up.computer (`apps/web/src/product/WebProduct.ts`, MIT License, krl-gr/upcomputer).
  */
-import { RpcScopeAuthorization, WsRpcGroup } from "@t3tools/contracts";
+import { RpcScopeAuthorization, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { makeWsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import {
   UPSTREAM_PRODUCT_FLAGS,

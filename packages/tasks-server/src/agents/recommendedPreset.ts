@@ -1,9 +1,6 @@
-import {
-  isProviderReady,
-  type ModelSelection,
-  type ProjectId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderReady, type ServerProvider } from "@t3tools/contracts/server";
 import {
   TaskAgentId,
   type ApplyRecommendedPresetResult,

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useParams } from "@tanstack/react-router";
-import type { EnvironmentId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { useGT, useLocale } from "gt-react";
 import { ArrowLeftRightIcon, BotIcon } from "lucide-react";

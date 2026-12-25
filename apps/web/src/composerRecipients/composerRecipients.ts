@@ -8,20 +8,21 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
-  type ChatAttachment,
   type EnvironmentId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadLaunchResult,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type ScopedThreadRef,
   type ThreadGroup,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type * as Cause from "effect/Cause";
 import { getMessages, msg, type M, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";

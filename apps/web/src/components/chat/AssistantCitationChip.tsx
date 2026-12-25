@@ -2,8 +2,8 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isTaskOutputCitation,
   type AssistantCitation,
-  type ResponseContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,

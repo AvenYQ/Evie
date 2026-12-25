@@ -2,14 +2,10 @@ import { useMemo, useState } from "react";
 import { FolderIcon, FolderPlusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useGT, useMessages } from "gt-react";
 import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
-import {
-  AuthOrchestrationOperateScope,
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type EnvironmentId,
-  type ProjectId,
-  type ProjectTrackedFolder,
-  type WorkspaceFolderState,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
 import { reportProjectFailure } from "../../../../apps/web/src/hooks/useProjectGroupUpdate.ts";
 import { readLocalApi } from "../../../../apps/web/src/localApi.ts";
 import { useProjects } from "../../../../apps/web/src/state/entities.ts";

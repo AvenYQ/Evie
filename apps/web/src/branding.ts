@@ -1,4 +1,4 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import { EVIE_PRODUCT_NAME, EVIE_RELEASES_URL } from "@t3tools/shared/evieIdentity";
 import {
   formatAppDisplayName,

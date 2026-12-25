@@ -1,5 +1,5 @@
 // Adapted from Up.computer (MIT).
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ToolCallHint } from "@t3tools/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
 

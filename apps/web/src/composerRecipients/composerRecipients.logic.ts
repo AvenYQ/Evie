@@ -1,4 +1,4 @@
-import { ComposerContextId, type UnknownContextRecord } from "@t3tools/contracts";
+import { ComposerContextId, type UnknownContextRecord } from "@t3tools/contracts/composerContext";
 import {
   collectInlineContextIds,
   formatInlineContextReference,

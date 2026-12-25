@@ -1,4 +1,4 @@
-import { EnvironmentTheme } from "@t3tools/contracts";
+import { EnvironmentTheme } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

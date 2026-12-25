@@ -2,10 +2,9 @@ import {
   TrimmedNonEmptyString,
   type EnvironmentId,
   type ProjectId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { TaskId, type PersonTodoRecord } from "@t3tools/tasks-contracts/v1";
 import { useSyncExternalStore } from "react";
 

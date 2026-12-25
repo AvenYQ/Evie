@@ -3,19 +3,23 @@ import * as NodePath from "node:path";
 import {
   IsoDateTime,
   CommandId,
-  DEFAULT_RUNTIME_MODE,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
-  type ProviderInstanceId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  DEFAULT_RUNTIME_MODE,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 import {
   BOT_MEMORY_CONTEXT_BUDGET,
   BotAppearance,

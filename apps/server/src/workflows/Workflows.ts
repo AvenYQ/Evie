@@ -2,13 +2,13 @@ import { EVIE_HOME_DIRECTORY_NAME } from "@t3tools/shared/evieIdentity";
 import {
   type WorkflowCounts,
   type WorkflowHook,
-  WorkflowQuestion,
   type WorkflowRunReference,
   type WorkflowRunsAboutInput,
-  applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
   type WorkflowRunsUpdate,
-} from "@t3tools/contracts";
+  WorkflowQuestion,
+  applyWorkflowRunsUpdate,
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

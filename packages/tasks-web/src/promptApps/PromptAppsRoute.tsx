@@ -1,5 +1,9 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { TrimmedNonEmptyString, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  TrimmedNonEmptyString,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   PromptApp,
   PromptAppField,

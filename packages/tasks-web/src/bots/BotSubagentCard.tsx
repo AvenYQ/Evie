@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { TaskAgentId, type BotMemoryProposal } from "@t3tools/tasks-contracts/v1";
 import * as Option from "effect/Option";
 import { useGT } from "gt-react";

@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { TaskAgent, TaskAgentRunId } from "@t3tools/tasks-contracts/v1";
 
 /**

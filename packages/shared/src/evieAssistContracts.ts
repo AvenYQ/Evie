@@ -1,4 +1,5 @@
-import { ModelSelection, ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";

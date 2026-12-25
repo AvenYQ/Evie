@@ -3,7 +3,8 @@
  * sidebar's thread lists nor the command palette's thread search shows a row for it.
  * The task UI links to it instead.
  */
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildThreadActionItems } from "./CommandPalette.logic";

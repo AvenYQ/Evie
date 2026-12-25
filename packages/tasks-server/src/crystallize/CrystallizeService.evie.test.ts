@@ -2,10 +2,10 @@ import { expect, it } from "@effect/vitest";
 import {
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

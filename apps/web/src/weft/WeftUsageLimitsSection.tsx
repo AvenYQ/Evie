@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
-import type { EnvironmentId, ServerProvider, UsageProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   enumerateDays,
   formatDayShort,
@@ -75,6 +77,7 @@ const PROVIDER_HEAT_PALETTES: Readonly<
   opencode: ["#152f3d", "#245d78", "#3a92b8", "#6bc4e8"],
   grok: ["#2a2b34", "#4f5263", "#7d8299", "#b5bacd"],
   cursor: ["#28282f", "#4c4c58", "#79798a", "#b0b0c2"],
+  githubCopilot: ["#1b2b48", "#2d4c82", "#4778c7", "#79a8f5"],
   muse: ["#112752", "#1c4da6", "#2c78f2", "#66a6ff"],
 };
 
@@ -90,6 +93,7 @@ const SHORT_PROVIDER_NAMES: Partial<Readonly<Record<UsageProviderKind, string>>>
   opencode: "OpenCode",
   grok: "Grok",
   cursor: "Cursor",
+  githubCopilot: "Copilot",
   muse: "Muse",
 };
 
@@ -705,8 +709,7 @@ export function WeftUsageLimitsSection({
   const todayKey = nowMinute.slice(0, 10);
   const environmentProviders =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
-  const providers =
-    explicitProviders ?? resolveProvidersForCwd(environmentProviders, cwd);
+  const providers = explicitProviders ?? resolveProvidersForCwd(environmentProviders, cwd);
 
   const selectedLimits = resolveThreadDetailsLimits(
     providerInstanceId,

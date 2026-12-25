@@ -1,4 +1,5 @@
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
   getProjectOrderKey,
   selectProjectGroupingSettings,
@@ -7,10 +8,7 @@ import { useMessages } from "gt-react";
 
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import { useClientSettings } from "../hooks/useSettings";
-import {
-  sortLogicalProjectsByRanks,
-  useProjectSortRanks,
-} from "../hooks/useSidebarProjectGroups";
+import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
 import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import {
   buildSidebarProjectSnapshots,

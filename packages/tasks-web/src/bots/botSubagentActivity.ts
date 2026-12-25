@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { dynamicToolTitle } from "@t3tools/shared/toolActivityCopy";
 import type { useGT } from "gt-react";

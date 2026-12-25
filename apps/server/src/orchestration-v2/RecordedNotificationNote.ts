@@ -5,7 +5,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 type Notification = Extract<OrchestrationV2TurnItem, { type: "notification" }>;
 

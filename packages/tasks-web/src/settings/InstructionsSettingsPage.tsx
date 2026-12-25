@@ -9,7 +9,7 @@ import {
   type TaskPromptSettings,
   type TaskWorkflowVersion,
 } from "@t3tools/tasks-contracts/v1";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";

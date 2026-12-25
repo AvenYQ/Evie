@@ -7,11 +7,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  EVIE_EXECUTABLE_NAME,
-  EVIE_PRODUCT_NAME,
-  EVIE_PROTOCOL_SCHEME,
-} from "@t3tools/shared/evieIdentity";
+import { EVIE_EXECUTABLE_NAME, EVIE_PROTOCOL_SCHEME } from "@t3tools/shared/evieIdentity";
 
 import type * as Electron from "electron";
 
@@ -43,7 +39,6 @@ function layerElectronApp(
 
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    name: Effect.succeed(EVIE_PRODUCT_NAME),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
@@ -56,8 +51,6 @@ function layerElectronApp(
     setAboutPanelOptions: () => Effect.void,
     setAppUserModelId: () => Effect.void,
     getAppMetrics: Effect.succeed([]),
-    setAsDefaultProtocolClient: () => Effect.succeed(true),
-    setDesktopName: () => Effect.void,
     setDockIcon: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
     removeCommandLineSwitch: () => Effect.void,

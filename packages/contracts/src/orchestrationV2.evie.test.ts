@@ -2,9 +2,8 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import { describe, expect, it } from "vite-plus/test";
+import { EventId, NodeId, ProjectId, RunId, ThreadId, TurnItemId } from "./baseSchemas.ts";
 import {
-  EventId,
-  NodeId,
   OrchestrationV2Command,
   OrchestrationV2DomainEventJson,
   OrchestrationV2NotificationSource,
@@ -15,13 +14,8 @@ import {
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "./index.ts";
+} from "./orchestrationV2.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 describe("agent memory, bot mentions and project moves", () => {
   const decodeSource = Schema.decodeUnknownSync(OrchestrationV2NotificationSource);

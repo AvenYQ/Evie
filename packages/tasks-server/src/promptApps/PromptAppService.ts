@@ -1,9 +1,5 @@
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   PROMPT_APPS_RPC_METHODS as M,
   PROMPT_APPS_RPC_NAMESPACE,

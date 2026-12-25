@@ -7,7 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import { layerDigest } from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EVIE_FIRST_RECOVERY_MARKER } from "@t3tools/shared/evieIdentity";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

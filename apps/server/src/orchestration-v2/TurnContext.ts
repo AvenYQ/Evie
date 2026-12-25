@@ -1,11 +1,7 @@
 // Adapted from Up.computer (MIT).
-import type {
-  MessageId,
-  OrchestrationV2Actor,
-  ProjectId,
-  ProviderInteractionMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Actor } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

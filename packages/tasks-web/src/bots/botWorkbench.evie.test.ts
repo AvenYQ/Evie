@@ -6,7 +6,7 @@ import {
   type Task,
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
-import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
+import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BOT_WORKBENCH_AUTO_OPEN_MIN_WIDTH,
   formatBotMemoryMarkdown,

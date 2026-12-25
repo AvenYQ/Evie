@@ -2,7 +2,7 @@
  * Environment-scoped RPC transport helper for build-time web features.
  * Adapted from Up.computer (`apps/web/src/product/FeatureRpc.ts`, MIT License, krl-gr/upcomputer).
  */
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";

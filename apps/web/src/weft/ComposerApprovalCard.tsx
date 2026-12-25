@@ -3,11 +3,11 @@ import {
   fullAccessOverrideExplanation,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
-  RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import { useLocale, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { memo, use, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";

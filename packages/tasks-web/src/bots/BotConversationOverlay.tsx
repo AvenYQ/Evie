@@ -25,7 +25,7 @@ import ChatMarkdown from "../../../../apps/web/src/components/ChatMarkdown.tsx";
 import { Spinner } from "../../../../apps/web/src/components/ui/spinner.tsx";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { useEnvironmentThread } from "../../../../apps/web/src/state/threads.ts";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import type { ActiveBotConversation } from "./botConversationStore.ts";
@@ -60,9 +60,7 @@ function formatWorkDurationLabel(
   }
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return seconds > 0
-    ? gt`${{ minutes }}m ${{ seconds }}s`
-    : gt`${{ minutes }}m`;
+  return seconds > 0 ? gt`${{ minutes }}m ${{ seconds }}s` : gt`${{ minutes }}m`;
 }
 
 function StepKindIcon({ kind }: { readonly kind: BotSubagentActivityKind }) {

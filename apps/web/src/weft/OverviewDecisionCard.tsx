@@ -5,14 +5,14 @@ import {
   derivePendingThreadRequests,
   questionAnswerModel,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ProviderApprovalDecision,
-  type RuntimeRequestId,
   type UploadChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import {
   ArrowUpRightIcon,
   CheckIcon,

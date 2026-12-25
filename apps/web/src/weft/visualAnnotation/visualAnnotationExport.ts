@@ -1,7 +1,5 @@
-import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type PreviewAnnotationPayload,
-} from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ComposerImageAttachment } from "~/composerDraftStore";
 import { randomUUID } from "~/lib/utils";
 import {

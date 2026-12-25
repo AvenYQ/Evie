@@ -6,10 +6,10 @@ import {
   IsoDateTime,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, type Bot, type BotSubagentRunSummary } from "@t3tools/tasks-contracts/v1";
 import {
   BotCollaborationStripView,

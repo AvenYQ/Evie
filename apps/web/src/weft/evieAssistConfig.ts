@@ -1,14 +1,16 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type EnvironmentId,
   isProviderAvailable,
   isProviderTextGenerationCapable,
-  isUnconfiguredDefaultInstanceEnabled,
-  ProviderInstanceId,
-  resolveProviderInstanceEnabled,
-  type ModelSelection,
   type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  isUnconfiguredDefaultInstanceEnabled,
+  resolveProviderInstanceEnabled,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { useSyncExternalStore } from "react";
 
 type EvieAssistModelPurpose = "enhance" | "translate" | "triage";

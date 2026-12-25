@@ -4,7 +4,7 @@
  * components it already has. Reads `SidebarSectionsInput`, returns `SidebarSectionPlan`.
  */
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { groupSidebarThreadsByProject } from "../components/Sidebar.logic";
 import { holdsAllSidebarThreads, isSidebarThreadClaimed } from "../product/sidebarThreadClaims";

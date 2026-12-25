@@ -1,5 +1,6 @@
 import { expect, it, describe } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

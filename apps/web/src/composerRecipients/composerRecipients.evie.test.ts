@@ -1,23 +1,26 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CommandId,
-  ComposerContextId,
   EnvironmentId,
   MessageId,
   NodeId,
-  OrchestrationV2ThreadLaunchError,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  type ChatAttachment,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  ComposerContextId,
   type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import {
+  OrchestrationV2ThreadLaunchError,
   type OrchestrationV2ThreadLaunchResult,
   type OrchestrationV2TurnItem,
   type ThreadGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import { mSource } from "gt-react";

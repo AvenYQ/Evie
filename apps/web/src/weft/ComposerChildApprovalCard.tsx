@@ -8,12 +8,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  ProviderApprovalDecision,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { useMessages } from "gt-react";
 import { ArrowUpRightIcon, CornerDownRightIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, use, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";

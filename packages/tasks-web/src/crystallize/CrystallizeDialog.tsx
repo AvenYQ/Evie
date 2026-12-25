@@ -4,7 +4,7 @@ import {
   type MessageId,
   type ProjectId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import type {
   CrystallizeCheckResult,
   CrystallizePayload,

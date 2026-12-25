@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ArrowLeftIcon, ArrowRightIcon, LayersIcon } from "lucide-react";
 import { useState } from "react";
 

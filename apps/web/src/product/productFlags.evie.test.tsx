@@ -2,7 +2,7 @@
  * Unit tests for web product flag hooks (keybindings, settings search, surfaces, thread copy target).
  * Adapted from Up.computer (`apps/web/src/product/productFlags.test.tsx`, MIT License, krl-gr/upcomputer).
  */
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   mergeWithDefaultKeybindings,

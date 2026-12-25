@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ThreadId, type EditorId, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { lazy, Suspense } from "react";
 
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";

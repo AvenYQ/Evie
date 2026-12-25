@@ -1,9 +1,5 @@
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  MessageId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { MessageId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { verifyQuoteInSourceText } from "@t3tools/shared/evieAssistContracts";
 import {
   CRYSTALLIZE_RPC_METHODS as M,

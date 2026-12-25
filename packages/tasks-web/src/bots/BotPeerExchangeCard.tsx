@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 
 import type { ExperimentalWebPeerExchangeCardProps } from "../../../../apps/web/src/product/WebFeature.ts";

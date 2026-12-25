@@ -8,7 +8,7 @@ import {
   type EvieTriagePriority,
   type EvieTriageResult,
 } from "@t3tools/shared/evieAssistContracts";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export interface PromptEnhanceContextBlock {
   readonly projectRules?: { readonly fileName: string; readonly content: string } | undefined;

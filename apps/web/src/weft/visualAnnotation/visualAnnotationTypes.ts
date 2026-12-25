@@ -4,7 +4,7 @@ import type {
   PreviewAnnotationRect,
   PreviewAnnotationRegionTarget,
   PreviewAnnotationStrokeTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 export type VisualAnnotationTool = "select" | "arrow" | "rect" | "brush";
 
