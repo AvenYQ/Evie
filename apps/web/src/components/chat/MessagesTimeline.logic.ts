@@ -1104,10 +1104,20 @@ function isTaskAgentRunReplyEntry(
   return item.source.step === "reply" || item.source.step === undefined;
 }
 
+function isMemoryNotificationEntry(
+  entry: Extract<TimelineEntry, { kind: "work" }>["entry"],
+): boolean {
+  if (entry.itemType !== "notification") return false;
+  const item = entry.projectedItem?.item;
+  return item?.type === "notification" && item.source.kind === "memory";
+}
+
 function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
   if (
     entry.kind === "work" &&
-    (entry.entry.itemType === "system_notice" || isBotCollaborationNotificationEntry(entry.entry))
+    (entry.entry.itemType === "system_notice" ||
+      isBotCollaborationNotificationEntry(entry.entry) ||
+      isMemoryNotificationEntry(entry.entry))
   ) {
     return null;
   }
@@ -1151,12 +1161,22 @@ function isPassiveBotSentWorkEntry(
   );
 }
 
+function isNonWakingRecordedNotificationEntry(
+  entry: Extract<TimelineEntry, { kind: "work" }>["entry"],
+): boolean {
+  if (isPassiveBotSentWorkEntry(entry)) return true;
+  if (entry.itemType !== "notification" || entry.runId !== null) return false;
+  const item = entry.projectedItem?.item;
+  if (item?.type !== "notification") return false;
+  return item.source.kind === "memory" || item.source.kind === "task_agent_run";
+}
+
 export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
   return (
     (entry.kind === "message" && entry.message.role === "user" && !timelineEntryIsSteer(entry)) ||
     (entry.kind === "work" &&
       entry.entry.itemType === "notification" &&
-      !isPassiveBotSentWorkEntry(entry.entry))
+      !isNonWakingRecordedNotificationEntry(entry.entry))
   );
 }
 
@@ -1951,6 +1971,67 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
   return countLiveSubagentTurnItems(items);
 }
 
+const RUN_ORDINAL_BUCKET_SIZE = 1_000_000;
+
+function isLegacyBucketZeroNotification(entry: TimelineEntry): boolean {
+  if (entry.kind !== "work") return false;
+  const item = entry.entry.projectedItem?.item;
+  return (
+    item?.type === "notification" && item.runId === null && item.ordinal < RUN_ORDINAL_BUCKET_SIZE
+  );
+}
+
+/**
+ * Re-interleaves legacy run-less notifications stuck in ordinal bucket 0 (`< 1_000_000`)
+ * by `createdAt` when the thread also has run-bucketed items (`>= 1_000_000`).
+ */
+function repositionLegacyBucketZeroNotifications(
+  entries: ReadonlyArray<TimelineEntry>,
+): ReadonlyArray<TimelineEntry> {
+  let hasRunBucketItem = false;
+  let hasLegacyBucketZero = false;
+  for (const entry of entries) {
+    const ordinal = timelineEntryHistoryOrdinal(entry);
+    if (ordinal !== undefined && ordinal >= RUN_ORDINAL_BUCKET_SIZE) {
+      hasRunBucketItem = true;
+    }
+    if (isLegacyBucketZeroNotification(entry)) {
+      hasLegacyBucketZero = true;
+    }
+    if (hasRunBucketItem && hasLegacyBucketZero) break;
+  }
+  if (!hasRunBucketItem || !hasLegacyBucketZero) return entries;
+
+  const anchored: TimelineEntry[] = [];
+  const displaced: TimelineEntry[] = [];
+  for (const entry of entries) {
+    if (isLegacyBucketZeroNotification(entry)) {
+      displaced.push(entry);
+    } else {
+      anchored.push(entry);
+    }
+  }
+
+  const result = anchored.slice();
+  for (const notif of displaced) {
+    const notifMs = Date.parse(notif.createdAt);
+    if (!Number.isFinite(notifMs)) {
+      result.push(notif);
+      continue;
+    }
+    let insertAt = result.length;
+    for (let index = 0; index < result.length; index += 1) {
+      const candidateMs = Date.parse(result[index]!.createdAt);
+      if (Number.isFinite(candidateMs) && candidateMs > notifMs) {
+        insertAt = index;
+        break;
+      }
+    }
+    result.splice(insertAt, 0, notif);
+  }
+  return result;
+}
+
 function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
@@ -1964,7 +2045,9 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = withoutSupersededBlankReplies(input.timelineEntries);
+  const entries = withoutSupersededBlankReplies(
+    repositionLegacyBucketZeroNotifications(input.timelineEntries),
+  );
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -3188,18 +3271,14 @@ function rowRequiresUserInteraction(
     return row.groupedEntries.some((entry) => {
       const item = entry.projectedItem?.item;
       return (
-        item?.type === "approval_request" &&
-        pendingApprovalRequestIds?.has(item.requestId) === true
+        item?.type === "approval_request" && pendingApprovalRequestIds?.has(item.requestId) === true
       );
     });
   }
   return false;
 }
 
-function rowEndsPeerExchangeSpan(
-  row: MessagesTimelineRow,
-  senderThreadId: ThreadId,
-): boolean {
+function rowEndsPeerExchangeSpan(row: MessagesTimelineRow, senderThreadId: ThreadId): boolean {
   if (row.kind === "message" && row.message.role === "user") {
     if (
       messageIsSteer(row.message) &&
@@ -3213,16 +3292,19 @@ function rowEndsPeerExchangeSpan(
   if (row.kind === "context-compaction" || row.kind === "worktree-setup") return true;
   if (
     row.kind === "work" &&
-    row.groupedEntries.some((entry) => entry.itemType === "notification")
+    row.groupedEntries.some(
+      (entry) => entry.itemType === "notification" && !isMemoryNotificationEntry(entry),
+    )
   ) {
     return true;
   }
   return false;
 }
 
-function isCollapsiblePeerUserRow(
-  row: MessagesTimelineRow,
-): row is Extract<MessagesTimelineRow, { kind: "message" }> & {
+function isCollapsiblePeerUserRow(row: MessagesTimelineRow): row is Extract<
+  MessagesTimelineRow,
+  { kind: "message" }
+> & {
   readonly message: ChatMessage & { readonly senderThreadId: ThreadId };
 } {
   return (
@@ -3302,7 +3384,14 @@ function collapsePeerAgentTimelineRows(input: {
       if (member.createdAt && member.createdAt > updatedAt) {
         updatedAt = member.createdAt;
       }
-      if (rowRequiresUserInteraction(member, input.pendingApprovalRequestIds)) {
+      const isMemoryNotificationRow =
+        member.kind === "work" &&
+        member.groupedEntries.length > 0 &&
+        member.groupedEntries.every((entry) => isMemoryNotificationEntry(entry));
+      if (
+        rowRequiresUserInteraction(member, input.pendingApprovalRequestIds) ||
+        isMemoryNotificationRow
+      ) {
         preservedInteractive.push(member);
       }
       if (member.kind === "working" || member.kind === "thinking") {

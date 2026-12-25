@@ -1,11 +1,7 @@
 import type { Bot } from "@t3tools/tasks-contracts/v1";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react";
-import {
-  ArrowLeftRightIcon,
-  BotIcon,
-  ChevronRightIcon,
-} from "lucide-react";
+import { ArrowLeftRightIcon, BotIcon, ChevronRightIcon } from "lucide-react";
 
 import { formatDayAwareTimestamp } from "../../../../apps/web/src/timestampFormat.ts";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
@@ -37,6 +33,8 @@ export function cleanTimelinePreviewText(
   const cleaned = raw
     .replace(RESULT_FENCE_RE, "")
     .replace(INTERNAL_TAG_RE, "")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/^\s*#+\s*/gm, "")
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
@@ -154,11 +152,7 @@ export function BotTimelineExchangeCard({
         : null;
 
   return (
-    <div
-      data-testid={testId}
-      data-exchange-status={status}
-      className="my-1 flex justify-center"
-    >
+    <div data-testid={testId} data-exchange-status={status} className="my-1 flex justify-center">
       <button
         type="button"
         disabled={!canOpen || !onOpen}
@@ -180,10 +174,7 @@ export function BotTimelineExchangeCard({
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <ParticipantBadge participant={initiator} />
-            <ArrowLeftRightIcon
-              aria-hidden
-              className="size-3 shrink-0 text-muted-foreground/70"
-            />
+            <ArrowLeftRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
             <ParticipantBadge participant={responder} working={isLive} />
             {exchangeCount > 1 ? (
               <span className="shrink-0 rounded-full bg-muted/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">

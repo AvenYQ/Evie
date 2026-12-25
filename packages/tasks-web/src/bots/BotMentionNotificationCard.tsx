@@ -45,6 +45,32 @@ function extractAgentNameFromDetail(detail: string | undefined): string | null {
   return match?.[1]?.trim() || null;
 }
 
+const PEER_NAME_DELIMITER_RE = /^[:：\s·—-]/;
+
+function matchIncomingBotByPeerName(
+  bots: ReadonlyArray<Bot>,
+  hostBot: Bot | null,
+  peerName: string | undefined,
+): Bot | null {
+  const trimmed = peerName?.trim();
+  if (!trimmed) return null;
+  let bestMatch: Bot | null = null;
+  for (const candidate of bots) {
+    if (hostBot !== null && candidate.agent.id === hostBot.agent.id) continue;
+    const name = candidate.agent.name.trim();
+    if (!name) continue;
+    if (trimmed === name) return candidate;
+    if (
+      trimmed.startsWith(name) &&
+      PEER_NAME_DELIMITER_RE.test(trimmed.slice(name.length)) &&
+      (bestMatch === null || name.length > bestMatch.agent.name.length)
+    ) {
+      bestMatch = candidate;
+    }
+  }
+  return bestMatch;
+}
+
 function resolveTaskAgentInfoOnce(
   environmentId: EnvironmentId,
   taskId: string,
@@ -570,7 +596,7 @@ function TaskAgentRunExchangeCard({
         (candidate) =>
           (source.peerAgentId !== undefined && candidate.agent.id === source.peerAgentId) ||
           (source.peerThreadId !== undefined && candidate.threadId === source.peerThreadId),
-      ) ?? null)
+      ) ?? matchIncomingBotByPeerName(bots, hostBot, source.peerName))
     : (bots.find(
         (candidate) =>
           (source.agentId !== undefined && candidate.agent.id === source.agentId) ||
@@ -583,7 +609,8 @@ function TaskAgentRunExchangeCard({
           (candidate.agent.name.length > 0 && notification.summary.includes(candidate.agent.name)),
       ) ?? null);
 
-  const needsLookup = !isIncoming && (syncMatchedBot === null || source.childThreadId === undefined);
+  const needsLookup =
+    !isIncoming && (syncMatchedBot === null || source.childThreadId === undefined);
   const resolvedInfo = useResolvedTaskAgentInfo(
     environmentId,
     primaryTask?.id,

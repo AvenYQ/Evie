@@ -54,6 +54,7 @@ export function preparePosition(
     moveToEnd,
   }: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0],
 ) {
+  const hasRunScope = runId !== null || runOrdinal !== undefined;
   const run =
     runOrdinal !== undefined
       ? sql`${runOrdinal}`
@@ -65,7 +66,10 @@ export function preparePosition(
   }>`SELECT ordinal FROM orchestration_v2_turn_item_positions
     WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}`;
   const lo = sql`(SELECT COALESCE(base,0) FROM bounds)`;
-  const range = sql`thread_id = ${threadId} AND ordinal BETWEEN ${lo} AND ${lo}+999999`;
+  // Run-less items (e.g. recorded notifications) append after the thread's latest item instead of bucket 0.
+  const range = hasRunScope
+    ? sql`thread_id = ${threadId} AND ordinal BETWEEN ${lo} AND ${lo}+999999`
+    : sql`thread_id = ${threadId}`;
   const last = sql`(SELECT MAX(ordinal) FROM orchestration_v2_turn_item_positions WHERE ${range})`;
   const next = sql`COALESCE(${last},${lo})+1`;
   const allocate =
@@ -73,7 +77,7 @@ export function preparePosition(
       ? sql`CASE WHEN EXISTS(SELECT 1 FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId} AND ordinal = ${lo}) THEN ${next} ELSE ${lo} END`
       : next;
   const writes = [];
-  if (moveToEnd || (!keepExisting && (runId !== null || runOrdinal !== undefined))) {
+  if (moveToEnd || (!keepExisting && hasRunScope)) {
     // A steer that missed its turn moves into the next run's range.
     writes.push(sql`${bounds} UPDATE orchestration_v2_turn_item_positions
       SET ordinal = (${allocate})

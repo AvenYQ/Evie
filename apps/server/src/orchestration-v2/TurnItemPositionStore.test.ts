@@ -56,3 +56,64 @@ it.effect("reuses an item's position without attempting another allocation inser
     );
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("appends run-less notifications after the thread's latest run instead of bucket 0", () =>
+  Effect.gen(function* () {
+    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadId = ThreadId.make("thread:chronological-notifications");
+    const run1 = RunId.make("run:1");
+    const run2 = RunId.make("run:2");
+
+    const run1Prompt = yield* positions.allocate({
+      threadId,
+      turnItemId: TurnItemId.make("item:run1-prompt"),
+      runId: run1,
+      runOrdinal: 1,
+    });
+    const run1Reply = yield* positions.allocate({
+      threadId,
+      turnItemId: TurnItemId.make("item:run1-reply"),
+      runId: run1,
+      runOrdinal: 1,
+    });
+    assert.equal(run1Prompt, 1_000_001);
+    assert.equal(run1Reply, 1_000_002);
+
+    // A run-less notification recorded after Run 1 must land after Run 1, not at ordinal 1.
+    const noticeAfterRun1 = yield* positions.allocate({
+      threadId,
+      turnItemId: TurnItemId.make("item:notice-after-run1"),
+      runId: null,
+    });
+    assert.equal(noticeAfterRun1, 1_000_003);
+    assert.isAbove(noticeAfterRun1, run1Reply);
+
+    // Re-allocating the same notification reuses its exact position.
+    assert.equal(
+      yield* positions.allocate({
+        threadId,
+        turnItemId: TurnItemId.make("item:notice-after-run1"),
+        runId: null,
+      }),
+      noticeAfterRun1,
+    );
+
+    // Run 2 starts in its own bucket strictly after the notification.
+    const run2Prompt = yield* positions.allocate({
+      threadId,
+      turnItemId: TurnItemId.make("item:run2-prompt"),
+      runId: run2,
+      runOrdinal: 2,
+    });
+    assert.equal(run2Prompt, 2_000_001);
+    assert.isAbove(run2Prompt, noticeAfterRun1);
+
+    // A notification after Run 2 appends after Run 2 as well.
+    const noticeAfterRun2 = yield* positions.allocate({
+      threadId,
+      turnItemId: TurnItemId.make("item:notice-after-run2"),
+      runId: null,
+    });
+    assert.equal(noticeAfterRun2, 2_000_002);
+  }).pipe(Effect.provide(layerTest)),
+);

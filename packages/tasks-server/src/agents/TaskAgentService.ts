@@ -555,7 +555,10 @@ const make = Effect.gen(function* () {
     const withoutResult = raw
       .replace(/(?:~~~|```)task_agent_result\s*\n?[\s\S]*?(?:~~~|```)/g, "")
       .replace(/(?:~~~|```)task_agent_result[\s\S]*$/m, "")
-      .replace(/<(?:evie_bot|bot_mention|thread_context|context)\b[^>]*>[\s\S]*?<\/(?:evie_bot|bot_mention|thread_context|context)>/gi, "")
+      .replace(
+        /<(?:evie_bot|bot_mention|thread_context|context)\b[^>]*>[\s\S]*?<\/(?:evie_bot|bot_mention|thread_context|context)>/gi,
+        "",
+      )
       .replace(/\s+/g, " ")
       .trim();
     if (!withoutResult) return undefined;
@@ -618,9 +621,22 @@ const make = Effect.gen(function* () {
     const run = yield* repository
       .findLatestAgentRunByThreadId({ threadId })
       .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()));
-    if (Option.isNone(run)) return null;
-    const bot = yield* findBotByAgentId(run.value.agentId);
-    return bot ? { ...bot, viaRunThread: true } : null;
+    if (Option.isSome(run)) {
+      const bot = yield* findBotByAgentId(run.value.agentId);
+      if (bot !== null) return { ...bot, viaRunThread: true };
+    }
+    const subagentRows = yield* sql.value<{
+      readonly agentId: string;
+    }>`SELECT agent_id AS "agentId"
+       FROM bot_subagent_threads
+       WHERE child_thread_id = ${threadId}
+       LIMIT 1`.pipe(Effect.orElseSucceed(() => []));
+    const subagent = subagentRows[0];
+    if (subagent !== undefined) {
+      const bot = yield* findBotByAgentId(subagent.agentId);
+      if (bot !== null) return { ...bot, viaRunThread: true };
+    }
+    return null;
   });
 
   const resolveTaskOriginPeer = Effect.fn("TaskAgentService.resolveTaskOriginPeer")(function* (
@@ -664,7 +680,9 @@ const make = Effect.gen(function* () {
     let originTitle: string | null = originBot?.name ?? null;
     if (originTitle === null && sourceThreadId !== null && !sourceIsRunThread) {
       originTitle = yield* threads.getThreadRecords(sourceThreadId, []).pipe(
-        Effect.map(({ thread }) => (thread.deletedAt === null ? thread.title.trim() || null : null)),
+        Effect.map(({ thread }) =>
+          thread.deletedAt === null ? thread.title.trim() || null : null,
+        ),
         Effect.orElseSucceed(() => null),
       );
     }
@@ -702,12 +720,11 @@ const make = Effect.gen(function* () {
           status: input.task.status,
         },
       ];
-      const briefDetail = clipTimelineSnippet(
-        input.task.description.trim() || input.task.title,
-      );
+      const briefDetail = clipTimelineSnippet(input.task.description.trim() || input.task.title);
 
       // 1. Outgoing timeline notice on the originating Bot or chat thread.
-      const outgoingTargetThreadId = origin.originBot?.threadId ?? (origin.sourceIsRunThread ? null : input.task.sourceThreadId);
+      const outgoingTargetThreadId =
+        origin.originBot?.threadId ?? (origin.sourceIsRunThread ? null : input.task.sourceThreadId);
       const hasAnyBotParty = receiverBot !== null || origin.originBot !== null;
       if (
         hasAnyBotParty &&
@@ -810,9 +827,7 @@ const make = Effect.gen(function* () {
           : input.status === "failed" || input.status === "blocked"
             ? "failed"
             : "cancelled";
-      const replyDetail = clipTimelineSnippet(
-        input.outputText ?? task.output ?? undefined,
-      );
+      const replyDetail = clipTimelineSnippet(input.outputText ?? task.output ?? undefined);
       const taskSnapshot = [
         {
           id: task.id,
@@ -858,9 +873,9 @@ const make = Effect.gen(function* () {
       }
 
       // 2. Outgoing completion notice on the originating Bot's main chat when the source was a
-      //    background run thread (which TaskSourceWake skips waking directly).
+      //    background run or ephemeral subagent thread (which TaskSourceWake doesn't route here).
       if (
-        origin.sourceIsRunThread &&
+        (origin.sourceIsRunThread || origin.originBot?.viaRunThread === true) &&
         origin.originBot !== null &&
         origin.originBot.threadId !== input.runThreadId &&
         origin.originBot.threadId !== receiverBot?.threadId

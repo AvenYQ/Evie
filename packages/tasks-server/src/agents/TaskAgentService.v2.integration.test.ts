@@ -3418,6 +3418,7 @@ it.live(
         );
         assert(sentNotice.type === "notification");
         assert.isNull(sentNotice.runId);
+        assert.isAbove(sentNotice.ordinal, 1_000_000);
         assert(sentNotice.source.kind === "task_agent_run");
         assert.strictEqual(sentNotice.source.step, "sent");
         assert.strictEqual(sentNotice.source.direction, "outgoing");
@@ -3453,6 +3454,58 @@ it.live(
         assert.strictEqual(incomingNotice.source.peerThreadId, chief.threadId);
         assert.strictEqual(incomingNotice.source.childThreadId, sentNotice.source.childThreadId);
 
+        // Tasks dispatched from an ephemeral @Bot subagent thread (`bot_subagent_threads`)
+        // must also resolve back to that Bot's clean identity instead of the raw subagent thread title.
+        const subagentThreadId = ThreadIdBrand.make(
+          "thread:delegated-task:bot%3Auser-delegate%3Asub1",
+        );
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO bot_subagent_threads (
+            child_thread_id, agent_id, origin_thread_id, project_id, trigger_kind, status, started_at, created_at
+          ) VALUES (
+            ${subagentThreadId}, ${chief.agent.id}, ${chief.threadId}, ${projectId}, 'user_direct', 'running', ${timestamp}, ${timestamp}
+          )
+        `;
+        const repository = yield* TaskRepository;
+        const taskAgents = yield* TaskAgentService;
+        const subagentTask = yield* repository.upsert({
+          ...task,
+          id: TaskId.make("task:from-bot-subagent"),
+          projectId,
+          title: "精修全套汇报材料",
+          description: "来自临时子代理的派单。",
+          status: "To Do",
+          tags: [`bot:${minister.agent.id}`],
+          sourceThreadId: subagentThreadId,
+        });
+        yield* taskAgents.scheduleTaskChanged({ task: subagentTask, reason: "created" });
+
+        const subagentIncoming = yield* eventually(
+          "subagent-origin incoming dispatch notice in minister bot chat",
+          threads
+            .getThreadRecords(minister.threadId, ["turnItems"], { turnItemTypes: ["notification"] })
+            .pipe(
+              Effect.map((records) =>
+                Option.fromNullishOr(
+                  records.turnItems.find(
+                    (item) =>
+                      item.type === "notification" &&
+                      item.source.kind === "task_agent_run" &&
+                      item.source.direction === "incoming" &&
+                      item.source.step === "sent" &&
+                      item.source.tasks.some((entry) => entry.id === subagentTask.id),
+                  ),
+                ),
+              ),
+            ),
+        );
+        assert(subagentIncoming.type === "notification");
+        assert(subagentIncoming.source.kind === "task_agent_run");
+        assert.strictEqual(subagentIncoming.source.peerAgentId, chief.agent.id);
+        assert.strictEqual(subagentIncoming.source.peerName, "内阁首辅·张居正");
+        assert.strictEqual(subagentIncoming.source.peerThreadId, chief.threadId);
+
         // Assigning background work to self must NOT record a "Messaged <self>" or incoming self notice.
         const selfAssigned = yield* callTaskTool(chief.threadId, "bot_assign", {
           title: "首辅自行整理备忘",
@@ -3460,7 +3513,6 @@ it.live(
           requestId: "self-work-1",
         });
         assert.isFalse(selfAssigned.isError, selfAssigned.text);
-        const repository = yield* TaskRepository;
         yield* eventually(
           "chief self run started",
           repository
@@ -3475,7 +3527,8 @@ it.live(
             item.source.kind === "task_agent_run" &&
             item.source.step === "sent",
         );
-        assert.lengthOf(allSentNotices, 1);
+        // 1 from chief's main chat + 1 from chief's ephemeral subagent thread; 0 from self-assignment.
+        assert.lengthOf(allSentNotices, 2);
       }),
     ),
 );

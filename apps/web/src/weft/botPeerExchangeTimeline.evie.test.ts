@@ -429,4 +429,227 @@ describe("Bot-to-Bot chronological timeline collapsing (Option 1)", () => {
     expect(workRows).toHaveLength(2);
     expect(separatedRows.at(-1)?.kind).toBe("work");
   });
+
+  it("re-interleaves legacy bucket-0 run-less notifications chronologically with run-bucketed peer turns", () => {
+    const yesterdayPromptAt = "2026-12-24T07:37:52.818Z";
+    const yesterdayToolAt = "2026-12-24T07:38:20.000Z";
+    const yesterdayMem1At = "2026-12-24T07:38:32.094Z";
+    const yesterdayMem2At = "2026-12-24T07:38:32.212Z";
+    const yesterdayReplyAt = "2026-12-24T07:38:42.000Z";
+    const todaySentAt = "2026-12-25T06:42:57.795Z";
+    const todayReplyAt = "2026-12-25T07:10:00.000Z";
+    const todayRunThread = ThreadId.make("run-thread-today-9ppt");
+
+    const makeMemoryEntry = (
+      id: string,
+      ordinal: number,
+      createdAt: string,
+      summary: string,
+    ): Extract<TimelineEntry, { kind: "work" }> => {
+      const itemId = TurnItemId.make(id);
+      const projectedItem: OrchestrationV2ProjectedTurnItem = {
+        position: ordinal,
+        visibility: "local",
+        sourceThreadId: penguinThreadId,
+        sourceItemId: itemId,
+        item: {
+          id: itemId,
+          threadId: penguinThreadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: DateTime.makeUnsafe(createdAt),
+          completedAt: DateTime.makeUnsafe(createdAt),
+          updatedAt: DateTime.makeUnsafe(createdAt),
+          type: "notification",
+          outcome: "updated",
+          summary,
+          source: { kind: "memory", action: "saved" } as never,
+        },
+      };
+      return {
+        id,
+        kind: "work",
+        createdAt,
+        entry: {
+          id,
+          itemType: "notification",
+          createdAt,
+          runId: null,
+          label: summary,
+          tone: "info",
+          projectedItem,
+          structuredPayload: projectedItem.item,
+        },
+      };
+    };
+
+    const makeProjectedMessage = (input: {
+      readonly id: string;
+      readonly ordinal: number;
+      readonly role: "user" | "assistant";
+      readonly createdAt: string;
+      readonly text: string;
+      readonly senderThreadId?: ThreadId;
+    }): Extract<TimelineEntry, { kind: "message" }> => {
+      const itemId = TurnItemId.make(input.id);
+      const messageId = MessageId.make(input.id);
+      const projectedItem: OrchestrationV2ProjectedTurnItem = {
+        position: input.ordinal,
+        visibility: "local",
+        sourceThreadId: penguinThreadId,
+        sourceItemId: itemId,
+        item: {
+          id: itemId,
+          threadId: penguinThreadId,
+          runId: runBot1,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: input.ordinal,
+          status: "completed",
+          title: null,
+          startedAt: DateTime.makeUnsafe(input.createdAt),
+          completedAt: DateTime.makeUnsafe(input.createdAt),
+          updatedAt: DateTime.makeUnsafe(input.createdAt),
+          type: input.role === "user" ? "user_message" : "assistant_message",
+          messageId,
+          text: input.text,
+          ...(input.role === "assistant" ? { streaming: false } : {}),
+        } as unknown as OrchestrationV2ProjectedTurnItem["item"],
+      };
+      return {
+        id: input.id,
+        kind: "message",
+        createdAt: input.createdAt,
+        projectedItem,
+        message: {
+          id: messageId,
+          role: input.role,
+          text: input.text,
+          ...(input.senderThreadId
+            ? {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                senderThreadId: input.senderThreadId,
+              }
+            : {}),
+          createdAt: input.createdAt,
+          updatedAt: input.createdAt,
+          streaming: false,
+          runId: runBot1,
+        },
+      };
+    };
+
+    // Exact DB order from the regression: legacy bucket-0 notifications (1, 2, 3) sit ahead of Run 1 (1_000_001..1_000_003).
+    const legacyEntries: ReadonlyArray<TimelineEntry> = [
+      makeMemoryEntry("mem-1", 1, yesterdayMem1At, "Saved: 共享门禁 material-gate"),
+      makeMemoryEntry("mem-2", 2, yesterdayMem2At, "Saved: 竞品开关对标固定视角"),
+      makeTaskNotificationEntry({
+        id: "today-sent",
+        ordinal: 3,
+        createdAt: todaySentAt,
+        step: "sent",
+        direction: "incoming",
+        childThreadId: todayRunThread,
+        summary: "Task from 项目经理·小鲸鱼",
+        detail: "精修智界整车开关年度规划全套9份PPT",
+      }),
+      makeProjectedMessage({
+        id: "msg-yesterday-prompt",
+        ordinal: 1_000_001,
+        role: "user",
+        createdAt: yesterdayPromptAt,
+        text: "小熊猫，这轮 18 页重编质感非常棒！",
+        senderThreadId: whaleThreadId,
+      }),
+      {
+        id: "tool-yesterday",
+        kind: "work",
+        createdAt: yesterdayToolAt,
+        entry: {
+          id: "tool-yesterday",
+          itemType: "command_execution",
+          createdAt: yesterdayToolAt,
+          runId: runBot1,
+          label: "check core.yaml",
+          tone: "tool",
+          toolLifecycleStatus: "completed",
+        },
+      },
+      makeProjectedMessage({
+        id: "msg-yesterday-reply",
+        ordinal: 1_000_003,
+        role: "assistant",
+        createdAt: yesterdayReplyAt,
+        text: "已核实 [core.yaml](file:///rules/core.yaml) 的新增禁词",
+      }),
+    ];
+
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: legacyEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      collapsePeerAgentTurns: true,
+    });
+
+    // Yesterday's collapsed peer-exchange sits FIRST, followed by its Saved memory rows,
+    // and today's incoming task sits LAST (chronological order).
+    expect(rows.map((row) => row.id)).toEqual([
+      "peer-exchange:msg-yesterday-prompt",
+      "mem-1",
+      "mem-2",
+      "today-sent",
+    ]);
+    expect(rows[0]).toMatchObject({
+      kind: "peer-exchange",
+      replyText: "已核实 [core.yaml](file:///rules/core.yaml) 的新增禁词",
+    });
+
+    // When today's reply later arrives with a post-fix ordinal (1_000_004), legacy bucket-0 `sent`
+    // lands right before it and merges cleanly into a single chronological card at the bottom.
+    const withTodayReply = deriveMessagesTimelineRows({
+      timelineEntries: [
+        ...legacyEntries,
+        makeTaskNotificationEntry({
+          id: "today-reply",
+          ordinal: 1_000_004,
+          createdAt: todayReplyAt,
+          step: "reply",
+          direction: "incoming",
+          childThreadId: todayRunThread,
+          summary: "Replied to 项目经理·小鲸鱼",
+          detail: "9份PPT已全部精修完成",
+        }),
+      ],
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      collapsePeerAgentTurns: true,
+    });
+    expect(withTodayReply.map((row) => row.id)).toEqual([
+      "peer-exchange:msg-yesterday-prompt",
+      "mem-1",
+      "mem-2",
+      "today-sent",
+    ]);
+    const mergedTodayRow = withTodayReply.at(-1);
+    expect(mergedTodayRow?.kind).toBe("work");
+    if (mergedTodayRow?.kind === "work") {
+      expect(mergedTodayRow.groupedEntries.map((entry) => entry.id)).toEqual([
+        "today-sent",
+        "today-reply",
+      ]);
+    }
+  });
 });

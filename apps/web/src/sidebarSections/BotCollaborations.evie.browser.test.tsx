@@ -414,7 +414,9 @@ describe("Evie GrokBot assistant posture & left-right in-place Bot-to-Bot conver
       // Expandable work-step disclosure reveals what the responder actually did.
       const activityToggle = screen.getByTestId("bot-dialogue-activity-toggle");
       await expect.element(activityToggle).toBeVisible();
-      expect(screen.container.querySelector('[data-testid="bot-dialogue-activity-steps"]')).toBeNull();
+      expect(
+        screen.container.querySelector('[data-testid="bot-dialogue-activity-steps"]'),
+      ).toBeNull();
       await userEvent.click(activityToggle);
       const activitySteps = screen.getByTestId("bot-dialogue-activity-steps");
       await expect.element(activitySteps).toBeVisible();
@@ -893,5 +895,81 @@ describe("Evie GrokBot assistant posture & left-right in-place Bot-to-Bot conver
     await expect.element(pendingStatus).toBeVisible();
     expect(pendingStatus.element().getAttribute("data-pending-blocked")).toBe("true");
     expect(pendingStatus.element().textContent ?? "").toContain("未启动");
+  });
+
+  it("matches legacy subagent-titled incoming peerName to the real Bot and strips raw markdown links in timeline previews", async () => {
+    const envId = EnvironmentId.make("local");
+    const whale = makeBot(
+      "bot-whale-legacy",
+      "项目经理·小鲸鱼",
+      "项目管理",
+      "bot-chat:bot-whale-legacy",
+      "whale",
+      "#3b82f6",
+      "openbot-fluffy",
+    );
+    const panda = makeBot(
+      "bot-panda-legacy",
+      "材料主笔·小熊猫",
+      "文档撰写",
+      "bot-chat:bot-panda-legacy",
+      "panda",
+      "#52525b",
+      "openbot-fluffy",
+    );
+    const runThreadId = ThreadId.make("thread:run-9ppt");
+
+    const legacyIncomingNotification = {
+      id: TurnItemId.make("notif-legacy-subagent-incoming"),
+      threadId: panda.threadId,
+      runId: null,
+      type: "notification" as const,
+      outcome: "completed" as const,
+      summary: "Task from 项目经理·小鲸鱼: 你来处理这个事情",
+      detail:
+        "已核实 [core.yaml](file:///Users/yiqian_chen/.evie/tools/material-gate/rules/core.yaml) 的新增禁词",
+      source: {
+        kind: "task_agent_run" as const,
+        step: "reply" as const,
+        direction: "incoming" as const,
+        agentId: panda.agent.id,
+        agentName: panda.agent.name,
+        childThreadId: runThreadId,
+        peerName: "项目经理·小鲸鱼: 你来处理这个事情，怎么做",
+        peerThreadId: ThreadId.make("thread:delegated-task:bot%3Auser-delegate%3Alegacy"),
+        tasks: [{ id: "task-9ppt", title: "精修智界整车开关年度规划全套9份PPT", status: "Done" }],
+      },
+      startedAt: IsoDateTime.make("2026-12-25T06:42:57.795Z"),
+      updatedAt: IsoDateTime.make("2026-12-25T06:42:57.795Z"),
+      completedAt: IsoDateTime.make("2026-12-25T06:42:57.795Z"),
+    } as unknown as Parameters<typeof BotMentionNotificationCard>[0]["notification"];
+
+    await using screen = await render(
+      <TooltipProvider>
+        <div className="bg-background p-4 text-foreground">
+          <BotMentionNotificationCard
+            environmentId={envId}
+            notification={legacyIncomingNotification}
+            createdAt="2026-12-25T06:42:57.795Z"
+            timestampFormat="24-hour"
+            onOpenThread={vi.fn()}
+            renderMarkdown={(text) => <span>{text}</span>}
+            botsOverride={[whale, panda]}
+            hostBotOverride={panda}
+          />
+        </div>
+      </TooltipProvider>,
+      { locale: "zh", router: `/${envId}/${panda.threadId}` },
+    );
+
+    const card = screen.getByTestId("bot-task-handoff-whisper");
+    await expect.element(card).toBeVisible();
+    const text = card.element().textContent ?? "";
+    expect(text).toContain("项目经理·小鲸鱼");
+    expect(text).not.toContain("你来处理这个事情");
+    expect(text).toContain("已核实 core.yaml 的新增禁词");
+    expect(text).not.toContain("file:///");
+    // Both participants render real Bot avatars rather than the fallback robot icon.
+    expect(screen.container.querySelectorAll("svg.lucide-bot")).toHaveLength(0);
   });
 });
