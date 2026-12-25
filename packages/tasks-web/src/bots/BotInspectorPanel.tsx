@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowRightIcon,
+  ArrowUpRightIcon,
   BotIcon,
   BrainIcon,
   CalendarClockIcon,
@@ -10,6 +11,7 @@ import {
   ChevronRightIcon,
   CircleIcon,
   CopyIcon,
+  CornerDownRightIcon,
   ExternalLinkIcon,
   FileDiffIcon,
   FileTextIcon,
@@ -52,6 +54,7 @@ import {
   type BotMemory,
   type BotMemoryMode,
   type BotMemoryProposal,
+  type BotSubagentRunSummary,
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
 import type { ExperimentalWebRightPanelSurfaceProps } from "../../../../apps/web/src/product/WebFeature.ts";
@@ -106,6 +109,12 @@ import {
   type BotCollaborationItem,
 } from "./botCollaborations.ts";
 import { openBotConversation } from "./botConversationStore.ts";
+import {
+  isBotSubagentRunActive,
+  mergeBotBackgroundRuns,
+  resolveBotSubagentRunTitle,
+  useBotSubagentRuns,
+} from "./botSubagentRuns.ts";
 import { BotMountedFolders, countExtraMountedFolders } from "./BotMountedFolders.tsx";
 import { formatBotMemoryMarkdown } from "./botWorkbenchPref.ts";
 import {
@@ -281,11 +290,13 @@ export function BotCockpitContent({
   bot,
   bots: botsProp,
   initialCollaborations,
+  initialSubagentRuns,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly bots?: ReadonlyArray<Bot>;
   readonly initialCollaborations?: ReadonlyArray<BotCollaborationItem>;
+  readonly initialSubagentRuns?: ReadonlyArray<BotSubagentRunSummary>;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -333,6 +344,11 @@ export function BotCockpitContent({
   const [extracting, setExtracting] = useState(false);
 
   const tasksLive = useBotTasksSnapshot(environmentId, bot);
+  const subagentRunsLive = useBotSubagentRuns(environmentId, bot);
+  const subagentRuns =
+    initialSubagentRuns !== undefined && subagentRunsLive.runs.length === 0
+      ? initialSubagentRuns
+      : subagentRunsLive.runs;
   const collaborationsLive = useBotCollaborations(environmentId, bot, {
     bots: allBots,
     tasks: tasksLive.tasks,
@@ -374,6 +390,11 @@ export function BotCockpitContent({
     () => tasksLive.tasks.filter((task) => !isTaskCompletedStatus(task.status)).length,
     [tasksLive.tasks],
   );
+  const activeSubagentCount = useMemo(
+    () => subagentRuns.filter((run) => isBotSubagentRunActive(run.status)).length,
+    [subagentRuns],
+  );
+  const tasksBadgeCount = openTaskCount + activeSubagentCount;
   const proposalCount = memoryLive.proposals.length;
 
   const client = readTasksWebClient(environmentId).bots;
@@ -416,7 +437,7 @@ export function BotCockpitContent({
     {
       id: "tasks",
       label: gt`Tasks`,
-      ...(openTaskCount > 0 ? { badge: openTaskCount, badgeTone: "muted" as const } : {}),
+      ...(tasksBadgeCount > 0 ? { badge: tasksBadgeCount, badgeTone: "muted" as const } : {}),
     },
     {
       id: "memory",
@@ -543,6 +564,7 @@ export function BotCockpitContent({
             bot={bot}
             botsByAgentId={botsByAgentId}
             collaborations={collaborations}
+            subagentRuns={subagentRuns}
             projectTitle={displayProjectTitle}
             projectRoot={project?.workspaceRoot ?? null}
             isPrivateWorkspace={isPrivateWorkspace}
@@ -573,6 +595,7 @@ export function BotCockpitContent({
             botsByAgentId={botsByAgentId}
             tasks={tasksLive.tasks}
             runs={tasksLive.runs}
+            subagentRuns={subagentRuns}
             tasksLoading={tasksLive.loading}
             schedules={botSchedules}
             scheduleTimeZone={scheduleTimeZone}
@@ -618,6 +641,7 @@ function OverviewTab({
   bot,
   botsByAgentId,
   collaborations,
+  subagentRuns,
   projectTitle,
   projectRoot,
   isPrivateWorkspace,
@@ -639,6 +663,7 @@ function OverviewTab({
   readonly bot: Bot;
   readonly botsByAgentId: ReadonlyMap<string, Bot>;
   readonly collaborations: ReadonlyArray<BotCollaborationItem>;
+  readonly subagentRuns: ReadonlyArray<BotSubagentRunSummary>;
   readonly projectTitle: string | null;
   readonly projectRoot: string | null;
   readonly isPrivateWorkspace: boolean;
@@ -661,6 +686,7 @@ function OverviewTab({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigate = useNavigate();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const client = readTasksWebClient(environmentId);
   const canAssign = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.assign);
@@ -902,6 +928,113 @@ function OverviewTab({
                     </span>
                   ) : null}
                 </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {/* 1.6 Cross-thread @Bot / bot_delegate subagent runs (0 height when none) */}
+      {subagentRuns.length > 0 ? (
+        <section
+          data-testid="bot-overview-subagent-runs-card"
+          className="flex flex-col gap-1.5 rounded-2xl border border-border/60 bg-card/45 p-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <CornerDownRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <span>{gt`Cross-thread tasks`}</span>
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                {subagentRuns.length}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => onGoToTab("tasks")}
+              className="inline-flex cursor-pointer items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <span>{gt`All`}</span>
+              <ArrowRightIcon className="size-3" />
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-0.5">
+            {subagentRuns.slice(0, 5).map((run) => {
+              const isRunning = isBotSubagentRunActive(run.status);
+              const isFailed = !isRunning && run.status === "failed";
+              const isStopped =
+                !isRunning && (run.status === "interrupted" || run.status === "cancelled");
+              const title = resolveBotSubagentRunTitle(run, bot.agent.name, gt`Cross-thread task`);
+              const originLabel = run.originTitle?.trim()
+                ? gt`From ${{ name: run.originTitle.trim() }}`
+                : gt`From another chat`;
+              return (
+                <div
+                  key={run.childThreadId}
+                  data-testid="bot-overview-subagent-run-row"
+                  className="flex items-center gap-1 rounded-xl transition-colors hover:bg-accent/55"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openThread(threadRef, run.childThreadId)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-1.5 py-1.5 text-left"
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        isRunning
+                          ? "animate-pulse bg-sky-500"
+                          : isFailed
+                            ? "bg-destructive"
+                            : isStopped
+                              ? "bg-muted-foreground/50"
+                              : "bg-emerald-500",
+                      )}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-foreground">
+                        {title}
+                      </span>
+                      <span className="block truncate text-[10.5px] text-muted-foreground">
+                        {originLabel}
+                      </span>
+                    </span>
+                    {isRunning ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400">
+                        <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
+                        {gt`Live`}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 text-[10.5px] text-muted-foreground">
+                        {formatRelativeTimeLabel(run.completedAt ?? run.startedAt, m)}
+                      </span>
+                    )}
+                  </button>
+                  {!run.originDeleted ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            data-testid="bot-overview-subagent-open-origin"
+                            aria-label={gt`Open origin chat`}
+                            onClick={() =>
+                              void navigate({
+                                to: "/$environmentId/$threadId",
+                                params: { environmentId, threadId: run.originThreadId },
+                              })
+                            }
+                          >
+                            <ArrowUpRightIcon className="size-3 text-muted-foreground" />
+                          </Button>
+                        }
+                      />
+                      <TooltipPopup side="top">{gt`Open origin chat`}</TooltipPopup>
+                    </Tooltip>
+                  ) : null}
+                </div>
               );
             })}
           </div>
@@ -1326,6 +1459,7 @@ function TasksAndRoutinesTab({
   botsByAgentId,
   tasks,
   runs,
+  subagentRuns,
   tasksLoading,
   schedules,
   scheduleTimeZone,
@@ -1338,6 +1472,7 @@ function TasksAndRoutinesTab({
   readonly botsByAgentId: ReadonlyMap<string, Bot>;
   readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
   readonly runs: ReadonlyArray<TaskAgentRun>;
+  readonly subagentRuns: ReadonlyArray<BotSubagentRunSummary>;
   readonly tasksLoading: boolean;
   readonly schedules: ReadonlyArray<ScheduledTask>;
   readonly scheduleTimeZone: string | undefined;
@@ -1347,6 +1482,7 @@ function TasksAndRoutinesTab({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigate = useNavigate();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const environment = useEnvironment(environmentId);
   const client = readTasksWebClient(environmentId);
@@ -1395,8 +1531,14 @@ function TasksAndRoutinesTab({
   const [intervalHours, setIntervalHours] = useState<number>(4);
   const [savingRoutine, setSavingRoutine] = useState(false);
 
-  // Runs state
-  const [runsExpanded, setRunsExpanded] = useState(runs.some((run) => run.completedAt === null));
+  // Runs state (combines background task runs + cross-thread subagent runs)
+  const mergedRuns = useMemo(
+    () => mergeBotBackgroundRuns(runs, subagentRuns),
+    [runs, subagentRuns],
+  );
+  const hasActiveRun = useMemo(() => mergedRuns.some((entry) => entry.active), [mergedRuns]);
+  const [runsExpandedChoice, setRunsExpandedChoice] = useState<boolean | null>(null);
+  const runsExpanded = runsExpandedChoice ?? hasActiveRun;
 
   const filteredTasks = useMemo(() => filterBotWorkbenchTasks(tasks, filter), [tasks, filter]);
   const openCount = useMemo(
@@ -2130,13 +2272,14 @@ function TasksAndRoutinesTab({
         )}
       </section>
 
-      {/* SECTION 3 — Background Runs History */}
-      {runs.length > 0 ? (
+      {/* SECTION 3 — Background Runs History (task runs + cross-thread subagents) */}
+      {mergedRuns.length > 0 ? (
         <section className="rounded-2xl border border-border/60 bg-card/40">
           <button
             type="button"
+            data-testid="bot-tasks-background-runs-toggle"
             aria-expanded={runsExpanded}
-            onClick={() => setRunsExpanded((prev) => !prev)}
+            onClick={() => setRunsExpandedChoice(!runsExpanded)}
             className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-xs font-medium text-foreground/85"
           >
             <span className="inline-flex items-center gap-1.5">
@@ -2147,7 +2290,7 @@ function TasksAndRoutinesTab({
                   runsExpanded && "rotate-90",
                 )}
               />
-              <span>{gt`Background runs (${{ count: runs.length }})`}</span>
+              <span>{gt`Background runs (${{ count: mergedRuns.length }})`}</span>
             </span>
           </button>
           <div
@@ -2164,42 +2307,134 @@ function TasksAndRoutinesTab({
               )}
             >
               <div className="divide-y divide-border/45 border-t border-border/45">
-                {runs.slice(0, 8).map((run) => {
-                  const isRunning = run.completedAt === null;
-                  const runBot = botsByAgentId.get(run.agentId) ?? null;
-                  const runTask = tasks.find((entry) => entry.id === run.taskId) ?? null;
-                  return (
-                    <button
-                      key={run.id}
-                      type="button"
-                      onClick={() => openThread(threadRef, run.threadId)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/55"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            isRunning
-                              ? "animate-pulse bg-sky-500"
-                              : run.status === "failed" || run.status === "blocked"
-                                ? "bg-destructive"
-                                : "bg-emerald-500",
-                          )}
-                        />
-                        {runBot ? (
-                          <span className="shrink-0 font-medium text-foreground">
-                            {runBot.agent.name}
+                {mergedRuns.slice(0, 12).map((entry) => {
+                  if (entry.kind === "task_run") {
+                    const { run } = entry;
+                    const isRunning = run.completedAt === null;
+                    const runBot = botsByAgentId.get(run.agentId) ?? null;
+                    const runTask = tasks.find((taskItem) => taskItem.id === run.taskId) ?? null;
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        onClick={() => openThread(threadRef, run.threadId)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-accent/55"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              isRunning
+                                ? "animate-pulse bg-sky-500"
+                                : run.status === "failed" || run.status === "blocked"
+                                  ? "bg-destructive"
+                                  : "bg-emerald-500",
+                            )}
+                          />
+                          {runBot ? (
+                            <span className="shrink-0 font-medium text-foreground">
+                              {runBot.agent.name}
+                            </span>
+                          ) : null}
+                          <span className="truncate text-muted-foreground">
+                            {runTask ? runTask.title : run.status}
                           </span>
-                        ) : null}
-                        <span className="truncate text-muted-foreground">
-                          {runTask ? runTask.title : run.status}
                         </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
-                        <span>{formatRelativeTimeLabel(run.startedAt, m)}</span>
-                        <ExternalLinkIcon className="size-3" />
-                      </span>
-                    </button>
+                        <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                          <span>{formatRelativeTimeLabel(run.startedAt, m)}</span>
+                          <ExternalLinkIcon className="size-3" />
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  const { run } = entry;
+                  const isRunning = entry.active;
+                  const isFailed = !isRunning && run.status === "failed";
+                  const isStopped =
+                    !isRunning && (run.status === "interrupted" || run.status === "cancelled");
+                  const title = resolveBotSubagentRunTitle(
+                    run,
+                    bot.agent.name,
+                    gt`Cross-thread task`,
+                  );
+                  const originLabel = run.originTitle?.trim()
+                    ? gt`From ${{ name: run.originTitle.trim() }}`
+                    : gt`From another chat`;
+                  const showProject =
+                    Boolean(run.projectTitle?.trim()) &&
+                    run.projectTitle!.trim() !== run.originTitle?.trim();
+                  return (
+                    <div
+                      key={entry.key}
+                      data-testid="bot-tasks-subagent-run-row"
+                      className="flex items-center gap-1 transition-colors hover:bg-accent/55"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openThread(threadRef, run.childThreadId)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs"
+                      >
+                        <span className="flex min-w-0 items-start gap-2">
+                          <span
+                            className={cn(
+                              "mt-1.5 size-1.5 shrink-0 rounded-full",
+                              isRunning
+                                ? "animate-pulse bg-sky-500"
+                                : isFailed
+                                  ? "bg-destructive"
+                                  : isStopped
+                                    ? "bg-muted-foreground/50"
+                                    : "bg-emerald-500",
+                            )}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium text-foreground">
+                              {title}
+                            </span>
+                            <span className="block truncate text-[10.5px] text-muted-foreground">
+                              {showProject ? `${originLabel} · ${run.projectTitle}` : originLabel}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                          {isRunning ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400">
+                              {gt`Live`}
+                            </span>
+                          ) : (
+                            <span>
+                              {formatRelativeTimeLabel(run.completedAt ?? run.startedAt, m)}
+                            </span>
+                          )}
+                          <ExternalLinkIcon className="size-3" />
+                        </span>
+                      </button>
+                      {!run.originDeleted ? (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                data-testid="bot-tasks-subagent-open-origin"
+                                aria-label={gt`Open origin chat`}
+                                className="me-1.5 shrink-0"
+                                onClick={() =>
+                                  void navigate({
+                                    to: "/$environmentId/$threadId",
+                                    params: { environmentId, threadId: run.originThreadId },
+                                  })
+                                }
+                              >
+                                <ArrowUpRightIcon className="size-3 text-muted-foreground" />
+                              </Button>
+                            }
+                          />
+                          <TooltipPopup side="top">{gt`Open origin chat`}</TooltipPopup>
+                        </Tooltip>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>

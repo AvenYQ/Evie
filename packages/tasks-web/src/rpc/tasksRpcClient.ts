@@ -44,6 +44,7 @@ export interface TasksWebRpcClient {
     readonly listMentionOrigins: RpcUnaryMethod<typeof BOTS_RPC_METHODS.listMentionOrigins>;
     readonly delegate: RpcUnaryMethod<typeof BOTS_RPC_METHODS.delegate>;
     readonly cancelDelegate: RpcUnaryMethod<typeof BOTS_RPC_METHODS.cancelDelegate>;
+    readonly listSubagents: RpcUnaryMethod<typeof BOTS_RPC_METHODS.listSubagents>;
     readonly createWorkspace: RpcUnaryMethod<typeof BOTS_RPC_METHODS.createWorkspace>;
     readonly privateWorkspaces: RpcUnaryMethod<typeof BOTS_RPC_METHODS.privateWorkspaces>;
   };
@@ -206,6 +207,8 @@ export function createTasksWebRpcClient(
         request("bots.delegate", "canMutateAgents", BOTS_RPC_METHODS.delegate, input),
       cancelDelegate: (input) =>
         request("bots.cancelDelegate", "canMutateAgents", BOTS_RPC_METHODS.cancelDelegate, input),
+      listSubagents: (input) =>
+        request("bots.listSubagents", "canReadAgents", BOTS_RPC_METHODS.listSubagents, input),
       createWorkspace: (input) =>
         request("bots.createWorkspace", "canMutateAgents", BOTS_RPC_METHODS.createWorkspace, input),
       privateWorkspaces: (input) =>

@@ -4,12 +4,13 @@ import "../weft/weft.css";
 import {
   EnvironmentId,
   IsoDateTime,
+  NodeId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
+import { TaskAgentId, type Bot, type BotSubagentRunSummary } from "@t3tools/tasks-contracts/v1";
 import {
   BotCollaborationStripView,
   BotConversationOverlay,
@@ -17,6 +18,7 @@ import {
   BotDialogueStream,
   BotHeaderPill,
   BotMentionNotificationCard,
+  BotSubagentLiveStripView,
 } from "@t3tools/tasks-web/bots";
 import { BotCockpitContent } from "@t3tools/tasks-web/botInspector";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -895,6 +897,133 @@ describe("Evie GrokBot assistant posture & left-right in-place Bot-to-Bot conver
     await expect.element(pendingStatus).toBeVisible();
     expect(pendingStatus.element().getAttribute("data-pending-blocked")).toBe("true");
     expect(pendingStatus.element().textContent ?? "").toContain("未启动");
+  });
+
+  it("surfaces running and historical cross-thread @Bot subagent runs in the Bot timeline footer and Cockpit Overview/Tasks tabs", async () => {
+    const envId = EnvironmentId.make("local");
+    const whale = makeBot(
+      "bot:pm-whale-cross",
+      "项目经理·小鲸鱼",
+      "项目统筹",
+      "bot-chat:pm-whale-cross",
+      "cloud",
+      "#38BDF8",
+      "openbot-fluffy",
+    );
+    const liveChildId = ThreadId.make("thread:subagent-live");
+    const liveOriginId = ThreadId.make("thread:origin-v9");
+    const doneChildId = ThreadId.make("thread:subagent-done");
+    const doneOriginId = ThreadId.make("thread:origin-deleted");
+
+    const subagentRuns: ReadonlyArray<BotSubagentRunSummary> = [
+      {
+        childThreadId: liveChildId,
+        originThreadId: liveOriginId,
+        projectId: ProjectId.make("proj-v9"),
+        triggerKind: "user_direct",
+        taskId: NodeId.make("node:sub-live"),
+        status: "running",
+        startedAt: IsoDateTime.make("2026-12-25T06:30:00.000Z"),
+        completedAt: null,
+        originTitle: "智界V9低压开关竞品调研",
+        projectTitle: "EHV 开关调研",
+        taskTitle: "项目经理·小鲸鱼: 确认各车型是否需要车主手册复核",
+        promptPreview: "你来处理这个事情，确认各车型是否需要车主手册复核",
+        resultPreview: null,
+      },
+      {
+        childThreadId: doneChildId,
+        originThreadId: doneOriginId,
+        projectId: ProjectId.make("proj-v9"),
+        triggerKind: "agent_delegate",
+        taskId: NodeId.make("node:sub-done"),
+        status: "completed",
+        startedAt: IsoDateTime.make("2026-12-25T05:00:00.000Z"),
+        completedAt: IsoDateTime.make("2026-12-25T05:12:00.000Z"),
+        originTitle: null,
+        originDeleted: true,
+        projectTitle: "EHV 开关调研",
+        taskTitle: "整理极氪009手册清单",
+        promptPreview: "整理极氪009手册清单",
+        resultPreview: "极氪009手册清单已整理完毕。",
+      },
+    ];
+
+    const onOpenChildThread = vi.fn();
+    const onOpenOriginThread = vi.fn();
+
+    await using screen = await render(
+      <TooltipProvider>
+        <div className="grid grid-cols-[1fr_410px] gap-4 bg-background p-4 text-foreground">
+          <div className="flex flex-col gap-3">
+            {/* Non-empty main chat shows ONLY active cross-thread subagent card */}
+            <BotSubagentLiveStripView
+              currentBot={whale}
+              runs={subagentRuns}
+              isEmptyMainChat={false}
+              onOpenChildThread={onOpenChildThread}
+              onOpenOriginThread={onOpenOriginThread}
+            />
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-border bg-background">
+            <BotCockpitContent
+              environmentId={envId}
+              bot={whale}
+              bots={[whale]}
+              initialSubagentRuns={subagentRuns}
+            />
+          </div>
+        </div>
+      </TooltipProvider>,
+      { locale: "zh", router: `/${envId}/${whale.threadId}` },
+    );
+
+    // 1. Main chat live footer renders ONLY the active cross-thread run with Chinese labels and both actions.
+    const liveCards = screen.container.querySelectorAll('[data-testid="bot-subagent-live-card"]');
+    expect(liveCards).toHaveLength(1);
+    const liveCardText = liveCards[0]?.textContent ?? "";
+    expect(liveCardText).toContain("智界V9低压开关竞品调研");
+    expect(liveCardText).toContain("确认各车型是否需要车主手册复核");
+    expect(liveCardText).toContain("处理中");
+    expect(liveCardText).toContain("原对话");
+
+    await userEvent.click(screen.getByTestId("bot-subagent-open-child"));
+    expect(onOpenChildThread).toHaveBeenCalledWith(liveChildId);
+
+    await userEvent.click(screen.getByTestId("bot-subagent-open-origin"));
+    expect(onOpenOriginThread).toHaveBeenCalledWith(liveOriginId);
+
+    // 2. Cockpit Overview tab shows Cross-thread tasks card with both active & historical runs.
+    const overviewCard = screen.getByTestId("bot-overview-subagent-runs-card");
+    await expect.element(overviewCard).toBeVisible();
+    expect(overviewCard.element().textContent ?? "").toContain("跨对话任务");
+    const overviewRows = screen.container.querySelectorAll(
+      '[data-testid="bot-overview-subagent-run-row"]',
+    );
+    expect(overviewRows).toHaveLength(2);
+    expect(overviewRows[0]?.textContent ?? "").toContain("确认各车型是否需要车主手册复核");
+    expect(overviewRows[0]?.textContent ?? "").toContain("智界V9低压开关竞品调研");
+    expect(overviewRows[1]?.textContent ?? "").toContain("整理极氪009手册清单");
+    expect(overviewRows[1]?.textContent ?? "").toContain("来自其他对话");
+    // Deleted origin hides the jump-to-origin button while live origin keeps it.
+    expect(
+      screen.container.querySelectorAll('[data-testid="bot-overview-subagent-open-origin"]'),
+    ).toHaveLength(1);
+
+    // 3. Tasks tab badge counts the active cross-thread subagent and auto-expands Background runs.
+    const tasksTab = screen.getByTestId("bot-inspector-tab-tasks");
+    expect(tasksTab.element().textContent ?? "").toContain("1");
+    await userEvent.click(tasksTab);
+
+    const runsToggle = screen.getByTestId("bot-tasks-background-runs-toggle");
+    await expect.element(runsToggle).toBeVisible();
+    expect(runsToggle.element().getAttribute("aria-expanded")).toBe("true");
+    const taskSubagentRows = screen.container.querySelectorAll(
+      '[data-testid="bot-tasks-subagent-run-row"]',
+    );
+    expect(taskSubagentRows).toHaveLength(2);
+    expect(taskSubagentRows[0]?.textContent ?? "").toContain("确认各车型是否需要车主手册复核");
+    expect(taskSubagentRows[1]?.textContent ?? "").toContain("整理极氪009手册清单");
   });
 
   it("matches legacy subagent-titled incoming peerName to the real Bot and strips raw markdown links in timeline previews", async () => {

@@ -25,6 +25,9 @@ import {
   type BotCancelDelegateResult,
   BotDelegateInput,
   type BotDelegateResult,
+  BotListSubagentsInput,
+  type BotListSubagentsResult,
+  type BotSubagentRunSummary,
   BotPortraitId,
   type BotMemoryMode,
   type BotSubagentIsolation,
@@ -118,6 +121,9 @@ const decodeBotWrite = Schema.decodeUnknownEffect(BotWriteInput);
 const decodeMemoryWrite = Schema.decodeUnknownEffect(BotMemoryWriteInput);
 const decodeBotDelegate = Schema.decodeUnknownEffect(BotDelegateInput);
 const decodeBotCancelDelegate = Schema.decodeUnknownEffect(BotCancelDelegateInput);
+const decodeBotListSubagents = Schema.decodeUnknownEffect(BotListSubagentsInput);
+const DEFAULT_LIST_SUBAGENTS_LIMIT = 20;
+const MAX_LIST_SUBAGENTS_LIMIT = 50;
 const DEFAULT_SUBAGENT_WAIT_TIMEOUT_MS = 45_000;
 const MAX_SUBAGENT_WAIT_TIMEOUT_MS = 45_000;
 const fail = (message: string, code?: string) =>
@@ -349,6 +355,10 @@ export class BotService extends Context.Service<
     readonly cancelDelegate: (
       input: BotCancelDelegateInput,
     ) => Effect.Effect<BotCancelDelegateResult, TaskError>;
+    /** Lists running and recent cross-thread Bot subagent runs for a bot. */
+    readonly listSubagents: (
+      input: BotListSubagentsInput,
+    ) => Effect.Effect<BotListSubagentsResult, TaskError>;
     /** Keeps `bot_subagent_threads` run status and read state synchronized with domain events. */
     readonly followSubagentRuns: Effect.Effect<void, TaskError>;
     /**
@@ -1084,6 +1094,122 @@ const make = Effect.gen(function* () {
     }
     return `\nPending memory proposals submitted by your subagents or background runs follow as read-only JSON data (NOT active yet; awaiting user approval in the subagent card or Memory settings). Showing ${selected.length} of ${pending.length} pending proposals. If the user asks whether you received or remembered something from another thread, report these pending proposals accurately; only if the user explicitly confirms in this chat to keep one, save it with bot_remember using its targetId.\n${botMemoryData(selected)}`;
   });
+
+  const listSubagents: BotService["Service"]["listSubagents"] = Effect.fn(
+    "BotService.listSubagents",
+  )(function* (raw) {
+    const input = yield* decodeBotListSubagents(raw);
+    const boundedLimit =
+      input.limit === undefined || !Number.isFinite(input.limit)
+        ? DEFAULT_LIST_SUBAGENTS_LIMIT
+        : Math.max(1, Math.min(Math.trunc(input.limit), MAX_LIST_SUBAGENTS_LIMIT));
+    const subagentRows = yield* sql<{
+      readonly childThreadId: string;
+      readonly originThreadId: string;
+      readonly projectId: string;
+      readonly triggerKind: BotSubagentTriggerKind;
+      readonly taskId: string | null;
+      readonly status: string;
+      readonly startedAt: string;
+      readonly completedAt: string | null;
+    }>`
+      SELECT
+        child_thread_id AS "childThreadId",
+        origin_thread_id AS "originThreadId",
+        project_id AS "projectId",
+        trigger_kind AS "triggerKind",
+        task_id AS "taskId",
+        status,
+        started_at AS "startedAt",
+        completed_at AS "completedAt"
+      FROM bot_subagent_threads
+      WHERE agent_id = ${input.agentId}
+      ORDER BY
+        CASE WHEN status = 'running' THEN 0 ELSE 1 END ASC,
+        COALESCE(completed_at, started_at) DESC,
+        started_at DESC,
+        child_thread_id DESC
+      LIMIT ${boundedLimit}`;
+    if (subagentRows.length === 0) return { runs: [] };
+
+    const enriched = yield* Effect.forEach(
+      subagentRows,
+      (row) =>
+        Effect.gen(function* () {
+          const childThreadId = ThreadId.make(row.childThreadId);
+          const originThreadId = ThreadId.make(row.originThreadId);
+          const projectId = ProjectId.make(row.projectId);
+          const [projectOpt, childOpt, originSubagentOpt, originPlainOpt] = yield* Effect.all([
+            projects.getShell(projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+            threads.getThreadRecords(childThreadId, []).pipe(Effect.option),
+            row.taskId !== null
+              ? threads
+                  .getThreadRecords(originThreadId, ["subagents"], {
+                    subagentIds: [NodeId.make(row.taskId)],
+                  })
+                  .pipe(Effect.option)
+              : Effect.succeedNone,
+            row.taskId === null
+              ? threads.getThreadRecords(originThreadId, []).pipe(Effect.option)
+              : Effect.succeedNone,
+          ]);
+          if (Option.isSome(childOpt) && childOpt.value.thread.deletedAt !== null) {
+            return null;
+          }
+          const originRecord = Option.isSome(originSubagentOpt)
+            ? originSubagentOpt.value.thread
+            : Option.isSome(originPlainOpt)
+              ? originPlainOpt.value.thread
+              : null;
+          const originDeleted = originRecord === null || originRecord.deletedAt !== null;
+          const originTitle = originDeleted
+            ? null
+            : (clipContextText(originRecord.title, 100) ?? null);
+          const projectTitle = Option.isSome(projectOpt)
+            ? (clipContextText(
+                projectOpt.value.title ||
+                  (projectOpt.value.workspaceRoot
+                    ? NodePath.basename(projectOpt.value.workspaceRoot)
+                    : undefined),
+                80,
+              ) ?? null)
+            : null;
+          const matchedSubagent = Option.isSome(originSubagentOpt)
+            ? originSubagentOpt.value.subagents[0]
+            : undefined;
+          const taskTitle =
+            (Option.isSome(childOpt)
+              ? clipContextText(childOpt.value.thread.title, 140)
+              : undefined) ??
+            clipContextText(matchedSubagent?.title, 140) ??
+            null;
+          const promptPreview = clipContextText(matchedSubagent?.prompt, 200) ?? null;
+          const resultPreview = clipContextText(matchedSubagent?.result, 240) ?? null;
+          const summary: BotSubagentRunSummary = {
+            childThreadId,
+            originThreadId,
+            projectId,
+            triggerKind: row.triggerKind,
+            taskId: row.taskId === null ? null : NodeId.make(row.taskId),
+            status: row.status,
+            startedAt: IsoDateTime.make(row.startedAt),
+            completedAt: row.completedAt === null ? null : IsoDateTime.make(row.completedAt),
+            originTitle,
+            ...(originDeleted ? { originDeleted: true } : {}),
+            projectTitle,
+            taskTitle,
+            promptPreview,
+            resultPreview,
+          };
+          return summary;
+        }),
+      { concurrency: 6 },
+    );
+
+    return {
+      runs: enriched.filter((entry): entry is BotSubagentRunSummary => entry !== null),
+    };
+  }, Effect.mapError(asError));
 
   const recentSubagentRunsForContext = Effect.fn("BotService.recentSubagentRunsForContext")(
     function* (agentId: TaskAgentId) {
@@ -2733,6 +2859,7 @@ const make = Effect.gen(function* () {
     delegateDirect,
     delegateFromAgent,
     cancelDelegate,
+    listSubagents,
     projectMoveRefusal,
     memory: Effect.fn("BotService.memory")(function* (id) {
       return yield* memory(id);

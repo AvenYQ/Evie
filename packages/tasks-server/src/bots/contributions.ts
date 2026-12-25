@@ -67,6 +67,7 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.listMentionOrigins]: AuthOrchestrationReadScope,
     [M.delegate]: AuthOrchestrationOperateScope,
     [M.cancelDelegate]: AuthOrchestrationOperateScope,
+    [M.listSubagents]: AuthOrchestrationReadScope,
     [M.createWorkspace]: AuthOrchestrationOperateScope,
     [M.privateWorkspaces]: AuthOrchestrationReadScope,
   },
@@ -103,6 +104,8 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
         [M.delegate]: (input) => Effect.flatMap(BotService, (bots) => bots.delegateDirect(input)),
         [M.cancelDelegate]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.cancelDelegate(input)),
+        [M.listSubagents]: (input) =>
+          Effect.flatMap(BotService, (bots) => bots.listSubagents(input)),
         [M.createWorkspace]: (input) =>
           Effect.flatMap(BotWorkspaceService, (workspaces) => workspaces.createWorkspace(input)),
         [M.privateWorkspaces]: () =>

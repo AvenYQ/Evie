@@ -144,8 +144,18 @@ import { seedTasksWebEnvironmentForTests } from "../environmentApi.ts";
 import { botComposerRecipients } from "./botRecipients.ts";
 import {
   BotCollaborationStripView,
+  BotSubagentLiveStripView,
   BotTimelineLiveFooter,
 } from "./BotCollaborationStrip.tsx";
+import {
+  isBotSubagentRunActive,
+  mergeBotBackgroundRuns,
+  resetBotSubagentRunsCacheForTests,
+  resolveBotSubagentRunTitle,
+  sortBotSubagentRuns,
+  useBotSubagentRuns,
+  visibleFooterBotSubagentRuns,
+} from "./botSubagentRuns.ts";
 import { BotTimelineExchangeCard } from "./BotTimelineExchangeCard.tsx";
 import {
   BotConversationOverlay,
@@ -184,6 +194,7 @@ import {
 export {
   BotAvatar,
   BotCollaborationStripView,
+  BotSubagentLiveStripView,
   BotTimelineExchangeCard,
   BotTimelineLiveFooter,
   BotConversationOverlay,
@@ -204,17 +215,24 @@ export {
   deriveBotSubagentLiveActivity,
   deriveUserMemoryId,
   formatBotVisitAckKey,
+  isBotSubagentRunActive,
+  mergeBotBackgroundRuns,
   shouldCollapseReportPreview,
+  sortBotSubagentRuns,
   stripDuplicateBotPrefix,
   resetBotAvatarProximityForTests,
   resetBotOrganizationCacheForTests,
   resetBotsStoreForTests,
   resetBotSubagentProposalsForTests,
+  resetBotSubagentRunsCacheForTests,
   resolveBotOverlaySeenTimestamp,
   resolveBotRunSeenTimestamp,
+  resolveBotSubagentRunTitle,
   seedTasksWebEnvironmentForTests,
   shouldAcknowledgeBotVisit,
   useAcknowledgeBotVisit,
+  useBotSubagentRuns,
+  visibleFooterBotSubagentRuns,
 };
 
 export const BOT_INSPECTOR_SURFACE_ID = "bot.inspector";

@@ -1978,4 +1978,196 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
       });
     },
   );
+
+  it.live(
+    "bots.listSubagents lists running and recent cross-thread subagents with origin metadata and prioritizes active runs",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const rpc = yield* makeBotsRpcClient;
+
+          yield* seedProjects([]);
+
+          const bot = yield* bots.save({
+            id: TaskAgentId.make("bot:pm-list-subagents"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "项目经理·小鲸鱼",
+            memoryMode: "evie",
+            config: {
+              role: "项目统筹",
+              instructions: "负责跨项目任务统筹与复核。",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+            },
+          });
+
+          const emptyBefore = yield* rpc[BOTS_RPC_METHODS.listSubagents]({
+            agentId: bot.agent.id,
+          });
+          assert.deepStrictEqual(emptyBefore.runs, []);
+
+          const originOne = ThreadId.make("thread:origin-v9-switches");
+          const originTwo = ThreadId.make("thread:origin-manual-check");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-origin-one"),
+            threadId: originOne,
+            projectId: externalProject,
+            title: "智界V9低压开关竞品调研",
+            modelSelection: parentModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-origin-two"),
+            threadId: originTwo,
+            projectId: externalProject,
+            title: "车主手册复核计划",
+            modelSelection: parentModel,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          // Launch first cross-thread subagent (held running).
+          const subRunning = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId: originOne,
+            messageId: MessageId.make("msg:delegate-running"),
+            text: `你来处理这个事情，确认各个车型是否需要车主手册复核 ${HOLD}`,
+          });
+          const runningHeld = yield* eventually(
+            "first subagent held running",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(subRunning.childThreadId))),
+          );
+
+          const whileRunning = yield* rpc[BOTS_RPC_METHODS.listSubagents]({
+            agentId: bot.agent.id,
+          });
+          assert.equal(whileRunning.runs.length, 1);
+          assert.equal(whileRunning.runs[0]?.childThreadId, subRunning.childThreadId);
+          assert.equal(whileRunning.runs[0]?.originThreadId, originOne);
+          assert.equal(whileRunning.runs[0]?.status, "running");
+          assert.isNull(whileRunning.runs[0]?.completedAt);
+          assert.equal(whileRunning.runs[0]?.originTitle, "智界V9低压开关竞品调研");
+          assert.equal(whileRunning.runs[0]?.projectTitle, "External App");
+          assert.include(whileRunning.runs[0]?.taskTitle ?? "", "确认各个车型是否需要车主手册复核");
+          assert.include(
+            whileRunning.runs[0]?.promptPreview ?? "",
+            "你来处理这个事情，确认各个车型是否需要车主手册复核",
+          );
+          assert.isUndefined(whileRunning.runs[0]?.originDeleted);
+
+          // Launch a second subagent from originTwo and complete it while subRunning is still active.
+          const subCompleted = yield* rpc[BOTS_RPC_METHODS.delegate]({
+            agentId: bot.agent.id,
+            originThreadId: originTwo,
+            messageId: MessageId.make("msg:delegate-completed"),
+            text: `先整理一份极氪009手册清单 ${HOLD}`,
+          });
+          const completedHeld = yield* eventually(
+            "second subagent held running",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(subCompleted.childThreadId))),
+          );
+          heldByThread.delete(subCompleted.childThreadId);
+          yield* completeTurn(completedHeld, "极氪009与问界M9手册复核清单已整理完毕。");
+
+          yield* eventually(
+            "second subagent settled as completed",
+            rpc[BOTS_RPC_METHODS.listSubagents]({ agentId: bot.agent.id }).pipe(
+              Effect.map((result) => {
+                const settled = result.runs.find(
+                  (entry) => entry.childThreadId === subCompleted.childThreadId,
+                );
+                return settled?.status === "completed" && settled.completedAt !== null
+                  ? Option.some(result)
+                  : Option.none();
+              }),
+            ),
+          );
+
+          // Active running subagent ALWAYS sorts ahead of newer completed subagent, even with limit=1.
+          const both = yield* rpc[BOTS_RPC_METHODS.listSubagents]({ agentId: bot.agent.id });
+          assert.equal(both.runs.length, 2);
+          assert.equal(both.runs[0]?.childThreadId, subRunning.childThreadId);
+          assert.equal(both.runs[0]?.status, "running");
+          assert.equal(both.runs[1]?.childThreadId, subCompleted.childThreadId);
+          assert.equal(both.runs[1]?.status, "completed");
+          assert.equal(both.runs[1]?.originTitle, "车主手册复核计划");
+          assert.include(
+            both.runs[1]?.resultPreview ?? "",
+            "极氪009与问界M9手册复核清单已整理完毕",
+          );
+
+          const limited = yield* rpc[BOTS_RPC_METHODS.listSubagents]({
+            agentId: bot.agent.id,
+            limit: 1,
+          });
+          assert.equal(limited.runs.length, 1);
+          assert.equal(limited.runs[0]?.childThreadId, subRunning.childThreadId);
+
+          // Deleting originTwo cascades deletion to its delegated child thread -> cleanly omitted.
+          yield* threads.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make("cmd:delete-origin-two"),
+            threadId: originTwo,
+          });
+          const afterOriginDelete = yield* rpc[BOTS_RPC_METHODS.listSubagents]({
+            agentId: bot.agent.id,
+          });
+          assert.equal(afterOriginDelete.runs.length, 1);
+          assert.equal(afterOriginDelete.runs[0]?.childThreadId, subRunning.childThreadId);
+
+          // Finish the first running subagent, then simulate an orphaned origin reference -> originDeleted=true.
+          heldByThread.delete(subRunning.childThreadId);
+          yield* completeTurn(runningHeld, "已完成复核方案。");
+          yield* eventually(
+            "first subagent settled",
+            rpc[BOTS_RPC_METHODS.listSubagents]({ agentId: bot.agent.id }).pipe(
+              Effect.map((result) =>
+                result.runs.find((entry) => entry.childThreadId === subRunning.childThreadId)
+                  ?.status === "completed"
+                  ? Option.some(true)
+                  : Option.none(),
+              ),
+            ),
+          );
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE bot_subagent_threads
+            SET origin_thread_id = ${"thread:missing-origin"}
+            WHERE child_thread_id = ${subRunning.childThreadId}`;
+          const withMissingOrigin = yield* rpc[BOTS_RPC_METHODS.listSubagents]({
+            agentId: bot.agent.id,
+          });
+          assert.equal(withMissingOrigin.runs.length, 1);
+          assert.isTrue(withMissingOrigin.runs[0]?.originDeleted);
+          assert.isNull(withMissingOrigin.runs[0]?.originTitle);
+
+          // Deleting the child thread directly filters it out cleanly.
+          yield* threads.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make("cmd:delete-child-one"),
+            threadId: subRunning.childThreadId,
+          });
+          const afterChildDelete = yield* rpc[BOTS_RPC_METHODS.listSubagents]({
+            agentId: bot.agent.id,
+          });
+          assert.deepStrictEqual(afterChildDelete.runs, []);
+        }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
 });

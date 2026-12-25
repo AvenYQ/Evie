@@ -412,6 +412,35 @@ export const BotCancelDelegateResult = Schema.Struct({
 });
 export type BotCancelDelegateResult = typeof BotCancelDelegateResult.Type;
 
+export const BotListSubagentsInput = Schema.Struct({
+  agentId: TaskAgentId,
+  limit: Schema.optional(Schema.Number),
+});
+export type BotListSubagentsInput = typeof BotListSubagentsInput.Type;
+
+export const BotSubagentRunSummary = Schema.Struct({
+  childThreadId: ThreadId,
+  originThreadId: ThreadId,
+  projectId: ProjectId,
+  triggerKind: BotSubagentTriggerKind,
+  taskId: Schema.NullOr(NodeId),
+  status: Schema.String,
+  startedAt: IsoDateTime,
+  completedAt: Schema.NullOr(IsoDateTime),
+  originTitle: Schema.optional(Schema.NullOr(Schema.String)),
+  originDeleted: Schema.optional(Schema.Boolean),
+  projectTitle: Schema.optional(Schema.NullOr(Schema.String)),
+  taskTitle: Schema.optional(Schema.NullOr(Schema.String)),
+  promptPreview: Schema.optional(Schema.NullOr(Schema.String)),
+  resultPreview: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type BotSubagentRunSummary = typeof BotSubagentRunSummary.Type;
+
+export const BotListSubagentsResult = Schema.Struct({
+  runs: Schema.Array(BotSubagentRunSummary),
+});
+export type BotListSubagentsResult = typeof BotListSubagentsResult.Type;
+
 export const BotWorkspaceCreateInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   /** When provided, binds this local folder; when omitted, creates a fresh folder under `<evieHome>/bot-workspaces/`. */
@@ -445,6 +474,7 @@ export const BOTS_RPC_METHODS = {
   listMentionOrigins: `${BOTS_RPC_NAMESPACE}.listMentionOrigins`,
   delegate: `${BOTS_RPC_NAMESPACE}.delegate`,
   cancelDelegate: `${BOTS_RPC_NAMESPACE}.cancelDelegate`,
+  listSubagents: `${BOTS_RPC_NAMESPACE}.listSubagents`,
   createWorkspace: `${BOTS_RPC_NAMESPACE}.createWorkspace`,
   privateWorkspaces: `${BOTS_RPC_NAMESPACE}.privateWorkspaces`,
 } as const;
@@ -502,6 +532,11 @@ export const BotsRpcGroup = RpcGroup.make(
   Rpc.make(BOTS_RPC_METHODS.cancelDelegate, {
     payload: BotCancelDelegateInput,
     success: BotCancelDelegateResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.listSubagents, {
+    payload: BotListSubagentsInput,
+    success: BotListSubagentsResult,
     error: TaskError,
   }),
   Rpc.make(BOTS_RPC_METHODS.assign, {
