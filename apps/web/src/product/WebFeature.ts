@@ -17,6 +17,7 @@ import type {
   OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -208,6 +209,24 @@ export interface ExperimentalWebSubagentCardProps {
   readonly turnItemDetailSource: TurnItemDetailSource | undefined;
 }
 
+export interface ExperimentalWebPeerExchangeCardProps {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly senderThreadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly runId: RunId | null;
+  readonly promptText: string;
+  readonly replyText: string | null;
+  readonly status: "live" | "replied" | "failed" | "cancelled";
+  readonly stepCount: number;
+  readonly currentAction: string | null;
+  readonly exchangeCount: number;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+  readonly timestampFormat: TimestampFormat;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+}
+
 export interface ExperimentalWebSubagentContribution {
   readonly avatar: ComponentType<ExperimentalWebSubagentAvatarProps>;
   readonly card?: ComponentType<ExperimentalWebSubagentCardProps>;
@@ -277,8 +296,12 @@ export interface ExperimentalWebFeatureContribution {
   readonly threadRowAccessory?: ComponentType<ExperimentalWebThreadRowAccessoryProps>;
   /** Follows the open thread's title in the chat header. */
   readonly chatHeaderAccessory?: ComponentType<ExperimentalWebThreadAccessoryProps>;
-  /** Compact strip rendered between the chat header and message timeline (e.g. Bot-to-Bot collaborations). */
+  /** Compact overlay/accessory slot hosted inside the chat pane (e.g. Bot-to-Bot overlay). */
   readonly chatSubheader?: ComponentType<ExperimentalWebThreadAccessoryProps>;
+  /** In-timeline footer slot rendered at the bottom of the scrollable timeline (and empty state). */
+  readonly timelineFooter?: ComponentType<ExperimentalWebThreadAccessoryProps>;
+  /** Renders collapsed direct peer-agent turns chronologically on Bot chats. */
+  readonly peerExchangeCard?: ComponentType<ExperimentalWebPeerExchangeCardProps>;
   /**
    * Entries for a thread's action menu, asked each time it opens. The menu shows at once, so
    * answer from state the feature already holds. Like the menu's other thread changes they

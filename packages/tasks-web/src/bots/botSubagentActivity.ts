@@ -54,15 +54,19 @@ function normalizeStepStatus(
   return "completed";
 }
 
-function summarizeTurnItem(
+export function summarizeTurnItem(
   item: OrchestrationV2TurnItem,
-  gt: ReturnType<typeof useGT>,
+  gt: ReturnType<typeof useGT> = gtFallback,
 ): BotSubagentActivityStep | null {
   const status = normalizeStepStatus(item.status);
   switch (item.type) {
     case "command_execution": {
       const desc = item.description?.trim();
-      const raw = desc && desc.length > 0 ? desc : item.input.trim();
+      const raw =
+        desc && desc.length > 0
+          ? desc
+          : (typeof item.input === "string" ? item.input.trim() : "") ||
+            (typeof item.title === "string" ? item.title.trim() : "");
       if (!raw) return null;
       return {
         id: item.id,
@@ -72,7 +76,9 @@ function summarizeTurnItem(
       };
     }
     case "file_change": {
-      const shortName = fileDisplayName(item.fileName) || item.fileName;
+      const rawFileName = typeof item.fileName === "string" ? item.fileName : "";
+      if (!rawFileName) return null;
+      const shortName = fileDisplayName(rawFileName) || rawFileName;
       const op = item.operation;
       const prefix = op === "create" ? gt`Created` : op === "delete" ? gt`Deleted` : gt`Updated`;
       return {
@@ -114,7 +120,7 @@ function summarizeTurnItem(
       };
     }
     case "reasoning": {
-      const firstLine = item.text
+      const firstLine = (typeof item.text === "string" ? item.text : "")
         .split(/\r?\n/u)
         .map((line) => line.replace(/^#+\s*/u, "").trim())
         .find((line) => line.length > 0);

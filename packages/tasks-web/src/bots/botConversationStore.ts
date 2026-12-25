@@ -37,6 +37,10 @@ export interface ActiveBotConversation {
    * permanent Bot main chat (e.g. a peer Bot's permanent chat plus its background task run threads).
    */
   readonly allowedOriginThreadIds?: ReadonlyArray<ThreadId> | null | undefined;
+  /**
+   * Optional message id to scroll to when opening a historical exchange card from the timeline.
+   */
+  readonly focusMessageId?: string | undefined;
 }
 
 const listeners = new Set<() => void>();

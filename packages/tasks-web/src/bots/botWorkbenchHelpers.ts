@@ -18,6 +18,7 @@ export interface WorkbenchTaskItem {
   readonly tags: ReadonlyArray<string>;
   readonly audience: Task["audience"];
   readonly sourceThreadId?: ThreadId | null | undefined;
+  readonly rootThreadId?: ThreadId | null | undefined;
   readonly updatedAt: string;
   readonly latestRun?: TaskAgentRun | undefined;
 }
@@ -42,6 +43,7 @@ export function mergeBotWorkbenchTasks(input: {
     readonly tags: ReadonlyArray<string>;
     readonly audience: Task["audience"];
     readonly sourceThreadId?: ThreadId | null | undefined;
+    readonly rootThreadId?: ThreadId | null | undefined;
     readonly updatedAt: string;
   }>;
   readonly taggedTasks: ReadonlyArray<Task>;
@@ -66,6 +68,7 @@ export function mergeBotWorkbenchTasks(input: {
       tags: task.tags,
       audience: task.audience,
       sourceThreadId: task.sourceThreadId,
+      rootThreadId: task.rootThreadId,
       updatedAt: task.updatedAt,
       latestRun: latestRunByTaskId.get(task.id),
     });
@@ -81,6 +84,7 @@ export function mergeBotWorkbenchTasks(input: {
       tags: task.tags,
       audience: task.audience,
       sourceThreadId: task.sourceThreadId ?? prev?.sourceThreadId ?? null,
+      rootThreadId: task.rootThreadId ?? prev?.rootThreadId ?? null,
       updatedAt: task.updatedAt,
       latestRun: latestRunByTaskId.get(task.id),
     });

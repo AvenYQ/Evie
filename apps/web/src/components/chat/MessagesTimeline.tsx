@@ -38,7 +38,9 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { ProductPeerExchangeCard, ProductTimelineFooter } from "../../product/ProductSlots";
+import { useClaimedSidebarThreadKeys } from "../../product/sidebarThreadClaims";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
@@ -775,6 +777,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
+  const claimedBotThreadKeys = useClaimedSidebarThreadKeys();
+  const isClaimedBotChat =
+    citationThreadRef !== null && claimedBotThreadKeys.has(scopedThreadKey(citationThreadRef));
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
@@ -795,6 +800,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
+    collapsePeerAgentTurns: isClaimedBotChat,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   // A long turn can page its user message out; that thread opens at the end like any other.
@@ -1852,6 +1858,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     >
       {gapControls(null)}
       {footer}
+      {citationThreadRef ? (
+        <div className="messages-timeline-row-frame">
+          <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
+            <ProductTimelineFooter
+              environmentId={activeThreadEnvironmentId}
+              threadId={citationThreadRef.threadId}
+            />
+          </div>
+        </div>
+      ) : null}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">
@@ -1884,14 +1900,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
             </div>
           )}
           {hideEmptyPlaceholder ? null : (
-            <ThemedEmptyPlaceholder
-              key={listIdentityKey}
-              target={canOperateThread ? citationThreadRef : null}
-            >
-              <p className="text-sm text-muted-foreground">
-                <T>Send a message to start the conversation.</T>
-              </p>
-            </ThemedEmptyPlaceholder>
+            <div className="flex w-full max-w-2xl flex-col items-center gap-4 px-4">
+              <ThemedEmptyPlaceholder
+                key={listIdentityKey}
+                target={canOperateThread ? citationThreadRef : null}
+              >
+                <p className="text-sm text-muted-foreground">
+                  <T>Send a message to start the conversation.</T>
+                </p>
+              </ThemedEmptyPlaceholder>
+              {citationThreadRef ? (
+                <div className="w-full">
+                  <ProductTimelineFooter
+                    environmentId={activeThreadEnvironmentId}
+                    threadId={citationThreadRef.threadId}
+                  />
+                </div>
+              ) : null}
+            </div>
           )}
         </div>
       </>
@@ -2179,7 +2205,8 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "sent-message" ||
                   row.kind === "home-widget" ||
                   row.kind === "mcp-app" ||
-                  row.kind === "viewed-images"
+                  row.kind === "viewed-images" ||
+                  row.kind === "peer-exchange"
                 ? "pb-2"
                 : "pb-4",
         (row.kind === "message" && row.message.role === "assistant") ||
@@ -2235,9 +2262,39 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      {row.kind === "peer-exchange" ? <PeerExchangeTimelineRow row={row} /> : null}
     </div>
   );
 });
+
+function PeerExchangeTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "peer-exchange" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const threadId = ctx.threadRef?.threadId;
+  if (!threadId) return null;
+  return (
+    <ProductPeerExchangeCard
+      environmentId={ctx.activeThreadEnvironmentId}
+      threadId={threadId}
+      senderThreadId={row.senderThreadId}
+      messageId={row.messageId}
+      runId={row.runId}
+      promptText={row.promptText}
+      replyText={row.replyText}
+      status={row.status}
+      stepCount={row.stepCount}
+      currentAction={row.currentAction}
+      exchangeCount={row.exchangeCount}
+      startedAt={row.createdAt}
+      updatedAt={row.updatedAt}
+      timestampFormat={ctx.timestampFormat}
+      onOpenThread={ctx.onOpenThread}
+    />
+  );
+}
 
 function WorktreeSetupTimelineRow({
   row,

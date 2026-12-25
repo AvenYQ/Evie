@@ -1287,4 +1287,119 @@ Finish as before: release the task in your final task_update, or end with a fenc
       },
     ]);
   });
+
+  it("collects per-turn work activity summaries (steps, counts, duration) and live in-progress actions for responder turns", () => {
+    const whale = makeBot("agent-whale", "项目经理·小鲸鱼", "#38BDF8");
+    const penguin = makeBot("agent-penguin", "材料把关·小企鹅", "#8B6CE8");
+
+    const settledItems: OrchestrationV2TurnItem[] = [
+      makeTurnItem({
+        id: "act-u1",
+        ordinal: 1,
+        type: "user_message",
+        messageId: MessageId.make("msg-u1"),
+        text: "请核验 material-gate 新红线并更新本地记忆。",
+        startedAt: DateTime.makeUnsafe("2026-12-25T01:00:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-12-25T01:00:00.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-25T01:00:00.000Z"),
+      }),
+      makeTurnItem({
+        id: "act-s1",
+        ordinal: 2,
+        type: "file_search",
+        pattern: "core.yaml",
+        startedAt: DateTime.makeUnsafe("2026-12-25T01:00:05.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-12-25T01:00:08.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-25T01:00:08.000Z"),
+      }),
+      makeTurnItem({
+        id: "act-c1",
+        ordinal: 3,
+        type: "command_execution",
+        description: "Run material-gate checks",
+        input: "python3 gate.py",
+        startedAt: DateTime.makeUnsafe("2026-12-25T01:00:10.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-12-25T01:01:20.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-25T01:01:20.000Z"),
+      }),
+      makeTurnItem({
+        id: "act-f1",
+        ordinal: 4,
+        type: "file_change",
+        fileName: "rules/core.yaml",
+        operation: "edit",
+        startedAt: DateTime.makeUnsafe("2026-12-25T01:01:22.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-12-25T01:01:40.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-25T01:01:40.000Z"),
+      }),
+      makeTurnItem({
+        id: "act-a1",
+        ordinal: 5,
+        type: "assistant_message",
+        messageId: MessageId.make("msg-a1"),
+        text: "已核实并记入 bot_remember。",
+        streaming: false,
+        startedAt: DateTime.makeUnsafe("2026-12-25T01:01:45.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-12-25T01:01:49.000Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-25T01:01:49.000Z"),
+      }),
+    ];
+
+    const settled = buildBotDialogueState(
+      {
+        messages: [],
+        turnItems: settledItems,
+        visibleTurnItems: settledItems.map((item) => ({ item, visibility: "local" as const })),
+        runs: [{ id: RunId.make("run-1"), ordinal: 1, status: "completed" }],
+      } as unknown as OrchestrationV2ThreadProjection,
+      {
+        currentBot: penguin,
+        peerBot: whale,
+        peerName: whale.agent.name,
+        direction: "incoming",
+      },
+    );
+
+    expect(settled.messages).toHaveLength(2);
+    expect(settled.messages[0]?.activity).toBeUndefined();
+    const activity = settled.messages[1]?.activity;
+    expect(activity).toBeDefined();
+    expect(activity?.steps).toHaveLength(3);
+    expect(activity?.counts).toEqual({ commands: 1, files: 1, searches: 1, tools: 0 });
+    expect(activity?.durationMs).toBe(109_000);
+
+    // Live run surfaces current running step in `liveActivity`.
+    const liveItems: OrchestrationV2TurnItem[] = [
+      settledItems[0]!,
+      makeTurnItem({
+        id: "act-live-cmd",
+        ordinal: 2,
+        type: "command_execution",
+        status: "running",
+        description: "Verify PPT deck typography",
+        input: "python3 verify_ppt.py",
+        startedAt: DateTime.makeUnsafe("2026-12-25T01:02:00.000Z"),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-12-25T01:02:05.000Z"),
+      }),
+    ];
+    const live = buildBotDialogueState(
+      {
+        messages: [],
+        turnItems: liveItems,
+        visibleTurnItems: liveItems.map((item) => ({ item, visibility: "local" as const })),
+        runs: [{ id: RunId.make("run-1"), ordinal: 1, status: "running" }],
+      } as unknown as OrchestrationV2ThreadProjection,
+      {
+        currentBot: penguin,
+        peerBot: whale,
+        peerName: whale.agent.name,
+        direction: "incoming",
+      },
+    );
+
+    expect(live.isResponderWorking).toBe(true);
+    expect(live.liveActivity?.currentAction).toBe("Verify PPT deck typography");
+    expect(live.liveActivity?.steps).toHaveLength(1);
+  });
 });

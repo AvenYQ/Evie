@@ -6,8 +6,14 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { Bot } from "@t3tools/tasks-contracts/v1";
+import type { useGT } from "gt-react";
+import { gtFallback } from "../i18n/gtFallback.ts";
 import { resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
 import type { ActiveBotConversation } from "./botConversationStore.ts";
+import {
+  summarizeTurnItem,
+  type BotSubagentActivityStep,
+} from "./botSubagentActivity.ts";
 
 export interface BotDialogueSpeaker {
   readonly bot: Bot | null;
@@ -15,13 +21,27 @@ export interface BotDialogueSpeaker {
   readonly accentColor: string | null;
 }
 
+export interface BotDialogueActivitySummary {
+  readonly steps: ReadonlyArray<BotSubagentActivityStep>;
+  readonly durationMs: number | null;
+  readonly currentAction: string | null;
+  readonly counts: {
+    readonly commands: number;
+    readonly files: number;
+    readonly searches: number;
+    readonly tools: number;
+  };
+}
+
 export interface BotDialogueMessage {
   readonly id: string;
+  readonly messageId?: string | undefined;
   readonly role: "initiator" | "responder";
   readonly speaker: BotDialogueSpeaker;
   readonly text: string;
   readonly timestampMs: number | null;
   readonly streaming: boolean;
+  readonly activity?: BotDialogueActivitySummary | undefined;
 }
 
 export type BotDialogueClosureStatus = "replied" | "blocked" | "cancelled" | null;
@@ -36,6 +56,7 @@ export interface BotDialogueState {
   readonly responder: BotDialogueSpeaker;
   readonly messages: ReadonlyArray<BotDialogueMessage>;
   readonly isResponderWorking: boolean;
+  readonly liveActivity?: BotDialogueActivitySummary | undefined;
   readonly endedWithoutReply: "failed" | "interrupted" | "cancelled" | null;
   readonly closureStatus: BotDialogueClosureStatus;
   readonly pendingFooter?: BotDialoguePendingFooter | null | undefined;
@@ -147,18 +168,25 @@ function makeSpeaker(bot: Bot | null, name: string): BotDialogueSpeaker {
   return { bot, name: bot?.agent.name ?? name, accentColor };
 }
 
-function itemTimestampMs(item: OrchestrationV2TurnItem): number | null {
-  const candidate = item.completedAt ?? item.startedAt ?? item.updatedAt;
+function parseTimestampMs(candidate: unknown): number | null {
   if (candidate == null) return null;
   if (typeof candidate === "string") {
     const parsed = Date.parse(candidate);
     return Number.isFinite(parsed) ? parsed : null;
   }
   try {
-    return DateTime.toEpochMillis(candidate);
+    return DateTime.toEpochMillis(candidate as DateTime.Utc);
   } catch {
     return null;
   }
+}
+
+function itemTimestampMs(item: OrchestrationV2TurnItem): number | null {
+  return parseTimestampMs(item.completedAt ?? item.startedAt ?? item.updatedAt);
+}
+
+function itemStartMs(item: OrchestrationV2TurnItem): number | null {
+  return parseTimestampMs(item.startedAt ?? item.updatedAt ?? item.completedAt);
 }
 
 function runTimestampIso(
@@ -253,6 +281,41 @@ function extractTaskUpdateRelease(
   };
 }
 
+function buildActivitySummary(
+  steps: ReadonlyArray<BotSubagentActivityStep>,
+  startedMs: number | null,
+  endedMs: number | null,
+): BotDialogueActivitySummary | undefined {
+  // Prefer concrete action steps (commands, files, searches, tools) when present; keep reasoning
+  // steps so thinking-only turns still show work was performed.
+  const actionSteps = steps.filter((step) => step.kind !== "reasoning");
+  const visibleSteps = actionSteps.length > 0 ? actionSteps : steps;
+  if (visibleSteps.length === 0) return undefined;
+
+  let commands = 0;
+  let files = 0;
+  let searches = 0;
+  let tools = 0;
+  for (const step of visibleSteps) {
+    if (step.kind === "command") commands += 1;
+    else if (step.kind === "file") files += 1;
+    else if (step.kind === "search") searches += 1;
+    else if (step.kind === "tool") tools += 1;
+  }
+
+  const runningStep = visibleSteps.findLast((step) => step.status === "running");
+  const latestStep = visibleSteps.at(-1) ?? null;
+  const durationMs =
+    startedMs !== null && endedMs !== null && endedMs >= startedMs ? endedMs - startedMs : null;
+
+  return {
+    steps: visibleSteps,
+    durationMs,
+    currentAction: runningStep?.label ?? latestStep?.label ?? null,
+    counts: { commands, files, searches, tools },
+  };
+}
+
 /**
  * Builds a clean, read-only single-bubble dialogue state for a delegated task that has not
  * spawned an agent run thread yet (`targetThreadId === null`), never reading any Bot's main chat.
@@ -323,8 +386,8 @@ export interface BuildBotDialogueOptions {
 }
 
 /**
- * Projects a Bot collaboration thread into a two-person chat record (stripped initiator brief +
- * final responder answers only, no tool logs or reasoning).
+ * Projects a Bot collaboration thread into a left-right two-person chat record (stripped initiator
+ * brief + final responder answers + compact expandable "what was done" work-step traces).
  */
 export function buildBotDialogueState(
   projection: OrchestrationV2ThreadProjection,
@@ -333,6 +396,7 @@ export function buildBotDialogueState(
     "currentBot" | "peerBot" | "peerName" | "direction" | "allowedOriginThreadIds"
   >,
   options?: BuildBotDialogueOptions,
+  gt: ReturnType<typeof useGT> = gtFallback,
 ): BotDialogueState {
   const isIncoming = conversation.direction === "incoming";
   const initiator = isIncoming
@@ -487,6 +551,7 @@ export function buildBotDialogueState(
 
   interface PendingBotReply {
     readonly id: string;
+    readonly messageId?: string | undefined;
     readonly text: string;
     readonly timestampMs: number | null;
     readonly runId: OrchestrationV2TurnItem["runId"];
@@ -499,23 +564,49 @@ export function buildBotDialogueState(
     pendingReply: PendingBotReply | null;
     releasedByTaskUpdate: boolean;
     blockedByTaskUpdate: boolean;
+    steps: BotSubagentActivityStep[];
+    startedMs: number | null;
+    endedMs: number | null;
   } = {
     pendingReply: null,
     releasedByTaskUpdate: false,
     blockedByTaskUpdate: false,
+    steps: [],
+    startedMs: null,
+    endedMs: null,
+  };
+
+  const trackWorkTimestamps = (item: OrchestrationV2TurnItem) => {
+    const start = itemStartMs(item);
+    const end = itemTimestampMs(item);
+    if (start !== null && (turnState.startedMs === null || start < turnState.startedMs)) {
+      turnState.startedMs = start;
+    }
+    if (end !== null && (turnState.endedMs === null || end > turnState.endedMs)) {
+      turnState.endedMs = end;
+    }
   };
 
   const flushPendingReply = () => {
     if (turnState.pendingReply === null) return;
+    const endMs = turnState.pendingReply.timestampMs ?? turnState.endedMs;
+    const activity = buildActivitySummary(turnState.steps, turnState.startedMs, endMs);
     messages.push({
       id: turnState.pendingReply.id,
+      ...(turnState.pendingReply.messageId !== undefined
+        ? { messageId: turnState.pendingReply.messageId }
+        : {}),
       role: "responder",
       speaker: responder,
       text: turnState.pendingReply.text,
       timestampMs: turnState.pendingReply.timestampMs,
       streaming: false,
+      ...(activity !== undefined ? { activity } : {}),
     });
     turnState.pendingReply = null;
+    turnState.steps = [];
+    turnState.startedMs = null;
+    turnState.endedMs = null;
   };
 
   for (const item of orderedItems) {
@@ -523,11 +614,15 @@ export function buildBotDialogueState(
       flushPendingReply();
       turnState.releasedByTaskUpdate = false;
       turnState.blockedByTaskUpdate = false;
+      turnState.steps = [];
+      turnState.startedMs = itemStartMs(item);
+      turnState.endedMs = null;
       const rawText = item.text || messageTextById.get(item.messageId) || "";
       const cleaned = cleanInitiatorMessageText(rawText, item.messageId);
       if (cleaned !== null) {
         messages.push({
           id: item.id,
+          messageId: item.messageId,
           role: "initiator",
           speaker: initiator,
           text: cleaned,
@@ -541,6 +636,7 @@ export function buildBotDialogueState(
     if (item.type === "dynamic_tool") {
       const release = extractTaskUpdateRelease(item);
       if (release !== null) {
+        trackWorkTimestamps(item);
         turnState.releasedByTaskUpdate = true;
         turnState.blockedByTaskUpdate = release.blocked;
         if (release.output !== null) {
@@ -555,6 +651,12 @@ export function buildBotDialogueState(
         } else if (turnState.pendingReply !== null) {
           turnState.pendingReply = { ...turnState.pendingReply, fromTaskRelease: true };
         }
+        continue;
+      }
+      const step = summarizeTurnItem(item, gt);
+      if (step !== null) {
+        trackWorkTimestamps(item);
+        turnState.steps.push(step);
       }
       continue;
     }
@@ -574,6 +676,7 @@ export function buildBotDialogueState(
       if (cleaned !== null) {
         turnState.pendingReply = {
           id: item.id,
+          messageId: item.messageId,
           text: cleaned,
           timestampMs: itemTimestampMs(item),
           runId: item.runId,
@@ -581,10 +684,20 @@ export function buildBotDialogueState(
           fromTaskRelease: false,
         };
       }
+      continue;
+    }
+
+    // Collect every visible work step (commands, file changes, searches, subagents, reasoning)
+    // so users can inspect "who did what" on each responder turn.
+    const step = summarizeTurnItem(item, gt);
+    if (step !== null) {
+      trackWorkTimestamps(item);
+      turnState.steps.push(step);
     }
   }
 
   let isResponderWorking = false;
+  let liveActivity: BotDialogueActivitySummary | undefined;
   if (turnState.pendingReply !== null) {
     const replyRun =
       turnState.pendingReply.runId !== null ? runById.get(turnState.pendingReply.runId) : null;
@@ -596,20 +709,31 @@ export function buildBotDialogueState(
     if (!replyRunActive) {
       flushPendingReply();
     } else if (turnState.pendingReply.streaming) {
+      const activity = buildActivitySummary(
+        turnState.steps,
+        turnState.startedMs,
+        turnState.pendingReply.timestampMs ?? turnState.endedMs,
+      );
       messages.push({
         id: turnState.pendingReply.id,
+        ...(turnState.pendingReply.messageId !== undefined
+          ? { messageId: turnState.pendingReply.messageId }
+          : {}),
         role: "responder",
         speaker: responder,
         text: turnState.pendingReply.text,
         timestampMs: turnState.pendingReply.timestampMs,
         streaming: true,
+        ...(activity !== undefined ? { activity } : {}),
       });
     } else {
-      // Mid-run between tools after an interim status note: keep the chat clean with a typing indicator.
+      // Mid-run between tools after an interim status note: keep the chat clean with a live work indicator.
       isResponderWorking = true;
+      liveActivity = buildActivitySummary(turnState.steps, turnState.startedMs, null);
     }
   } else if (isThreadRunning && !turnState.releasedByTaskUpdate) {
     isResponderWorking = true;
+    liveActivity = buildActivitySummary(turnState.steps, turnState.startedMs, null);
   }
 
   const endedWithoutReply: BotDialogueState["endedWithoutReply"] =
@@ -650,6 +774,7 @@ export function buildBotDialogueState(
     responder,
     messages,
     isResponderWorking,
+    ...(liveActivity !== undefined ? { liveActivity } : {}),
     endedWithoutReply,
     closureStatus,
     latestVisibleRunCompletedAt,

@@ -9,7 +9,18 @@ import {
 } from "react";
 import * as Option from "effect/Option";
 import { useGT, useLocale } from "gt-react";
-import { BotIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  BotIcon,
+  BrainIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  FileTextIcon,
+  SearchIcon,
+  TerminalIcon,
+  WrenchIcon,
+} from "lucide-react";
 import ChatMarkdown from "../../../../apps/web/src/components/ChatMarkdown.tsx";
 import { Spinner } from "../../../../apps/web/src/components/ui/spinner.tsx";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
@@ -24,13 +35,162 @@ import {
   buildPendingTaskDialogueState,
   formatDialogueTimestamp,
   shouldShowTimestampDivider,
+  type BotDialogueActivitySummary,
   type BotDialogueSpeaker,
 } from "./botConversationMessages.ts";
+import type { BotSubagentActivityKind } from "./botSubagentActivity.ts";
 import { resolveBotOverlaySeenTimestamp, useAcknowledgeBotVisit } from "./botTaskSeen.ts";
 
+const LONG_PROMPT_CHAR_LIMIT = 650;
+const LONG_PROMPT_LINE_LIMIT = 10;
+
+function shouldCollapseLongInitiatorText(text: string): boolean {
+  if (text.length > LONG_PROMPT_CHAR_LIMIT) return true;
+  return text.split(/\r?\n/u).length > LONG_PROMPT_LINE_LIMIT;
+}
+
+function formatWorkDurationLabel(
+  durationMs: number | null,
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (durationMs === null || durationMs < 1000) return null;
+  const totalSeconds = Math.round(durationMs / 1000);
+  if (totalSeconds < 60) {
+    return gt`${{ seconds: totalSeconds }}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds > 0
+    ? gt`${{ minutes }}m ${{ seconds }}s`
+    : gt`${{ minutes }}m`;
+}
+
+function StepKindIcon({ kind }: { readonly kind: BotSubagentActivityKind }) {
+  switch (kind) {
+    case "command":
+      return <TerminalIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    case "file":
+      return <FileTextIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    case "search":
+      return <SearchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    case "reasoning":
+      return <BrainIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    default:
+      return <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+  }
+}
+
 /**
- * Presentational shell for the Grok/WeChat-style in-place Bot-to-Bot conversation view:
- * serene scrollable two-person chat canvas with soft top fade + ONE centered "关闭聊天" pill at bottom.
+ * Compact expandable "what this Bot did" activity bar displayed above a responder bubble
+ * (settled) or inside the live responder status block (while running).
+ */
+function DialogueActivityDisclosure({
+  activity,
+  live = false,
+  align = "right",
+}: {
+  readonly activity: BotDialogueActivitySummary;
+  readonly live?: boolean;
+  readonly align?: "left" | "right";
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const hasFailure = activity.steps.some((step) => step.status === "failed");
+  const durationLabel = formatWorkDurationLabel(activity.durationMs, gt);
+  const stepCount = activity.steps.length;
+
+  const breakdownParts: string[] = [];
+  if (activity.counts.files > 0) {
+    breakdownParts.push(gt`${{ count: activity.counts.files }} files`);
+  }
+  if (activity.counts.commands > 0) {
+    breakdownParts.push(gt`${{ count: activity.counts.commands }} commands`);
+  }
+  if (activity.counts.searches > 0) {
+    breakdownParts.push(gt`${{ count: activity.counts.searches }} searches`);
+  }
+  if (activity.counts.tools > 0 && breakdownParts.length === 0) {
+    breakdownParts.push(gt`${{ count: activity.counts.tools }} tool calls`);
+  }
+
+  const summaryText = live
+    ? gt`Working (${{ count: stepCount }} steps)`
+    : durationLabel
+      ? breakdownParts.length > 0
+        ? gt`Worked ${{ duration: durationLabel }} · ${{ summary: breakdownParts.join(" · ") }}`
+        : gt`Worked ${{ duration: durationLabel }} · ${{ count: stepCount }} steps`
+      : breakdownParts.length > 0
+        ? gt`Did ${{ summary: breakdownParts.join(" · ") }}`
+        : gt`Did ${{ count: stepCount }} steps`;
+
+  return (
+    <div
+      data-testid="bot-dialogue-activity"
+      className={cn(
+        "mb-1.5 flex w-full flex-col gap-1.5",
+        align === "right" ? "items-end" : "items-start",
+      )}
+    >
+      <button
+        type="button"
+        data-testid="bot-dialogue-activity-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className={cn(
+          "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+          hasFailure
+            ? "border-destructive/30 bg-destructive/[0.06] text-destructive/90 hover:border-destructive/45"
+            : "border-border/50 bg-card/65 text-muted-foreground hover:border-border hover:bg-accent/45 hover:text-foreground",
+        )}
+      >
+        {live ? (
+          <Spinner size="xs" />
+        ) : hasFailure ? (
+          <AlertCircleIcon aria-hidden className="size-3 shrink-0 text-destructive" />
+        ) : (
+          <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/80" />
+        )}
+        <span className="truncate tabular-nums">{summaryText}</span>
+        {expanded ? (
+          <ChevronUpIcon aria-hidden className="size-3 shrink-0 opacity-70" />
+        ) : (
+          <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
+        )}
+      </button>
+
+      {expanded ? (
+        <div
+          data-testid="bot-dialogue-activity-steps"
+          className="w-full max-w-md rounded-xl border border-border/50 bg-card/80 px-3 py-2 text-xs shadow-2xs"
+        >
+          <ul className="flex flex-col gap-1.5">
+            {activity.steps.map((step) => (
+              <li key={step.id} className="flex items-start gap-2 text-left leading-snug">
+                <span className="mt-0.5 shrink-0">
+                  <StepKindIcon kind={step.kind} />
+                </span>
+                <span className="min-w-0 flex-1 break-words text-foreground/85">{step.label}</span>
+                <span className="mt-0.5 shrink-0">
+                  {step.status === "running" ? (
+                    <Spinner size="xs" />
+                  ) : step.status === "failed" ? (
+                    <AlertCircleIcon aria-hidden className="size-3 text-destructive" />
+                  ) : (
+                    <CheckIcon aria-hidden className="size-3 text-muted-foreground/65" />
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Presentational shell for the GrokBot-style left-right in-place Bot-to-Bot conversation view:
+ * serene scrollable two-person chat canvas with soft top fade + ONE centered "Close chat" pill at bottom.
  */
 export function BotConversationOverlayView({
   onClose,
@@ -91,18 +251,18 @@ function SpeakerAvatar({
   return (
     <span
       data-testid="bot-dialogue-avatar"
-      className="mb-1 flex size-6 shrink-0 items-center justify-center"
+      className="mb-1 flex size-7 shrink-0 items-center justify-center"
     >
       {speaker.bot ? (
         <BotAvatar
           botId={speaker.bot.agent.id}
           appearance={speaker.bot.appearance}
-          size={22}
+          size={24}
           state={working ? "working" : "idle"}
           live={working}
         />
       ) : (
-        <span className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground">
+        <span className="flex size-6 items-center justify-center rounded-full bg-muted text-muted-foreground">
           <BotIcon aria-hidden className="size-3.5" />
         </span>
       )}
@@ -110,36 +270,103 @@ function SpeakerAvatar({
   );
 }
 
+function CollapsibleInitiatorBody({
+  text,
+  streaming,
+  id,
+}: {
+  readonly text: string;
+  readonly streaming: boolean;
+  readonly id: string;
+}) {
+  const gt = useGT();
+  const isLong = !streaming && shouldCollapseLongInitiatorText(text);
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div>
+      <div className={cn(isLong && !expanded && "relative max-h-48 overflow-hidden")}>
+        <ChatMarkdown
+          text={text}
+          cwd={undefined}
+          isStreaming={streaming}
+          streamingId={id}
+          lineBreaks
+          className="text-sm leading-relaxed text-foreground/95"
+        />
+        {isLong && !expanded ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-card via-card/80 to-transparent"
+          />
+        ) : null}
+      </div>
+      {isLong ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <span>{expanded ? gt`Show less` : gt`Show full prompt`}</span>
+          {expanded ? (
+            <ChevronUpIcon aria-hidden className="size-3" />
+          ) : (
+            <ChevronDownIcon aria-hidden className="size-3" />
+          )}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function DialogueBubbleRow({
+  side,
   speaker,
   showName,
   showAvatar,
   working = false,
+  messageId,
+  activity,
   children,
 }: {
+  readonly side: "left" | "right";
   readonly speaker: BotDialogueSpeaker;
   readonly showName: boolean;
   readonly showAvatar: boolean;
   readonly working?: boolean;
+  readonly messageId?: string | undefined;
+  readonly activity?: BotDialogueActivitySummary | undefined;
   readonly children: ReactNode;
 }) {
+  const isRight = side === "right";
   return (
     <div
       data-testid="bot-dialogue-bubble"
       data-speaker={speaker.name}
-      className="flex items-end gap-2.5"
+      data-side={side}
+      data-message-id={messageId}
+      className={cn(
+        "flex items-end gap-2.5",
+        isRight ? "flex-row-reverse justify-start" : "justify-start",
+      )}
     >
       {showAvatar ? (
         <SpeakerAvatar speaker={speaker} working={working} />
       ) : (
-        <span aria-hidden className="size-6 shrink-0" />
+        <span aria-hidden className="size-7 shrink-0" />
       )}
-      <div className="min-w-0 max-w-2xl flex-1">
+      <div
+        className={cn(
+          "flex min-w-0 max-w-[82%] flex-col sm:max-w-[76%]",
+          isRight ? "items-end" : "items-start",
+        )}
+      >
         {showName ? (
           <div
             data-testid="bot-dialogue-speaker-name"
             className={cn(
-              "mb-1.5 pl-1 text-xs font-medium",
+              "mb-1 text-xs font-medium",
+              isRight ? "pr-1 text-right" : "pl-1 text-left",
               speaker.accentColor === null && "text-muted-foreground",
             )}
             style={speaker.accentColor ? { color: speaker.accentColor } : undefined}
@@ -147,7 +374,17 @@ function DialogueBubbleRow({
             {speaker.name}
           </div>
         ) : null}
-        <div className="rounded-2xl border border-border/50 bg-card/85 px-4 py-3 text-sm leading-relaxed text-foreground/95 shadow-2xs">
+        {activity ? (
+          <DialogueActivityDisclosure activity={activity} live={working} align={side} />
+        ) : null}
+        <div
+          className={cn(
+            "w-fit max-w-full rounded-2xl border px-4 py-3 text-sm leading-relaxed text-foreground/95 shadow-2xs",
+            isRight
+              ? "rounded-br-sm border-primary/20 bg-[color-mix(in_srgb,var(--primary)_7%,var(--card))] dark:border-primary/25 dark:bg-[color-mix(in_srgb,var(--primary)_14%,var(--card))]"
+              : "rounded-bl-sm border-border/55 bg-card/90",
+          )}
+        >
           {children}
         </div>
       </div>
@@ -156,7 +393,8 @@ function DialogueBubbleRow({
 }
 
 /**
- * Pure presentational WeChat/Grok-style two-person chat list (shared by live overlay and browser tests).
+ * GrokBot-style left-right two-person chat list (Initiator on left, Responder on right),
+ * matching the top `[Initiator ⇄ Responder]` pill.
  */
 export function BotDialogueStream({
   dialogue,
@@ -173,7 +411,7 @@ export function BotDialogueStream({
       data-testid="bot-dialogue-scroll"
       className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-6 pb-8 sm:px-8"
     >
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5">
         {dialogue.messages.map((message, index) => {
           const previous = index > 0 ? dialogue.messages[index - 1]! : null;
           const next = index + 1 < dialogue.messages.length ? dialogue.messages[index + 1]! : null;
@@ -185,6 +423,7 @@ export function BotDialogueStream({
             next !== null && shouldShowTimestampDivider(message.timestampMs, next.timestampMs);
           const sameAsPrev = previous !== null && previous.role === message.role && !showTimestamp;
           const sameAsNext = next !== null && next.role === message.role && !nextShowsTimestamp;
+          const side: "left" | "right" = message.role === "initiator" ? "left" : "right";
           return (
             <Fragment key={message.id}>
               {showTimestamp && message.timestampMs !== null ? (
@@ -196,19 +435,30 @@ export function BotDialogueStream({
                 </div>
               ) : null}
               <DialogueBubbleRow
+                side={side}
                 speaker={message.speaker}
                 showName={!sameAsPrev}
                 showAvatar={!sameAsNext}
                 working={message.streaming}
+                messageId={message.messageId}
+                activity={message.activity}
               >
-                <ChatMarkdown
-                  text={message.text}
-                  cwd={undefined}
-                  isStreaming={message.streaming}
-                  streamingId={message.id}
-                  lineBreaks
-                  className="text-sm leading-relaxed text-foreground/95"
-                />
+                {message.role === "initiator" ? (
+                  <CollapsibleInitiatorBody
+                    text={message.text}
+                    streaming={message.streaming}
+                    id={message.id}
+                  />
+                ) : (
+                  <ChatMarkdown
+                    text={message.text}
+                    cwd={undefined}
+                    isStreaming={message.streaming}
+                    streamingId={message.id}
+                    lineBreaks
+                    className="text-sm leading-relaxed text-foreground/95"
+                  />
+                )}
               </DialogueBubbleRow>
             </Fragment>
           );
@@ -216,27 +466,33 @@ export function BotDialogueStream({
 
         {dialogue.isResponderWorking ? (
           <DialogueBubbleRow
+            side="right"
             speaker={dialogue.responder}
             showName={dialogue.messages.at(-1)?.role !== "responder"}
             showAvatar
             working
+            activity={dialogue.liveActivity}
           >
             <div
               data-testid="bot-dialogue-typing"
               className="inline-flex items-center gap-2 text-xs text-muted-foreground"
             >
               <span className="inline-flex items-center gap-1" aria-hidden>
-                <span className="size-1.5 animate-pulse rounded-full bg-muted-foreground/70" />
+                <span className="size-1.5 animate-pulse rounded-full bg-primary/80" />
                 <span
-                  className="size-1.5 animate-pulse rounded-full bg-muted-foreground/50"
+                  className="size-1.5 animate-pulse rounded-full bg-primary/55"
                   style={{ animationDelay: "150ms" }}
                 />
                 <span
-                  className="size-1.5 animate-pulse rounded-full bg-muted-foreground/35"
+                  className="size-1.5 animate-pulse rounded-full bg-primary/35"
                   style={{ animationDelay: "300ms" }}
                 />
               </span>
-              <span>{gt`Working…`}</span>
+              <span>
+                {dialogue.liveActivity?.currentAction
+                  ? dialogue.liveActivity.currentAction
+                  : gt`Working…`}
+              </span>
             </div>
           </DialogueBubbleRow>
         ) : null}
@@ -485,9 +741,11 @@ function ConnectedBotThreadDialogue({
             isPermanentBotChat
               ? { mentionOriginByMessageId: mentionOriginsState.origins }
               : undefined,
+            gt,
           ),
     [
       effectiveConversation,
+      gt,
       isPermanentBotChat,
       mentionOriginsReady,
       mentionOriginsState.origins,
@@ -508,17 +766,28 @@ function ConnectedBotThreadDialogue({
   );
   useAcknowledgeBotVisit(environmentId, livePeerBot?.threadId ?? null, targetVisitedAt);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-scrolls the chat record on initial load and when new messages arrive near bottom
+  const scrollTargetKey = `${targetThreadId}:${conversation.focusMessageId ?? ""}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-scrolls the chat record to focusMessageId or bottom on initial load and when new messages arrive near bottom
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || dialogue === null) return;
-    const isInitialForTarget = lastScrolledTargetRef.current !== targetThreadId;
+    const isInitialForTarget = lastScrolledTargetRef.current !== scrollTargetKey;
+    if (isInitialForTarget && conversation.focusMessageId) {
+      const targetNode = el.querySelector<HTMLElement>(
+        `[data-message-id="${CSS.escape(conversation.focusMessageId)}"]`,
+      );
+      if (targetNode) {
+        targetNode.scrollIntoView({ block: "center" });
+        lastScrolledTargetRef.current = scrollTargetKey;
+        return;
+      }
+    }
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (isInitialForTarget || distanceFromBottom < 120) {
       el.scrollTop = el.scrollHeight;
-      lastScrolledTargetRef.current = targetThreadId;
+      lastScrolledTargetRef.current = scrollTargetKey;
     }
-  }, [dialogue, targetThreadId]);
+  }, [conversation.focusMessageId, dialogue, scrollTargetKey]);
 
   if (dialogue === null) {
     return (

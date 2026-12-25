@@ -767,6 +767,22 @@ type MessagesTimelineRowContent =
       itemId: TurnItemId;
       revision: string;
       mcpApp: McpAppReference;
+    }
+  | {
+      /** Collapsed direct peer-agent exchange turn rendered chronologically on Bot chats. */
+      kind: "peer-exchange";
+      id: string;
+      createdAt: string;
+      updatedAt: string;
+      senderThreadId: ThreadId;
+      messageId: MessageId;
+      runId: RunId | null;
+      promptText: string;
+      replyText: string | null;
+      status: "live" | "replied" | "failed" | "cancelled";
+      stepCount: number;
+      currentAction: string | null;
+      exchangeCount: number;
     };
 
 export interface StableMessagesTimelineRowsState {
@@ -1059,8 +1075,42 @@ function isUserDirectBotSubagentItem(
   return item.type === "subagent" && item.bot !== undefined && item.runId === null;
 }
 
+function isBotCollaborationNotificationEntry(
+  entry: Extract<TimelineEntry, { kind: "work" }>["entry"],
+): boolean {
+  if (entry.itemType !== "notification") return false;
+  const item = entry.projectedItem?.item;
+  if (item?.type !== "notification") return false;
+  return item.source.kind === "bot_mention" || item.source.kind === "task_agent_run";
+}
+
+function taskAgentRunMergeKey(
+  entry: Extract<TimelineEntry, { kind: "work" }>["entry"],
+): string | null {
+  if (entry.itemType !== "notification") return null;
+  const item = entry.projectedItem?.item;
+  if (item?.type !== "notification" || item.source.kind !== "task_agent_run") return null;
+  if (!item.source.childThreadId) return null;
+  const direction = item.source.direction ?? "outgoing";
+  return `${direction}:${item.source.childThreadId}`;
+}
+
+function isTaskAgentRunReplyEntry(
+  entry: Extract<TimelineEntry, { kind: "work" }>["entry"],
+): boolean {
+  if (entry.itemType !== "notification") return false;
+  const item = entry.projectedItem?.item;
+  if (item?.type !== "notification" || item.source.kind !== "task_agent_run") return false;
+  return item.source.step === "reply" || item.source.step === undefined;
+}
+
 function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
-  if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
+  if (
+    entry.kind === "work" &&
+    (entry.entry.itemType === "system_notice" || isBotCollaborationNotificationEntry(entry.entry))
+  ) {
+    return null;
+  }
   if (entry.kind === "message" && entry.message.role === "assistant") {
     return entry.message.runId ?? runlessKey;
   }
@@ -2015,6 +2065,8 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    /** Collapse incoming peer-agent turns (`senderThreadId` + `createdBy: "agent"`) into chronological Bot-to-Bot cards. */
+    collapsePeerAgentTurns?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): MessagesTimelineRow[] {
@@ -2590,11 +2642,36 @@ export function deriveMessagesTimelineRows(
     if (timelineEntry.kind === "work") {
       if (isPassiveBotSentWorkEntry(timelineEntry.entry)) {
         const previousRow = nextRows.at(-1);
+        const currentTaskKey = taskAgentRunMergeKey(timelineEntry.entry);
+        const isIncomingTaskSent =
+          timelineEntry.entry.projectedItem?.item.type === "notification" &&
+          timelineEntry.entry.projectedItem.item.source.kind === "task_agent_run" &&
+          timelineEntry.entry.projectedItem.item.source.direction === "incoming";
         if (
+          !isIncomingTaskSent &&
           previousRow?.kind === "work" &&
           !previousRow.isExpandedToolGroup &&
           previousRow.groupedEntries.length > 0 &&
-          previousRow.groupedEntries.every(isPassiveBotSentWorkEntry)
+          previousRow.groupedEntries.every(
+            (candidate) =>
+              isPassiveBotSentWorkEntry(candidate) &&
+              !(
+                candidate.projectedItem?.item.type === "notification" &&
+                candidate.projectedItem.item.source.kind === "task_agent_run" &&
+                candidate.projectedItem.item.source.direction === "incoming"
+              ),
+          )
+        ) {
+          nextRows[nextRows.length - 1] = {
+            ...previousRow,
+            groupedEntries: [...previousRow.groupedEntries, timelineEntry.entry],
+          };
+        } else if (
+          currentTaskKey !== null &&
+          previousRow?.kind === "work" &&
+          !previousRow.isExpandedToolGroup &&
+          previousRow.groupedEntries.length === 1 &&
+          taskAgentRunMergeKey(previousRow.groupedEntries[0]!) === currentTaskKey
         ) {
           nextRows[nextRows.length - 1] = {
             ...previousRow,
@@ -2610,6 +2687,25 @@ export function deriveMessagesTimelineRows(
           });
         }
         continue;
+      }
+      if (isTaskAgentRunReplyEntry(timelineEntry.entry)) {
+        const currentTaskKey = taskAgentRunMergeKey(timelineEntry.entry);
+        const previousRow = nextRows.at(-1);
+        if (
+          currentTaskKey !== null &&
+          previousRow?.kind === "work" &&
+          !previousRow.isExpandedToolGroup &&
+          previousRow.groupedEntries.length === 1 &&
+          isPassiveBotSentWorkEntry(previousRow.groupedEntries[0]!) &&
+          taskAgentRunMergeKey(previousRow.groupedEntries[0]!) === currentTaskKey
+        ) {
+          nextRows[nextRows.length - 1] = {
+            ...previousRow,
+            createdAt: timelineEntry.createdAt,
+            groupedEntries: [...previousRow.groupedEntries, timelineEntry.entry],
+          };
+          continue;
+        }
       }
       if (
         isPendingApproval(timelineEntry.entry) ||
@@ -3045,9 +3141,21 @@ export function deriveMessagesTimelineRows(
       revertTurnCount: revertTurnCountByUserMessageId.get(steer.message.id),
     });
   }
-  const result = attachTrailingToolGroupsToAssistant(
+  const assembled = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
+  const result =
+    input.collapsePeerAgentTurns === true
+      ? collapsePeerAgentTimelineRows({
+          rows: assembled,
+          timelineEntries,
+          failedRunIds,
+          latestRun: input.latestRun ?? null,
+          pendingApprovalRequestIds: input.pendingApprovalRequestIds,
+          revealedMessageId: input.revealedMessageId ?? null,
+          resolve,
+        })
+      : assembled;
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };
@@ -3061,6 +3169,226 @@ export function deriveMessagesTimelineRows(
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
+}
+
+function rowRequiresUserInteraction(
+  row: MessagesTimelineRow,
+  pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,
+): boolean {
+  if (row.kind === "event") {
+    const type = row.projectedItem.item.type;
+    return (
+      type === "secret_request" ||
+      type === "feedback_request" ||
+      type === "handoff_request" ||
+      type === "link_request"
+    );
+  }
+  if (row.kind === "work") {
+    return row.groupedEntries.some((entry) => {
+      const item = entry.projectedItem?.item;
+      return (
+        item?.type === "approval_request" &&
+        pendingApprovalRequestIds?.has(item.requestId) === true
+      );
+    });
+  }
+  return false;
+}
+
+function rowEndsPeerExchangeSpan(
+  row: MessagesTimelineRow,
+  senderThreadId: ThreadId,
+): boolean {
+  if (row.kind === "message" && row.message.role === "user") {
+    if (
+      messageIsSteer(row.message) &&
+      row.message.senderThreadId === senderThreadId &&
+      resolveUserMessagePresentation(row.message).attribution === "agent"
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (row.kind === "context-compaction" || row.kind === "worktree-setup") return true;
+  if (
+    row.kind === "work" &&
+    row.groupedEntries.some((entry) => entry.itemType === "notification")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isCollapsiblePeerUserRow(
+  row: MessagesTimelineRow,
+): row is Extract<MessagesTimelineRow, { kind: "message" }> & {
+  readonly message: ChatMessage & { readonly senderThreadId: ThreadId };
+} {
+  return (
+    row.kind === "message" &&
+    row.message.role === "user" &&
+    row.message.senderThreadId !== undefined &&
+    resolveUserMessagePresentation(row.message).attribution === "agent"
+  );
+}
+
+/**
+ * Collapses incoming peer-agent turns (`senderThreadId` + `createdBy: "agent"`) on Bot permanent
+ * chats into chronological `peer-exchange` cards, preserving any pending approval/interactive
+ * rows and keeping human ↔ Bot messages untouched.
+ */
+function collapsePeerAgentTimelineRows(input: {
+  readonly rows: ReadonlyArray<MessagesTimelineRow>;
+  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly failedRunIds: ReadonlySet<RunId>;
+  readonly latestRun: TimelineLatestRun | null;
+  readonly pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined;
+  readonly revealedMessageId: MessageId | null;
+  readonly resolve: MessageResolver;
+}): MessagesTimelineRow[] {
+  const stepCountByRunId = new Map<RunId, number>();
+  for (const entry of input.timelineEntries) {
+    if (entry.kind !== "work") continue;
+    const runId = entry.entry.runId;
+    if (runId == null) continue;
+    if (workLogEntryIsToolLike(entry.entry)) {
+      stepCountByRunId.set(runId, (stepCountByRunId.get(runId) ?? 0) + 1);
+    }
+  }
+
+  const output: MessagesTimelineRow[] = [];
+  let index = 0;
+  while (index < input.rows.length) {
+    const row = input.rows[index]!;
+    if (!isCollapsiblePeerUserRow(row)) {
+      output.push(row);
+      index += 1;
+      continue;
+    }
+
+    const senderThreadId = row.message.senderThreadId;
+    let end = index + 1;
+    while (end < input.rows.length && !rowEndsPeerExchangeSpan(input.rows[end]!, senderThreadId)) {
+      end += 1;
+    }
+    const span = input.rows.slice(index, end);
+
+    // If a citation explicitly targets a message in this span, keep the span expanded.
+    if (
+      input.revealedMessageId !== null &&
+      span.some(
+        (candidate) =>
+          (candidate.kind === "message" || candidate.kind === "assistant-meta") &&
+          candidate.message.id === input.revealedMessageId,
+      )
+    ) {
+      output.push(...span);
+      index = end;
+      continue;
+    }
+
+    const runId = row.message.runId ?? null;
+    const preservedInteractive: MessagesTimelineRow[] = [];
+    let replyText: string | null = null;
+    let isLive = false;
+    let hasFailure = runId !== null && input.failedRunIds.has(runId);
+    let currentAction: string | null = null;
+    let updatedAt = row.createdAt;
+    const countedRunIds = new Set<RunId>();
+    if (runId !== null) countedRunIds.add(runId);
+
+    for (const member of span) {
+      if (member.createdAt && member.createdAt > updatedAt) {
+        updatedAt = member.createdAt;
+      }
+      if (rowRequiresUserInteraction(member, input.pendingApprovalRequestIds)) {
+        preservedInteractive.push(member);
+      }
+      if (member.kind === "working" || member.kind === "thinking") {
+        isLive = true;
+        if (member.kind === "thinking" && member.label) {
+          currentAction ??= member.label;
+        }
+      } else if (member.kind === "work-live") {
+        isLive = true;
+        currentAction = liveWorkEntryLabel(member.entry, undefined, true, input.resolve);
+        if (member.entry.runId) countedRunIds.add(member.entry.runId);
+      } else if (member.kind === "turn-fold") {
+        countedRunIds.add(member.runId);
+      } else if (member.kind === "work") {
+        for (const workEntry of member.groupedEntries) {
+          if (workEntry.runId) countedRunIds.add(workEntry.runId);
+          if (workEntry.tone === "error" || workEntry.toolLifecycleStatus === "failed") {
+            hasFailure = true;
+          }
+        }
+      } else if (member.kind === "message" && member.message.role === "assistant") {
+        if (member.message.runId) countedRunIds.add(member.message.runId);
+        if (member.message.streaming) isLive = true;
+        if (member.message.text.trim().length > 0) {
+          replyText = member.message.text;
+        }
+      }
+    }
+
+    let stepCount = 0;
+    for (const candidateRunId of countedRunIds) {
+      stepCount += stepCountByRunId.get(candidateRunId) ?? 0;
+    }
+
+    const status: Extract<MessagesTimelineRow, { kind: "peer-exchange" }>["status"] = isLive
+      ? "live"
+      : hasFailure
+        ? "failed"
+        : runId !== null &&
+            input.latestRun?.runId === runId &&
+            (input.latestRun.status === "cancelled" || input.latestRun.status === "interrupted")
+          ? "cancelled"
+          : "replied";
+
+    const card: Extract<MessagesTimelineRow, { kind: "peer-exchange" }> = {
+      kind: "peer-exchange",
+      id: `peer-exchange:${row.message.id}`,
+      createdAt: row.createdAt,
+      updatedAt,
+      senderThreadId,
+      messageId: row.message.id,
+      runId,
+      promptText: row.message.text,
+      replyText,
+      status,
+      stepCount,
+      currentAction,
+      exchangeCount: 1,
+    };
+
+    const previous = output.at(-1);
+    if (
+      preservedInteractive.length === 0 &&
+      previous?.kind === "peer-exchange" &&
+      previous.senderThreadId === senderThreadId
+    ) {
+      output[output.length - 1] = {
+        ...previous,
+        updatedAt: card.updatedAt,
+        messageId: card.messageId,
+        runId: card.runId,
+        promptText: card.promptText,
+        replyText: card.replyText ?? previous.replyText,
+        status: card.status,
+        stepCount: previous.stepCount + card.stepCount,
+        currentAction: card.currentAction,
+        exchangeCount: previous.exchangeCount + 1,
+      };
+    } else {
+      output.push(card);
+      output.push(...preservedInteractive);
+    }
+    index = end;
+  }
+
+  return output;
 }
 
 function timelineRowIsOwnUserMessage(
@@ -3297,6 +3625,7 @@ function replaceStreamingMessageRows(
     return patched;
   };
   const patchedLiveThoughtIds = new Set<string>();
+  const patchedMessageRefs = new Set<ChatMessage>();
   const rows = previous.rows.map((row): MessagesTimelineRow => {
     if (row.kind === "proposed-plan") {
       const proposedPlan = plans.get(row.id);
@@ -3321,6 +3650,7 @@ function replaceStreamingMessageRows(
     }
     if (row.kind !== "message" && row.kind !== "assistant-meta") return row;
     const entry = replacements.get(row.message);
+    if (entry) patchedMessageRefs.add(row.message);
     return entry
       ? {
           ...row,
@@ -3332,6 +3662,13 @@ function replaceStreamingMessageRows(
   // Only a live row holds thinking without deriving a label from its text. Settled
   // groups, folded turns, and work toggles summarize it, so they need the full rebuild.
   for (const id of thoughts.keys()) if (!patchedLiveThoughtIds.has(id)) return null;
+  // A streaming message hidden inside a collapsed peer-exchange card needs a full rebuild
+  // so the card's live preview updates cleanly.
+  if (input.collapsePeerAgentTurns) {
+    for (const msg of replacements.keys()) {
+      if (!patchedMessageRefs.has(msg)) return null;
+    }
+  }
   return rows;
 }
 
@@ -3547,6 +3884,23 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.toolSurface === bw.toolSurface &&
         Equal.equals(a.toolIcon, bw.toolIcon) &&
         a.hasFailure === bw.hasFailure
+      );
+    }
+
+    case "peer-exchange": {
+      const bp = b as typeof a;
+      return (
+        a.createdAt === bp.createdAt &&
+        a.updatedAt === bp.updatedAt &&
+        a.senderThreadId === bp.senderThreadId &&
+        a.messageId === bp.messageId &&
+        a.runId === bp.runId &&
+        a.promptText === bp.promptText &&
+        a.replyText === bp.replyText &&
+        a.status === bp.status &&
+        a.stepCount === bp.stepCount &&
+        a.currentAction === bp.currentAction &&
+        a.exchangeCount === bp.exchangeCount
       );
     }
 

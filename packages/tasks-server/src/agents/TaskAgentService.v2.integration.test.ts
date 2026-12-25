@@ -3420,11 +3420,40 @@ it.live(
         assert.isNull(sentNotice.runId);
         assert(sentNotice.source.kind === "task_agent_run");
         assert.strictEqual(sentNotice.source.step, "sent");
+        assert.strictEqual(sentNotice.source.direction, "outgoing");
         assert.strictEqual(sentNotice.source.agentId, minister.agent.id);
         assert.strictEqual(sentNotice.source.agentName, "历局·徐光启");
         assert.isString(sentNotice.source.childThreadId);
 
-        // Assigning background work to self must NOT record a "Messaged <self>" whisper.
+        // The receiving Bot's own main chat must ALSO get a chronological incoming start notice
+        // naming the real dispatching Bot (never itself).
+        const incomingNotice = yield* eventually(
+          "incoming dispatch notice recorded in minister bot chat",
+          threads
+            .getThreadRecords(minister.threadId, ["turnItems"], { turnItemTypes: ["notification"] })
+            .pipe(
+              Effect.map((records) =>
+                Option.fromNullishOr(
+                  records.turnItems.find(
+                    (item) =>
+                      item.type === "notification" &&
+                      item.source.kind === "task_agent_run" &&
+                      item.source.direction === "incoming" &&
+                      item.source.step === "sent",
+                  ),
+                ),
+              ),
+            ),
+        );
+        assert(incomingNotice.type === "notification");
+        assert.isNull(incomingNotice.runId);
+        assert(incomingNotice.source.kind === "task_agent_run");
+        assert.strictEqual(incomingNotice.source.peerAgentId, chief.agent.id);
+        assert.strictEqual(incomingNotice.source.peerName, "内阁首辅·张居正");
+        assert.strictEqual(incomingNotice.source.peerThreadId, chief.threadId);
+        assert.strictEqual(incomingNotice.source.childThreadId, sentNotice.source.childThreadId);
+
+        // Assigning background work to self must NOT record a "Messaged <self>" or incoming self notice.
         const selfAssigned = yield* callTaskTool(chief.threadId, "bot_assign", {
           title: "首辅自行整理备忘",
           description: "自行处理。",

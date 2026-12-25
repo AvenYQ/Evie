@@ -497,4 +497,86 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
       targetThreadId: ephemeralChildThreadId,
     });
   });
+
+  it("resolves incoming delegated tasks from a peer Bot's task-run thread and never labels a receiver Bot as coming from itself", () => {
+    const panda = makeBot("bot:panda", "材料主笔·小熊猫", "bot-chat:panda", "材料主笔");
+    const penguin = makeBot("bot:penguin", "材料把关·小企鹅", "bot-chat:penguin", "材料把关");
+    const pandaRunThreadId = ThreadId.make("run-thread-panda-1");
+    const penguinRunThreadId = ThreadId.make("run-thread-penguin-1");
+    const standaloneRunThreadId = ThreadId.make("run-thread-penguin-standalone");
+
+    const pandaRun = {
+      id: TaskAgentRunId.make("run-panda-1"),
+      taskId: TaskId.make("task-panda-parent"),
+      agentId: panda.agent.id,
+      threadId: pandaRunThreadId,
+      status: "running",
+      startedAt: IsoDateTime.make("2026-12-25T05:00:00.000Z"),
+      completedAt: null,
+    } as unknown as TaskAgentRun;
+
+    const penguinRunFromPanda = {
+      id: TaskAgentRunId.make("run-penguin-1"),
+      taskId: TaskId.make("task-review-1"),
+      agentId: penguin.agent.id,
+      threadId: penguinRunThreadId,
+      status: "running",
+      startedAt: IsoDateTime.make("2026-12-25T05:05:00.000Z"),
+      completedAt: null,
+    } as unknown as TaskAgentRun;
+
+    const standaloneRun = {
+      id: TaskAgentRunId.make("run-penguin-2"),
+      taskId: TaskId.make("task-standalone-2"),
+      agentId: penguin.agent.id,
+      threadId: standaloneRunThreadId,
+      status: "running",
+      startedAt: IsoDateTime.make("2026-12-25T05:06:00.000Z"),
+      completedAt: null,
+    } as unknown as TaskAgentRun;
+
+    const items = buildBotCollaborations({
+      currentBot: penguin,
+      bots: [panda, penguin],
+      tasks: [
+        {
+          id: TaskId.make("task-review-1"),
+          title: "复审终稿 PPT",
+          description: "请用 material-gate 门禁核验。",
+          output: null,
+          status: "In Progress",
+          tags: [`bot:${penguin.agent.id}`],
+          audience: "agent",
+          sourceThreadId: pandaRunThreadId,
+          updatedAt: "2026-12-25T05:05:00.000Z",
+          latestRun: penguinRunFromPanda,
+        },
+        {
+          id: TaskId.make("task-standalone-2"),
+          title: "定时自检任务",
+          description: "后台触发。",
+          output: null,
+          status: "In Progress",
+          tags: [`bot:${penguin.agent.id}`],
+          audience: "agent",
+          sourceThreadId: null,
+          updatedAt: "2026-12-25T05:06:00.000Z",
+          latestRun: standaloneRun,
+        },
+      ],
+      runs: [pandaRun, penguinRunFromPanda, standaloneRun],
+      projection: null,
+    });
+
+    const fromPanda = items.find((item) => item.targetThreadId === penguinRunThreadId);
+    expect(fromPanda).toBeDefined();
+    expect(fromPanda?.peerBot?.agent.id).toBe(panda.agent.id);
+    expect(fromPanda?.peerName).toBe("材料主笔·小熊猫");
+
+    const standalone = items.find((item) => item.targetThreadId === standaloneRunThreadId);
+    expect(standalone).toBeDefined();
+    expect(standalone?.peerBot).toBeNull();
+    expect(standalone?.peerName).toBe("Background task");
+    expect(standalone?.peerName).not.toBe("材料把关·小企鹅");
+  });
 });

@@ -142,7 +142,11 @@ import {
 } from "./botData.tsx";
 import { seedTasksWebEnvironmentForTests } from "../environmentApi.ts";
 import { botComposerRecipients } from "./botRecipients.ts";
-import { BotCollaborationStripView } from "./BotCollaborationStrip.tsx";
+import {
+  BotCollaborationStripView,
+  BotTimelineLiveFooter,
+} from "./BotCollaborationStrip.tsx";
+import { BotTimelineExchangeCard } from "./BotTimelineExchangeCard.tsx";
 import {
   BotConversationOverlay,
   BotConversationOverlayView,
@@ -180,6 +184,8 @@ import {
 export {
   BotAvatar,
   BotCollaborationStripView,
+  BotTimelineExchangeCard,
+  BotTimelineLiveFooter,
   BotConversationOverlay,
   BotConversationOverlayView,
   BotDialogueStream,

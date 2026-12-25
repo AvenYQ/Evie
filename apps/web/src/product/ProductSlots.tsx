@@ -14,6 +14,7 @@ import type { SidebarNavigationRowPlan } from "../sidebarSections/plan";
 import { WEB_PRODUCT } from "./productEntry";
 import { useHiddenRightPanelSurfaces } from "./rightPanelSurfaceVisibility";
 import type {
+  ExperimentalWebPeerExchangeCardProps,
   ExperimentalWebRightPanelSurfaceContribution,
   ExperimentalWebRightPanelSurfaceProps,
   ExperimentalWebThreadAccessoryProps,
@@ -200,6 +201,20 @@ export function ProductChatHeaderAccessory(props: ExperimentalWebThreadAccessory
 
 export function ProductChatSubheader(props: ExperimentalWebThreadAccessoryProps) {
   return chatSubheaderElements(WEB_PRODUCT, props);
+}
+
+export function ProductTimelineFooter(props: ExperimentalWebThreadAccessoryProps) {
+  return WEB_PRODUCT.features.flatMap((feature) =>
+    feature.timelineFooter
+      ? [createElement(feature.timelineFooter, { ...props, key: feature.id })]
+      : [],
+  );
+}
+
+export function ProductPeerExchangeCard(props: ExperimentalWebPeerExchangeCardProps) {
+  const feature = WEB_PRODUCT.features.find((candidate) => candidate.peerExchangeCard !== undefined);
+  if (!feature?.peerExchangeCard) return null;
+  return createElement(feature.peerExchangeCard, props);
 }
 
 export function ProductSidebarSections(props?: {

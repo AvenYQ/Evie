@@ -3,7 +3,7 @@ import { useParams } from "@tanstack/react-router";
 import type { EnvironmentId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
 import { TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { useGT, useLocale } from "gt-react";
-import { BotIcon } from "lucide-react";
+import { ArrowLeftRightIcon, BotIcon } from "lucide-react";
 
 import type { ExperimentalWebNotificationCardProps } from "../../../../apps/web/src/product/WebFeature.ts";
 import {
@@ -16,6 +16,11 @@ import { readTasksWebAccess, readTasksWebClient } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import { openBotConversation, type BotConversationDirection } from "./botConversationStore.ts";
 import { useBots } from "./botData.tsx";
+import {
+  BotTimelineExchangeCard,
+  type BotTimelineExchangeStatus,
+  type BotTimelineParticipant,
+} from "./BotTimelineExchangeCard.tsx";
 
 interface ResolvedTaskAgentInfo {
   readonly agentId: string | null;
@@ -153,6 +158,10 @@ interface TaskAgentRunNotificationSource {
   readonly step?: "sent" | "reply" | undefined;
   readonly agentId?: string | undefined;
   readonly agentName?: string | undefined;
+  readonly direction?: "outgoing" | "incoming" | undefined;
+  readonly peerAgentId?: string | undefined;
+  readonly peerName?: string | undefined;
+  readonly peerThreadId?: ThreadId | undefined;
 }
 
 type NotificationItem = Extract<OrchestrationV2TurnItem, { type: "notification" }>;
@@ -175,12 +184,25 @@ function isTaskAgentRunSource(source: unknown): source is TaskAgentRunNotificati
   );
 }
 
+function isRunActiveOnBot(bot: Bot | null, runThreadId: ThreadId | null): boolean {
+  if (bot === null || runThreadId === null) return false;
+  if (bot.activeTaskRunThreadIds?.includes(runThreadId)) return true;
+  return (
+    bot.latestTaskRun !== null &&
+    bot.latestTaskRun !== undefined &&
+    bot.latestTaskRun.threadId === runThreadId &&
+    bot.latestTaskRun.completedAt === null
+  );
+}
+
 interface SentPeerEntry {
   readonly key: string;
   readonly bot: Bot | null;
   readonly name: string;
   readonly targetThreadId: ThreadId | null;
   readonly tooltip: string | undefined;
+  readonly detail: string | undefined;
+  readonly direction: BotConversationDirection;
 }
 
 function extractSentPeerEntry(
@@ -200,9 +222,15 @@ function extractSentPeerEntry(
       name: peerBot?.agent.name ?? rawSource.name,
       targetThreadId: rawSource.botThreadId,
       tooltip: undefined,
+      detail: notification.detail,
+      direction: "outgoing",
     };
   }
-  if (isTaskAgentRunSource(rawSource) && rawSource.step === "sent") {
+  if (
+    isTaskAgentRunSource(rawSource) &&
+    rawSource.step === "sent" &&
+    rawSource.direction !== "incoming"
+  ) {
     const peerBot =
       bots.find(
         (candidate) =>
@@ -222,6 +250,8 @@ function extractSentPeerEntry(
       name,
       targetThreadId: rawSource.childThreadId ?? peerBot?.threadId ?? null,
       tooltip: primaryTask?.title,
+      detail: notification.detail ?? primaryTask?.title,
+      direction: "outgoing",
     };
   }
   return null;
@@ -241,13 +271,14 @@ function PeerChip({ bot, name }: { readonly bot: Bot | null; readonly name: stri
 }
 
 /**
- * Grok-style single right-aligned inline whisper row for outgoing messages to one or more Bots:
- * e.g. "已发消息给 [avatar 历局·徐光启]" or "已发消息给 [avatar 吕秀才] 和 [avatar 燕小二]".
+ * Multi-peer compact card when a Bot dispatches messages/tasks to 2+ peer Bots in parallel.
  */
-function BotSentWhisperRow({
+function BotMultiSentCard({
+  hostBot,
   entries,
   onOpenPeerConversation,
 }: {
+  readonly hostBot: Bot | null;
   readonly entries: ReadonlyArray<SentPeerEntry>;
   readonly onOpenPeerConversation: (
     targetThreadId: ThreadId,
@@ -258,7 +289,6 @@ function BotSentWhisperRow({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  // Deduplicate identical consecutive targets while preserving order.
   const deduped: SentPeerEntry[] = [];
   const seenKeys = new Set<string>();
   for (const entry of entries) {
@@ -287,9 +317,15 @@ function BotSentWhisperRow({
     <div
       data-v2-item-type="notification"
       data-testid="bot-collaboration-whisper"
-      className="flex justify-end py-0.5"
+      className="my-1 flex justify-center"
     >
-      <div className="inline-flex max-w-full flex-wrap items-center justify-end gap-x-1 gap-y-0.5 text-xs text-muted-foreground/85">
+      <div className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-border/55 bg-card/55 px-3.5 py-2 text-xs text-muted-foreground">
+        {hostBot ? (
+          <>
+            <PeerChip bot={hostBot} name={hostBot.agent.name} />
+            <ArrowLeftRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
+          </>
+        ) : null}
         <span className="shrink-0">{gt`Messaged`}</span>
         {listParts.map((part, partIndex) => {
           if (part.type !== "element") {
@@ -320,9 +356,9 @@ function BotSentWhisperRow({
                 }
               }}
               className={cn(
-                "inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-xs text-foreground/85 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex max-w-full items-center gap-1 rounded-full border border-border/50 bg-background/70 px-2 py-0.5 text-xs text-foreground/90 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                 canOpen
-                  ? "cursor-pointer hover:bg-accent/55 hover:text-foreground"
+                  ? "cursor-pointer hover:border-border hover:bg-accent/65 hover:text-foreground"
                   : "cursor-default",
               )}
             >
@@ -350,23 +386,27 @@ function BotSentWhisperRow({
 }
 
 /**
- * Quiet GrokBot-style inline whisper in the chat timeline for Bot-to-Bot exchanges
- * (e.g. "已发消息给 [avatar 历局·徐光启]"); click to open the clean Bot-to-Bot chat record on demand.
+ * Unified chronological timeline card for Bot-to-Bot notifications (`bot_mention` & `task_agent_run`,
+ * both outgoing and incoming, including merged `[sent, reply]` pairs).
  */
 export function BotMentionNotificationCard(
   props: ExperimentalWebNotificationCardProps & {
     readonly botsOverride?: ReadonlyArray<Bot> | undefined;
+    readonly hostBotOverride?: Bot | null | undefined;
   },
 ) {
   const gt = useGT();
   const params = useParams({ strict: false }) as { readonly threadId?: string };
-  const { notification, groupedNotifications } = props;
+  const { notification, groupedNotifications, createdAt, timestampFormat } = props;
   const { bots: liveBots } = useBots(props.environmentId);
   const bots = props.botsOverride ?? liveBots;
   const hostBot =
-    params.threadId !== undefined
-      ? (bots.find((candidate) => candidate.threadId === params.threadId) ?? null)
-      : null;
+    props.hostBotOverride !== undefined
+      ? props.hostBotOverride
+      : params.threadId !== undefined
+        ? (bots.find((candidate) => candidate.threadId === params.threadId) ?? null)
+        : null;
+
   const openPeerConversation = (
     targetThreadId: ThreadId,
     peerBot: Bot | null,
@@ -388,19 +428,45 @@ export function BotMentionNotificationCard(
     props.onOpenThread(targetThreadId);
   };
 
-  // Handle grouped or single outgoing "sent" whispers ("已发消息给 [Bot A] 和 [Bot B]").
   const candidateGroup =
     groupedNotifications && groupedNotifications.length > 0 ? groupedNotifications : [notification];
+
+  // Multi-peer parallel dispatch (e.g. "Messaged A and B"): render compact multi-peer card.
   const sentEntries = candidateGroup
     .map((item) => extractSentPeerEntry(item, bots))
     .filter((entry): entry is SentPeerEntry => entry !== null);
-  if (sentEntries.length === candidateGroup.length && sentEntries.length > 0) {
+  const distinctSentKeys = new Set(
+    sentEntries.map((entry) => entry.targetThreadId ?? entry.bot?.agent.id ?? entry.name),
+  );
+  if (
+    candidateGroup.length > 1 &&
+    sentEntries.length === candidateGroup.length &&
+    distinctSentKeys.size > 1
+  ) {
     return (
-      <BotSentWhisperRow entries={sentEntries} onOpenPeerConversation={openPeerConversation} />
+      <BotMultiSentCard
+        hostBot={hostBot}
+        entries={sentEntries}
+        onOpenPeerConversation={openPeerConversation}
+      />
     );
   }
 
-  const rawSource: unknown = notification.source;
+  // Merged `[sent, reply]` pair for the same task run: pick the reply item as primary while
+  // keeping the sent item's topic brief so the user sees BOTH what was asked and what was answered.
+  const sentItem = candidateGroup.find((item) => {
+    const src: unknown = item.source;
+    return (isTaskAgentRunSource(src) || isBotMentionSource(src)) && src.step === "sent";
+  });
+  const replyItem = candidateGroup.find((item) => {
+    const src: unknown = item.source;
+    return (
+      (isTaskAgentRunSource(src) && (src.step === "reply" || src.step === undefined)) ||
+      (isBotMentionSource(src) && src.step === "reply")
+    );
+  });
+  const primaryNotification = replyItem ?? candidateGroup.at(-1) ?? notification;
+  const rawSource: unknown = primaryNotification.source;
 
   if (isBotMentionSource(rawSource)) {
     const source = rawSource;
@@ -410,54 +476,53 @@ export function BotMentionNotificationCard(
           candidate.agent.id === source.agentId || candidate.threadId === source.botThreadId,
       ) ?? null;
     const peerName = peerBot?.agent.name ?? source.name;
-    const failed = source.step === "reply" && notification.outcome === "failed";
-    const needsAttention = source.step === "request";
+    const status: BotTimelineExchangeStatus =
+      source.step === "request"
+        ? "waiting"
+        : source.step === "sent"
+          ? "live"
+          : primaryNotification.outcome === "failed"
+            ? "failed"
+            : primaryNotification.outcome === "cancelled"
+              ? "cancelled"
+              : "replied";
+
+    const initiator: BotTimelineParticipant = hostBot
+      ? { bot: hostBot, name: hostBot.agent.name }
+      : { bot: null, name: gt`Current chat` };
+    const responder: BotTimelineParticipant = { bot: peerBot, name: peerName };
+    const topicPreview =
+      sentItem?.detail ?? (source.step === "sent" ? primaryNotification.detail : undefined);
+    const replyPreview = source.step === "reply" ? primaryNotification.detail : undefined;
 
     return (
-      <div
-        data-v2-item-type="notification"
-        data-testid="bot-collaboration-whisper"
-        className="flex justify-center py-0.5"
-      >
-        <button
-          type="button"
-          aria-label={gt`Open ${{ name: peerName }}'s chat`}
-          onClick={() => openPeerConversation(source.botThreadId, peerBot, peerName, "outgoing")}
-          className={cn(
-            "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring",
-            failed
-              ? "text-destructive/85 hover:text-destructive"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {needsAttention ? (
-            <>
-              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
-              <PeerChip bot={peerBot} name={peerName} />
-              <span className="shrink-0">{gt`needs input`}</span>
-            </>
-          ) : failed ? (
-            <>
-              <PeerChip bot={peerBot} name={peerName} />
-              <span className="shrink-0">{gt`blocked`}</span>
-            </>
-          ) : (
-            <>
-              <PeerChip bot={peerBot} name={peerName} />
-              <span className="shrink-0">{gt`replied`}</span>
-            </>
-          )}
-        </button>
+      <div data-v2-item-type="notification">
+        <BotTimelineExchangeCard
+          testId="bot-collaboration-whisper"
+          initiator={initiator}
+          responder={responder}
+          status={status}
+          topicPreview={topicPreview}
+          replyPreview={replyPreview}
+          timestampIso={createdAt}
+          timestampFormat={timestampFormat}
+          canOpen
+          onOpen={() => openPeerConversation(source.botThreadId, peerBot, peerName, "outgoing")}
+        />
       </div>
     );
   }
 
   if (isTaskAgentRunSource(rawSource)) {
     return (
-      <TaskAgentRunWhisper
+      <TaskAgentRunExchangeCard
         environmentId={props.environmentId}
+        hostBot={hostBot}
         source={rawSource}
-        notification={notification}
+        notification={primaryNotification}
+        sentNotification={sentItem}
+        createdAt={createdAt}
+        timestampFormat={timestampFormat}
         bots={bots}
         onOpenPeerConversation={openPeerConversation}
       />
@@ -467,16 +532,24 @@ export function BotMentionNotificationCard(
   return null;
 }
 
-function TaskAgentRunWhisper({
+function TaskAgentRunExchangeCard({
   environmentId,
+  hostBot,
   source,
   notification,
+  sentNotification,
+  createdAt,
+  timestampFormat,
   bots,
   onOpenPeerConversation,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly hostBot: Bot | null;
   readonly source: TaskAgentRunNotificationSource;
-  readonly notification: ExperimentalWebNotificationCardProps["notification"];
+  readonly notification: NotificationItem;
+  readonly sentNotification?: NotificationItem | undefined;
+  readonly createdAt: string;
+  readonly timestampFormat: ExperimentalWebNotificationCardProps["timestampFormat"];
   readonly bots: ReadonlyArray<Bot>;
   readonly onOpenPeerConversation: (
     targetThreadId: ThreadId,
@@ -486,92 +559,119 @@ function TaskAgentRunWhisper({
   ) => void;
 }) {
   const gt = useGT();
-  const failed = notification.outcome === "failed";
+  const isIncoming = source.direction === "incoming";
   const primaryTask = source.tasks[0];
   const detailAgentName = extractAgentNameFromDetail(notification.detail);
-  const syncMatchedBot =
-    bots.find(
-      (candidate) =>
-        (source.agentId !== undefined && candidate.agent.id === source.agentId) ||
-        (source.childThreadId !== undefined &&
-          (candidate.threadId === source.childThreadId ||
-            candidate.latestTaskRun?.threadId === source.childThreadId ||
-            candidate.activeTaskRunThreadIds?.includes(source.childThreadId))) ||
-        (source.agentName !== undefined && candidate.agent.name === source.agentName) ||
-        (detailAgentName !== null && candidate.agent.name === detailAgentName) ||
-        (candidate.agent.name.length > 0 && notification.summary.includes(candidate.agent.name)),
-    ) ?? null;
-  const needsLookup = syncMatchedBot === null || source.childThreadId === undefined;
+
+  // Incoming: peer is the DISPATCHING Bot (`peerAgentId` / `peerThreadId` / `peerName`), never self.
+  // Outgoing: peer is the EXECUTING Bot (`agentId` / `childThreadId` / `agentName`).
+  const syncMatchedBot = isIncoming
+    ? (bots.find(
+        (candidate) =>
+          (source.peerAgentId !== undefined && candidate.agent.id === source.peerAgentId) ||
+          (source.peerThreadId !== undefined && candidate.threadId === source.peerThreadId),
+      ) ?? null)
+    : (bots.find(
+        (candidate) =>
+          (source.agentId !== undefined && candidate.agent.id === source.agentId) ||
+          (source.childThreadId !== undefined &&
+            (candidate.threadId === source.childThreadId ||
+              candidate.latestTaskRun?.threadId === source.childThreadId ||
+              candidate.activeTaskRunThreadIds?.includes(source.childThreadId))) ||
+          (source.agentName !== undefined && candidate.agent.name === source.agentName) ||
+          (detailAgentName !== null && candidate.agent.name === detailAgentName) ||
+          (candidate.agent.name.length > 0 && notification.summary.includes(candidate.agent.name)),
+      ) ?? null);
+
+  const needsLookup = !isIncoming && (syncMatchedBot === null || source.childThreadId === undefined);
   const resolvedInfo = useResolvedTaskAgentInfo(
     environmentId,
     primaryTask?.id,
     source.childThreadId,
     !needsLookup,
   );
-  const matchedBot =
+  const rawPeerBot =
     syncMatchedBot ??
-    (resolvedInfo.agentId !== null
+    (!isIncoming && resolvedInfo.agentId !== null
       ? (bots.find((candidate) => candidate.agent.id === resolvedInfo.agentId) ?? null)
       : null);
-  const targetThreadId = source.childThreadId ?? resolvedInfo.threadId;
-  const label =
-    matchedBot !== null
-      ? matchedBot.agent.name
-      : (source.agentName ??
-        detailAgentName ??
-        (source.tasks.length === 1 && primaryTask ? primaryTask.title : notification.summary));
-  const canOpen = targetThreadId !== null;
-  const taskTooltip =
-    matchedBot !== null && primaryTask
-      ? source.tasks.length > 1
-        ? source.tasks.map((task) => task.title).join(" / ")
-        : primaryTask.title
-      : undefined;
+  const peerBot =
+    rawPeerBot !== null && hostBot !== null && rawPeerBot.agent.id === hostBot.agent.id
+      ? null
+      : rawPeerBot;
 
-  const button = (
-    <button
-      type="button"
-      disabled={!canOpen}
-      data-task-title={taskTooltip}
-      aria-label={
-        matchedBot !== null
-          ? gt`Open ${{ name: matchedBot.agent.name }}'s chat`
-          : gt`View bot conversation`
-      }
-      onClick={() => {
-        if (targetThreadId) {
-          onOpenPeerConversation(targetThreadId, matchedBot, label, "outgoing");
-        }
-      }}
-      className={cn(
-        "inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-        canOpen ? "cursor-pointer hover:bg-foreground/[0.05]" : "cursor-default",
-        failed
-          ? "text-destructive/85 hover:text-destructive"
-          : "text-muted-foreground hover:text-foreground",
-      )}
-    >
-      <PeerChip bot={matchedBot} name={label} />
-      <span className="shrink-0">{failed ? gt`blocked` : gt`replied`}</span>
-    </button>
-  );
+  const targetThreadId = source.childThreadId ?? resolvedInfo.threadId;
+  const peerLabel = isIncoming
+    ? (peerBot?.agent.name ?? source.peerName ?? gt`Background task`)
+    : (peerBot?.agent.name ??
+      source.agentName ??
+      detailAgentName ??
+      (source.tasks.length === 1 && primaryTask ? primaryTask.title : notification.summary));
+
+  const initiator: BotTimelineParticipant = isIncoming
+    ? { bot: peerBot, name: peerLabel }
+    : hostBot
+      ? { bot: hostBot, name: hostBot.agent.name }
+      : { bot: null, name: gt`Current chat` };
+  const responder: BotTimelineParticipant = isIncoming
+    ? hostBot
+      ? { bot: hostBot, name: hostBot.agent.name }
+      : { bot: null, name: source.agentName ?? gt`Bot` }
+    : { bot: peerBot, name: peerLabel };
+
+  const executingBot = isIncoming ? hostBot : peerBot;
+  const isSentOnly = source.step === "sent";
+  const isRunningNow = isSentOnly && isRunActiveOnBot(executingBot, targetThreadId);
+
+  const status: BotTimelineExchangeStatus = isSentOnly
+    ? isRunningNow
+      ? "live"
+      : notification.outcome === "failed"
+        ? "failed"
+        : "replied"
+    : notification.outcome === "failed"
+      ? "failed"
+      : notification.outcome === "cancelled"
+        ? "cancelled"
+        : "replied";
+
+  const topicPreview =
+    primaryTask?.title ||
+    sentNotification?.detail ||
+    (isSentOnly ? notification.detail : undefined);
+  const replyPreview = !isSentOnly ? notification.detail : undefined;
+  const canOpen = targetThreadId !== null;
+  const taskTooltip = primaryTask
+    ? source.tasks.length > 1
+      ? source.tasks.map((task) => task.title).join(" / ")
+      : primaryTask.title
+    : undefined;
 
   return (
-    <div
-      data-v2-item-type="notification"
-      data-testid="bot-task-handoff-whisper"
-      className="flex justify-center py-0.5"
-    >
-      {taskTooltip ? (
-        <Tooltip>
-          <TooltipTrigger render={button} />
-          <TooltipPopup side="top" className="max-w-72">
-            {taskTooltip}
-          </TooltipPopup>
-        </Tooltip>
-      ) : (
-        button
-      )}
+    <div data-v2-item-type="notification">
+      <BotTimelineExchangeCard
+        testId={isSentOnly ? "bot-collaboration-whisper" : "bot-task-handoff-whisper"}
+        initiator={initiator}
+        responder={responder}
+        status={status}
+        topicPreview={topicPreview}
+        replyPreview={replyPreview}
+        timestampIso={createdAt}
+        timestampFormat={timestampFormat}
+        canOpen={canOpen}
+        tooltipTitle={taskTooltip}
+        onOpen={
+          canOpen
+            ? () =>
+                onOpenPeerConversation(
+                  targetThreadId,
+                  peerBot,
+                  peerLabel,
+                  isIncoming ? "incoming" : "outgoing",
+                )
+            : undefined
+        }
+      />
     </div>
   );
 }

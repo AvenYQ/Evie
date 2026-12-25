@@ -77,8 +77,8 @@ function makeBot(
   };
 }
 
-describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", () => {
-  it("renders serene single-pill Bot header, quiet timeline whispers, in-place dual-Bot overlay, and on-demand 4-tab Cockpit", async () => {
+describe("Evie GrokBot assistant posture & left-right in-place Bot-to-Bot conversations", () => {
+  it("renders serene single-pill Bot header, chronological timeline exchange cards, left-right GrokBot overlay with expandable work steps, and on-demand 4-tab Cockpit", async () => {
     await page.viewport(1280, 900);
     document.documentElement.classList.add("dark");
 
@@ -207,7 +207,6 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
             style={{ width: 1240, minHeight: 860 }}
             className="grid grid-cols-[1fr_410px] gap-4 bg-background p-4 text-foreground"
           >
-            {/* Left column: Top = serene Bot main chat; Bottom = in-place dual-Bot overlay (Scheme A) */}
             <div className="flex flex-col gap-4">
               <section className="overflow-hidden rounded-2xl border border-border bg-card">
                 <div className="flex h-12 items-center border-b border-border/60 px-3">
@@ -231,8 +230,9 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                   </WorkspaceBreadcrumb>
                 </div>
 
-                {/* Non-empty active chat renders NO second bar */}
+                {/* Non-empty active chat renders NO pinned top strip */}
                 <BotCollaborationStripView
+                  currentBot={zhang}
                   items={outgoingItems}
                   isEmptyMainChat={false}
                   onOpenItem={onOpenItem}
@@ -243,7 +243,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                     微臣已将文本审计分阶段派发给徐光启，各阶段交卷后会自动汇报内阁。
                   </div>
 
-                  {/* Quiet GrokBot-style centered 1-line whispers */}
+                  {/* Unified chronological Bot-to-Bot timeline cards */}
                   <BotMentionNotificationCard
                     environmentId={envId}
                     notification={sentNotification}
@@ -252,6 +252,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                     onOpenThread={onOpenThread}
                     renderMarkdown={(text) => <span>{text}</span>}
                     botsOverride={[zhang, xu, tang]}
+                    hostBotOverride={zhang}
                   />
                   <BotMentionNotificationCard
                     environmentId={envId}
@@ -261,11 +262,13 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                     onOpenThread={onOpenThread}
                     renderMarkdown={(text) => <span>{text}</span>}
                     botsOverride={[zhang, xu, tang]}
+                    hostBotOverride={zhang}
                   />
 
-                  {/* Receiver Bot empty chat quiet whisper */}
+                  {/* In-timeline fallback card for an unmatched live incoming task */}
                   <div className="mt-1 border-t border-border/40 pt-3">
                     <BotCollaborationStripView
+                      currentBot={xu}
                       items={incomingItems}
                       isEmptyMainChat
                       onOpenItem={onOpenItem}
@@ -274,8 +277,8 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                 </div>
               </section>
 
-              {/* Scheme A: In-place Bot-to-Bot Conversation Overlay */}
-              <section className="relative flex h-80 flex-col overflow-hidden rounded-2xl border border-border bg-background">
+              {/* Left-Right GrokBot-style Bot-to-Bot Conversation Overlay (Option A: Initiator Left, Responder Right) */}
+              <section className="relative flex h-96 flex-col overflow-hidden rounded-2xl border border-border bg-background">
                 <div className="flex h-12 shrink-0 items-center justify-center border-b border-border/60 px-3">
                   <BotHeaderPill
                     bot={zhang}
@@ -309,6 +312,31 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
                             text: "已接令开工，已完成首轮盘点并登记 18 组消融方案，执行完毕后立即回禀内阁。",
                             timestampMs: new Date(2026, 11, 6, 4, 51).getTime(),
                             streaming: false,
+                            activity: {
+                              durationMs: 109_000,
+                              currentAction: "Updated rules/core.yaml",
+                              counts: { commands: 1, files: 1, searches: 1, tools: 0 },
+                              steps: [
+                                {
+                                  id: "step-1",
+                                  kind: "search",
+                                  label: "Searching files: core.yaml",
+                                  status: "completed",
+                                },
+                                {
+                                  id: "step-2",
+                                  kind: "command",
+                                  label: "vp test run .evie.test",
+                                  status: "completed",
+                                },
+                                {
+                                  id: "step-3",
+                                  kind: "file",
+                                  label: "Updated rules/core.yaml",
+                                  status: "completed",
+                                },
+                              ],
+                            },
                           },
                         ],
                         isResponderWorking: false,
@@ -321,7 +349,6 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
               </section>
             </div>
 
-            {/* Right column (Scheme A + Option 2): Clean 4-tab Bot Cockpit opened on demand */}
             <div className="overflow-hidden rounded-2xl border border-border bg-background">
               <BotCockpitContent
                 environmentId={envId}
@@ -335,7 +362,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
         { locale: "zh", router: `/${envId}/project-thread` },
       );
 
-      // 1. Top header shows ONLY the clean centered Bot pill (engineering Desktop / breadcrumb hidden by CSS!).
+      // 1. Top header shows ONLY the clean centered Bot pill.
       const headerTrigger = screen.getByTestId("bot-chat-header-workbench-toggle");
       await expect.element(headerTrigger).toBeVisible();
       expect(headerTrigger.element().textContent ?? "").toContain("内阁首辅·张居正");
@@ -348,7 +375,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       await userEvent.click(headerTrigger);
       expect(onToggleInspector).toHaveBeenCalledOnce();
 
-      // 2. Timeline whispers are quiet, centered, and open conversation on click.
+      // 2. Chronological timeline exchange cards render both participants and previews.
       const whispers = screen.container.querySelectorAll(
         '[data-testid="bot-collaboration-whisper"]',
       );
@@ -356,21 +383,44 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       expect(whispers[0]?.textContent ?? "").toContain("历局·徐光启");
       expect(whispers[1]?.textContent ?? "").toContain("翰林院·唐寅");
 
-      // 3. Receiver Bot empty-chat whisper opens live task cleanly.
-      const emptyBanner = screen.getByTestId("bot-collaboration-empty-banner");
-      await expect.element(emptyBanner).toBeVisible();
-      expect(emptyBanner.element().textContent ?? "").toContain("内阁首辅·张居正");
-      await userEvent.click(screen.getByTestId("bot-collaboration-open-live"));
+      // 3. In-timeline fallback card opens live incoming task cleanly.
+      const fallbackContainer = screen.getByTestId("bot-collaboration-timeline-fallback");
+      await expect.element(fallbackContainer).toBeVisible();
+      expect(fallbackContainer.element().textContent ?? "").toContain("内阁首辅·张居正");
+      await userEvent.click(
+        screen.container.querySelector('[data-testid="bot-collaboration-open-live"] button')!,
+      );
       expect(onOpenItem).toHaveBeenCalledOnce();
 
-      // 4. Dual-Bot overlay shows [Bot A ⇄ Bot B] pill, WeChat/Grok bubbles with speaker names + bottom-left avatars, and centered "关闭聊天" button.
+      // 4. Dual-Bot overlay: Option A left-right bubbles (Initiator LEFT, Responder RIGHT) + expandable "what was done" steps.
       await expect.element(screen.getByTestId("bot-chat-header-dual-pill")).toBeVisible();
-      const dialogueBubbles = screen.container.querySelectorAll(
+      const dialogueBubbles = screen.container.querySelectorAll<HTMLElement>(
         '[data-testid="bot-dialogue-bubble"]',
       );
       expect(dialogueBubbles).toHaveLength(2);
       expect(dialogueBubbles[0]?.getAttribute("data-speaker")).toBe("内阁首辅·张居正");
+      expect(dialogueBubbles[0]?.getAttribute("data-side")).toBe("left");
       expect(dialogueBubbles[1]?.getAttribute("data-speaker")).toBe("历局·徐光启");
+      expect(dialogueBubbles[1]?.getAttribute("data-side")).toBe("right");
+
+      // Verify actual horizontal separation in DOM layout: responder sits to the right of initiator.
+      const leftCard = dialogueBubbles[0]!.querySelector<HTMLElement>(".rounded-2xl")!;
+      const rightCard = dialogueBubbles[1]!.querySelector<HTMLElement>(".rounded-2xl")!;
+      const leftRect = leftCard.getBoundingClientRect();
+      const rightRect = rightCard.getBoundingClientRect();
+      expect(rightRect.left).toBeGreaterThan(leftRect.left);
+      expect(rightRect.right).toBeGreaterThan(leftRect.right);
+
+      // Expandable work-step disclosure reveals what the responder actually did.
+      const activityToggle = screen.getByTestId("bot-dialogue-activity-toggle");
+      await expect.element(activityToggle).toBeVisible();
+      expect(screen.container.querySelector('[data-testid="bot-dialogue-activity-steps"]')).toBeNull();
+      await userEvent.click(activityToggle);
+      const activitySteps = screen.getByTestId("bot-dialogue-activity-steps");
+      await expect.element(activitySteps).toBeVisible();
+      expect(activitySteps.element().textContent ?? "").toContain("vp test run .evie.test");
+      expect(activitySteps.element().textContent ?? "").toContain("Updated rules/core.yaml");
+
       expect(screen.container.querySelectorAll('[data-testid="bot-dialogue-avatar"]')).toHaveLength(
         2,
       );
@@ -384,7 +434,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       const closeBtn = screen.getByTestId("bot-conversation-close");
       await expect.element(closeBtn).toBeVisible();
 
-      // 5. On-demand 4-tab Cockpit removes redundant Chats tab & keeps quiet 1-line overview rows.
+      // 5. On-demand 4-tab Cockpit keeps quiet 1-line overview rows.
       expect(screen.container.querySelector('[data-testid="bot-inspector-tab-chats"]')).toBeNull();
       const overviewCollabCard = screen.getByTestId("bot-overview-collaborations-card");
       await expect.element(overviewCollabCard).toBeVisible();
@@ -393,8 +443,6 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       );
       expect(overviewRows).toHaveLength(2);
       expect(overviewRows[0]?.textContent ?? "").toContain("历局·徐光启");
-      expect(overviewRows[0]?.textContent ?? "").not.toContain("正在对话");
-      expect(overviewRows[0]?.textContent ?? "").not.toContain("全量盘点");
       expect(overviewRows[1]?.textContent ?? "").toContain("翰林院·唐寅");
 
       await userEvent.click(closeBtn);
@@ -404,7 +452,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     }
   });
 
-  it("resolves task_agent_run whispers to the minister Bot name and hides top-right controls and ThreadDetailsCard on Bot chats", async () => {
+  it("resolves task_agent_run timeline cards to the minister Bot name and hides top-right controls and ThreadDetailsCard on Bot chats", async () => {
     const envId = EnvironmentId.make("local");
     const runThreadId = ThreadId.make("thread-run-stage2");
     const xuWithRun: Bot = {
@@ -481,14 +529,11 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     const whisper = screen.getByTestId("bot-task-handoff-whisper");
     await expect.element(whisper).toBeVisible();
     expect(whisper.element().textContent ?? "").toContain("历局·徐光启");
-    expect(whisper.element().textContent ?? "").not.toContain("18组盲法消融独立重复实验与盲化打包");
     const whisperButton = whisper.element().querySelector("button");
     expect(whisperButton?.getAttribute("data-task-title")).toBe(
       "[Evie文本审计-阶段2]18组盲法消融独立重复实验与盲化打包",
     );
 
-    // Top-right 3 controls & inline details panel stay completely hidden on Bot chats;
-    // clicking the top Bot pill is the sole toggle for the Bot Cockpit.
     const controls = screen.container.querySelector<HTMLElement>(
       "[data-workspace-titlebar-controls]",
     );
@@ -499,7 +544,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     expect(inlineDetails ? getComputedStyle(inlineDetails).display : "").toBe("none");
   });
 
-  it("renders grouped right-aligned Grok-style 'Messaged A and B' task_agent_run sent whispers and respects initiator-first dual pill order", async () => {
+  it("renders multi-peer grouped 'Messaged A and B' task_agent_run sent card and keeps initiator-first dual pill order", async () => {
     const envId = EnvironmentId.make("local");
     const zhang = makeBot(
       "agent-zhang-2",
@@ -609,10 +654,8 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       dualPillText.indexOf("内阁首辅·张居正"),
     );
 
-    // Grouped Grok-style right-aligned whisper displays both peers on one line with Chinese "和".
     const whisper = screen.getByTestId("bot-collaboration-whisper");
     await expect.element(whisper).toBeVisible();
-    expect(whisper.element().className).toContain("justify-end");
     const whisperText = whisper.element().textContent ?? "";
     expect(whisperText).toContain("已发消息给");
     expect(whisperText).toContain("历局·徐光启");
@@ -625,7 +668,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     expect(onOpenThread).toHaveBeenCalledWith("run-thread-lu");
   });
 
-  it("shows closed-loop '已回复' banner when all incoming tasks are done and isolates active count when a live task exists", async () => {
+  it("shows closed-loop '已回复' timeline cards when all incoming tasks are done and shows live cards when running", async () => {
     const envId = EnvironmentId.make("local");
     const zhang = makeBot(
       "bot:zhang-closure",
@@ -635,6 +678,15 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       "official-hat",
       "#8B6CE8",
       "openbot-fluffy",
+    );
+    const xu = makeBot(
+      "bot:xu-closure",
+      "历局·徐光启",
+      "研发主官",
+      "thread-xu-closure",
+      "jade-seal",
+      "#2FA4A9",
+      "openbot-glass",
     );
     const doneItem1 = {
       key: "task:done-1",
@@ -677,6 +729,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
         <div className="flex flex-col gap-3 bg-background p-4 text-foreground">
           <div data-testid="case-all-done">
             <BotCollaborationStripView
+              currentBot={xu}
               items={[doneItem1, doneItem2]}
               isEmptyMainChat
               onOpenItem={() => {}}
@@ -684,13 +737,19 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
           </div>
           <div data-testid="case-one-live-plus-done">
             <BotCollaborationStripView
+              currentBot={xu}
               items={[liveItem, doneItem1, doneItem2]}
               isEmptyMainChat
               onOpenItem={() => {}}
             />
           </div>
           <div data-testid="case-failed">
-            <BotCollaborationStripView items={[failedItem]} isEmptyMainChat onOpenItem={() => {}} />
+            <BotCollaborationStripView
+              currentBot={xu}
+              items={[failedItem]}
+              isEmptyMainChat
+              onOpenItem={() => {}}
+            />
           </div>
         </div>
       </TooltipProvider>,
@@ -700,32 +759,31 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
     const allDoneText = screen.getByTestId("case-all-done").element().textContent ?? "";
     expect(allDoneText).toContain("已回复");
     expect(allDoneText).toContain("内阁首辅·张居正");
-    expect(allDoneText).toContain("+1");
-    expect(allDoneText).not.toContain("正在处理来自");
+    expect(allDoneText).toContain("历局·徐光启");
     expect(
       screen
         .getByTestId("case-all-done")
         .element()
-        .querySelector('[data-collaboration-status="done"]'),
+        .querySelector('[data-exchange-status="replied"]'),
     ).not.toBeNull();
-    expect(screen.getByTestId("case-all-done").element().querySelector(".bg-primary")).toBeNull();
 
     const livePlusDoneText =
       screen.getByTestId("case-one-live-plus-done").element().textContent ?? "";
-    expect(livePlusDoneText).toContain("正在处理来自");
+    expect(livePlusDoneText).toContain("处理中");
     expect(livePlusDoneText).toContain("内阁首辅·张居正");
-    expect(livePlusDoneText).not.toContain("+2");
     expect(
-      screen.getByTestId("case-one-live-plus-done").element().querySelector(".bg-primary"),
+      screen
+        .getByTestId("case-one-live-plus-done")
+        .element()
+        .querySelector('[data-exchange-status="live"]'),
     ).not.toBeNull();
 
     const failedText = screen.getByTestId("case-failed").element().textContent ?? "";
-    expect(failedText).toContain("执行受阻");
+    expect(failedText).toContain("已阻塞");
     expect(failedText).toContain("内阁首辅·张居正");
-    expect(failedText).not.toContain("正在处理来自");
   });
 
-  it("opens unstarted queued or permission-blocked tasks in a clean single-brief overlay without loading any Bot main chat", async () => {
+  it("opens unstarted queued or permission-blocked tasks in a clean left-aligned brief overlay without loading any Bot main chat", async () => {
     const envId = EnvironmentId.make("local");
     const pm = makeBot(
       "bot:pm-whale",
@@ -776,6 +834,7 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       <TooltipProvider>
         <div className="flex flex-col gap-4 bg-background p-4 text-foreground">
           <BotCollaborationStripView
+            currentBot={coder}
             items={[unstartedIncomingItem]}
             isEmptyMainChat
             onOpenItem={onOpenItem}
@@ -814,19 +873,20 @@ describe("Evie GrokBot assistant posture & in-place Bot-to-Bot conversations", (
       { locale: "zh", router: `/${envId}/${coder.threadId}` },
     );
 
-    // Strip button and Cockpit overview row remain clickable even when targetThreadId is null.
-    const stripButton = screen.getByTestId("bot-collaboration-open-live");
-    expect((stripButton.element() as HTMLButtonElement).disabled).toBe(false);
+    const stripButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-testid="bot-collaboration-open-live"] button',
+    )!;
+    expect(stripButton.disabled).toBe(false);
     await userEvent.click(stripButton);
     expect(onOpenItem).toHaveBeenCalledOnce();
 
     const cockpitRow = screen.getByTestId("bot-overview-collaboration-row");
     expect((cockpitRow.element() as HTMLButtonElement).disabled).toBe(false);
 
-    // Overlay renders ONLY the single initiator task brief bubble + clear not-started status footer, zero spinner / main-chat messages.
     const bubbles = screen.container.querySelectorAll('[data-testid="bot-dialogue-bubble"]');
     expect(bubbles).toHaveLength(1);
     expect(bubbles[0]?.getAttribute("data-speaker")).toBe("项目经理·小鲸鱼");
+    expect(bubbles[0]?.getAttribute("data-side")).toBe("left");
     expect(bubbles[0]?.textContent ?? "").toContain("修复侧边栏忙碌动效与协作防串台");
     expect(screen.container.querySelector('[data-testid="bot-dialogue-typing"]')).toBeNull();
     const pendingStatus = screen.getByTestId("bot-dialogue-pending-status");

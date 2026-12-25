@@ -44,6 +44,19 @@ describe("agent memory, bot mentions and project moves", () => {
         step: "sent",
         agentId: "bot-2",
         agentName: "Xu Guangqi",
+        direction: "outgoing",
+      },
+      {
+        kind: "task_agent_run",
+        tasks: [{ id: "task-2", title: "Review deck", status: "In Progress" }],
+        childThreadId: "run-thread-2",
+        step: "reply",
+        agentId: "bot-2",
+        agentName: "Xu Guangqi",
+        direction: "incoming",
+        peerAgentId: "bot-1",
+        peerName: "PM Whale",
+        peerThreadId: "bot-thread-pm",
       },
     ] as const;
     for (const source of sources) {

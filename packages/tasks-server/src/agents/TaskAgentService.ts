@@ -550,7 +550,139 @@ const make = Effect.gen(function* () {
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const jobs = yield* Queue.bounded<ReconciliationJob>(RECONCILIATION_QUEUE_CAPACITY);
 
-  /** Records a non-waking "Messaged <Bot>" whisper in the source chat when a Bot task run starts. */
+  const clipTimelineSnippet = (raw: string | null | undefined, max = 240): string | undefined => {
+    if (!raw) return undefined;
+    const withoutResult = raw
+      .replace(/(?:~~~|```)task_agent_result\s*\n?[\s\S]*?(?:~~~|```)/g, "")
+      .replace(/(?:~~~|```)task_agent_result[\s\S]*$/m, "")
+      .replace(/<(?:evie_bot|bot_mention|thread_context|context)\b[^>]*>[\s\S]*?<\/(?:evie_bot|bot_mention|thread_context|context)>/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!withoutResult) return undefined;
+    return withoutResult.length > max ? `${withoutResult.slice(0, max - 1)}…` : withoutResult;
+  };
+
+  interface BotIdentityRow {
+    readonly agentId: string;
+    readonly threadId: ThreadId;
+    readonly name: string;
+  }
+
+  const findBotByAgentId = (agentId: string) =>
+    Option.isNone(sql)
+      ? Effect.succeed<BotIdentityRow | null>(null)
+      : sql.value<{
+          readonly agentId: string;
+          readonly threadId: string;
+          readonly name: string;
+        }>`SELECT b.agent_id AS "agentId", b.thread_id AS "threadId", a.name AS "name"
+           FROM bots b
+           JOIN task_agents a ON a.id = b.agent_id
+           WHERE b.agent_id = ${agentId}
+           LIMIT 1`.pipe(
+          Effect.map((rows) => {
+            const row = rows[0];
+            return row
+              ? {
+                  agentId: row.agentId,
+                  threadId: ThreadId.make(row.threadId),
+                  name: row.name,
+                }
+              : null;
+          }),
+          Effect.orElseSucceed(() => null),
+        );
+
+  const findBotByThreadOrRun = Effect.fn("TaskAgentService.findBotByThreadOrRun")(function* (
+    threadId: ThreadId | null,
+  ) {
+    if (threadId === null || Option.isNone(sql)) return null;
+    const directRows = yield* sql.value<{
+      readonly agentId: string;
+      readonly threadId: string;
+      readonly name: string;
+    }>`SELECT b.agent_id AS "agentId", b.thread_id AS "threadId", a.name AS "name"
+       FROM bots b
+       JOIN task_agents a ON a.id = b.agent_id
+       WHERE b.thread_id = ${threadId}
+       LIMIT 1`.pipe(Effect.orElseSucceed(() => []));
+    const direct = directRows[0];
+    if (direct !== undefined) {
+      return {
+        agentId: direct.agentId,
+        threadId: ThreadId.make(direct.threadId),
+        name: direct.name,
+        viaRunThread: false,
+      };
+    }
+    const run = yield* repository
+      .findLatestAgentRunByThreadId({ threadId })
+      .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()));
+    if (Option.isNone(run)) return null;
+    const bot = yield* findBotByAgentId(run.value.agentId);
+    return bot ? { ...bot, viaRunThread: true } : null;
+  });
+
+  const resolveTaskOriginPeer = Effect.fn("TaskAgentService.resolveTaskOriginPeer")(function* (
+    task: Task,
+    receiverAgentId: string,
+  ) {
+    const sourceThreadId = task.sourceThreadId;
+    const sourceRun =
+      sourceThreadId !== null
+        ? yield* repository
+            .findLatestAgentRunByThreadId({ threadId: sourceThreadId })
+            .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()))
+        : Option.none<TaskAgentRun>();
+    const sourceIsRunThread = Option.isSome(sourceRun);
+
+    let originBot = yield* findBotByThreadOrRun(sourceThreadId);
+    if (originBot === null && task.sourceRunId !== null) {
+      const parentRun = yield* repository
+        .getAgentRunById({ id: TaskAgentRunId.make(task.sourceRunId) })
+        .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()));
+      if (Option.isSome(parentRun)) {
+        const bot = yield* findBotByAgentId(parentRun.value.agentId);
+        if (bot !== null) originBot = { ...bot, viaRunThread: true };
+      }
+    }
+    if (originBot === null && task.rootThreadId !== null && task.rootThreadId !== sourceThreadId) {
+      originBot = yield* findBotByThreadOrRun(task.rootThreadId);
+    }
+
+    const isSelfTask = originBot !== null && originBot.agentId === receiverAgentId;
+    if (isSelfTask) {
+      return {
+        originBot: null,
+        sourceIsRunThread,
+        isSelfTask: true,
+        originThreadId: sourceThreadId,
+        originTitle: null as string | null,
+      };
+    }
+
+    let originTitle: string | null = originBot?.name ?? null;
+    if (originTitle === null && sourceThreadId !== null && !sourceIsRunThread) {
+      originTitle = yield* threads.getThreadRecords(sourceThreadId, []).pipe(
+        Effect.map(({ thread }) => (thread.deletedAt === null ? thread.title.trim() || null : null)),
+        Effect.orElseSucceed(() => null),
+      );
+    }
+
+    return {
+      originBot,
+      sourceIsRunThread,
+      isSelfTask: false,
+      originThreadId: originBot?.threadId ?? (sourceIsRunThread ? null : sourceThreadId),
+      originTitle,
+    };
+  });
+
+  /**
+   * Records non-waking timeline notices on BOTH the dispatching chat (including secondary
+   * delegations originating from a peer Bot's task-run thread) AND the receiving Bot's main chat
+   * so Bot-to-Bot work lives chronologically in both timelines instead of a pinned top banner.
+   */
   const recordBotDispatchNotice = Effect.fn("TaskAgentService.recordBotDispatchNotice")(
     function* (input: {
       readonly task: Task;
@@ -558,52 +690,208 @@ const make = Effect.gen(function* () {
       readonly runId: TaskAgentRunId;
       readonly runThreadId: ThreadId;
     }) {
-      const sourceThreadId = input.task.sourceThreadId;
-      if (sourceThreadId === null || sourceThreadId === input.runThreadId) return;
       if (Option.isNone(sql)) return;
+      const receiverBot = yield* findBotByAgentId(input.agent.id);
+      const origin = yield* resolveTaskOriginPeer(input.task, input.agent.id);
+      if (origin.isSelfTask) return;
 
-      const sourceRun = yield* repository.findLatestAgentRunByThreadId({
-        threadId: sourceThreadId,
-      });
-      if (Option.isSome(sourceRun)) return;
+      const taskSnapshot = [
+        {
+          id: input.task.id,
+          title: input.task.title,
+          status: input.task.status,
+        },
+      ];
+      const briefDetail = clipTimelineSnippet(
+        input.task.description.trim() || input.task.title,
+      );
 
-      const botRows = yield* sql.value<{
-        readonly agentId: string;
-        readonly threadId: string;
-      }>`SELECT agent_id AS "agentId", thread_id AS "threadId"
-         FROM bots
-         WHERE thread_id = ${sourceThreadId} OR agent_id = ${input.agent.id}`;
-      if (botRows.length === 0) return;
-      // Do not emit "Messaged <self>" when a Bot runs its own background task.
+      // 1. Outgoing timeline notice on the originating Bot or chat thread.
+      const outgoingTargetThreadId = origin.originBot?.threadId ?? (origin.sourceIsRunThread ? null : input.task.sourceThreadId);
+      const hasAnyBotParty = receiverBot !== null || origin.originBot !== null;
       if (
-        botRows.some((row) => row.threadId === sourceThreadId && row.agentId === input.agent.id)
+        hasAnyBotParty &&
+        outgoingTargetThreadId !== null &&
+        outgoingTargetThreadId !== input.runThreadId &&
+        outgoingTargetThreadId !== receiverBot?.threadId
       ) {
-        return;
+        yield* threads
+          .dispatch({
+            type: "thread.notification.record",
+            commandId: CommandId.make(`task-agent-dispatch:${input.runId}`),
+            threadId: outgoingTargetThreadId,
+            notification: {
+              source: {
+                kind: "task_agent_run",
+                step: "sent",
+                direction: "outgoing",
+                agentId: input.agent.id,
+                agentName: input.agent.name,
+                childThreadId: input.runThreadId,
+                tasks: taskSnapshot,
+              },
+              outcome: "updated",
+              summary: `Messaged ${input.agent.name}`,
+              ...(briefDetail !== undefined ? { detail: briefDetail } : {}),
+            },
+          })
+          .pipe(Effect.ignoreCause);
       }
 
-      yield* threads.dispatch({
-        type: "thread.notification.record",
-        commandId: CommandId.make(`task-agent-dispatch:${input.runId}`),
-        threadId: sourceThreadId,
-        notification: {
-          source: {
-            kind: "task_agent_run",
-            step: "sent",
-            agentId: input.agent.id,
-            agentName: input.agent.name,
-            childThreadId: input.runThreadId,
-            tasks: [
-              {
-                id: input.task.id,
-                title: input.task.title,
-                status: input.task.status,
+      // 2. Incoming timeline notice on the receiving Bot's permanent main chat.
+      if (receiverBot !== null && receiverBot.threadId !== input.runThreadId) {
+        const peerName = origin.originBot?.name ?? origin.originTitle ?? undefined;
+        const peerThreadId = origin.originBot?.threadId ?? origin.originThreadId ?? undefined;
+        yield* threads
+          .dispatch({
+            type: "thread.notification.record",
+            commandId: CommandId.make(`task-agent-incoming-start:${input.runId}`),
+            threadId: receiverBot.threadId,
+            notification: {
+              source: {
+                kind: "task_agent_run",
+                step: "sent",
+                direction: "incoming",
+                agentId: input.agent.id,
+                agentName: input.agent.name,
+                childThreadId: input.runThreadId,
+                tasks: taskSnapshot,
+                ...(origin.originBot !== null ? { peerAgentId: origin.originBot.agentId } : {}),
+                ...(peerName !== undefined ? { peerName } : {}),
+                ...(peerThreadId !== undefined ? { peerThreadId } : {}),
               },
-            ],
-          },
-          outcome: "updated",
-          summary: `Messaged ${input.agent.name}`,
+              outcome: "updated",
+              summary: peerName ? `Task from ${peerName}` : input.task.title,
+              ...(briefDetail !== undefined ? { detail: briefDetail } : {}),
+            },
+          })
+          .pipe(Effect.ignoreCause);
+      }
+    },
+    (effect) => Effect.ignoreCause(effect),
+  );
+
+  /**
+   * Records non-waking completion timeline notices on the receiving Bot's main chat (and on the
+   * originating Bot's main chat when the task was delegated from a background task-run thread
+   * that `TaskSourceWake` does not wake).
+   */
+  const recordBotCompletionNotice = Effect.fn("TaskAgentService.recordBotCompletionNotice")(
+    function* (input: {
+      readonly runId: TaskAgentRunId;
+      readonly taskId: Task["id"];
+      readonly runThreadId: ThreadId;
+      readonly status: string;
+      readonly outputText?: string | null | undefined;
+    }) {
+      if (Option.isNone(sql)) return;
+      const runOption = yield* repository
+        .getAgentRunById({ id: input.runId })
+        .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()));
+      if (Option.isNone(runOption)) return;
+      const run = runOption.value;
+      const taskOption = yield* repository
+        .getById({ id: input.taskId })
+        .pipe(Effect.orElseSucceed(() => Option.none<Task>()));
+      if (Option.isNone(taskOption)) return;
+      const task = taskOption.value;
+
+      const receiverBot = yield* findBotByAgentId(run.agentId);
+      const agentOption = yield* repository
+        .getAgentById({ id: run.agentId })
+        .pipe(Effect.orElseSucceed(() => Option.none<TaskAgent>()));
+      const receiverName = receiverBot?.name ?? Option.getOrNull(agentOption)?.name ?? "Bot";
+      const origin = yield* resolveTaskOriginPeer(task, run.agentId);
+      if (origin.isSelfTask) return;
+
+      const outcome: "completed" | "failed" | "cancelled" =
+        input.status === "completed"
+          ? "completed"
+          : input.status === "failed" || input.status === "blocked"
+            ? "failed"
+            : "cancelled";
+      const replyDetail = clipTimelineSnippet(
+        input.outputText ?? task.output ?? undefined,
+      );
+      const taskSnapshot = [
+        {
+          id: task.id,
+          title: task.title,
+          status: task.status,
         },
-      });
+      ];
+
+      // 1. Incoming completion notice on the receiving Bot's main chat.
+      if (receiverBot !== null && receiverBot.threadId !== input.runThreadId) {
+        const peerName = origin.originBot?.name ?? origin.originTitle ?? undefined;
+        const peerThreadId = origin.originBot?.threadId ?? origin.originThreadId ?? undefined;
+        yield* threads
+          .dispatch({
+            type: "thread.notification.record",
+            commandId: CommandId.make(`task-agent-incoming-end:${input.runId}`),
+            threadId: receiverBot.threadId,
+            notification: {
+              source: {
+                kind: "task_agent_run",
+                step: "reply",
+                direction: "incoming",
+                agentId: run.agentId,
+                agentName: receiverName,
+                childThreadId: input.runThreadId,
+                tasks: taskSnapshot,
+                ...(origin.originBot !== null ? { peerAgentId: origin.originBot.agentId } : {}),
+                ...(peerName !== undefined ? { peerName } : {}),
+                ...(peerThreadId !== undefined ? { peerThreadId } : {}),
+              },
+              outcome,
+              summary: peerName
+                ? outcome === "completed"
+                  ? `Replied to ${peerName}`
+                  : outcome === "failed"
+                    ? `Blocked on ${peerName}`
+                    : `Stopped task from ${peerName}`
+                : task.title,
+              ...(replyDetail !== undefined ? { detail: replyDetail } : {}),
+            },
+          })
+          .pipe(Effect.ignoreCause);
+      }
+
+      // 2. Outgoing completion notice on the originating Bot's main chat when the source was a
+      //    background run thread (which TaskSourceWake skips waking directly).
+      if (
+        origin.sourceIsRunThread &&
+        origin.originBot !== null &&
+        origin.originBot.threadId !== input.runThreadId &&
+        origin.originBot.threadId !== receiverBot?.threadId
+      ) {
+        yield* threads
+          .dispatch({
+            type: "thread.notification.record",
+            commandId: CommandId.make(`task-agent-outgoing-end:${input.runId}`),
+            threadId: origin.originBot.threadId,
+            notification: {
+              source: {
+                kind: "task_agent_run",
+                step: "reply",
+                direction: "outgoing",
+                agentId: run.agentId,
+                agentName: receiverName,
+                childThreadId: input.runThreadId,
+                tasks: taskSnapshot,
+              },
+              outcome,
+              summary:
+                outcome === "completed"
+                  ? `${receiverName} replied`
+                  : outcome === "failed"
+                    ? `${receiverName} blocked`
+                    : `${receiverName} stopped`,
+              ...(replyDetail !== undefined ? { detail: replyDetail } : {}),
+            },
+          })
+          .pipe(Effect.ignoreCause);
+      }
     },
     (effect) => Effect.ignoreCause(effect),
   );
@@ -850,6 +1138,15 @@ const make = Effect.gen(function* () {
         finalized
           ? unmarkReadOnlyThread(input.run.threadId).pipe(
               Effect.andThen(releaseEndedRunSessions(input.run.threadId)),
+              Effect.andThen(
+                recordBotCompletionNotice({
+                  runId: input.run.id,
+                  taskId: input.run.taskId,
+                  runThreadId: input.run.threadId,
+                  status: input.status,
+                  outputText: input.taskOutput,
+                }),
+              ),
             )
           : Effect.void,
       ),
@@ -1104,6 +1401,16 @@ const make = Effect.gen(function* () {
               }))
             ) {
               lastBackgroundHoldAtMs.delete(run.id);
+              const endedRun = yield* repository
+                .getAgentRunById({ id: run.id })
+                .pipe(Effect.orElseSucceed(() => Option.none<TaskAgentRun>()));
+              yield* recordBotCompletionNotice({
+                runId: run.id,
+                taskId: run.taskId,
+                runThreadId: run.threadId,
+                status: Option.isSome(endedRun) ? endedRun.value.status : "completed",
+                outputText: message.text,
+              });
               return;
             }
             const shell = yield* threads

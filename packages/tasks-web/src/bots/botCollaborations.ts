@@ -319,8 +319,20 @@ export function buildBotCollaborations(
       task.latestRun !== undefined &&
       task.latestRun.completedAt === null;
     if (isAssignedToCurrentBot && (fromAnotherOrigin || isLiveStandaloneRun)) {
+      const directOriginBot =
+        originThreadId !== null
+          ? (botsByThreadId.get(originThreadId) ?? runThreadToBot.get(originThreadId) ?? null)
+          : null;
+      const rootThreadId = task.rootThreadId ?? null;
+      const rootOriginBot =
+        directOriginBot === null && rootThreadId !== null && rootThreadId !== originThreadId
+          ? (botsByThreadId.get(rootThreadId) ?? runThreadToBot.get(rootThreadId) ?? null)
+          : null;
+      const candidateOrigin = directOriginBot ?? rootOriginBot;
       const originBot =
-        originThreadId !== null ? (botsByThreadId.get(originThreadId) ?? null) : null;
+        candidateOrigin !== null && candidateOrigin.agent.id !== input.currentBot.agent.id
+          ? candidateOrigin
+          : null;
       // Never fall back to originBot.threadId or originThreadId for an unstarted task: doing so
       // opens the PM's permanent main chat with the user inside the receiver Bot's overlay!
       const targetThreadId = task.latestRun?.threadId ?? null;
@@ -343,7 +355,7 @@ export function buildBotCollaborations(
         direction: "incoming",
         status: blockedReason ? "failed" : status,
         peerBot: originBot,
-        peerName: originBot?.agent.name ?? input.currentBot.agent.name,
+        peerName: originBot?.agent.name ?? resolve(msg("Background task")),
         title: task.title,
         sentPreview: trimSnippet(task.description),
         replyPreview: trimSnippet(task.output),

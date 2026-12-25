@@ -8,6 +8,7 @@ import { msg } from "gt-react";
 import {
   defineExperimentalWebFeature,
   type ExperimentalWebNotificationCardProps,
+  type ExperimentalWebPeerExchangeCardProps,
   type ExperimentalWebSubagentAvatarProps,
   type ExperimentalWebSubagentCardProps,
   type ExperimentalWebSubagentFooterProps,
@@ -74,6 +75,34 @@ function BotCollaborationStripSlot(props: ExperimentalWebThreadAccessoryProps) {
   return (
     <Suspense fallback={null}>
       <LazyBotCollaborationStrip {...props} />
+    </Suspense>
+  );
+}
+
+const LazyBotTimelineLiveFooter = lazy(() =>
+  import("./bots/BotCollaborationStrip.tsx").then((module) => ({
+    default: module.BotTimelineLiveFooter,
+  })),
+);
+
+function BotTimelineLiveFooterSlot(props: ExperimentalWebThreadAccessoryProps) {
+  return (
+    <Suspense fallback={null}>
+      <LazyBotTimelineLiveFooter {...props} />
+    </Suspense>
+  );
+}
+
+const LazyBotPeerExchangeCard = lazy(() =>
+  import("./bots/BotPeerExchangeCard.tsx").then((module) => ({
+    default: module.BotPeerExchangeCard,
+  })),
+);
+
+function BotPeerExchangeCardSlot(props: ExperimentalWebPeerExchangeCardProps) {
+  return (
+    <Suspense fallback={null}>
+      <LazyBotPeerExchangeCard {...props} />
     </Suspense>
   );
 }
@@ -164,6 +193,8 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   rpcGroups: [TasksWebRpcGroup],
   chatHeaderAccessory: ChatHeaderRunCounts,
   chatSubheader: BotCollaborationStripSlot,
+  timelineFooter: BotTimelineLiveFooterSlot,
+  peerExchangeCard: BotPeerExchangeCardSlot,
   threadActions: (thread) => botMenu?.botThreadActions(thread) ?? [],
   composerRecipients: (context) => botRecipients?.botComposerRecipients(context) ?? [],
   subscribeComposerRecipients: subscribeBotRecipients,

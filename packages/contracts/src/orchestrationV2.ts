@@ -1775,6 +1775,14 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       agentId: Schema.optional(TrimmedNonEmptyString),
       /** Executing agent display name, when known at notification time. */
       agentName: Schema.optional(TrimmedNonEmptyString),
+      /** Outgoing (dispatched from this chat) vs incoming (received by this Bot's chat). */
+      direction: Schema.optional(Schema.Literals(["outgoing", "incoming"])),
+      /** Counterparty Bot agent id for incoming timeline records (who dispatched the task). */
+      peerAgentId: Schema.optional(TrimmedNonEmptyString),
+      /** Counterparty display name for incoming timeline records (Bot name or origin chat title). */
+      peerName: Schema.optional(TrimmedNonEmptyString),
+      /** Counterparty chat thread id for incoming timeline records. */
+      peerThreadId: Schema.optional(ThreadId),
     }),
     Schema.Struct({
       kind: Schema.Literal("system"),
