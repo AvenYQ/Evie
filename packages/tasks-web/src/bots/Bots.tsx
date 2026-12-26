@@ -94,9 +94,6 @@ import {
 } from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
 import { openCommandPalette } from "../../../../apps/web/src/commandPaletteBus.ts";
 import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
-import { useTasksWebAccess, useTasksWebAccessRevision } from "../environmentApi.ts";
-import { useSidebarComputerScope } from "../../../../apps/web/src/sidebarComputers/sidebarComputerSelection.ts";
-import { filterIdsToComputerScope } from "../../../../apps/web/src/sidebarComputers/sidebarComputers.logic.ts";
 import { useComputerName } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { BotAvatar, resetBotAvatarProximityForTests } from "./avatar/BotAvatar.tsx";
 import {
@@ -137,8 +134,6 @@ import {
   botPage,
   botsChanged,
   errorReason,
-  readBotsUnsupported,
-  readShownBots,
   resetBotsStoreForTests,
   useBots,
   useBotSectionLists,
@@ -352,10 +347,11 @@ function formatBotStatusDetail(
 function useBotLists() {
   const connected = useConnectedEnvironmentIds();
   const primary = usePrimaryEnvironmentId();
-  const computerScope = useSidebarComputerScope();
-  const environmentIds = filterIdsToComputerScope(
-    [...new Set([...(primary ? [primary] : []), ...connected])],
-    computerScope,
+  // Always load across all connected computers so switching projects across MacBook/Mac mini
+  // never collapses or jumps the Bots section.
+  const environmentIds = useMemo(
+    () => [...new Set([...(primary ? [primary] : []), ...connected])],
+    [connected, primary],
   );
   const lists = useBotSectionLists(environmentIds);
   const remembered = useRememberedBotChatKeys(environmentIds);
@@ -421,11 +417,6 @@ function useBotsSectionOpen() {
 
 export function SidebarBots() {
   const { lists, rememberedCount } = useBotLists();
-  const computerScope = useSidebarComputerScope();
-  const selected = computerScope === null ? null : ([...computerScope][0] ?? null);
-  if (selected !== null && !lists.some((list) => list.environmentId === selected)) {
-    return <UnavailableComputerBots environmentId={selected} />;
-  }
   if (lists.length > 0) return <BotsSection lists={lists} />;
   return rememberedCount === null ? null : <LoadingBotsSection rows={rememberedCount} />;
 }
@@ -500,63 +491,82 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
   );
 }
 
-function UnavailableComputerBots({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const connected = useConnectedEnvironmentIds().includes(environmentId);
-  const access = useTasksWebAccess(environmentId);
-  useTasksWebAccessRevision();
+const BOT_DEVICE_OPEN_STORAGE_KEY = "evie:sidebar:bot-devices-open";
+
+function readBotDevicesOpen(): Record<string, boolean> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(BOT_DEVICE_OPEN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+function writeBotDeviceOpen(environmentId: EnvironmentId, open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    const next = { ...readBotDevicesOpen(), [environmentId]: open };
+    window.localStorage.setItem(BOT_DEVICE_OPEN_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function BotDeviceTag({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const name = useComputerName(environmentId);
-  const [order] = useBotOrder();
-  const unsupported =
-    connected && (readBotsUnsupported(environmentId) || access.availability === "unavailable");
-  if (connected && !unsupported) return null;
-  const lastBots = connected
-    ? []
-    : orderBots(
-        (readShownBots(environmentId) ?? []).map((bot) => ({ environmentId, bot })),
-        order,
-      ).map(({ bot }) => bot);
-  if (!connected && lastBots.length === 0) return null;
+  if (!name) return null;
   return (
-    <div data-testid="sidebar-bots-container" className="flex flex-col gap-0">
-      <div
-        data-testid="sidebar-bots-header"
-        data-weft-section="sidebar-bots-header"
-        className="group/sidebar-section relative flex h-7 items-center"
+    <span
+      data-testid="sidebar-bots-device-tag"
+      className="min-w-0 truncate text-[11px] font-normal text-sidebar-muted-foreground"
+    >
+      {name}
+    </span>
+  );
+}
+
+function BotsDeviceSubSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly isFirst: boolean;
+  readonly children: ReactNode;
+}) {
+  const name = useComputerName(props.environmentId) ?? String(props.environmentId);
+  const [expanded, setExpanded] = useState<boolean>(
+    () => readBotDevicesOpen()[props.environmentId] ?? true,
+  );
+
+  const toggle = () => {
+    const next = !expanded;
+    writeBotDeviceOpen(props.environmentId, next);
+    setExpanded(next);
+  };
+
+  return (
+    <div
+      data-testid={`sidebar-bots-device-section-${props.environmentId}`}
+      className={cn("flex flex-col gap-0.5", !props.isFirst && "mt-1.5")}
+    >
+      <button
+        type="button"
+        aria-expanded={expanded}
+        data-testid={`sidebar-bots-device-toggle-${props.environmentId}`}
+        onClick={toggle}
+        className="group/bot-device flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-left text-[11px] font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover/65 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-sm font-semibold text-sidebar-foreground">
-          <BotIcon
-            aria-hidden
-            className="size-4 shrink-0 text-sidebar-muted-foreground"
-            strokeWidth={1.75}
-          />
-          <span data-sidebar-section-label="" className="min-w-0 truncate">
-            {gt`Bots`}
-          </span>
-        </div>
-      </div>
-      {connected ? (
-        <div
-          data-computer-bots="unsupported"
-          className="px-3 py-1 text-xs text-sidebar-muted-foreground"
-        >
-          {name
-            ? gt`Bots need a newer Evie on ${{ name }}.`
-            : gt`Bots need a newer Evie on this computer.`}
-        </div>
-      ) : (
-        lastBots.map((bot) => (
-          <div
-            key={bot.agent.id}
-            data-computer-bots="offline"
-            aria-disabled
-            className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm text-sidebar-foreground opacity-55"
-          >
-            <BotAvatar botId={bot.agent.id} appearance={bot.appearance} size={24} />
-            <span className="min-w-0 flex-1 truncate">{bot.agent.name}</span>
-          </div>
-        ))
-      )}
+        <ChevronRightIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 opacity-70 transition-transform duration-150",
+            expanded && "rotate-90",
+          )}
+        />
+        <span className="truncate">{name}</span>
+      </button>
+      {expanded ? props.children : null}
     </div>
   );
 }
@@ -580,7 +590,18 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   const compact = useSidebarCompact();
   const shown = orderBots(useShownBots(lists), order);
   const createOn = lists[0]!.environmentId;
+  const preferredRoomEnvId = useMemo(() => {
+    const withMultiple = lists.find((list) => list.bots.length >= 2);
+    if (withMultiple) return withMultiple.environmentId;
+    const withAny = lists.find((list) => list.bots.length > 0);
+    return withAny?.environmentId ?? createOn;
+  }, [createOn, lists]);
   const canWrite = useExperimentalFeatureRpcPermission(createOn, BOTS_RPC_METHODS.save);
+  const canWriteRoom = useExperimentalFeatureRpcPermission(
+    preferredRoomEnvId,
+    BOTS_RPC_METHODS.save,
+  );
+  const canWriteAny = canWrite || canWriteRoom;
   const navigate = useNavigate();
   const isActive = useIsBotActive();
   const activeRoomLocation = useLocation({
@@ -635,8 +656,8 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     });
   };
 
-  const createRoom = (environmentId: EnvironmentId = createOn) => {
-    if (!canWrite) return;
+  const createRoom = (environmentId: EnvironmentId = preferredRoomEnvId) => {
+    if (!canWriteAny) return;
     void navigate({
       to: "/$",
       params: { _splat: "rooms" },
@@ -686,6 +707,16 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     setCreatingGroup({ pendingBotKey });
   };
 
+  const nonEmptyDeviceEnvs = useMemo(() => {
+    const out: EnvironmentId[] = [];
+    for (const { environmentId } of lists) {
+      const hasBots = shown.some((entry) => entry.environmentId === environmentId);
+      const hasRooms = sidebarRooms.some((entry) => entry.environmentId === environmentId);
+      if (hasBots || hasRooms) out.push(environmentId);
+    }
+    return out;
+  }, [lists, shown, sidebarRooms]);
+
   if (compact) {
     return (
       <CompactBotsRail
@@ -696,7 +727,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
         organization={organization}
         isActive={isActive}
         isRoomActive={isRoomActive}
-        canWrite={canWrite}
+        canWrite={canWriteAny}
         onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
         onOpenRoom={(entry) => openRoom(entry.environmentId, entry.room.id)}
         onToggleRoomPause={toggleRoomPause}
@@ -705,22 +736,108 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           void navigate(botPage(environmentId, { bot: bot.agent.id }));
         }}
         onCreate={create}
-        onCreateRoom={() => createRoom(createOn)}
+        onCreateRoom={() => createRoom(preferredRoomEnvId)}
         onStartCreateGroup={startCreateGroup}
       />
     );
   }
 
+  const multiActiveDevices = nonEmptyDeviceEnvs.length >= 2;
+  const soleActiveDeviceEnvId =
+    lists.length > 1 && nonEmptyDeviceEnvs.length === 1 ? nonEmptyDeviceEnvs[0]! : null;
+
   const hasAnyBots = shown.length > 0;
-  const hasKnownBots = hasAnyBots || lists.some((list) => list.bots.length > 0);
-  const hasSecondaryList =
-    partitioned.groups.length > 0 || partitioned.ungrouped.length > 0 || creatingGroup !== null;
+  const hasKnownBots =
+    hasAnyBots || sidebarRooms.length > 0 || lists.some((list) => list.bots.length > 0);
+
+  const renderDeviceContent = (
+    deviceEntries: ReadonlyArray<PlacedBotEntry>,
+    deviceRooms: ReadonlyArray<SidebarBotRoomEntry>,
+  ) => {
+    const devicePartitioned = partitionBots(
+      deviceEntries,
+      (entry) => botOrderKey(entry.environmentId, entry.bot),
+      organization,
+    );
+    const hasDeviceBody =
+      deviceRooms.length > 0 ||
+      devicePartitioned.groups.length > 0 ||
+      devicePartitioned.ungrouped.length > 0;
+
+    return (
+      <div className="flex flex-col gap-1">
+        {devicePartitioned.pinned.length > 0 ? (
+          <PinnedBotsStage
+            entries={devicePartitioned.pinned}
+            organization={organization}
+            isActive={isActive}
+            onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+            onSettings={(environmentId, bot) => {
+              void navigate(botPage(environmentId, { bot: bot.agent.id }));
+            }}
+            onStartCreateGroup={startCreateGroup}
+          />
+        ) : null}
+
+        {devicePartitioned.pinned.length > 0 && hasDeviceBody ? (
+          <div aria-hidden className="mx-3 h-px bg-sidebar-border/50" />
+        ) : null}
+
+        {devicePartitioned.groups.map(({ group, items }) => (
+          <BotGroupBlock
+            key={group.id}
+            group={group}
+            entries={items}
+            organization={organization}
+            isActive={isActive}
+            onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+            onSettings={(environmentId, bot) => {
+              void navigate(botPage(environmentId, { bot: bot.agent.id }));
+            }}
+            onStartCreateGroup={startCreateGroup}
+          />
+        ))}
+
+        {deviceRooms.length > 0 || devicePartitioned.ungrouped.length > 0 ? (
+          <ul data-testid="sidebar-bot-rooms-and-list" className="flex flex-col gap-0.5">
+            {deviceRooms.map((entry) => (
+              <SidebarBotRoomRow
+                key={`${entry.environmentId}:${entry.room.id}`}
+                environmentId={entry.environmentId}
+                room={entry.room}
+                botById={botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
+                active={isRoomActive(entry)}
+                onOpen={() => openRoom(entry.environmentId, entry.room.id)}
+                onCreateRoom={() => createRoom(entry.environmentId)}
+                onTogglePause={() => toggleRoomPause(entry)}
+                onArchive={() => archiveRoom(entry)}
+              />
+            ))}
+            {devicePartitioned.ungrouped.map(({ environmentId, bot }) => (
+              <BotRow
+                key={botOrderKey(environmentId, bot)}
+                environmentId={environmentId}
+                bot={bot}
+                active={isActive(environmentId, bot)}
+                organization={organization}
+                onOpen={() => openBotChat(navigate, environmentId, bot)}
+                onSettings={() => {
+                  void navigate(botPage(environmentId, { bot: bot.agent.id }));
+                }}
+                onStartCreateGroup={startCreateGroup}
+              />
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <div
       data-testid="sidebar-bots-container"
       data-evie-bots-section=""
-      className="flex flex-col gap-0"
+      className="flex w-full flex-col gap-0"
     >
       <div
         data-testid="sidebar-bots-header"
@@ -742,16 +859,17 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             }
             toggle();
           }}
-          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg ps-2 pe-9 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg ps-2 pe-1 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <BotIcon
             aria-hidden
             className="size-4 shrink-0 text-sidebar-muted-foreground transition-colors group-hover/sidebar-section:text-sidebar-foreground"
             strokeWidth={1.75}
           />
-          <span data-sidebar-section-label="" className="min-w-0 truncate">
+          <span data-sidebar-section-label="" className="shrink-0 truncate">
             {gt`Bots`}
           </span>
+          {soleActiveDeviceEnvId ? <BotDeviceTag environmentId={soleActiveDeviceEnvId} /> : null}
           {hasKnownBots ? (
             <ChevronDownIcon
               aria-hidden
@@ -765,84 +883,64 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             />
           ) : null}
         </button>
-        <SidebarRowTrail
-          groupName="sidebar-section"
-          secondaryAction={
-            open && hasAnyBots ? (
-              <div className="flex items-center gap-0.5">
-                <SidebarHeaderIconButton
-                  data-testid="sidebar-bots-new-room-button"
-                  label={zhEn(isZh, "新建群聊", "New Bot Room")}
-                  className="size-6"
-                  disabled={!canWrite}
-                  onClick={() => createRoom(createOn)}
-                >
-                  <MessageSquarePlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
-                </SidebarHeaderIconButton>
-                <SidebarHeaderIconButton
-                  data-testid="sidebar-bots-new-group-button"
-                  label={gt`New group`}
-                  className="size-6"
+
+        {/* Always-visible `+` menu so New Room & New Bot are immediately discoverable without hovering */}
+        <Menu>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-testid="sidebar-bots-new-button"
+                      data-track="bots.create"
+                      aria-label={zhEn(isZh, "新建群聊或 Bot", "New Room or Bot")}
+                      disabled={!canWriteAny}
+                      className="mr-1.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                    />
+                  }
+                />
+              }
+            >
+              <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.9} />
+            </TooltipTrigger>
+            <TooltipPopup side="right">
+              {zhEn(isZh, "新建群聊或 Bot", "New Room or Bot")}
+            </TooltipPopup>
+          </Tooltip>
+          <MenuPopup align="end" sideOffset={4}>
+            <MenuItem
+              data-testid="sidebar-bots-menu-new-room"
+              disabled={!canWriteRoom}
+              onClick={() => createRoom(preferredRoomEnvId)}
+            >
+              <MessageSquarePlusIcon />
+              {zhEn(isZh, "新建群聊", "New Bot Room")}
+            </MenuItem>
+            <MenuItem data-testid="sidebar-bots-menu-new-bot" disabled={!canWrite} onClick={create}>
+              <BotIcon />
+              {gt`New bot`}
+            </MenuItem>
+            {open && hasAnyBots ? (
+              <>
+                <MenuSeparator />
+                <MenuItem
+                  data-testid="sidebar-bots-menu-new-group"
                   onClick={() => startCreateGroup(null)}
                 >
-                  <FolderPlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
-                </SidebarHeaderIconButton>
-              </div>
-            ) : null
-          }
-          action={
-            <SidebarHeaderIconButton
-              data-testid="sidebar-bots-new-button"
-              data-track="bots.create"
-              label={gt`New bot`}
-              className="size-6"
-              disabled={!canWrite}
-              onClick={create}
-            >
-              <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
-            </SidebarHeaderIconButton>
-          }
-        />
+                  <FolderPlusIcon />
+                  {gt`New group`}
+                </MenuItem>
+              </>
+            ) : null}
+          </MenuPopup>
+        </Menu>
       </div>
 
       {hasKnownBots ? (
         <BotsDisclosureBody open={open}>
-          <div className="flex flex-col gap-1.5 pt-0.5">
-            {partitioned.pinned.length > 0 ? (
-              <PinnedBotsStage
-                entries={partitioned.pinned}
-                organization={organization}
-                isActive={isActive}
-                onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
-                onSettings={(environmentId, bot) => {
-                  void navigate(botPage(environmentId, { bot: bot.agent.id }));
-                }}
-                onStartCreateGroup={startCreateGroup}
-              />
-            ) : null}
-
-            {partitioned.pinned.length > 0 && (hasSecondaryList || sidebarRooms.length > 0) ? (
-              <div aria-hidden className="mx-3 h-px bg-sidebar-border/50" />
-            ) : null}
-
-            {sidebarRooms.length > 0 ? (
-              <ul data-testid="sidebar-bot-rooms-list" className="flex flex-col gap-0.5">
-                {sidebarRooms.map((entry) => (
-                  <SidebarBotRoomRow
-                    key={`${entry.environmentId}:${entry.room.id}`}
-                    environmentId={entry.environmentId}
-                    room={entry.room}
-                    botById={botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
-                    active={isRoomActive(entry)}
-                    onOpen={() => openRoom(entry.environmentId, entry.room.id)}
-                    onCreateRoom={() => createRoom(entry.environmentId)}
-                    onTogglePause={() => toggleRoomPause(entry)}
-                    onArchive={() => archiveRoom(entry)}
-                  />
-                ))}
-              </ul>
-            ) : null}
-
+          <div className="flex flex-col gap-1 pt-0.5">
             {creatingGroup !== null ? (
               <div
                 data-testid="sidebar-bots-create-group-row"
@@ -875,41 +973,20 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
               </div>
             ) : null}
 
-            {partitioned.groups.map(({ group, items }) => (
-              <BotGroupBlock
-                key={group.id}
-                group={group}
-                entries={items}
-                organization={organization}
-                isActive={isActive}
-                onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
-                onSettings={(environmentId, bot) => {
-                  void navigate(botPage(environmentId, { bot: bot.agent.id }));
-                }}
-                onStartCreateGroup={startCreateGroup}
-              />
-            ))}
+            {multiActiveDevices
+              ? nonEmptyDeviceEnvs.map((envId, idx) => (
+                  <BotsDeviceSubSection key={envId} environmentId={envId} isFirst={idx === 0}>
+                    {renderDeviceContent(
+                      shown.filter((entry) => entry.environmentId === envId),
+                      sidebarRooms.filter((entry) => entry.environmentId === envId),
+                    )}
+                  </BotsDeviceSubSection>
+                ))
+              : renderDeviceContent(shown, sidebarRooms)}
 
-            {partitioned.ungrouped.length > 0 ? (
-              <ul className="flex flex-col gap-0.5">
-                {partitioned.ungrouped.map(({ environmentId, bot }) => (
-                  <BotRow
-                    key={botOrderKey(environmentId, bot)}
-                    environmentId={environmentId}
-                    bot={bot}
-                    active={isActive(environmentId, bot)}
-                    organization={organization}
-                    onOpen={() => openBotChat(navigate, environmentId, bot)}
-                    onSettings={() => {
-                      void navigate(botPage(environmentId, { bot: bot.agent.id }));
-                    }}
-                    onStartCreateGroup={startCreateGroup}
-                  />
-                ))}
-              </ul>
-            ) : null}
-
-            {shown.length === 0 && lists.some((list) => list.bots.length > 0) ? (
+            {shown.length === 0 &&
+            sidebarRooms.length === 0 &&
+            lists.some((list) => list.bots.length > 0) ? (
               <div className="px-3 py-1.5 text-xs text-sidebar-muted-foreground">
                 {gt`No bots in this project`}
               </div>

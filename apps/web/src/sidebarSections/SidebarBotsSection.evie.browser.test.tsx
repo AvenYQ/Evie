@@ -168,9 +168,22 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(rowAvatar?.dataset.avatarEngine).toBe("grok");
     expect(Number.parseInt(rowAvatar?.style.width ?? "0", 10)).toBeLessThan(40);
 
+    // Always-visible `+` menu exposes New Room, New Bot, and New Group without hover hide-and-seek.
+    const plusBtn = screen.getByTestId("sidebar-bots-new-button");
+    await expect.element(plusBtn).toBeVisible();
+    await act(() => {
+      (plusBtn.element() as HTMLButtonElement).click();
+    });
+    await expect.element(screen.getByTestId("sidebar-bots-menu-new-room")).toBeVisible();
+    await expect.element(screen.getByTestId("sidebar-bots-menu-new-bot")).toBeVisible();
+    await expect.element(screen.getByTestId("sidebar-bots-menu-new-group")).toBeVisible();
+    // Dismiss menu before testing collapse
+    await act(() => {
+      (plusBtn.element() as HTMLButtonElement).click();
+    });
+
     // Collapsing Bots section removes real body, group rows, and group-level header actions synchronously
     // while animating the smooth iOS curtain, and persists `feature:bots`.
-    await expect.element(screen.getByTestId("sidebar-bots-new-group-button")).toBeVisible();
     const toggle = screen.getByTestId("sidebar-bots-toggle");
     await act(() => {
       (toggle.element() as HTMLButtonElement).click();
@@ -183,9 +196,6 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(curtainHost.getAnimations().length).toBeGreaterThan(0);
     expect(screen.container.querySelector('[data-testid="sidebar-bot-group"]')).toBeNull();
     expect(screen.container.querySelector('[data-testid="sidebar-bot-row"]')).toBeNull();
-    expect(
-      screen.container.querySelector('[data-testid="sidebar-bots-new-group-button"]'),
-    ).toBeNull();
     expect(
       header.element().querySelector('[data-testid*="group"]'),
       "RFP-07: collapsed Bots header must not expose sub-group action buttons",

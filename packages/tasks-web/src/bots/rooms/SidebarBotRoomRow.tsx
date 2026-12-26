@@ -25,7 +25,7 @@ import {
 } from "../../../../../apps/web/src/sidebarThreadRow/SidebarRowContextMenu.ts";
 import { textDirection } from "../../../../../apps/web/src/textDirection.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
-import { BotRoomAvatarCluster } from "./BotRoomAvatarCluster.tsx";
+import { BotRoomSidebarTile } from "./BotRoomAvatarCluster.tsx";
 
 export function SidebarBotRoomRow({
   room,
@@ -71,21 +71,13 @@ export function SidebarBotRoomRow({
       )}
     >
       <div className="relative flex size-[26px] shrink-0 items-center justify-center">
-        {room.members.length > 0 ? (
-          <BotRoomAvatarCluster
-            members={room.members}
-            botById={botById}
-            thinkingBotIds={isDiscussing ? room.runtime.thinkingBotIds : []}
-            size={14}
-            maxVisible={2}
-          />
-        ) : (
-          <MessagesSquareIcon
-            aria-hidden
-            className="size-4 text-sidebar-muted-foreground"
-            strokeWidth={1.75}
-          />
-        )}
+        <BotRoomSidebarTile
+          members={room.members}
+          botById={botById}
+          thinkingBotIds={isDiscussing ? room.runtime.thinkingBotIds : []}
+          size={26}
+          active={active}
+        />
       </div>
 
       <div className="flex h-6 min-w-0 flex-1 items-center gap-2">
@@ -110,11 +102,7 @@ export function SidebarBotRoomRow({
           <span className="ml-auto shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.25 text-[10px] font-medium text-amber-700 dark:text-amber-300">
             {zhEn(isZh, "静音", "Paused")}
           </span>
-        ) : (
-          <span className="ml-auto shrink-0 text-[11px] tabular-nums text-sidebar-muted-foreground/75">
-            {room.members.length}
-          </span>
-        )}
+        ) : null}
       </div>
     </div>
   );
@@ -184,12 +172,12 @@ export function CompactBotRoomRailItem({
           : "hover:bg-sidebar-row-hover/85",
       )}
     >
-      <BotRoomAvatarCluster
+      <BotRoomSidebarTile
         members={room.members}
         botById={botById}
         thinkingBotIds={isDiscussing ? room.runtime.thinkingBotIds : []}
-        size={15}
-        maxVisible={2}
+        size={28}
+        active={active}
       />
       {isDiscussing ? (
         <span

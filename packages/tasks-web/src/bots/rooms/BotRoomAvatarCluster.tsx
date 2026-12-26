@@ -1,4 +1,5 @@
 import type { Bot, BotRoomMemberView, TaskAgentId } from "@t3tools/tasks-contracts/v1";
+import { MessagesSquareIcon } from "lucide-react";
 
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
@@ -14,7 +15,7 @@ export interface BotRoomAvatarClusterProps {
 }
 
 /**
- * Overlapping multi-Bot avatar cluster styled after GrokBot / iMessage group chat icons.
+ * Horizontal overlapping avatar cluster for wide header pills and room cards.
  * Active speakers quietly animate (`live`) while idle clusters stay on zero-GPU static sprites.
  */
 export function BotRoomAvatarCluster({
@@ -68,5 +69,98 @@ export function BotRoomAvatarCluster({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * Strictly bounded `size × size` (default 26×26) iMessage / WeChat-style group collage tile so
+ * sidebar group chat rows align pixel-for-pixel with single-Bot 26×26 avatar rows (zero `+1` overflow).
+ */
+export function BotRoomSidebarTile({
+  members,
+  botById,
+  thinkingBotIds = [],
+  size = 26,
+  active = false,
+  className,
+}: {
+  readonly members: ReadonlyArray<BotRoomMemberView>;
+  readonly botById: ReadonlyMap<string, Bot>;
+  readonly thinkingBotIds?: ReadonlyArray<TaskAgentId> | undefined;
+  readonly size?: number | undefined;
+  readonly active?: boolean | undefined;
+  readonly className?: string | undefined;
+}) {
+  const thinkingSet = new Set<string>(thinkingBotIds);
+  const isDiscussing = thinkingSet.size > 0;
+  const shown = members.slice(0, 4);
+
+  const renderMember = (member: BotRoomMemberView, avatarSize: number) => {
+    const bot = botById.get(member.botId);
+    const isThinking = thinkingSet.has(member.botId);
+    return (
+      <BotAvatar
+        botId={member.botId}
+        appearance={bot?.appearance}
+        size={avatarSize}
+        state={isThinking ? "thinking" : "idle"}
+        live={isThinking}
+      />
+    );
+  };
+
+  return (
+    <span
+      data-testid="bot-room-sidebar-tile"
+      style={{ width: size, height: size }}
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[8px] border transition-colors",
+        isDiscussing
+          ? "border-primary/45 bg-primary/10"
+          : active
+            ? "border-sidebar-border/80 bg-card/85"
+            : "border-sidebar-border/50 bg-sidebar-row-hover/65",
+        className,
+      )}
+    >
+      {shown.length === 0 ? (
+        <MessagesSquareIcon
+          aria-hidden
+          className="size-3.5 text-sidebar-muted-foreground"
+          strokeWidth={1.75}
+        />
+      ) : shown.length === 1 ? (
+        renderMember(shown[0]!, Math.round(size * 0.72))
+      ) : shown.length === 2 ? (
+        <>
+          <span className="absolute top-[2px] left-[2px] inline-flex">
+            {renderMember(shown[0]!, Math.round(size * 0.48))}
+          </span>
+          <span className="absolute right-[2px] bottom-[2px] inline-flex">
+            {renderMember(shown[1]!, Math.round(size * 0.48))}
+          </span>
+        </>
+      ) : shown.length === 3 ? (
+        <>
+          <span className="absolute top-[1.5px] left-1/2 inline-flex -translate-x-1/2">
+            {renderMember(shown[0]!, Math.round(size * 0.44))}
+          </span>
+          <span className="absolute bottom-[1.5px] left-[2px] inline-flex">
+            {renderMember(shown[1]!, Math.round(size * 0.44))}
+          </span>
+          <span className="absolute right-[2px] bottom-[1.5px] inline-flex">
+            {renderMember(shown[2]!, Math.round(size * 0.44))}
+          </span>
+        </>
+      ) : (
+        <span className="grid size-full grid-cols-2 grid-rows-2 place-items-center p-[2px]">
+          {shown.map((member) => (
+            <span key={member.botId} className="inline-flex items-center justify-center">
+              {renderMember(member, Math.round(size * 0.39))}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
   );
 }
