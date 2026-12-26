@@ -46,7 +46,7 @@ function TodosNavAccessorySlot() {
 function ThreadRecapCardSlot(props: ExperimentalWebThreadAccessoryProps) {
   return (
     <Suspense fallback={null}>
-      <LazyThreadRecapCard {...props} />
+      <LazyThreadRecapCard key={`${props.environmentId}:${props.threadId}`} {...props} />
     </Suspense>
   );
 }

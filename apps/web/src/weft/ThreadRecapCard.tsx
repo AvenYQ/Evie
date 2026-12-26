@@ -1,7 +1,7 @@
 import type { EvieThreadRecapResult } from "@t3tools/shared/evieAssistContracts";
 import { useLocale } from "gt-react";
 import { HistoryIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import type { ExperimentalWebThreadAccessoryProps } from "../product/WebFeature";
@@ -12,33 +12,62 @@ import { saveCachedThreadRecap } from "./threadRecapStore";
 export function ThreadRecapCard(props: ExperimentalWebThreadAccessoryProps) {
   const t = useWeftMessages();
   const locale = useLocale();
-  const [recap, setRecap] = useState<EvieThreadRecapResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const threadKey = `${props.environmentId}:${props.threadId}`;
+
+  const [recapState, setRecapState] = useState<{
+    readonly threadKey: string;
+    readonly recap: EvieThreadRecapResult;
+  } | null>(null);
+  const [loadingThreadKey, setLoadingThreadKey] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{
+    readonly threadKey: string;
+    readonly message: string;
+  } | null>(null);
   const [dismissedForThread, setDismissedForThread] = useState<string | null>(null);
 
-  const threadKey = `${props.environmentId}:${props.threadId}`;
+  const activeThreadKeyRef = useRef(threadKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks current threadKey so late async recap responses from a previous thread never paint onto a newly opened thread
+  useEffect(() => {
+    activeThreadKeyRef.current = threadKey;
+  }, [threadKey]);
+
   if (dismissedForThread === threadKey) return null;
 
+  const recap = recapState?.threadKey === threadKey ? recapState.recap : null;
+  const loading = loadingThreadKey === threadKey;
+  const error = errorState?.threadKey === threadKey ? errorState.message : null;
+
   const handleLoadRecap = async () => {
-    setLoading(true);
-    setError(null);
+    const requestEnvId = props.environmentId;
+    const requestThreadId = props.threadId;
+    const requestLocale = locale;
+    const requestThreadKey = threadKey;
+
+    setLoadingThreadKey(requestThreadKey);
+    setErrorState((prev) => (prev?.threadKey === requestThreadKey ? null : prev));
     try {
-      const res = await fetchThreadRecap(props.environmentId, {
-        threadId: props.threadId,
-        targetLocale: locale,
+      const res = await fetchThreadRecap(requestEnvId, {
+        threadId: requestThreadId,
+        targetLocale: requestLocale,
       });
-      setRecap(res);
       saveCachedThreadRecap({
-        environmentId: props.environmentId,
-        threadId: props.threadId,
-        locale,
+        environmentId: requestEnvId,
+        threadId: requestThreadId,
+        locale: requestLocale,
         recap: res,
       });
+      if (activeThreadKeyRef.current === requestThreadKey) {
+        setRecapState({ threadKey: requestThreadKey, recap: res });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.recapTitle);
+      if (activeThreadKeyRef.current === requestThreadKey) {
+        setErrorState({
+          threadKey: requestThreadKey,
+          message: err instanceof Error ? err.message : t.recapTitle,
+        });
+      }
     } finally {
-      setLoading(false);
+      setLoadingThreadKey((prev) => (prev === requestThreadKey ? null : prev));
     }
   };
 
@@ -73,8 +102,8 @@ export function ThreadRecapCard(props: ExperimentalWebThreadAccessoryProps) {
           variant="ghost"
           aria-label={t.recapDismiss}
           onClick={() => {
-            setRecap(null);
-            setError(null);
+            setRecapState((prev) => (prev?.threadKey === threadKey ? null : prev));
+            setErrorState((prev) => (prev?.threadKey === threadKey ? null : prev));
             setDismissedForThread(threadKey);
           }}
         >

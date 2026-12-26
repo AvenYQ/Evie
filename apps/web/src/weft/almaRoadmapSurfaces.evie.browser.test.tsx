@@ -108,6 +108,67 @@ describe("Evie Alma Roadmap UI surfaces (Chromium browser verification)", () => 
     await expect.element(screen.getByTestId("evie-thread-recap-card")).not.toBeInTheDocument();
   });
 
+  it("isolates ThreadRecapCard state across thread and environment switches and ignores stale async responses", async () => {
+    const macMiniEnvId = EnvironmentId.make("env-mac-mini");
+    const macMiniThreadId = ThreadId.make("thread-mac-mini-pane");
+    const pending: {
+      resolve?: (
+        value: Awaited<ReturnType<NonNullable<EvieAssistTransport["recapThread"]>>>,
+      ) => void;
+    } = {};
+    let callCount = 0;
+
+    using _scope = withAssistTransport({
+      recapThread: async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            summary: "MacBook thread recap that must never leak to Mac mini.",
+            bullets: ["Bot Rooms redesign finished"],
+            anchorMessageId: "m-macbook",
+            generatedAt: "2026-12-26T00:00:00.000Z",
+            cached: false,
+          };
+        }
+        return new Promise((resolve) => {
+          pending.resolve = resolve;
+        });
+      },
+    });
+
+    await using screen = await render(
+      <ThreadRecapCard environmentId={envId} threadId={threadId} />,
+    );
+
+    // Load recap on Thread A (MacBook)
+    await userEvent.click(screen.getByTestId("evie-thread-recap-trigger"));
+    await expect
+      .element(screen.getByText("MacBook thread recap that must never leak to Mac mini."))
+      .toBeVisible();
+
+    // Switch to Thread B (Mac mini) without unmounting the component: Thread A's recap MUST vanish!
+    await screen.rerender(
+      <ThreadRecapCard environmentId={macMiniEnvId} threadId={macMiniThreadId} />,
+    );
+    await expect.element(screen.getByTestId("evie-thread-recap-card")).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("evie-thread-recap-trigger")).toBeVisible();
+
+    // Start slow recap on Thread B, then switch back to Thread A before Thread B finishes
+    await userEvent.click(screen.getByTestId("evie-thread-recap-trigger"));
+    await expect.element(screen.getByTestId("evie-thread-recap-card")).toBeVisible();
+    await screen.rerender(<ThreadRecapCard environmentId={envId} threadId={threadId} />);
+
+    // Resolve Thread B's late response while viewing Thread A — must NOT overwrite Thread A!
+    pending.resolve?.({
+      summary: "Late Mac mini recap",
+      bullets: ["Should not paint onto MacBook thread"],
+      anchorMessageId: "m-mini",
+      generatedAt: "2026-12-26T00:01:00.000Z",
+      cached: false,
+    });
+    await expect.element(screen.getByText("Late Mac mini recap")).not.toBeInTheDocument();
+  });
+
   it("renders TasksKanbanView with forward and backward status transitions and HonestReceiptBadge", async () => {
     const moves: Array<{ readonly id: string; readonly status: string }> = [];
     const sampleTask = {
