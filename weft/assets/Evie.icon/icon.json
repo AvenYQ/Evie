@@ -1,19 +1,36 @@
 {
   "fill": {
-    "solid": "srgb:0.99216,0.99020,0.98627,1.00000"
+    "solid": "srgb:0.95294,0.94902,0.93333,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
           "glass": false,
-          "image-name": "duck-head.png",
-          "name": "evie-duck-head"
+          "image-name": "visor-eyes.png",
+          "name": "evie-visor-eyes"
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "visor-housing.png",
+          "name": "evie-visor-housing"
         }
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.28
+        "opacity": 0.24
       },
       "translucency": {
         "enabled": false,

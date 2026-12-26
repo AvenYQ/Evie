@@ -1,49 +1,27 @@
-/* Pure-body transparent plush duck beside the empty-thread headline: plays once, then rests still. */
+/* Interactive Evie Visor robot beside the empty-thread headline. */
 [data-evie-greeting] h1 {
   font-size: 1.375rem;
 }
 
-[data-evie-greeting] [data-evie-empty-duck] {
+[data-evie-greeting] [data-evie-empty-robot] {
   background: transparent;
-  transform-origin: 50% 92%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-[data-evie-greeting] [data-evie-empty-poster],
-[data-evie-greeting] [data-evie-empty-video],
-[data-evie-greeting] [data-evie-empty-still] {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  background: transparent;
+[data-evie-greeting] [data-evie-empty-robot] [data-evie-robot] {
+  width: 100% !important;
+  height: 100% !important;
+  filter: drop-shadow(0 8px 16px rgb(10 14 24 / 14%));
 }
 
-[data-evie-greeting] [data-evie-empty-poster][data-hidden="true"] {
-  opacity: 0;
-}
-
-[data-evie-greeting] [data-evie-empty-video] {
-  opacity: 0;
-}
-
-[data-evie-greeting] [data-evie-empty-video][data-live="true"] {
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-evie-greeting] [data-evie-empty-duck] {
-    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-}
-
-[data-evie-greeting] [data-evie-mascot]:hover [data-evie-empty-duck] {
-  transform: scale(1.03);
+html.dark [data-evie-greeting] [data-evie-empty-robot] [data-evie-robot] {
+  filter: drop-shadow(0 10px 20px rgb(0 0 0 / 45%));
 }
 
 @media (max-height: 38rem) {
-  [data-evie-greeting] [data-evie-empty-duck] {
+  [data-evie-greeting] [data-evie-empty-robot] {
     width: clamp(48px, 16dvh, 80px);
     height: clamp(48px, 16dvh, 80px);
   }

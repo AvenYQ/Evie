@@ -4,7 +4,6 @@ import "./weft.css";
 import { __resetBootDuckHandoffForTests } from "./bootDuckCatalog";
 import { pickBootDuckScene, startWeftBootScene } from "./bootScene";
 
-// The stock boot markup from index.html, with the shell's background left to inherit (no theme selected).
 function mount({
   errorFirst = false,
   logoStyle = "width:180px;height:180px;display:block",
@@ -26,10 +25,6 @@ function mount({
   } else {
     delete document.documentElement.dataset.weftBootScene;
   }
-  const playSpy = vi
-    .spyOn(HTMLMediaElement.prototype, "play")
-    .mockImplementation(() => Promise.resolve());
-  const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 
   document.body.style.backgroundColor = "rgb(12, 34, 56)";
   const root = document.createElement("div");
@@ -44,16 +39,17 @@ function mount({
   return {
     root,
     stop,
-    playSpy,
-    pauseSpy,
     cover: () => document.querySelector<HTMLElement>("[data-weft-boot]"),
-    video: () => document.querySelector<HTMLVideoElement>("[data-weft-boot-video]"),
+    robot: () => document.querySelector<SVGElement>("[data-weft-boot-robot]"),
     appears: (html = `<aside data-app-sidebar><button>New</button></aside>`) => {
       root.innerHTML = html;
     },
-    endVideo: () => {
-      const video = document.querySelector<HTMLVideoElement>("[data-weft-boot-video]");
-      video?.dispatchEvent(new Event("ended"));
+    finishWake: () => {
+      const cover = document.querySelector<HTMLElement>("[data-weft-boot]");
+      if (!cover) return;
+      for (const animation of cover.getAnimations({ subtree: true })) {
+        animation.finish();
+      }
     },
     [Symbol.dispose]() {
       stop();
@@ -71,14 +67,16 @@ const animationsIn = (element: Element) =>
     .getAnimations({ subtree: true })
     .filter((animation) => !(animation instanceof CSSTransition));
 
-// MutationObserver callbacks run as microtasks; let them land before asserting nothing happened.
+const overlayAnimations = (cover: HTMLElement) =>
+  cover.getAnimations().filter((animation) => !(animation instanceof CSSTransition));
+
 const settleObservers = async () => {
   await Promise.resolve();
   await Promise.resolve();
 };
 
 describe("startWeftBootScene", () => {
-  it("covers the shell with a real color and aligns the transparent duck at the logo's exact spot", () => {
+  it("covers the shell with a real color and aligns the pure-SVG Evie Visor robot at the logo's exact spot", () => {
     using scene = mount();
     const logo = document.getElementById("boot-shell-logo")!.getBoundingClientRect();
     const cover = scene.cover()!;
@@ -88,20 +86,15 @@ describe("startWeftBootScene", () => {
     expect(Math.abs(mark.top - logo.top)).toBeLessThan(1);
     expect(mark.width).toBe(logo.width);
     expect(getComputedStyle(cover).pointerEvents).toBe("none");
-
-    const video = scene.video()!;
-    expect(video.muted).toBe(true);
-    expect(video.playsInline).toBe(true);
-    expect(video.loop).toBe(false);
-    expect(scene.playSpy).toHaveBeenCalledTimes(1);
+    expect(scene.robot()).not.toBeNull();
   });
 
-  it("reuses the preselected html scene so the first frame never swaps ducks", () => {
+  it("reuses the preselected html scene so startup stays consistent", () => {
     using scene = mount({ preselectedScene: "surprise", usePreselected: true });
     expect(scene.cover()!.dataset.weftBootScene).toBe("surprise");
   });
 
-  it("selects distinct time-of-day scenes and occasional surprise ducks", () => {
+  it("selects distinct time-of-day scenes and occasional surprise scenes", () => {
     expect(pickBootDuckScene(new Date(2026, 11, 7, 7, 30), 0.5)).toBe("morning");
     expect(pickBootDuckScene(new Date(2026, 11, 7, 10, 30), 0.5)).toBe("work");
     expect(pickBootDuckScene(new Date(2026, 11, 7, 12, 30), 0.5)).toBe("lunch");
@@ -111,23 +104,23 @@ describe("startWeftBootScene", () => {
     expect(pickBootDuckScene(new Date(2026, 11, 7, 10, 30), 0.05)).toBe("surprise");
   });
 
-  it("waits for both app readiness and the single-pass video to finish before fading out", async () => {
+  it("waits for both app readiness and the single-pass wake animation before fading out", async () => {
     using scene = mount({ now: new Date(2026, 11, 7, 22, 30), roll: 0.5 });
     const cover = scene.cover()!;
     expect(cover.dataset.weftBootScene).toBe("night");
     scene.appears("<div></div>");
     await settleObservers();
-    expect(animationsIn(cover)).toHaveLength(0);
+    expect(overlayAnimations(cover)).toHaveLength(0);
 
-    // App mounts, but video has not ended yet: cover stays on screen.
+    // App mounts, but wake animation has not ended yet: cover stays on screen.
     scene.appears();
     await settleObservers();
-    expect(animationsIn(cover)).toHaveLength(0);
+    expect(overlayAnimations(cover)).toHaveLength(0);
 
-    // Video completes its single action: cover fades cleanly into the app.
-    scene.endVideo();
+    // Wake animation completes: cover fades cleanly into the app.
+    scene.finishWake();
     await vi.waitFor(() => {
-      expect(animationsIn(cover).length).toBeGreaterThanOrEqual(1);
+      expect(overlayAnimations(cover).length).toBeGreaterThanOrEqual(1);
     });
     expect(getComputedStyle(scene.root).transform).toBe("none");
     expect(getComputedStyle(scene.root).opacity).toBe("1");
@@ -146,7 +139,7 @@ describe("startWeftBootScene", () => {
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await vi.waitFor(() => {
-      expect(animationsIn(cover).length).toBeGreaterThanOrEqual(1);
+      expect(overlayAnimations(cover).length).toBeGreaterThanOrEqual(1);
     });
     for (const animation of animationsIn(cover)) animation.finish();
     await vi.waitFor(() => {
@@ -158,23 +151,19 @@ describe("startWeftBootScene", () => {
     using scene = mount();
     const cover = scene.cover()!;
     scene.appears();
-    scene.endVideo();
+    scene.finishWake();
     await vi.waitFor(() => {
-      expect(animationsIn(cover).length).toBeGreaterThan(0);
+      expect(overlayAnimations(cover).length).toBeGreaterThan(0);
     });
-    // The rule useTheme turns on during a theme refresh (index.css): it zeroes CSS animations/transitions.
     const style = document.createElement("style");
     style.textContent =
       ".no-transitions, .no-transitions * { transition-duration: 0s !important; animation-duration: 0s !important; }";
     document.head.append(style);
     document.documentElement.classList.add("no-transitions");
     try {
-      const overlayAnimation = cover.getAnimations()[0]!;
+      const overlayAnimation = overlayAnimations(cover)[0]!;
       expect(overlayAnimation.playState).toBe("running");
       expect(Number(overlayAnimation.effect?.getComputedTiming().duration)).toBeGreaterThan(0);
-      expect(animationsIn(cover).every((animation) => animation.playState === "running")).toBe(
-        true,
-      );
     } finally {
       document.documentElement.classList.remove("no-transitions");
       style.remove();
@@ -197,18 +186,18 @@ describe("startWeftBootScene", () => {
     expect(scene.cover()).toBeNull();
   });
 
-  it("skips video and only fades when reduced motion is on", async () => {
+  it("skips wake motion and only fades when reduced motion is on", async () => {
     vi.spyOn(window, "matchMedia").mockImplementation(
       (query) => ({ matches: query.includes("reduce"), media: query }) as MediaQueryList,
     );
     using scene = mount();
     const cover = scene.cover()!;
-    expect(scene.video()).toBeNull();
+    expect(animationsIn(cover)).toHaveLength(0);
     scene.appears();
     await vi.waitFor(() => {
-      expect(animationsIn(cover)).toHaveLength(1);
+      expect(overlayAnimations(cover)).toHaveLength(1);
     });
-    const fade = cover.getAnimations()[0]!;
+    const fade = overlayAnimations(cover)[0]!;
     expect(fade.effect?.getTiming().fill).toBe("both");
     fade.finish();
     await vi.waitFor(() => {
@@ -222,9 +211,9 @@ describe("startWeftBootScene", () => {
     scene.appears(
       `<button hidden>a</button><div hidden><button>b</button></div><div aria-hidden="true"><a href="#">c</a></div><div style="display:none"><h1>d</h1></div>`,
     );
-    scene.endVideo();
+    scene.finishWake();
     await settleObservers();
-    expect(animationsIn(cover)).toHaveLength(0);
+    expect(overlayAnimations(cover)).toHaveLength(0);
   });
 
   it("leaves on its own if the app never draws anything", async () => {
@@ -234,10 +223,9 @@ describe("startWeftBootScene", () => {
     scene.appears("<div></div>");
     await settleObservers();
     vi.advanceTimersByTime(4900);
-    expect(animationsIn(cover)).toHaveLength(0);
-    // Past the 5s mount fallback (and video safety timeout), plus the exit frame.
+    expect(overlayAnimations(cover)).toHaveLength(0);
     vi.advanceTimersByTime(300);
-    expect(animationsIn(cover).length).toBeGreaterThanOrEqual(1);
+    expect(overlayAnimations(cover).length).toBeGreaterThanOrEqual(1);
   });
 
   it("centers the mark at 180px when the logo has not been laid out yet", () => {
@@ -253,17 +241,17 @@ describe("startWeftBootScene", () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     using scene = mount();
     const cover = scene.cover()!;
-    expect(scene.playSpy).not.toHaveBeenCalled();
+    expect(animationsIn(cover)).toHaveLength(0);
     scene.appears();
     await settleObservers();
-    expect(animationsIn(cover)).toHaveLength(0);
+    expect(overlayAnimations(cover)).toHaveLength(0);
 
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(scene.playSpy).toHaveBeenCalledTimes(1);
-    scene.endVideo();
+    expect(animationsIn(cover).length).toBeGreaterThan(0);
+    scene.finishWake();
     await vi.waitFor(() => {
-      expect(animationsIn(cover).length).toBeGreaterThanOrEqual(1);
+      expect(overlayAnimations(cover).length).toBeGreaterThanOrEqual(1);
     });
   });
 
@@ -273,7 +261,6 @@ describe("startWeftBootScene", () => {
     });
     using scene = mount();
     scene.appears();
-    scene.endVideo();
     await vi.waitFor(() => {
       expect(scene.cover()).toBeNull();
     });

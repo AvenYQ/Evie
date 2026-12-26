@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-/** What the duck wears today: a night cap late at night, sunglasses on Friday. */
+/** Evie robot visor accents: cozy night mode late at night, golden visor tint on Friday. */
 export type EvieDress = "night" | "friday" | null;
 
 export function evieDressAt(now: Date): EvieDress {

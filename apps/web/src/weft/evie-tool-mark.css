@@ -1,4 +1,4 @@
-/* Evie's buttercream plush duck on tool rows, thinking rows, sidebar wordmark and empty greeting. */
+/* Evie's pure-vector mini Visor robot on tool rows and thinking rows. */
 svg[data-evie-tool-mark][data-evie-tool-mark] {
   overflow: visible;
   /* Full colour even inside rows that dim their icons. */
@@ -9,10 +9,13 @@ svg[data-evie-tool-mark][data-evie-tool-mark] {
     transform-box: fill-box;
   }
   & [data-part="sparks"] {
-    fill: #f0a830;
+    fill: #38bdf8;
   }
-  & [data-part="duck"] {
-    transform-origin: 50% 90%;
+  & [data-part="robot"] {
+    transform-origin: 50% 82%;
+  }
+  & [data-part="eyes"] {
+    transform-origin: 50% 50%;
   }
   & [data-part="spark"] {
     transform-origin: 50% 50%;
@@ -22,14 +25,20 @@ svg[data-evie-tool-mark][data-evie-tool-mark] {
 
 /* Paused off screen, in background tabs and under reduced motion (observeVisibleAnimation). */
 [data-evie-tool-mark="live"][data-evie-mood="work"] {
-  & [data-part="duck"] {
-    animation: evie-mark-peck 1.15s cubic-bezier(0.45, 0, 0.35, 1) infinite;
+  & [data-part="robot"] {
+    animation: evie-mark-work-bob 1.15s cubic-bezier(0.45, 0, 0.35, 1) infinite;
+  }
+  & [data-part="eyes"] {
+    animation: evie-mark-work-eyes 1.15s ease-in-out infinite;
   }
 }
 
 [data-evie-tool-mark="live"][data-evie-mood="think"] {
-  & [data-part="duck"] {
+  & [data-part="robot"] {
     animation: evie-mark-tilt 2s ease-in-out infinite;
+  }
+  & [data-part="eyes"] {
+    animation: evie-mark-scan 2s ease-in-out infinite;
   }
   & [data-part="spark"] {
     animation: evie-mark-twinkle 2s ease-in-out infinite;
@@ -45,23 +54,36 @@ svg[data-evie-tool-mark][data-evie-tool-mark] {
 }
 
 /* Done: one crisp satisfied settle-nod, then still. */
-[data-evie-tool-mark="settled"] [data-part="duck"] {
+[data-evie-tool-mark="settled"] [data-part="robot"] {
   animation: evie-mark-settle 0.48s cubic-bezier(0.3, 1.5, 0.5, 1) 1;
 }
 
-@keyframes evie-mark-peck {
+@keyframes evie-mark-work-bob {
   0%,
   100% {
     transform: rotate(0) translateY(0) scale(1, 1);
   }
   34% {
-    transform: rotate(7deg) translateY(3px) scale(1.03, 0.96);
+    transform: rotate(5deg) translateY(2.5px) scale(1.03, 0.96);
   }
-  50% {
-    transform: rotate(2deg) translateY(-2px) scale(0.99, 1.02);
+  52% {
+    transform: rotate(-1.5deg) translateY(-2px) scale(0.99, 1.02);
   }
-  66% {
-    transform: rotate(7deg) translateY(3px) scale(1.03, 0.96);
+  68% {
+    transform: rotate(5deg) translateY(2.5px) scale(1.03, 0.96);
+  }
+}
+
+@keyframes evie-mark-work-eyes {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  34% {
+    transform: translateX(2.8px) translateY(1px);
+  }
+  68% {
+    transform: translateX(-2.2px) translateY(1px);
   }
 }
 
@@ -90,6 +112,16 @@ svg[data-evie-tool-mark][data-evie-tool-mark] {
   }
 }
 
+@keyframes evie-mark-scan {
+  0%,
+  100% {
+    transform: translateX(-4px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+
 @keyframes evie-mark-twinkle {
   0%,
   100% {
@@ -106,56 +138,5 @@ svg[data-evie-tool-mark][data-evie-tool-mark] {
 @media (prefers-reduced-motion: reduce) {
   [data-evie-tool-mark] [data-part] {
     animation: none;
-  }
-}
-
-/* —— Easter eggs: what the duck wears today. Put on with one bounce, then still. —— */
-svg[data-evie-dress] {
-  & [data-part="cap-cloth"] {
-    fill: #282d4d;
-  }
-  & [data-part="cap-band"] {
-    fill: #fbf7ee;
-    stroke: rgba(40, 45, 77, 0.16);
-    stroke-width: 0.7;
-  }
-  & [data-part="cap-pom"] {
-    fill: #f6c84c;
-  }
-  & [data-part="lens"] {
-    fill: #232120;
-    stroke: #e4a138;
-    stroke-width: 1.2;
-  }
-  & [data-part="bridge"] {
-    fill: #e4a138;
-  }
-  & [data-part="glint"] {
-    fill: none;
-    stroke: #ffffff;
-    stroke-width: 2;
-    stroke-linecap: round;
-    opacity: 0.6;
-  }
-  & :is([data-part="cap"], [data-part="shades"]) {
-    transform-box: fill-box;
-    transform-origin: 50% 100%;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  svg[data-evie-dress] :is([data-part="cap"], [data-part="shades"]) {
-    animation: evie-dress-on 0.55s cubic-bezier(0.3, 1.6, 0.5, 1) both;
-  }
-}
-
-@keyframes evie-dress-on {
-  0% {
-    opacity: 0;
-    transform: translateY(-10px) scale(0.65);
-  }
-  100% {
-    opacity: 1;
-    transform: none;
   }
 }

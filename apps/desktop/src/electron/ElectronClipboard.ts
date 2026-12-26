@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,7 +20,7 @@ class ClipboardUnfocusedError extends Schema.TaggedError<ClipboardUnfocusedError
   {},
 ) {
   override get message(): string {
-    return "T3 Code lost focus before the image was copied. Copy it again.";
+    return `${EVIE_PRODUCT_NAME} lost focus before the image was copied. Copy it again.`;
   }
 }
 

@@ -1,3 +1,4 @@
+import { EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
@@ -21,7 +22,7 @@ export function mobileClientPlatformLabel(device: RelayClientDeviceRecord): stri
       : device.iosMajorVersion === null
         ? "iOS"
         : `iOS ${device.iosMajorVersion}`;
-  return `${platform}${device.appVersion ? ` · T3 Code ${device.appVersion}` : ""}`;
+  return `${platform}${device.appVersion ? ` · ${EVIE_PRODUCT_NAME} ${device.appVersion}` : ""}`;
 }
 
 /** Components pass `useMessages()` so the detail follows a language switch. */

@@ -780,11 +780,7 @@
           else sceneId = "night";
         }
         document.documentElement.dataset.weftBootScene = sceneId;
-        logo.onerror = () => {
-          logo.onerror = null;
-          logo.src = "/src/weft/evie-mark.svg";
-        };
-        logo.src = `/evie/boot/${sceneId}-first.webp`;
+        logo.src = "/src/weft/evie-mark.svg";
       })();
       const migrationPanel = document.getElementById("boot-shell-progress");
       const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;

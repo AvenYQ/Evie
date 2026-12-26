@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
+import { EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 import * as Function from "effect/Function";
 import {
   DesktopPendingSnapShot,
@@ -109,12 +110,9 @@ const FLASH_STATIC_DURATION_MS = 60;
 const FLASH_FRAME_INTERVAL_MS = 16;
 const FLASH_PEAK_OPACITY = 0.08;
 const MAC_SCREEN_CAPTURE_SETTINGS_URL = MAC_PERMISSION_SETTINGS_URLS["screen-recording"];
-const MAC_SCREEN_CAPTURE_PERMISSION_MESSAGE =
-  "Allow Screen Recording in System Settings, then restart T3 Code.";
-const MAC_ACCESSIBILITY_PERMISSION_MESSAGE =
-  "Allow Accessibility in System Settings, then restart T3 Code.";
-const MAC_BOTH_PERMISSIONS_MESSAGE =
-  "Allow Accessibility and Screen Recording in System Settings, then restart T3 Code.";
+const MAC_SCREEN_CAPTURE_PERMISSION_MESSAGE = `Allow Screen Recording in System Settings, then restart ${EVIE_PRODUCT_NAME}.`;
+const MAC_ACCESSIBILITY_PERMISSION_MESSAGE = `Allow Accessibility in System Settings, then restart ${EVIE_PRODUCT_NAME}.`;
+const MAC_BOTH_PERMISSIONS_MESSAGE = `Allow Accessibility and Screen Recording in System Settings, then restart ${EVIE_PRODUCT_NAME}.`;
 const MAC_PERMISSION_MESSAGES = new Set([
   MAC_SCREEN_CAPTURE_PERMISSION_MESSAGE,
   MAC_ACCESSIBILITY_PERMISSION_MESSAGE,

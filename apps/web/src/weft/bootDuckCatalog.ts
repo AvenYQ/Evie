@@ -1,29 +1,8 @@
-import duckAfternoonFirstUrl from "./boot-ducks/duck-afternoon-first.webp";
-import duckAfternoonLastUrl from "./boot-ducks/duck-afternoon-last.webp";
-import duckAfternoonVideoUrl from "./boot-ducks/duck-afternoon.webm";
-import duckLunchFirstUrl from "./boot-ducks/duck-lunch-first.webp";
-import duckLunchLastUrl from "./boot-ducks/duck-lunch-last.webp";
-import duckLunchVideoUrl from "./boot-ducks/duck-lunch.webm";
-import duckMorningFirstUrl from "./boot-ducks/duck-morning-first.webp";
-import duckMorningLastUrl from "./boot-ducks/duck-morning-last.webp";
-import duckMorningVideoUrl from "./boot-ducks/duck-morning.webm";
-import duckNightFirstUrl from "./boot-ducks/duck-night-first.webp";
-import duckNightLastUrl from "./boot-ducks/duck-night-last.webp";
-import duckNightVideoUrl from "./boot-ducks/duck-night.webm";
-import duckSurpriseFirstUrl from "./boot-ducks/duck-surprise-first.webp";
-import duckSurpriseLastUrl from "./boot-ducks/duck-surprise-last.webp";
-import duckSurpriseVideoUrl from "./boot-ducks/duck-surprise.webm";
-import duckWorkFirstUrl from "./boot-ducks/duck-work-first.webp";
-import duckWorkLastUrl from "./boot-ducks/duck-work-last.webp";
-import duckWorkVideoUrl from "./boot-ducks/duck-work.webm";
-
 export type BootDuckSceneId = "morning" | "work" | "lunch" | "afternoon" | "night" | "surprise";
 
 export interface BootDuckMediaSpec {
   readonly id: BootDuckSceneId;
-  readonly videoUrl: string;
-  readonly firstFrameUrl: string;
-  readonly lastFrameUrl: string;
+  readonly expression: "happy" | "calm" | "wink" | "curious" | "sleepy" | "love";
   readonly durationMs: number;
 }
 
@@ -34,45 +13,33 @@ const HANDOFF_FRESH_MS = 2500;
 export const BOOT_DUCK_MEDIA: Readonly<Record<BootDuckSceneId, BootDuckMediaSpec>> = {
   morning: {
     id: "morning",
-    videoUrl: duckMorningVideoUrl,
-    firstFrameUrl: duckMorningFirstUrl,
-    lastFrameUrl: duckMorningLastUrl,
-    durationMs: 4032,
+    expression: "happy",
+    durationMs: 920,
   },
   work: {
     id: "work",
-    videoUrl: duckWorkVideoUrl,
-    firstFrameUrl: duckWorkFirstUrl,
-    lastFrameUrl: duckWorkLastUrl,
-    durationMs: 4032,
+    expression: "calm",
+    durationMs: 880,
   },
   lunch: {
     id: "lunch",
-    videoUrl: duckLunchVideoUrl,
-    firstFrameUrl: duckLunchFirstUrl,
-    lastFrameUrl: duckLunchLastUrl,
-    durationMs: 3833,
+    expression: "wink",
+    durationMs: 900,
   },
   afternoon: {
     id: "afternoon",
-    videoUrl: duckAfternoonVideoUrl,
-    firstFrameUrl: duckAfternoonFirstUrl,
-    lastFrameUrl: duckAfternoonLastUrl,
-    durationMs: 4032,
+    expression: "curious",
+    durationMs: 900,
   },
   night: {
     id: "night",
-    videoUrl: duckNightVideoUrl,
-    firstFrameUrl: duckNightFirstUrl,
-    lastFrameUrl: duckNightLastUrl,
-    durationMs: 4032,
+    expression: "sleepy",
+    durationMs: 940,
   },
   surprise: {
     id: "surprise",
-    videoUrl: duckSurpriseVideoUrl,
-    firstFrameUrl: duckSurpriseFirstUrl,
-    lastFrameUrl: duckSurpriseLastUrl,
-    durationMs: 4032,
+    expression: "love",
+    durationMs: 960,
   },
 };
 
@@ -120,10 +87,10 @@ export function markBootSceneSettled(sceneId: BootDuckSceneId, now = Date.now())
 }
 
 /**
- * Decide which duck scene an empty chat greeting shows and whether it should play once on mount.
- * - If the user just landed from the launch screen that already played its motion, keep the same
- *   duck settled still on its final frame instead of replaying immediately.
- * - Otherwise (e.g. creating a new blank thread later), play once and freeze on the final frame.
+ * Decide which boot scene an empty chat greeting adopts and whether it plays its 1-pass wake
+ * sequence on mount:
+ * - Landing immediately from the launch screen keeps the robot settled calm at rest.
+ * - Opening a new blank thread plays one crisp wake-up greeting and rests still.
  */
 export function resolveEmptyGreetingDuck(now: Date = new Date()): {
   readonly scene: BootDuckMediaSpec;

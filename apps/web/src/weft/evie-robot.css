@@ -1,0 +1,303 @@
+/* Evie Visor Robot: pure-vector machined porcelain/obsidian companion with eye expressions
+   and 3-layer hardware face parallax. Zero idle GPU burn — animates only on interaction or while live. */
+
+[data-evie-robot] {
+  --ev-tilt-x: 0deg;
+  --ev-tilt-y: 0deg;
+  --ev-face-x: 0px;
+  --ev-face-y: 0px;
+  --ev-visor-x: 0px;
+  --ev-visor-y: 0px;
+  --ev-eye-x: 0px;
+  --ev-eye-y: 0px;
+  --ev-eye-l-scale: 1;
+  --ev-eye-r-scale: 1;
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 360px;
+  transform-style: preserve-3d;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+
+[data-evie-robot][data-evie-interactive="true"] {
+  cursor: pointer;
+}
+
+[data-evie-robot] [data-evie-part="stage"] {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 56%;
+  transform: translate3d(var(--ev-face-x), var(--ev-face-y), 0) rotateX(var(--ev-tilt-x))
+    rotateY(var(--ev-tilt-y));
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+[data-evie-robot][data-evie-tracking="true"] [data-evie-part="stage"] {
+  transition-duration: 90ms;
+}
+
+[data-evie-robot] [data-evie-part="svg"] {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Layer 2: recessed obsidian visor subtle depth parallax */
+[data-evie-robot] [data-evie-part="visor"] {
+  transform: translate(var(--ev-visor-x), var(--ev-visor-y));
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-evie-robot][data-evie-tracking="true"] [data-evie-part="visor"] {
+  transition-duration: 90ms;
+}
+
+/* Layer 3: glowing cyan eyes tracking smoothly inside obsidian glass */
+[data-evie-robot] [data-evie-part="eyes"] {
+  transform: translate(var(--ev-eye-x), var(--ev-eye-y));
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-evie-robot][data-evie-tracking="true"] [data-evie-part="eyes"] {
+  transition-duration: 75ms;
+}
+
+[data-evie-robot] [data-evie-part="eye-left"],
+[data-evie-robot] [data-evie-part="eye-right"] {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease;
+}
+
+[data-evie-robot] [data-evie-part="eye-left"] {
+  transform: scale(var(--ev-eye-l-scale));
+}
+
+[data-evie-robot] [data-evie-part="eye-right"] {
+  transform: scale(var(--ev-eye-r-scale));
+}
+
+[data-evie-robot] [data-evie-part="cheeks"] {
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+[data-evie-robot][data-evie-expression="happy"] [data-evie-part="cheeks"],
+[data-evie-robot][data-evie-expression="love"] [data-evie-part="cheeks"] {
+  opacity: 1;
+}
+
+/* Typing attention: leans subtly down-forward toward the composer */
+[data-evie-robot][data-evie-typing="true"][data-evie-gesture="none"] [data-evie-part="stage"] {
+  transform: translate3d(var(--ev-face-x), calc(var(--ev-face-y) + 2px), 0)
+    rotateX(calc(var(--ev-tilt-x) - 8deg)) rotateY(var(--ev-tilt-y));
+}
+
+[data-evie-robot][data-evie-typing="true"][data-evie-gesture="none"] [data-evie-part="eyes"] {
+  transform: translate(var(--ev-eye-x), calc(var(--ev-eye-y) + 3.5px));
+}
+
+/* Hover press feel on interactive robot */
+[data-evie-robot][data-evie-interactive="true"]:active [data-evie-part="stage"] {
+  transform: translate3d(var(--ev-face-x), calc(var(--ev-face-y) + 1.5px), 0) scale(0.95, 0.93);
+  transition-duration: 75ms;
+}
+
+/* ===== Discrete Whole-Face Physical Gestures (1-shot, never loop while idle) ===== */
+
+[data-evie-robot][data-evie-gesture="wake"] [data-evie-part="stage"] {
+  animation: evie-robot-wake-body 880ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+}
+
+[data-evie-robot][data-evie-gesture="wake"] [data-evie-part="eyes"] {
+  animation: evie-robot-wake-eyes 880ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+}
+
+[data-evie-robot][data-evie-gesture="nod"] [data-evie-part="stage"] {
+  animation: evie-robot-nod 520ms cubic-bezier(0.28, 1.45, 0.48, 1) 1;
+}
+
+[data-evie-robot][data-evie-gesture="wink-hop"] [data-evie-part="stage"] {
+  animation: evie-robot-wink-hop 560ms cubic-bezier(0.28, 1.5, 0.45, 1) 1;
+}
+
+[data-evie-robot][data-evie-gesture="tilt-peek"] [data-evie-part="stage"] {
+  animation: evie-robot-tilt-peek 760ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+[data-evie-robot][data-evie-gesture="joy-bounce"] [data-evie-part="stage"] {
+  animation: evie-robot-joy-bounce 760ms cubic-bezier(0.28, 1.45, 0.45, 1) 1;
+}
+
+[data-evie-robot][data-evie-gesture="startle"] [data-evie-part="stage"] {
+  animation: evie-robot-startle 460ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+/* Discrete natural 160ms eye blink */
+[data-evie-robot][data-evie-blinking="true"] [data-evie-part="eye-left"],
+[data-evie-robot][data-evie-blinking="true"] [data-evie-part="eye-right"] {
+  transform: scale(1.06, 0.12);
+  transition-duration: 75ms;
+}
+
+/* Compact sidebar hover charm (zero idle loop; runs once on hover) */
+[data-evie-robot][data-evie-sidebar="true"]:hover [data-evie-part="stage"] {
+  animation: evie-robot-sidebar-greet 480ms cubic-bezier(0.28, 1.45, 0.48, 1) 1;
+}
+[data-evie-robot][data-evie-sidebar="true"]:hover [data-evie-part="eye-right"] {
+  transform: scale(1.08, 0.18);
+  transition-delay: 40ms;
+}
+
+@keyframes evie-robot-wake-body {
+  0% {
+    transform: translate3d(0, 6px, 0) scale(0.92, 0.9);
+    opacity: 0.92;
+  }
+  38% {
+    transform: translate3d(0, -5px, 0) scale(1.03, 1.05);
+    opacity: 1;
+  }
+  64% {
+    transform: translate3d(0, 2px, 0) rotate(-3deg) scale(1.02, 0.98);
+  }
+  84% {
+    transform: translate3d(0, -1px, 0) rotate(2deg) scale(1, 1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1, 1);
+  }
+}
+
+@keyframes evie-robot-wake-eyes {
+  0% {
+    opacity: 0.15;
+    transform: scale(0.7, 0.08);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.06, 0.14);
+  }
+  52% {
+    opacity: 1;
+    transform: scale(1.04, 1.12);
+  }
+  74% {
+    opacity: 1;
+    transform: scale(1.02, 0.16);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes evie-robot-nod {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1, 1);
+  }
+  30% {
+    transform: translate3d(0, -5px, 0) scale(0.97, 1.04);
+  }
+  62% {
+    transform: translate3d(0, 3px, 0) rotateX(-10deg) scale(1.04, 0.95);
+  }
+  82% {
+    transform: translate3d(0, -1px, 0) scale(0.99, 1.01);
+  }
+}
+
+@keyframes evie-robot-wink-hop {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1, 1);
+  }
+  26% {
+    transform: translate3d(0, 2px, 0) scale(1.05, 0.93);
+  }
+  54% {
+    transform: translate3d(0, -7px, 0) rotate(-7deg) scale(0.98, 1.05);
+  }
+  80% {
+    transform: translate3d(0, 1px, 0) rotate(2deg) scale(1.02, 0.98);
+  }
+}
+
+@keyframes evie-robot-tilt-peek {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  32% {
+    transform: translate3d(-2px, -2px, 0) rotate(-11deg) scale(1.03);
+  }
+  68% {
+    transform: translate3d(1px, -1px, 0) rotate(6deg) scale(1.01);
+  }
+}
+
+@keyframes evie-robot-joy-bounce {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1, 1);
+  }
+  20% {
+    transform: translate3d(0, -8px, 0) rotate(-8deg) scale(1.04, 1.05);
+  }
+  42% {
+    transform: translate3d(0, 2px, 0) rotate(7deg) scale(1.05, 0.94);
+  }
+  64% {
+    transform: translate3d(0, -6px, 0) rotate(-5deg) scale(1.02, 1.04);
+  }
+  84% {
+    transform: translate3d(0, 1px, 0) rotate(2deg) scale(1.01, 0.99);
+  }
+}
+
+@keyframes evie-robot-startle {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1, 1);
+  }
+  22% {
+    transform: translate3d(0, -8px, 0) scale(0.94, 1.09);
+  }
+  44% {
+    transform: translate3d(-3px, 1px, 0) rotate(-6deg) scale(1.04, 0.96);
+  }
+  68% {
+    transform: translate3d(3px, -1px, 0) rotate(6deg) scale(1.02, 0.98);
+  }
+}
+
+@keyframes evie-robot-sidebar-greet {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  40% {
+    transform: translate3d(0, -1.5px, 0) rotate(-6deg) scale(1.08);
+  }
+  75% {
+    transform: translate3d(0, 0.5px, 0) rotate(2deg) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-evie-robot] [data-evie-part] {
+    animation: none !important;
+    transition: none !important;
+  }
+}

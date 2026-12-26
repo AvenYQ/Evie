@@ -215,6 +215,7 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./evieIdentity": "./src/evieIdentity.ts",
+    "./evieBrandCopy": "./src/evieBrandCopy.ts",
     "./evieEnv": "./src/evieEnv.ts",
     "./evieAssistContracts": "./src/evieAssistContracts.ts",
     "./productFlags": "./src/productFlags.ts",

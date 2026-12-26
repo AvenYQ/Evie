@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 import type {
   DesktopAppActivationFailure,
   DesktopAppActivationRequest,
@@ -85,7 +86,7 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "project-create-failed",
-        errorMessage(error, "T3 Code could not add the project."),
+        errorMessage(error, `${EVIE_PRODUCT_NAME} could not add the project.`),
       );
     }
   }
@@ -99,7 +100,7 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "thread-open-failed",
-        "T3 Code could not open a new thread for the project.",
+        `${EVIE_PRODUCT_NAME} could not open a new thread for the project.`,
       );
     }
     return {

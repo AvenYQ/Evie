@@ -1,19 +1,23 @@
+import { brandEvieTranslationCatalog } from "@t3tools/shared/evieBrandCopy";
 import { initializeGT } from "gt-react";
 
 import { loadOptionalChunk } from "../lib/chunkReloadGuard";
-import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
+import { SUPPORTED_LOCALES } from "./locales";
 
-// English is the source text, so it never loads a chunk.
+// Synthetic source locale keeps English ("en") flowing through loadTranslations so Evie brand copy
+// applies uniformly across every locale without modifying upstream source strings or GT hashes.
+const SOURCE_LOCALE = "en-x-source";
+
 async function loadTranslations(locale: string): Promise<unknown> {
-  if (locale === DEFAULT_LOCALE) return {};
+  if (locale === SOURCE_LOCALE) return {};
   const module: { default: unknown } = await loadOptionalChunk(
     () => import(`./translations/${locale}.json`),
   );
-  return module.default;
+  return brandEvieTranslationCatalog(module.default);
 }
 
 initializeGT({
-  defaultLocale: DEFAULT_LOCALE,
-  locales: [...SUPPORTED_LOCALES],
+  defaultLocale: SOURCE_LOCALE,
+  locales: [SOURCE_LOCALE, ...SUPPORTED_LOCALES],
   loadTranslations,
 });
