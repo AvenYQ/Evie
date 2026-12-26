@@ -143,6 +143,7 @@ import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import * as WrappedService from "./wrapped/WrappedService.ts";
 import { ThreadWorktreeRestore } from "./workspace/restoreMissingWorktree.ts";
 import { layerWsRpc, readSettingsClient, WS_RPC_SERVER_OPTIONS } from "./ws.ts";
 
@@ -481,6 +482,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
+  Layer.mock(WrappedService.WrappedService)({}),
   FeatureFlags.layerTest(),
 );
 
