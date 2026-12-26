@@ -1,4 +1,4 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   TrimmedNonEmptyString,
   type EnvironmentId,
@@ -31,15 +31,21 @@ import { Textarea } from "../../../../apps/web/src/components/ui/textarea.tsx";
 import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { WorkspacePageHeader } from "../../../../apps/web/src/components/WorkspacePageHeader.tsx";
 import { isElectron } from "../../../../apps/web/src/env.ts";
+import { useComposerDraftStore } from "../../../../apps/web/src/composerDraftStore.ts";
 import { useHandleNewThread } from "../../../../apps/web/src/hooks/useHandleNewThread.ts";
+import type { SidebarComputer } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { useProjects } from "../../../../apps/web/src/state/entities.ts";
-import { usePrimaryEnvironmentId } from "../../../../apps/web/src/state/environments.ts";
+import {
+  ComputerSwitcherPill,
+  useActiveFeatureEnvironment,
+} from "../bots/ActiveComputerSwitcher.tsx";
 import { useBots } from "../bots/botData.tsx";
 import { useIsZhLocale, zhEn } from "../evieLocale.ts";
 import { eviePromptAppsRpc } from "../rpc/evieTasksRpc.ts";
 
 interface EditableField extends PromptAppField {
   readonly rowKey: string;
+  readonly optionsText: string;
 }
 
 let fieldRowSeq = 0;
@@ -48,28 +54,134 @@ function nextFieldRowKey(): string {
   return `field-${fieldRowSeq}`;
 }
 
-function emptyField(): EditableField {
+function toEditableField(field: PromptAppField): EditableField {
   return {
+    ...field,
     rowKey: nextFieldRowKey(),
+    optionsText: (field.options ?? []).join(", "),
+  };
+}
+
+function emptyField(): EditableField {
+  return toEditableField({
     name: "topic",
     label: "Topic",
     type: "text",
     required: true,
     defaultValue: "",
-  };
+  });
 }
+
+interface PromptAppStarter {
+  readonly id: string;
+  readonly nameZh: string;
+  readonly nameEn: string;
+  readonly descZh: string;
+  readonly descEn: string;
+  readonly fields: ReadonlyArray<PromptAppField>;
+  readonly templateZh: string;
+  readonly templateEn: string;
+}
+
+const STARTER_PRESETS: ReadonlyArray<PromptAppStarter> = [
+  {
+    id: "doc-review",
+    nameZh: "文档 / PPT 复核清单",
+    nameEn: "Doc / Deck Review Checklist",
+    descZh: "按指定红线逐页核对材料、术语与数据一致性",
+    descEn: "Audit a deck or document against terminology and factual rules",
+    fields: [
+      { name: "target", label: "目标文件 / 路径", type: "file", required: true, defaultValue: "" },
+      {
+        name: "focus",
+        label: "重点核查项",
+        type: "textarea",
+        required: false,
+        defaultValue: "术语规范、数据口径一致、结论可执行",
+      },
+    ],
+    templateZh:
+      "请逐项复核 {{target}}：\n\n重点核查：{{focus}}\n\n请按「严重程度（P0/P1/P2）+ 具体位置 + 建议改法」输出问题清单。",
+    templateEn:
+      "Please audit {{target}}.\n\nFocus areas: {{focus}}\n\nOutput findings grouped by severity (P0/P1/P2) with exact locations and concrete fixes.",
+  },
+  {
+    id: "pr-plan-audit",
+    nameZh: "方案 / PR 第二视角评审",
+    nameEn: "Architecture / PR Second Opinion",
+    descZh: "挑出边界漏项、回归风险与更小改动路径",
+    descEn: "Surface edge cases, regressions, and simpler designs",
+    fields: [
+      {
+        name: "topic",
+        label: "评审对象（PR / 方案）",
+        type: "text",
+        required: true,
+        defaultValue: "",
+      },
+      {
+        name: "strictness",
+        label: "评审严格度",
+        type: "select",
+        required: true,
+        options: ["严格挑刺（发布前）", "架构平衡（设计阶段）", "快速扫雷"],
+        defaultValue: "严格挑刺（发布前）",
+      },
+    ],
+    templateZh:
+      "请以独立第二视角评审「{{topic}}」（严格度：{{strictness}}）。\n\n请重点检查：\n1. 有无破坏性改动或隐藏回归；\n2. 边界状态与回退路径是否闭合；\n3. 有没有更简洁的实现方案。",
+    templateEn:
+      "Review {{topic}} as an independent second opinion (mode: {{strictness}}).\n\nCheck:\n1. Breaking changes or hidden regressions;\n2. Edge cases and reverse states;\n3. Simpler alternatives.",
+  },
+  {
+    id: "bug-triage",
+    nameZh: "问题定位与根因收敛",
+    nameEn: "Bug Triage & Root Cause",
+    descZh: "结构化提交现象与复现步骤，直接让 Agent 查根因",
+    descEn: "Give structured repro steps and constraints for root-cause debugging",
+    fields: [
+      { name: "symptom", label: "异常现象", type: "textarea", required: true, defaultValue: "" },
+      { name: "scope", label: "涉及模块 / 环境", type: "text", required: false, defaultValue: "" },
+    ],
+    templateZh:
+      "异常现象：\n{{symptom}}\n\n涉及范围：{{scope}}\n\n请先定位根因并给出最小修复方案，再列出验证方式。",
+    templateEn:
+      "Symptom:\n{{symptom}}\n\nScope: {{scope}}\n\nIdentify the root cause first, propose the minimal fix, and specify verification steps.",
+  },
+];
 
 export default function PromptAppsRoute() {
-  const primaryEnvId = usePrimaryEnvironmentId();
-  if (!primaryEnvId) return null;
-  return <PromptAppsContent primaryEnvId={primaryEnvId} />;
+  const { activeEnvId, activeComputer, computers, setEnvironment } =
+    useActiveFeatureEnvironment("prompt-apps");
+  if (!activeEnvId) return null;
+  return (
+    <PromptAppsContent
+      key={activeEnvId}
+      primaryEnvId={activeEnvId}
+      activeComputerName={activeComputer?.name ?? null}
+      computers={computers}
+      onSelectEnvironment={setEnvironment}
+    />
+  );
 }
 
-function PromptAppsContent({ primaryEnvId }: { readonly primaryEnvId: EnvironmentId }) {
+function PromptAppsContent({
+  primaryEnvId,
+  activeComputerName,
+  computers,
+  onSelectEnvironment,
+}: {
+  readonly primaryEnvId: EnvironmentId;
+  readonly activeComputerName: string | null;
+  readonly computers: ReadonlyArray<SidebarComputer>;
+  readonly onSelectEnvironment: (nextEnvId: EnvironmentId) => void;
+}) {
   const isZh = useIsZhLocale();
   const navigate = useNavigate();
   const allProjects = useProjects();
-  const projects = allProjects.filter((p) => p.archivedAt == null && !p.isScratch);
+  const projects = allProjects.filter(
+    (p) => p.environmentId === primaryEnvId && p.archivedAt == null && !p.isScratch,
+  );
   const { bots } = useBots(primaryEnvId);
   const { handleNewThread, defaultProjectRef } = useHandleNewThread();
 
@@ -161,8 +273,20 @@ function PromptAppsContent({ primaryEnvId }: { readonly primaryEnvId: Environmen
     setEditDesc(app.description);
     setEditRunMode(app.mode);
     setEditBotId(app.botId ?? null);
-    setEditFields(app.fields.map((f) => ({ ...f, rowKey: nextFieldRowKey() })));
+    setEditFields(app.fields.map(toEditableField));
     setEditTemplate(app.template);
+  };
+
+  const openEditorFromStarter = (starter: PromptAppStarter) => {
+    setModeTab("edit");
+    setEditId("");
+    setEditScope(selectedProjectId ? "project" : "global");
+    setEditName(zhEn(isZh, starter.nameZh, starter.nameEn));
+    setEditDesc(zhEn(isZh, starter.descZh, starter.descEn));
+    setEditRunMode("draft");
+    setEditBotId(null);
+    setEditFields(starter.fields.map(toEditableField));
+    setEditTemplate(zhEn(isZh, starter.templateZh, starter.templateEn));
   };
 
   const handleRenderPreview = async () => {
@@ -193,13 +317,15 @@ function PromptAppsContent({ primaryEnvId }: { readonly primaryEnvId: Environmen
     if (activeApp?.mode === "bot" && activeApp.botId) {
       const targetBot = bots.find((b) => b.agent.id === activeApp.botId);
       if (targetBot) {
-        void navigator.clipboard?.writeText(prompt);
+        useComposerDraftStore
+          .getState()
+          .setPrompt(scopeThreadRef(primaryEnvId, targetBot.threadId), prompt);
         toastManager.add({
-          type: "info",
+          type: "success",
           title: zhEn(
             isZh,
-            `已复制提示词并打开 ${targetBot.agent.name}`,
-            `Copied prompt & opening ${targetBot.agent.name}`,
+            `已填入 ${targetBot.agent.name} 的输入框`,
+            `Prefilled prompt for ${targetBot.agent.name}`,
           ),
         });
         void navigate({
@@ -212,7 +338,7 @@ function PromptAppsContent({ primaryEnvId }: { readonly primaryEnvId: Environmen
     const targetProject =
       selectedProjectId && primaryEnvId
         ? scopeProjectRef(primaryEnvId, selectedProjectId)
-        : (defaultProjectRef ??
+        : ((defaultProjectRef?.environmentId === primaryEnvId ? defaultProjectRef : null) ??
           (projects[0] ? scopeProjectRef(projects[0].environmentId, projects[0].id) : null));
     if (!targetProject) {
       void navigator.clipboard?.writeText(prompt);
@@ -246,7 +372,20 @@ function PromptAppsContent({ primaryEnvId }: { readonly primaryEnvId: Environmen
         botId: editRunMode === "bot" ? editBotId : null,
         fields: editFields
           .filter((f) => f.name.trim().length > 0)
-          .map(({ rowKey: _rowKey, ...rest }) => rest),
+          .map(({ rowKey: _rowKey, optionsText, ...rest }) => {
+            if (rest.type !== "select") {
+              const { options: _unused, ...nonSelect } = rest;
+              return nonSelect;
+            }
+            const parsedOptions = optionsText
+              .split(/[,，]/u)
+              .map((item) => item.trim())
+              .filter((item) => item.length > 0);
+            return {
+              ...rest,
+              ...(parsedOptions.length > 0 ? { options: parsedOptions } : {}),
+            };
+          }),
         template: TrimmedNonEmptyString.make(editTemplate.trim()),
       });
       reloadApps();
@@ -297,6 +436,11 @@ function PromptAppsContent({ primaryEnvId }: { readonly primaryEnvId: Environmen
             </span>
           </div>
           <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
+            <ComputerSwitcherPill
+              computers={computers}
+              activeEnvId={primaryEnvId}
+              onChange={onSelectEnvironment}
+            />
             <select
               aria-label={zhEn(isZh, "项目范围", "Project scope")}
               value={selectedProjectId ?? ""}
@@ -323,368 +467,486 @@ function PromptAppsContent({ primaryEnvId }: { readonly primaryEnvId: Environmen
           </div>
         </WorkspacePageHeader>
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <aside className="w-72 shrink-0 overflow-y-auto border-r border-border/60 p-3">
-            {loading && apps.length === 0 ? (
-              <p className="p-2 text-xs text-muted-foreground">
+        {modeTab !== "edit" && apps.length === 0 ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6 scrollbar-gutter-both">
+            {loading ? (
+              <p className="text-xs text-muted-foreground">
                 {zhEn(isZh, "读取模板中…", "Loading templates…")}
               </p>
-            ) : apps.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground">
-                {zhEn(
-                  isZh,
-                  "暂无 Prompt App。点击右上角「新建应用」把常用流程沉淀为表单模板。",
-                  "No Prompt Apps yet. Click New App to create a reusable Markdown form template.",
-                )}
-              </div>
             ) : (
-              <ul className="space-y-1.5">
-                {apps.map((app) => {
-                  const key = `${app.scope}:${app.id}`;
-                  const selected = key === activeKey;
-                  return (
-                    <li key={key}>
-                      <button
-                        type="button"
-                        onClick={() => selectAppForRun(app)}
-                        className={`flex w-full cursor-pointer flex-col gap-1 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                          selected
-                            ? "border-foreground/25 bg-accent/60 text-foreground"
-                            : "border-transparent hover:bg-accent/35 text-muted-foreground"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-medium text-foreground">{app.name}</span>
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
-                            {app.scope === "project"
-                              ? zhEn(isZh, "项目", "Project")
-                              : zhEn(isZh, "全局", "Global")}
-                          </span>
-                        </div>
-                        {app.description ? (
-                          <span className="line-clamp-1 text-[11px] text-muted-foreground">
-                            {app.description}
-                          </span>
-                        ) : null}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </aside>
-
-          <main className="min-w-0 flex-1 overflow-y-auto p-6 scrollbar-gutter-both">
-            {modeTab === "edit" ? (
-              <div className="mx-auto max-w-2xl space-y-4 text-xs">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold">
-                    {editId
-                      ? zhEn(isZh, "编辑 Prompt App", "Edit Prompt App")
-                      : zhEn(isZh, "创建 Prompt App", "Create Prompt App")}
+              <div
+                data-testid="prompt-apps-empty-state"
+                className="flex w-full max-w-xl flex-col items-center gap-5 text-center"
+              >
+                <div className="flex size-11 items-center justify-center rounded-2xl border border-border/70 bg-muted/45 text-foreground/75">
+                  <SparklesIcon className="size-5" aria-hidden />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-sm font-medium text-foreground">
+                    {computers.length > 1 && activeComputerName
+                      ? zhEn(
+                          isZh,
+                          `${activeComputerName} 还没有提示词模板`,
+                          `No Prompt Apps on ${activeComputerName} yet`,
+                        )
+                      : zhEn(isZh, "还没有提示词模板", "No Prompt Apps yet")}
                   </h2>
-                  {activeApp ? (
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {zhEn(
+                      isZh,
+                      "把常重复发送的长指令、评审清单做成带变量的表单小程序，保存为 ~/.evie/prompt-apps/*.md，填几个空就能一键开跑。",
+                      "Turn repeated prompts or checklists into form-driven Markdown apps saved in ~/.evie/prompt-apps/*.md.",
+                    )}
+                  </p>
+                </div>
+
+                <Button
+                  size="sm"
+                  data-testid="prompt-apps-empty-create-btn"
+                  onClick={() => openEditorForApp(null)}
+                >
+                  <PlusIcon className="mr-1.5 size-3.5" aria-hidden />
+                  {zhEn(isZh, "新建空白模板", "New Blank Template")}
+                </Button>
+
+                <div className="w-full space-y-2 pt-2 text-left">
+                  <p className="text-center text-[11px] font-medium text-muted-foreground">
+                    {zhEn(isZh, "或从示例快速开始（点击可自由修改）", "Or start from a preset")}
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {STARTER_PRESETS.map((starter) => (
+                      <button
+                        key={starter.id}
+                        type="button"
+                        onClick={() => openEditorFromStarter(starter)}
+                        className="flex cursor-pointer flex-col gap-1 rounded-xl border border-border/70 bg-card/60 p-3 text-left transition-colors hover:border-foreground/25 hover:bg-accent/40"
+                      >
+                        <span className="text-xs font-medium text-foreground">
+                          {zhEn(isZh, starter.nameZh, starter.nameEn)}
+                        </span>
+                        <span className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                          {zhEn(isZh, starter.descZh, starter.descEn)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <aside className="w-72 shrink-0 overflow-y-auto border-r border-border bg-muted/20 p-3">
+              {loading && apps.length === 0 ? (
+                <p className="p-2 text-xs text-muted-foreground">
+                  {zhEn(isZh, "读取模板中…", "Loading templates…")}
+                </p>
+              ) : apps.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border/70 bg-background/60 p-4 text-center text-xs text-muted-foreground">
+                  {zhEn(
+                    isZh,
+                    "保存右侧模板后，会出现在这里供随时填写运行。",
+                    "Saved templates will appear here ready to run.",
+                  )}
+                </div>
+              ) : (
+                <ul className="space-y-1.5">
+                  {apps.map((app) => {
+                    const key = `${app.scope}:${app.id}`;
+                    const selected = key === activeKey;
+                    return (
+                      <li key={key}>
+                        <button
+                          type="button"
+                          onClick={() => selectAppForRun(app)}
+                          className={`flex w-full cursor-pointer flex-col gap-1 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                            selected
+                              ? "border-foreground/25 bg-accent/60 text-foreground"
+                              : "border-transparent hover:bg-accent/35 text-muted-foreground"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium text-foreground">{app.name}</span>
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                              {app.scope === "project"
+                                ? zhEn(isZh, "项目", "Project")
+                                : zhEn(isZh, "全局", "Global")}
+                            </span>
+                          </div>
+                          {app.description ? (
+                            <span className="line-clamp-1 text-[11px] text-muted-foreground">
+                              {app.description}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </aside>
+
+            <main className="min-w-0 flex-1 overflow-y-auto p-6 scrollbar-gutter-both">
+              {modeTab === "edit" ? (
+                <div className="mx-auto max-w-2xl space-y-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold">
+                      {editId
+                        ? zhEn(isZh, "编辑 Prompt App", "Edit Prompt App")
+                        : zhEn(isZh, "创建 Prompt App", "Create Prompt App")}
+                    </h2>
                     <Button size="xs" variant="ghost" onClick={() => setModeTab("run")}>
-                      {zhEn(isZh, "返回运行", "Back to Runner")}
+                      {activeApp
+                        ? zhEn(isZh, "返回运行", "Back to Runner")
+                        : zhEn(isZh, "取消", "Cancel")}
                     </Button>
-                  ) : null}
-                </div>
+                  </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="space-y-1">
-                    <span className="text-muted-foreground">{zhEn(isZh, "名称", "Name")}</span>
-                    <Input
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      placeholder={zhEn(isZh, "如：发布前自检", "e.g. Release Checklist")}
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-muted-foreground">{zhEn(isZh, "保存位置", "Scope")}</span>
-                    <select
-                      value={editScope}
-                      onChange={(e) => setEditScope(e.target.value as PromptAppScope)}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
-                    >
-                      <option value="global">
-                        {zhEn(isZh, "全局 (~/.evie/prompt-apps)", "Global")}
-                      </option>
-                      <option value="project" disabled={!selectedProjectId}>
-                        {zhEn(isZh, "当前项目 (.evie/prompt-apps)", "Project (.evie/prompt-apps)")}
-                      </option>
-                    </select>
-                  </label>
-                </div>
-
-                <label className="block space-y-1">
-                  <span className="text-muted-foreground">{zhEn(isZh, "简介", "Description")}</span>
-                  <Input
-                    value={editDesc}
-                    onChange={(e) => setEditDesc(e.target.value)}
-                    placeholder={zhEn(isZh, "一句话说明适用场景", "Short description")}
-                  />
-                </label>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="space-y-1">
-                    <span className="text-muted-foreground">
-                      {zhEn(isZh, "启动方式", "Launch mode")}
-                    </span>
-                    <select
-                      value={editRunMode}
-                      onChange={(e) => setEditRunMode(e.target.value as PromptAppRunMode)}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
-                    >
-                      <option value="draft">{zhEn(isZh, "新建对话草稿", "New Chat Thread")}</option>
-                      <option value="bot">{zhEn(isZh, "指定 Bot 对话", "Bound Bot Chat")}</option>
-                      <option value="automation">{zhEn(isZh, "任务模板", "Task / Routine")}</option>
-                    </select>
-                  </label>
-                  {editRunMode === "bot" ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="space-y-1">
+                      <span className="text-muted-foreground">{zhEn(isZh, "名称", "Name")}</span>
+                      <Input
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        placeholder={zhEn(isZh, "如：发布前自检", "e.g. Release Checklist")}
+                      />
+                    </label>
                     <label className="space-y-1">
                       <span className="text-muted-foreground">
-                        {zhEn(isZh, "绑定 Bot", "Target Bot")}
+                        {zhEn(isZh, "保存位置", "Scope")}
                       </span>
                       <select
-                        value={editBotId ?? ""}
-                        onChange={(e) =>
-                          setEditBotId(e.target.value ? (e.target.value as TaskAgentId) : null)
-                        }
+                        value={editScope}
+                        onChange={(e) => setEditScope(e.target.value as PromptAppScope)}
                         className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
                       >
-                        <option value="">{zhEn(isZh, "选择 Bot", "Pick a Bot")}</option>
-                        {bots.map((b) => (
-                          <option key={b.agent.id} value={b.agent.id}>
-                            {b.agent.name}
-                          </option>
-                        ))}
+                        <option value="global">
+                          {zhEn(isZh, "全局 (~/.evie/prompt-apps)", "Global")}
+                        </option>
+                        <option value="project" disabled={!selectedProjectId}>
+                          {zhEn(
+                            isZh,
+                            "当前项目 (.evie/prompt-apps)",
+                            "Project (.evie/prompt-apps)",
+                          )}
+                        </option>
                       </select>
                     </label>
-                  ) : null}
-                </div>
+                  </div>
 
-                <div className="space-y-2 rounded-xl border border-border/70 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium">
-                      {zhEn(isZh, "表单变量（模板中用 {{变量名}} 引用）", "Form Fields ({{name}})")}
+                  <label className="block space-y-1">
+                    <span className="text-muted-foreground">
+                      {zhEn(isZh, "简介", "Description")}
                     </span>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setEditFields((prev) => [...prev, emptyField()])}
-                    >
-                      <PlusIcon className="mr-1 size-3" aria-hidden />
-                      {zhEn(isZh, "加字段", "Add field")}
-                    </Button>
-                  </div>
-                  {editFields.map((field) => (
-                    <div key={field.rowKey} className="grid grid-cols-12 items-center gap-2">
-                      <Input
-                        className="col-span-3 h-7 text-xs"
-                        value={field.name}
-                        placeholder="key"
-                        onChange={(e) =>
-                          setEditFields((prev) =>
-                            prev.map((f) =>
-                              f.rowKey === field.rowKey ? { ...f, name: e.target.value } : f,
-                            ),
-                          )
-                        }
-                      />
-                      <Input
-                        className="col-span-4 h-7 text-xs"
-                        value={field.label}
-                        placeholder={zhEn(isZh, "显示标签", "Label")}
-                        onChange={(e) =>
-                          setEditFields((prev) =>
-                            prev.map((f) =>
-                              f.rowKey === field.rowKey ? { ...f, label: e.target.value } : f,
-                            ),
-                          )
-                        }
-                      />
-                      <select
-                        className="col-span-3 h-7 rounded-md border border-border bg-background px-1.5 text-xs"
-                        value={field.type}
-                        onChange={(e) =>
-                          setEditFields((prev) =>
-                            prev.map((f) =>
-                              f.rowKey === field.rowKey
-                                ? { ...f, type: e.target.value as PromptAppField["type"] }
-                                : f,
-                            ),
-                          )
-                        }
-                      >
-                        <option value="text">Text</option>
-                        <option value="textarea">Textarea</option>
-                        <option value="select">Select</option>
-                        <option value="number">Number</option>
-                        <option value="file">File</option>
-                      </select>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        className="col-span-2"
-                        onClick={() =>
-                          setEditFields((prev) => prev.filter((f) => f.rowKey !== field.rowKey))
-                        }
-                      >
-                        <Trash2Icon className="size-3.5" aria-hidden />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+                    <Input
+                      value={editDesc}
+                      onChange={(e) => setEditDesc(e.target.value)}
+                      placeholder={zhEn(isZh, "一句话说明适用场景", "Short description")}
+                    />
+                  </label>
 
-                <label className="block space-y-1">
-                  <span className="font-medium">
-                    {zhEn(isZh, "Markdown 提示词模板", "Markdown Prompt Template")}
-                  </span>
-                  <Textarea
-                    rows={8}
-                    value={editTemplate}
-                    onChange={(e) => setEditTemplate(e.target.value)}
-                    className="font-mono text-xs"
-                  />
-                </label>
-
-                <div className="flex justify-end gap-2">
-                  <Button
-                    size="sm"
-                    disabled={saving || !editName.trim()}
-                    onClick={() => void handleSave()}
-                  >
-                    <SaveIcon className="mr-1.5 size-3.5" aria-hidden />
-                    {saving
-                      ? zhEn(isZh, "保存中…", "Saving…")
-                      : zhEn(isZh, "保存为 .md", "Save .md")}
-                  </Button>
-                </div>
-              </div>
-            ) : activeApp ? (
-              <div className="mx-auto max-w-2xl space-y-5 text-xs">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h2 className="text-base font-semibold text-foreground">{activeApp.name}</h2>
-                    {activeApp.description ? (
-                      <p className="mt-0.5 text-muted-foreground">{activeApp.description}</p>
-                    ) : null}
-                    <p className="mt-1 flex items-center gap-1 font-mono text-[10.5px] text-muted-foreground">
-                      <FileTextIcon className="size-3" aria-hidden />
-                      {activeApp.filePath}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button size="xs" variant="outline" onClick={() => openEditorForApp(activeApp)}>
-                      {zhEn(isZh, "编辑", "Edit")}
-                    </Button>
-                    <Button size="xs" variant="ghost" onClick={() => void handleDelete(activeApp)}>
-                      <Trash2Icon className="size-3.5 text-destructive" aria-hidden />
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="space-y-3 rounded-xl border border-border/70 bg-card/45 p-4">
-                  {activeApp.fields.map((field) => (
-                    <label key={field.name} className="block space-y-1">
-                      <span className="font-medium text-foreground">
-                        {field.label}
-                        {field.required ? <span className="ml-1 text-destructive">*</span> : null}
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="space-y-1">
+                      <span className="text-muted-foreground">
+                        {zhEn(isZh, "启动方式", "Launch mode")}
                       </span>
-                      {field.type === "textarea" ? (
-                        <Textarea
-                          rows={3}
-                          value={values[field.name] ?? ""}
-                          placeholder={field.placeholder ?? ""}
-                          onChange={(e) =>
-                            setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
-                          }
-                        />
-                      ) : field.type === "select" && field.options && field.options.length > 0 ? (
+                      <select
+                        value={editRunMode}
+                        onChange={(e) => setEditRunMode(e.target.value as PromptAppRunMode)}
+                        className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+                      >
+                        <option value="draft">
+                          {zhEn(isZh, "新建对话草稿", "New Chat Thread")}
+                        </option>
+                        <option value="bot">{zhEn(isZh, "指定 Bot 对话", "Bound Bot Chat")}</option>
+                        <option value="automation">
+                          {zhEn(isZh, "任务模板", "Task / Routine")}
+                        </option>
+                      </select>
+                    </label>
+                    {editRunMode === "bot" ? (
+                      <label className="space-y-1">
+                        <span className="text-muted-foreground">
+                          {zhEn(isZh, "绑定 Bot", "Target Bot")}
+                        </span>
                         <select
-                          value={values[field.name] ?? field.defaultValue ?? ""}
+                          value={editBotId ?? ""}
                           onChange={(e) =>
-                            setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
+                            setEditBotId(e.target.value ? (e.target.value as TaskAgentId) : null)
                           }
                           className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
                         >
-                          {field.options.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
+                          <option value="">{zhEn(isZh, "选择 Bot", "Pick a Bot")}</option>
+                          {bots.map((b) => (
+                            <option key={b.agent.id} value={b.agent.id}>
+                              {b.agent.name}
                             </option>
                           ))}
                         </select>
-                      ) : (
-                        <Input
-                          type={field.type === "number" ? "number" : "text"}
-                          value={values[field.name] ?? ""}
-                          placeholder={field.placeholder ?? ""}
-                          onChange={(e) =>
-                            setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
-                          }
-                        />
-                      )}
-                    </label>
-                  ))}
-
-                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                    <Button size="xs" variant="outline" onClick={() => void handleRenderPreview()}>
-                      {zhEn(isZh, "预览提示词", "Preview")}
-                    </Button>
-                    <Button size="xs" onClick={() => void handleLaunch()}>
-                      <PlayIcon className="mr-1 size-3" aria-hidden />
-                      {zhEn(isZh, "运行 Prompt App", "Launch")}
-                    </Button>
+                      </label>
+                    ) : null}
                   </div>
-                </div>
 
-                {missingKeys.length > 0 ? (
-                  <p className="text-destructive">
-                    {zhEn(isZh, "缺少必填字段：", "Missing required fields: ")}
-                    {missingKeys.join(", ")}
-                  </p>
-                ) : null}
-
-                {rendered ? (
-                  <div className="space-y-2 rounded-xl border border-border/70 bg-muted/30 p-3.5">
+                  <div className="space-y-2 rounded-xl border border-border/70 p-3">
                     <div className="flex items-center justify-between">
                       <span className="font-medium">
-                        {zhEn(isZh, "渲染结果预览", "Rendered prompt")}
+                        {zhEn(
+                          isZh,
+                          "表单变量（模板中用 {{变量名}} 引用）",
+                          "Form Fields ({{name}})",
+                        )}
                       </span>
                       <Button
                         size="xs"
-                        variant="ghost"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(rendered);
-                          setCopied(true);
-                          window.setTimeout(() => setCopied(false), 1500);
-                        }}
+                        variant="outline"
+                        onClick={() => setEditFields((prev) => [...prev, emptyField()])}
                       >
-                        {copied ? (
-                          <CheckIcon className="mr-1 size-3 text-emerald-500" aria-hidden />
-                        ) : (
-                          <CopyIcon className="mr-1 size-3" aria-hidden />
-                        )}
-                        {copied ? zhEn(isZh, "已复制", "Copied") : zhEn(isZh, "复制", "Copy")}
+                        <PlusIcon className="mr-1 size-3" aria-hidden />
+                        {zhEn(isZh, "加字段", "Add field")}
                       </Button>
                     </div>
-                    <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-foreground">
-                      {rendered}
-                    </pre>
+                    {editFields.map((field) => (
+                      <div key={field.rowKey} className="space-y-1.5">
+                        <div className="grid grid-cols-12 items-center gap-2">
+                          <Input
+                            className="col-span-3 h-7 text-xs"
+                            value={field.name}
+                            placeholder="key"
+                            onChange={(e) =>
+                              setEditFields((prev) =>
+                                prev.map((f) =>
+                                  f.rowKey === field.rowKey ? { ...f, name: e.target.value } : f,
+                                ),
+                              )
+                            }
+                          />
+                          <Input
+                            className="col-span-4 h-7 text-xs"
+                            value={field.label}
+                            placeholder={zhEn(isZh, "显示标签", "Label")}
+                            onChange={(e) =>
+                              setEditFields((prev) =>
+                                prev.map((f) =>
+                                  f.rowKey === field.rowKey ? { ...f, label: e.target.value } : f,
+                                ),
+                              )
+                            }
+                          />
+                          <select
+                            className="col-span-3 h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+                            value={field.type}
+                            onChange={(e) =>
+                              setEditFields((prev) =>
+                                prev.map((f) =>
+                                  f.rowKey === field.rowKey
+                                    ? { ...f, type: e.target.value as PromptAppField["type"] }
+                                    : f,
+                                ),
+                              )
+                            }
+                          >
+                            <option value="text">Text</option>
+                            <option value="textarea">Textarea</option>
+                            <option value="select">Select</option>
+                            <option value="number">Number</option>
+                            <option value="file">File</option>
+                          </select>
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            className="col-span-2"
+                            onClick={() =>
+                              setEditFields((prev) => prev.filter((f) => f.rowKey !== field.rowKey))
+                            }
+                          >
+                            <Trash2Icon className="size-3.5" aria-hidden />
+                          </Button>
+                        </div>
+                        {field.type === "select" ? (
+                          <Input
+                            className="h-7 text-xs"
+                            value={field.optionsText}
+                            placeholder={zhEn(
+                              isZh,
+                              "下拉选项，用逗号分隔（如：高, 中, 低）",
+                              "Comma-separated options (e.g. High, Medium, Low)",
+                            )}
+                            onChange={(e) => {
+                              const optionsText = e.target.value;
+                              setEditFields((prev) =>
+                                prev.map((f) =>
+                                  f.rowKey === field.rowKey ? { ...f, optionsText } : f,
+                                ),
+                              );
+                            }}
+                          />
+                        ) : null}
+                      </div>
+                    ))}
                   </div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                {zhEn(
-                  isZh,
-                  "选择左侧 Prompt App 或新建一个表单模板",
-                  "Pick a Prompt App or create one",
-                )}
-              </div>
-            )}
-          </main>
-        </div>
+
+                  <label className="block space-y-1">
+                    <span className="font-medium">
+                      {zhEn(isZh, "Markdown 提示词模板", "Markdown Prompt Template")}
+                    </span>
+                    <Textarea
+                      rows={8}
+                      value={editTemplate}
+                      onChange={(e) => setEditTemplate(e.target.value)}
+                      className="font-mono text-xs"
+                    />
+                  </label>
+
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      size="sm"
+                      disabled={saving || !editName.trim()}
+                      onClick={() => void handleSave()}
+                    >
+                      <SaveIcon className="mr-1.5 size-3.5" aria-hidden />
+                      {saving
+                        ? zhEn(isZh, "保存中…", "Saving…")
+                        : zhEn(isZh, "保存为 .md", "Save .md")}
+                    </Button>
+                  </div>
+                </div>
+              ) : activeApp ? (
+                <div className="mx-auto max-w-2xl space-y-5 text-xs">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h2 className="text-base font-semibold text-foreground">{activeApp.name}</h2>
+                      {activeApp.description ? (
+                        <p className="mt-0.5 text-muted-foreground">{activeApp.description}</p>
+                      ) : null}
+                      <p className="mt-1 flex items-center gap-1 font-mono text-[10.5px] text-muted-foreground">
+                        <FileTextIcon className="size-3" aria-hidden />
+                        {activeApp.filePath}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => openEditorForApp(activeApp)}
+                      >
+                        {zhEn(isZh, "编辑", "Edit")}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => void handleDelete(activeApp)}
+                      >
+                        <Trash2Icon className="size-3.5 text-destructive" aria-hidden />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-border/70 bg-card/45 p-4">
+                    {activeApp.fields.map((field) => (
+                      <label key={field.name} className="block space-y-1">
+                        <span className="font-medium text-foreground">
+                          {field.label}
+                          {field.required ? <span className="ml-1 text-destructive">*</span> : null}
+                        </span>
+                        {field.type === "textarea" ? (
+                          <Textarea
+                            rows={3}
+                            value={values[field.name] ?? ""}
+                            placeholder={field.placeholder ?? ""}
+                            onChange={(e) =>
+                              setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
+                            }
+                          />
+                        ) : field.type === "select" && field.options && field.options.length > 0 ? (
+                          <select
+                            value={values[field.name] ?? field.defaultValue ?? ""}
+                            onChange={(e) =>
+                              setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
+                            }
+                            className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+                          >
+                            {field.options.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <Input
+                            type={field.type === "number" ? "number" : "text"}
+                            value={values[field.name] ?? ""}
+                            placeholder={field.placeholder ?? ""}
+                            onChange={(e) =>
+                              setValues((prev) => ({ ...prev, [field.name]: e.target.value }))
+                            }
+                          />
+                        )}
+                      </label>
+                    ))}
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => void handleRenderPreview()}
+                      >
+                        {zhEn(isZh, "预览提示词", "Preview")}
+                      </Button>
+                      <Button size="xs" onClick={() => void handleLaunch()}>
+                        <PlayIcon className="mr-1 size-3" aria-hidden />
+                        {zhEn(isZh, "运行 Prompt App", "Launch")}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {missingKeys.length > 0 ? (
+                    <p className="text-destructive">
+                      {zhEn(isZh, "缺少必填字段：", "Missing required fields: ")}
+                      {missingKeys.join(", ")}
+                    </p>
+                  ) : null}
+
+                  {rendered ? (
+                    <div className="space-y-2 rounded-xl border border-border/70 bg-muted/30 p-3.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium">
+                          {zhEn(isZh, "渲染结果预览", "Rendered prompt")}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(rendered);
+                            setCopied(true);
+                            window.setTimeout(() => setCopied(false), 1500);
+                          }}
+                        >
+                          {copied ? (
+                            <CheckIcon className="mr-1 size-3 text-emerald-500" aria-hidden />
+                          ) : (
+                            <CopyIcon className="mr-1 size-3" aria-hidden />
+                          )}
+                          {copied ? zhEn(isZh, "已复制", "Copied") : zhEn(isZh, "复制", "Copy")}
+                        </Button>
+                      </div>
+                      <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-foreground">
+                        {rendered}
+                      </pre>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  {zhEn(
+                    isZh,
+                    "选择左侧 Prompt App 或新建一个表单模板",
+                    "Pick a Prompt App or create one",
+                  )}
+                </div>
+              )}
+            </main>
+          </div>
+        )}
       </div>
     </SidebarInset>
   );

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { useParams } from "@tanstack/react-router";
+import { useLocation, useParams } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
@@ -94,9 +94,22 @@ function useComputerRoute() {
     readonly environmentId?: string;
     readonly threadId?: string;
   };
-  const environmentId = params.environmentId ?? null;
-  const threadId = params.threadId ?? null;
-  return { environmentId, threadId };
+  const location = useLocation({
+    select: (loc) => {
+      const search = loc.search as Record<string, unknown> | undefined;
+      const rawEnv = search?.environment;
+      return {
+        pathname: loc.pathname,
+        searchEnvironmentId: typeof rawEnv === "string" && rawEnv.length > 0 ? rawEnv : null,
+      };
+    },
+  });
+  return {
+    environmentId: params.environmentId ?? null,
+    threadId: params.threadId ?? null,
+    pathname: location.pathname,
+    searchEnvironmentId: location.searchEnvironmentId,
+  };
 }
 
 /** The Computers section's state: whether it shows, and the computer the sidebar shows. */
@@ -107,16 +120,21 @@ export function useSidebarComputerSelection(): ComputerSelection & {
   const computerIds = useAtomValue(knownComputerIdsAtom);
   const primaryId = useAtomValue(primaryEnvironmentIdAtom);
   const { saved, revealedRouteKey } = useSyncExternalStore(subscribe, getState, getState);
-  const { environmentId, threadId } = useComputerRoute();
+  const { environmentId, threadId, pathname, searchEnvironmentId } = useComputerRoute();
   const route =
-    environmentId === null || threadId === null
-      ? null
-      : {
+    environmentId !== null && threadId !== null
+      ? {
           key: scopedThreadKey(
             scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId)),
           ),
           environmentId: EnvironmentId.make(environmentId),
-        };
+        }
+      : searchEnvironmentId !== null
+        ? {
+            key: `env:${pathname}:${searchEnvironmentId}`,
+            environmentId: EnvironmentId.make(searchEnvironmentId),
+          }
+        : null;
   const selection = resolveComputerSelection({
     saved,
     computerIds,

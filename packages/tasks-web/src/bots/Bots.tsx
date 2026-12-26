@@ -722,7 +722,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       {hasKnownBots ? (
         <BotsDisclosureBody open={open}>
           <div className="flex flex-col gap-1.5 pt-0.5">
-            <SidebarBotExtrasBar />
+            <SidebarBotExtrasBar environmentId={createOn} />
             {partitioned.pinned.length > 0 ? (
               <PinnedBotsStage
                 entries={partitioned.pinned}
