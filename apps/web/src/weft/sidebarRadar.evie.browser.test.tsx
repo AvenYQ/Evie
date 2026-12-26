@@ -164,9 +164,9 @@ describe("sidebarRadar", () => {
     expect(layer).not.toBeNull();
     const rowRect = fixture.workingRow.getBoundingClientRect();
 
-    // Default skin (no --weft-capsule-inset-left): still stays strictly right of the 15.5px guide line.
+    // Default skin (no --weft-capsule-inset-left): still stays strictly right of the 20.5px guide line.
     const defaultRect = layer.getBoundingClientRect();
-    expect(Math.abs(defaultRect.left - (rowRect.left + 22))).toBeLessThan(0.5);
+    expect(Math.abs(defaultRect.left - (rowRect.left + 27))).toBeLessThan(0.5);
     expect(Math.abs(defaultRect.right - (rowRect.right - 2))).toBeLessThan(0.5);
     expect(Math.abs(defaultRect.top - (rowRect.top + 2))).toBeLessThan(0.5);
     expect(Math.abs(defaultRect.bottom - (rowRect.bottom - 2))).toBeLessThan(0.5);
@@ -175,12 +175,12 @@ describe("sidebarRadar", () => {
     // Unselected working row dials down the bottom mist wash to avoid a floating half-box look.
     expect(Number.parseFloat(getComputedStyle(layer, "::after").opacity)).toBeLessThan(0.6);
 
-    // Groove skin with an even wider capsule inset (e.g. 26px) expands the left clip accordingly.
-    document.documentElement.style.setProperty("--weft-capsule-inset-left", "26px");
+    // Groove skin with an even wider capsule inset (e.g. 32px) expands the left clip accordingly.
+    document.documentElement.style.setProperty("--weft-capsule-inset-left", "32px");
     document.documentElement.style.setProperty("--weft-capsule-radius", "8px");
     try {
       const grooveRect = layer.getBoundingClientRect();
-      expect(Math.abs(grooveRect.left - (rowRect.left + 26))).toBeLessThan(0.5);
+      expect(Math.abs(grooveRect.left - (rowRect.left + 32))).toBeLessThan(0.5);
       expect(getComputedStyle(layer).borderTopLeftRadius).toBe("8px");
     } finally {
       document.documentElement.style.removeProperty("--weft-capsule-inset-left");
@@ -224,8 +224,8 @@ describe("sidebarRadar", () => {
     const rowRect = row.getBoundingClientRect();
     const titleWrapRect = titleWrap.getBoundingClientRect();
     const titleRect = title.getBoundingClientRect();
-    // Title wrapper fills the padded row width (flex: 1) and stays left-aligned at x + 30px.
-    expect(Math.abs(titleRect.left - (rowRect.left + 30))).toBeLessThan(1.5);
-    expect(titleWrapRect.width).toBeGreaterThan(rowRect.width - 42);
+    // Title wrapper fills the padded row width (flex: 1) and stays left-aligned at x + 46px.
+    expect(Math.abs(titleRect.left - (rowRect.left + 46))).toBeLessThan(1.5);
+    expect(titleWrapRect.width).toBeGreaterThan(rowRect.width - 58);
   });
 });

@@ -2,6 +2,8 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  PanelLeftCloseIcon,
+  PanelLeftIcon,
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
@@ -24,6 +26,12 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
 import { cn } from "../../lib/utils";
+import {
+  toggleSidebarCompact,
+  useSidebarCompact,
+  useSidebarFooterTooltipSide,
+} from "../../adaptiveSidebar/adaptiveSidebar";
+import { productSurface } from "../../product/productFlags";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { EvieWordmark } from "~/weft/EvieMark";
 import { APP_BASE_NAME } from "../../branding";
@@ -71,6 +79,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
       : null;
+  const isEvieSidebar = productSurface("sidebarLayout") === "evie";
 
   return (
     <div
@@ -88,15 +97,20 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand onBackdrop={backdropVariant !== null} />
-          {isElectron ? (
-            <div className="hidden items-center md:flex">
-              <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
-              <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
-            </div>
-          ) : null}
-        </div>
+        {!isEvieSidebar ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <SidebarBrand onBackdrop={backdropVariant !== null} />
+            {isElectron ? (
+              <div className="hidden items-center md:flex">
+                <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
+                <HistoryNavigationButton
+                  direction="forward"
+                  onBackdrop={backdropVariant !== null}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {pillLabel ? (
           <div className="ml-1 flex h-7 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
@@ -116,11 +130,13 @@ export function SidebarBrandWidthProbe({
   isElectron: boolean;
   onWidthChange: (width: number) => void;
 }) {
+  const isEvieSidebar = productSurface("sidebarLayout") === "evie";
   const observeWidth = (probe: HTMLDivElement) => {
     return observeResize(probe, ([entry]) => {
       if (entry) onWidthChange(entry.borderBoxSize[0]?.inlineSize ?? probe.offsetWidth);
     });
   };
+  if (isEvieSidebar) return null;
 
   return (
     <div
@@ -247,10 +263,19 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const isWrappedUnopened = useWrappedUnopened();
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const compact = useSidebarCompact();
+  const footerTooltipSide = useSidebarFooterTooltipSide();
+  const isEvieSidebar = productSurface("sidebarLayout") === "evie";
+  const toggleShortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle");
+  const toggleLabel = gt`Toggle main sidebar`;
+  const toggleTooltip = toggleShortcutLabel
+    ? gt`Toggle main sidebar (${{ shortcut: toggleShortcutLabel }})`
+    : toggleLabel;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -292,6 +317,28 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   return (
     // Keep room for undo and updates at the minimum sidebar width.
     <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
+      {!isMobile && isEvieSidebar ? (
+        <SidebarMenuItem className="min-w-0 *:max-w-full">
+          <SharedTooltipTrigger
+            render={
+              <SidebarMenuButton
+                aria-label={toggleLabel}
+                aria-pressed={!compact}
+                className="[-webkit-app-region:no-drag]"
+                data-sidebar="trigger"
+                data-slot="sidebar-trigger"
+                data-testid="sidebar-footer-collapse-button"
+                onClick={toggleSidebarCompact}
+                size="icon"
+              >
+                {compact ? <PanelLeftIcon /> : <PanelLeftCloseIcon />}
+              </SidebarMenuButton>
+            }
+            label={toggleTooltip}
+            side={footerTooltipSide}
+          />
+        </SidebarMenuItem>
+      ) : null}
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>

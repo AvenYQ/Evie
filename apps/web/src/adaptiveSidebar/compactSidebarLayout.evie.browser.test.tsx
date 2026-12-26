@@ -24,6 +24,9 @@ import {
   toggleSidebarCompact,
   useSidebarCompact,
 } from "./adaptiveSidebar";
+import { SidebarChromeFooter, SidebarChromeHeader } from "../components/sidebar/SidebarChrome";
+import { SidebarProvider } from "../components/ui/sidebar";
+import { TooltipProvider } from "../components/ui/tooltip";
 
 describe("Evie compact collapsed sidebar rail layout", () => {
   it("hides duplicate fixedHeader search bar and centers all footer icons including Update pill", async () => {
@@ -331,5 +334,53 @@ describe("Evie compact collapsed sidebar rail layout", () => {
     await userEvent.click(screen.getByTestId("compact-rail-expand"));
     expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
     expect(wrapper.getAttribute("data-sidebar-switching")).toBe("expanding");
+  });
+
+  it("strips Evie brand and back/forward buttons from SidebarChromeHeader and places collapse button in bottom-left SidebarChromeFooter", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    function ChromeHarness() {
+      const compact = useSidebarCompact();
+      return (
+        <TooltipProvider>
+          <SidebarProvider defaultOpen data-sidebar-compact={String(compact)}>
+            <div data-app-sidebar="" style={{ width: 266 }}>
+              <SidebarChromeHeader isElectron />
+              <SidebarChromeFooter isElectron />
+            </div>
+          </SidebarProvider>
+        </TooltipProvider>
+      );
+    }
+
+    await using screen = await render(<ChromeHarness />);
+    // Header has no brand wordmark link and no back/forward navigation arrows.
+    expect(screen.container.querySelector('a[aria-label$="home"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Go back"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Go forward"]')).toBeNull();
+
+    // Collapse button lives on the bottom-left inside the footer utility icon group, before Settings.
+    const collapseBtn = screen.getByTestId("sidebar-footer-collapse-button").element();
+    const settingsBtn = screen.getByRole("button", { name: "Settings" }).element();
+    expect(collapseBtn.getBoundingClientRect().left).toBeLessThan(
+      settingsBtn.getBoundingClientRect().left,
+    );
+    expect(collapseBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Clicking toggles compact rail and back cleanly.
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+    await userEvent.click(collapseBtn);
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("true");
+    expect(collapseBtn.getAttribute("aria-pressed")).toBe("false");
+
+    await userEvent.click(collapseBtn);
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
+    expect(collapseBtn.getAttribute("aria-pressed")).toBe("true");
   });
 });

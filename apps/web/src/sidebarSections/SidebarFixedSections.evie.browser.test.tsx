@@ -132,18 +132,42 @@ describe("Evie sidebar sections", () => {
       { router: "/tasks" },
     );
 
-    // Top fixed section hosts 2 unified global status views (In Progress [with Completed tab], Todos), the single Bots slot, and the workspace divider.
+    // Top fixed section enforces 3-band order: Bots -> hairline -> In Progress/Todos -> workspace divider,
+    // with zero persistent search input box above Bots.
     const fixed = screen.getByTestId("sidebar-fixed-sections");
     await expect.element(fixed).toBeInTheDocument();
+    expect(screen.container.querySelector('input[type="search"][role="combobox"]')).toBeNull();
     expect(screen.container.querySelector('[data-testid="sidebar-projects-section"]')).toBeNull();
+    const botsSlot = screen.getByTestId("sidebar-bots-slot");
+    const botsNavDivider = screen.getByTestId("sidebar-bots-nav-divider");
     const navSection = screen.getByTestId("sidebar-nav-section");
+    const workspaceDivider = screen.getByTestId("sidebar-workspace-divider");
+    await expect.element(botsSlot).toBeInTheDocument();
+    await expect.element(botsNavDivider).toBeInTheDocument();
     await expect.element(navSection).toBeInTheDocument();
+    await expect.element(workspaceDivider).toBeInTheDocument();
+    expect(
+      Boolean(
+        botsSlot.element().compareDocumentPosition(botsNavDivider.element()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        botsNavDivider.element().compareDocumentPosition(navSection.element()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        navSection.element().compareDocumentPosition(workspaceDivider.element()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
     const navTracks = Array.from(
       navSection.element().querySelectorAll<HTMLElement>("[data-track]"),
     ).map((el) => el.dataset.track);
     expect(navTracks).toEqual(["nav.overview", "nav.todos"]);
-    await expect.element(screen.getByTestId("sidebar-bots-slot")).toBeInTheDocument();
-    await expect.element(screen.getByTestId("sidebar-workspace-divider")).toBeInTheDocument();
 
     // Single-device Projects header and Quick Chats folder sit inside the single thread `<ul>`.
     const projectsHeader = screen.getByTestId("sidebar-projects-group-header");
@@ -191,14 +215,8 @@ describe("Evie sidebar sections", () => {
       chats: false,
     });
 
-    // Searching hides top navigation, workspace divider, and headers so results start at the top.
-    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "Alpha");
-    await expect.element(screen.getByTestId("sidebar-fixed-sections")).not.toBeInTheDocument();
-    await expect
-      .element(screen.getByTestId("sidebar-projects-group-header"))
-      .not.toBeInTheDocument();
-    await expect.element(screen.getByTestId("sidebar-chats-header")).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("option", { name: /Alpha thread/ })).toBeVisible();
+    // Persistent sidebar search combobox is removed in Evie's streamlined sidebar (Cmd+K handles search).
+    expect(screen.container.querySelector('input[type="search"][role="combobox"]')).toBeNull();
   });
 
   it("renders flat mode with only a top Chats header, project filter before new chat, and no Projects header", async () => {

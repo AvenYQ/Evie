@@ -102,6 +102,7 @@
   [data-slot="sidebar-content"]
   > [data-sidebar="group"]:not([data-testid="sidebar-fixed-sections"]),
 [data-sidebar-compact="true"] [data-app-sidebar] [data-testid="sidebar-nav-section"],
+[data-sidebar-compact="true"] [data-app-sidebar] [data-testid="sidebar-bots-nav-divider"],
 [data-sidebar-compact="true"] [data-app-sidebar] [data-testid="sidebar-workspace-divider"] {
   display: none;
 }

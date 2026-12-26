@@ -170,6 +170,7 @@ import {
   setSidebarSectionOpen,
 } from "../sidebarSections/sectionOpenStore";
 import { SidebarFixedSections } from "../sidebarSections/SidebarFixedSections";
+import { productSurface } from "../product/productFlags";
 import { SidebarListSectionHeader } from "../sidebarSections/SidebarListSectionHeader";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -4309,6 +4310,75 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return nodes;
   };
 
+  const hidePersistentSearch = productSurface("sidebarLayout") === "evie" && !isSearchingThreads;
+  const showScopeChip = scopedProjectGroups.length > 0 && !showEmptyState;
+  const fixedHeaderNode =
+    hidePersistentSearch && !showScopeChip ? undefined : (
+      <SidebarGroup
+        className="z-[1]"
+        onBlur={(event) => {
+          const next = event.relatedTarget;
+          if (
+            next &&
+            (event.currentTarget.contains(next) || next === clearSearchHistoryRef.current)
+          ) {
+            return;
+          }
+          setSearchFocused(false);
+          if (showRecentSearches) clearSearchHighlight();
+        }}
+      >
+        {hidePersistentSearch ? null : (
+          <SidebarThreadHeader
+            hasProjects={projectGroups.length > 0 || excludedIds.length > 0}
+            projectScope={null}
+            onNewThread={handleNewThreadClick}
+            newThreadDisabled={projects.length === 0}
+            newThreadShortcutLabel={newThreadShortcutLabel}
+            newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+            showNewThreadInProjectHint={!canReuseCurrentProject}
+            searchInputRef={threadSearchInputRef}
+            searchQuery={threadSearchQuery}
+            onSearchQueryChange={changeThreadSearch}
+            onSearchFocus={() => setSearchFocused(true)}
+            onSearchKeyDown={handleThreadSearchKeyDown}
+            isSearching={isSearchingThreads}
+            searchResultKeys={searchResultKeys}
+            searchHighlight={searchHighlight}
+            onClearSearch={clearThreadSearch}
+          />
+        )}
+        {showScopeChip ? (
+          <div className="mt-1 flex px-2">
+            <SharedTooltipTrigger
+              label={<T>Show all projects</T>}
+              render={
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="max-w-full"
+                  onClick={(event) => {
+                    setProjectScopeKeys([]);
+                    // Clearing unmounts this button; keyboard clicks (detail 0) keep focus in the header.
+                    if (event.detail === 0) projectScopeTriggerRef.current?.focus();
+                  }}
+                />
+              }
+            >
+              <span className="sr-only">
+                <T>Show all projects</T>
+              </span>
+              <ListFilterIcon aria-hidden />
+              <span className="truncate" dir="auto">
+                {scopedProjectGroups.map((project) => project.displayName).join(", ")}
+              </span>
+              <XIcon aria-hidden />
+            </SharedTooltipTrigger>
+          </div>
+        ) : null}
+      </SidebarGroup>
+    );
+
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -4324,69 +4394,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? "min-h-[calc(100%+1.5rem)]"
               : "min-h-[calc(100%+3rem)]"),
         )}
-        fixedHeader={
-          <SidebarGroup
-            className="z-[1]"
-            onBlur={(event) => {
-              const next = event.relatedTarget;
-              if (
-                next &&
-                (event.currentTarget.contains(next) || next === clearSearchHistoryRef.current)
-              ) {
-                return;
-              }
-              setSearchFocused(false);
-              if (showRecentSearches) clearSearchHighlight();
-            }}
-          >
-            <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0 || excludedIds.length > 0}
-              projectScope={null}
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
-              newThreadShortcutLabel={newThreadShortcutLabel}
-              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={!canReuseCurrentProject}
-              searchInputRef={threadSearchInputRef}
-              searchQuery={threadSearchQuery}
-              onSearchQueryChange={changeThreadSearch}
-              onSearchFocus={() => setSearchFocused(true)}
-              onSearchKeyDown={handleThreadSearchKeyDown}
-              isSearching={isSearchingThreads}
-              searchResultKeys={searchResultKeys}
-              searchHighlight={searchHighlight}
-              onClearSearch={clearThreadSearch}
-            />
-            {scopedProjectGroups.length > 0 && !showEmptyState ? (
-              <div className="mt-1 flex px-2">
-                <SharedTooltipTrigger
-                  label={<T>Show all projects</T>}
-                  render={
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="max-w-full"
-                      onClick={(event) => {
-                        setProjectScopeKeys([]);
-                        // Clearing unmounts this button; keyboard clicks (detail 0) keep focus in the header.
-                        if (event.detail === 0) projectScopeTriggerRef.current?.focus();
-                      }}
-                    />
-                  }
-                >
-                  <span className="sr-only">
-                    <T>Show all projects</T>
-                  </span>
-                  <ListFilterIcon aria-hidden />
-                  <span className="truncate" dir="auto">
-                    {scopedProjectGroups.map((project) => project.displayName).join(", ")}
-                  </span>
-                  <XIcon aria-hidden />
-                </SharedTooltipTrigger>
-              </div>
-            ) : null}
-          </SidebarGroup>
-        }
+        fixedHeader={fixedHeaderNode}
       >
         <SidebarFixedSections hidden={isSearchingThreads} />
         <SidebarGroup className="flex-1" role="presentation">

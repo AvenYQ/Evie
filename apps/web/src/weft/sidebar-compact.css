@@ -66,10 +66,24 @@ html.dark[data-theme-id] [data-app-sidebar] {
   font-weight: 400;
 }
 
-/* Top fixed global navigation (In Progress, Todos, Completed, Bots):
-   compact 32px rows, bold 13px/600 labels (user-approved), quiet muted icons, T3 12px/400 counts. */
+/* Top fixed 3-band sections (Bots -> divider -> In Progress / Todos -> divider -> Workspaces):
+   unified 12px icon-text gap, 26px centered icon slot (axis x29, text x54), airy 34px single-line rows, calm 450-550 weight. */
 [data-app-sidebar] [data-testid="sidebar-fixed-sections"] {
   padding-block: 0;
+}
+
+[data-app-sidebar] [data-testid="sidebar-bots-slot"] {
+  margin-block-start: 0;
+}
+
+[data-app-sidebar] :is([data-testid="sidebar-bot-row"], [data-testid="sidebar-bot-room-row"]) {
+  border-radius: 9px;
+  gap: 12px;
+  font-weight: 450;
+
+  &[aria-current="page"] {
+    font-weight: 550;
+  }
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu"] {
@@ -77,19 +91,19 @@ html.dark[data-theme-id] [data-app-sidebar] {
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-item"] {
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
 }
 
 [data-app-sidebar] :where([data-testid="sidebar-nav-section"]) [data-sidebar="menu-button"] {
-  height: 30px;
-  border-radius: 7px;
+  height: 34px;
+  border-radius: 9px;
   padding-inline: 8px 10px;
-  gap: 6px;
+  gap: 12px;
   font-size: 13px;
   line-height: 18px;
-  font-weight: 600;
+  font-weight: 450;
   color: var(--sidebar-foreground);
 
   & svg {
@@ -98,7 +112,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
   }
 
   &[data-active="true"] {
-    font-weight: 600;
+    font-weight: 550;
 
     & svg {
       color: var(--sidebar-foreground);
@@ -112,15 +126,11 @@ html.dark[data-theme-id] [data-app-sidebar] {
   }
 }
 
-/* Bots joins the top 4 global entries with zero redundant top divider; only the single workspace divider below remains. */
-[data-app-sidebar] [data-testid="sidebar-bots-slot"] {
-  margin-block-start: 1px;
-}
-
-/* Sole permanent 1px hairline separating top global sections from the device workspace tree. */
+/* Crisp 1px hairlines separating Bots -> In Progress/Todos -> Device Workspaces. */
+[data-app-sidebar] [data-testid="sidebar-bots-nav-divider"],
 [data-app-sidebar] [data-testid="sidebar-workspace-divider"] {
   height: 1px;
-  margin: 7px 8px;
+  margin: 8px 8px;
   background: var(--weft-sidebar-divider);
 }
 
@@ -145,7 +155,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
   & [data-sidebar-section-label] {
     font-size: 13px;
     line-height: 18px;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   & [data-device-status-hint] {
@@ -191,14 +201,14 @@ html.dark[data-theme-id] [data-app-sidebar] {
   & > button,
   & > div:first-child,
   & > [data-sidebar-section-label] {
-    height: 30px;
-    border-radius: 7px;
+    height: 32px;
+    border-radius: 9px;
     padding-inline: 8px 36px;
-    gap: 6px;
+    gap: 12px;
     background: transparent;
     font-size: 13px;
     line-height: 18px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--sidebar-foreground);
   }
 
@@ -216,34 +226,38 @@ html.dark[data-theme-id] [data-app-sidebar] {
   margin-block-start: 0;
 }
 
-/* Project folder & per-device Quick Chats rows (T2 Item tier: 13px / 400).
-   Swiss-grid two-axis alignment across single & multi-device:
-   Axis A (x16): 16px chevron box (chevron center x24). Axis B (x38): title, flush with top nav labels.
+/* Project folder & per-device Quick Chats rows (T2 Item tier: 13px / 450).
+   Unified optical alignment across all 3 bands:
+   Axis A (x16..x42, center x29): 26px icon/chevron slot. Axis B (x54): title with 12px airy gap, flush with Bots & In Progress/Todos.
    Trailing 36px reserved for the unified 24x24 SidebarRowTrail slot so hover never causes reflow. */
 [data-app-sidebar] [data-testid="sidebar-project-folder"],
 [data-app-sidebar] [data-testid="sidebar-chats-header"]:not([data-weft-section]) {
   margin-block-start: 0;
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
 }
 
 [data-app-sidebar] [data-testid="sidebar-project-folder"] > button,
 [data-app-sidebar] [data-testid="sidebar-chats-header"]:not([data-weft-section]) > button {
-  --project-header-gap: 6px;
-  height: 30px;
-  min-height: 30px;
-  border-radius: 7px;
+  --project-header-gap: 12px;
+  height: 34px;
+  min-height: 34px;
+  border-radius: 9px;
   padding-inline: 8px 36px;
   column-gap: var(--project-header-gap);
   font-size: 13px;
   line-height: 18px;
-  font-weight: 400;
+  font-weight: 450;
+
+  & > span:first-child {
+    width: 26px;
+  }
 
   & [data-project-name] {
     font-size: 13px;
     line-height: 18px;
-    font-weight: 400;
+    font-weight: 450;
   }
 }
 
@@ -251,13 +265,13 @@ html.dark[data-theme-id] [data-app-sidebar] {
 [data-app-sidebar]
   button[data-sidebar-row^="folder:"][aria-expanded="false"][data-contains-active-thread="true"]
   [data-project-name] {
-  font-weight: 500;
+  font-weight: 550;
 }
 
 /* Folder & Quick Chats thread rows (T2 Item tier: 13px / 400, 32px pitch, 28px centered capsule).
-   Guide line sits directly under the owning folder's chevron center (x24 = 15.5px inside 8px list). */
+   Guide line sits directly under the owning folder's chevron center (x29 = 20.5px inside 8px list). */
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"] {
-  --weft-guide-x: 15.5px;
+  --weft-guide-x: 20.5px;
   height: 32px;
   min-height: 32px;
   position: relative;
@@ -265,8 +279,8 @@ html.dark[data-theme-id] [data-app-sidebar] {
   box-sizing: border-box;
   margin-inline-start: 0;
   padding-block: 0;
-  padding-inline: 30px 8px;
-  border-radius: 7px;
+  padding-inline: 46px 8px;
+  border-radius: 8px;
   font-size: 12px;
 
   & [data-thread-title] {
@@ -373,9 +387,9 @@ html.dark[data-theme-id] [data-app-sidebar] {
   inline-size: 100%;
   margin-inline-start: 0;
   padding-block: 0;
-  padding-inline: 8px 10px;
-  gap: 6px;
-  border-radius: 7px;
+  padding-inline: 13px 10px;
+  gap: 17px;
+  border-radius: 8px;
   font-size: 12px;
   font-weight: 400;
 

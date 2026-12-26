@@ -79,7 +79,7 @@ function measureTextNodeLeft(element: HTMLElement): number {
 }
 
 describe("Evie sidebar row unification", () => {
-  it("unifies 3-tier typography, sole workspace divider, x24/x38 single-device grid, and sliding indicators", async () => {
+  it("unifies 3-band order, removed top search/brand chrome, bottom-left collapse button, airy 12px x29/x54 grid, and sliding indicators", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -146,12 +146,12 @@ describe("Evie sidebar row unification", () => {
     await page.viewport(1280, 800);
 
     await using screen = await render(
-      <div style={{ width: 244, height: 760 }}>
+      <div style={{ width: 266, height: 760 }}>
         <TooltipProvider>
           <SidebarProvider
             defaultOpen
             data-sidebar-compact="false"
-            style={{ "--sidebar-width": "244px" } as React.CSSProperties}
+            style={{ "--sidebar-width": "266px" } as React.CSSProperties}
           >
             <Sidebar side="left" collapsible="offcanvas" data-app-sidebar="">
               <ThreadSidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -167,48 +167,50 @@ describe("Evie sidebar row unification", () => {
     const relX = (x: number) => x - sidebarBox.left;
     const relRight = (right: number) => sidebarBox.right - right;
 
-    // 1. Search box + New thread button (36px pitch, 32px visible box, 8px radius)
-    const searchInput = screen
-      .getByRole("combobox", { name: "Search threads" })
-      .element() as HTMLElement;
-    const searchBox = searchInput.closest<HTMLElement>("div.rounded-md")!;
-    expect(searchBox.getBoundingClientRect().height).toBeCloseTo(32, 0);
-    expect(searchBox.parentElement!.getBoundingClientRect().height).toBeCloseTo(36, 0);
-    expect(getComputedStyle(searchBox).borderRadius).toBe("8px");
-    expect(getComputedStyle(searchBox).boxShadow).toBe("none");
+    // 1. Persistent top search box and isolated new-thread button are removed.
+    expect(screen.container.querySelector('input[type="search"][role="combobox"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="New thread"]')).toBeNull();
 
-    const newThreadButton = screen
-      .getByRole("button", { name: "New thread", exact: true })
-      .element() as HTMLElement;
-    const newThreadBox = newThreadButton.getBoundingClientRect();
-    expect(newThreadBox.width).toBeCloseTo(32, 0);
-    expect(newThreadBox.height).toBeCloseTo(32, 0);
-    expect(getComputedStyle(newThreadButton).borderRadius).toBe("8px");
-    expect(Math.abs(relRight(newThreadBox.right) - 8)).toBeLessThanOrEqual(1);
-
-    // 2. Top 2 bold global status rows (In Progress [unified with Completed], Todos) + workspace divider
+    // 2. 3-band order: Bots -> hairline -> In Progress/Todos (34px airy rows, 12px gap, calm 450/550 weight) -> workspace divider.
+    const botsSlot = screen.getByTestId("sidebar-bots-slot").element() as HTMLElement;
+    const botsNavDivider = screen.getByTestId("sidebar-bots-nav-divider").element() as HTMLElement;
     const navSection = screen.getByTestId("sidebar-nav-section").element() as HTMLElement;
+    const divider = screen.getByTestId("sidebar-workspace-divider").element() as HTMLElement;
+    expect(
+      Boolean(botsSlot.compareDocumentPosition(botsNavDivider) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(
+      Boolean(
+        botsNavDivider.compareDocumentPosition(navSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(navSection.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+
     const navItems = Array.from(
       navSection.querySelectorAll<HTMLElement>('[data-sidebar="menu-item"]'),
     );
     expect(navItems).toHaveLength(2);
     for (const [index, navItem] of navItems.entries()) {
-      expect(navItem.getBoundingClientRect().height, `nav item ${index} height`).toBeCloseTo(32, 0);
+      expect(navItem.getBoundingClientRect().height, `nav item ${index} height`).toBeCloseTo(36, 0);
       const button = navItem.querySelector<HTMLElement>('[data-sidebar="menu-button"]')!;
       expect(button.getBoundingClientRect().height, `nav button ${index} height`).toBeCloseTo(
-        30,
+        34,
         0,
       );
-      expect(getComputedStyle(button).fontWeight, `nav button ${index} weight`).toBe("600");
+      expect(getComputedStyle(button).columnGap || getComputedStyle(button).gap).toContain("12px");
+      expect(getComputedStyle(button).fontWeight, `nav button ${index} weight`).toBe(
+        index === 0 ? "550" : "450",
+      );
       expect(getComputedStyle(button).fontSize, `nav button ${index} size`).toBe("13px");
     }
 
-    const divider = screen.getByTestId("sidebar-workspace-divider").element() as HTMLElement;
     expect(divider.getBoundingClientRect().height).toBeCloseTo(1, 0);
     expect(Math.abs(relX(divider.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(1);
     expect(Math.abs(relRight(divider.getBoundingClientRect().right) - 16)).toBeLessThanOrEqual(1);
 
-    // 3. Single-device in-place "Projects" container header: T1 13px/600, aligned at x16, zero stray ::before divider
+    // 3. Single-device in-place "Projects" container header: calm 13px/500, aligned at x16, zero stray ::before divider
     const projectsHeader = screen
       .getByTestId("sidebar-projects-group-header")
       .element() as HTMLElement;
@@ -216,23 +218,23 @@ describe("Evie sidebar row unification", () => {
       "[data-sidebar-section-label]",
     )!;
     expect(getComputedStyle(projectsLabel).fontSize).toBe("13px");
-    expect(getComputedStyle(projectsLabel).fontWeight).toBe("600");
+    expect(getComputedStyle(projectsLabel).fontWeight).toBe("500");
     expect(Math.abs(relX(projectsLabel.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(2);
     expect(getComputedStyle(projectsHeader, "::before").content).toBe("none");
 
-    // 4. Project folder row, Quick Chats folder row, thread rows, and Show more row (32px pitch, T2 13px/400)
+    // 4. Project folder row, Quick Chats folder row (36px pitch, 34px button, 12px gap, 450 weight), thread rows, and Show more row
     const folderLi = screen.container.querySelector<HTMLElement>(
       '[data-testid="sidebar-project-folder"]',
     )!;
     const folderButton = folderLi.querySelector<HTMLElement>(":scope > button")!;
     const folderName = folderButton.querySelector<HTMLElement>("[data-project-name]")!;
-    expect(folderLi.getBoundingClientRect().height).toBeCloseTo(32, 0);
-    expect(folderButton.getBoundingClientRect().height).toBeCloseTo(30, 0);
+    expect(folderLi.getBoundingClientRect().height).toBeCloseTo(36, 0);
+    expect(folderButton.getBoundingClientRect().height).toBeCloseTo(34, 0);
     expect(getComputedStyle(folderName).fontSize).toBe("13px");
-    expect(getComputedStyle(folderName).fontWeight).toBe("400");
+    expect(getComputedStyle(folderName).fontWeight).toBe("450");
 
     const chatsHeader = screen.getByTestId("sidebar-chats-header").element() as HTMLElement;
-    expect(chatsHeader.getBoundingClientRect().height).toBeCloseTo(32, 0);
+    expect(chatsHeader.getBoundingClientRect().height).toBeCloseTo(36, 0);
     expect(getComputedStyle(chatsHeader, "::before").content).toBe("none");
 
     const threadRows = Array.from(
@@ -263,7 +265,7 @@ describe("Evie sidebar row unification", () => {
     expect(showMoreButton.getBoundingClientRect().height).toBeCloseTo(32, 0);
     expect(getComputedStyle(showMoreButton).fontSize).toBe("12px");
 
-    // 5. Continuous 1px vertical guide line spans first thread to last thread (stops before Show more)
+    // 5. Continuous 1px vertical guide line spans first thread to last thread centered at x29
     const threadList = activeThreadRow.closest<HTMLUListElement>("ul[data-weft-motion]")!;
     const alphaFolderKey = activeThreadRow.dataset.sidebarParent!;
     await vi.waitFor(() => {
@@ -280,23 +282,33 @@ describe("Evie sidebar row unification", () => {
     )!;
     const alphaGuideBox = alphaGuide.getBoundingClientRect();
     expect(alphaGuideBox.width).toBeCloseTo(1, 0);
-    expect(Math.abs(relX(alphaGuideBox.left + alphaGuideBox.width / 2) - 24)).toBeLessThanOrEqual(
+    expect(Math.abs(relX(alphaGuideBox.left + alphaGuideBox.width / 2) - 29)).toBeLessThanOrEqual(
       1,
     );
 
-    // 6. Boring mode suppresses the bottom Settled shelf (moved to top Completed nav row).
+    // 6. Boring mode suppresses the bottom Settled shelf.
     expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
 
-    // 7. Footer utility icon buttons keep 8px radius.
+    // 7. Footer utility icon group puts sidebar collapse button on the bottom-left next to Settings (never far-right).
+    const collapseButton = screen
+      .getByTestId("sidebar-footer-collapse-button")
+      .element() as HTMLElement;
     const settingsButton = screen
       .getByRole("button", { name: "Settings" })
       .element() as HTMLElement;
+    expect(collapseButton.getBoundingClientRect().height).toBeCloseTo(32, 0);
+    expect(getComputedStyle(collapseButton).borderRadius).toBe("8px");
     expect(settingsButton.getBoundingClientRect().height).toBeCloseTo(32, 0);
     expect(getComputedStyle(settingsButton).borderRadius).toBe("8px");
+    expect(collapseButton.getBoundingClientRect().left).toBeLessThan(
+      settingsButton.getBoundingClientRect().left,
+    );
 
-    // 8. Text start alignment at x38 (±1px) and icon center alignment at x24 (±1px) in single-device mode
+    // 8. Unified airy optical vertical axes: icon center at x29 (±1px) and text start at x54 (±1px)
+    const navButton0 = navItems[0]!.querySelector<HTMLElement>('[data-sidebar="menu-button"]')!;
+    const navLabel0 = navButton0.querySelector<HTMLElement>("span.flex-1")!;
     const textStarts: ReadonlyArray<readonly [string, number]> = [
-      ["search input", relX(searchInput.getBoundingClientRect().left)],
+      ["nav label", relX(navLabel0.getBoundingClientRect().left)],
       ["project name", relX(folderName.getBoundingClientRect().left)],
       [
         "project thread title",
@@ -315,7 +327,7 @@ describe("Evie sidebar row unification", () => {
       ["show more", relX(measureTextNodeLeft(showMoreButton))],
     ];
     for (const [label, startX] of textStarts) {
-      expect(Math.abs(startX - 38), `${label} text start (${startX})`).toBeLessThanOrEqual(1);
+      expect(Math.abs(startX - 54), `${label} text start (${startX})`).toBeLessThanOrEqual(1);
     }
 
     const iconCenter = (svg: Element) => {
@@ -323,12 +335,12 @@ describe("Evie sidebar row unification", () => {
       return relX(box.left + box.width / 2);
     };
     const iconCenters: ReadonlyArray<readonly [string, number]> = [
-      ["search icon", iconCenter(searchBox.querySelector("svg")!)],
+      ["nav icon", iconCenter(navButton0.querySelector("svg")!)],
       ["project chevron", iconCenter(folderButton.querySelector("svg")!)],
       ["show more chevron", iconCenter(showMoreButton.querySelector("svg")!)],
     ];
     for (const [label, centerX] of iconCenters) {
-      expect(Math.abs(centerX - 24), `${label} icon center (${centerX})`).toBeLessThanOrEqual(1);
+      expect(Math.abs(centerX - 29), `${label} icon center (${centerX})`).toBeLessThanOrEqual(1);
     }
 
     // 9. Selected sliding capsule & tick stay locked onto the active thread row
@@ -344,7 +356,7 @@ describe("Evie sidebar row unification", () => {
     const tickBox = tick.getBoundingClientRect();
     expect(Math.abs(capsuleBox.height - 28)).toBeLessThanOrEqual(1);
     expect(Math.abs(capsuleBox.top - (activeRowBox.top + 2))).toBeLessThanOrEqual(1);
-    expect(Math.abs(relX(tickBox.left + tickBox.width / 2) - 24)).toBeLessThanOrEqual(1);
+    expect(Math.abs(relX(tickBox.left + tickBox.width / 2) - 29)).toBeLessThanOrEqual(1);
 
     // 10. Two-tone ink hierarchy: selected read thread uses foreground, unselected read thread recedes.
     const activeTitle = activeThreadRow.querySelector<HTMLElement>("[data-thread-title]")!;
@@ -353,11 +365,9 @@ describe("Evie sidebar row unification", () => {
 
     // 11. Unified color tokens in light, dark, and custom themes
     expect(getComputedStyle(capsule).backgroundColor).toMatch(/0\.08\b|8%/);
-    expect(getComputedStyle(searchBox).backgroundColor).toMatch(/0\.04\b|4%/);
 
     document.documentElement.classList.add("dark");
     expect(getComputedStyle(capsule).backgroundColor).toMatch(/0\.1\b|10%/);
-    expect(getComputedStyle(searchBox).backgroundColor).toMatch(/0\.06\b|6%/);
 
     document.documentElement.setAttribute("data-theme-id", "custom-test");
     document.documentElement.style.setProperty(

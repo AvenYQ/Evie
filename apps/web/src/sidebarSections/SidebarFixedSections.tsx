@@ -62,14 +62,21 @@ export function SidebarFixedSections({ hidden = false }: SidebarFixedSectionsPro
 
   return (
     <SidebarGroup data-testid="sidebar-fixed-sections" role="presentation">
-      {navSection !== undefined ? (
-        <div data-testid="sidebar-nav-section">
-          <ProductSidebarNavigation rows={navSection.rows} onNavigate={closeMobileSidebar} />
-        </div>
-      ) : null}
       {HAS_SIDEBAR_SECTIONS ? (
         <div data-testid="sidebar-bots-slot">
           <ProductSidebarSections placement="top" />
+        </div>
+      ) : null}
+      {HAS_SIDEBAR_SECTIONS && navSection !== undefined ? (
+        <div
+          aria-hidden
+          data-testid="sidebar-bots-nav-divider"
+          className="mx-2 my-1.5 h-px bg-sidebar-border"
+        />
+      ) : null}
+      {navSection !== undefined ? (
+        <div data-testid="sidebar-nav-section">
+          <ProductSidebarNavigation rows={navSection.rows} onNavigate={closeMobileSidebar} />
         </div>
       ) : null}
       <div

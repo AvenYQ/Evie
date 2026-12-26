@@ -481,7 +481,7 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
               key={`bot-loading-${String(index)}`}
               aria-hidden
               data-bots-loading=""
-              className="mx-1.5 flex h-9 items-center gap-2.5 rounded-lg px-2"
+              className="mx-1.5 flex h-[34px] items-center gap-3 rounded-lg px-2"
             >
               <div className="size-6 animate-pulse rounded-full bg-sidebar-row-hover/70" />
               <div className="h-3 w-24 animate-pulse rounded bg-sidebar-row-hover/70" />
@@ -1014,13 +1014,15 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             }
             toggle();
           }}
-          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg ps-2 pe-1 text-left text-sm font-semibold text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg ps-2 pe-1 text-left text-[13px] font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          <BotIcon
-            aria-hidden
-            className="size-4 shrink-0 text-sidebar-muted-foreground transition-colors group-hover/sidebar-section:text-sidebar-foreground"
-            strokeWidth={1.75}
-          />
+          <span className="flex w-[26px] shrink-0 items-center justify-center">
+            <BotIcon
+              aria-hidden
+              className="size-4 shrink-0 text-sidebar-muted-foreground transition-colors group-hover/sidebar-section:text-sidebar-foreground"
+              strokeWidth={1.75}
+            />
+          </span>
           <span data-sidebar-section-label="" className="shrink-0 truncate">
             {gt`Bots`}
           </span>
@@ -2194,7 +2196,7 @@ export function BotRow({
       }
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group/sidebar-row relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-x-clip rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none select-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/sidebar-row relative flex h-[34px] w-full cursor-pointer items-center gap-3 overflow-x-clip rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none select-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         active
           ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
           : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
@@ -2288,10 +2290,10 @@ export function BotRow({
               render={
                 <span
                   className={cn(
-                    "min-w-0 flex-1 truncate text-start text-sm transition-colors",
+                    "min-w-0 flex-1 truncate text-start text-[13px] transition-colors",
                     active
                       ? "font-medium text-foreground"
-                      : "font-normal text-foreground/80 group-hover/sidebar-row:text-foreground",
+                      : "font-normal text-foreground/85 group-hover/sidebar-row:text-foreground",
                   )}
                   dir={textDirection(bot.agent.name)}
                 />
@@ -2304,10 +2306,10 @@ export function BotRow({
         ) : (
           <span
             className={cn(
-              "min-w-0 flex-1 truncate text-start text-sm transition-colors",
+              "min-w-0 flex-1 truncate text-start text-[13px] transition-colors",
               active
                 ? "font-medium text-foreground"
-                : "font-normal text-foreground/80 group-hover/sidebar-row:text-foreground",
+                : "font-normal text-foreground/85 group-hover/sidebar-row:text-foreground",
             )}
             dir={textDirection(bot.agent.name)}
           >

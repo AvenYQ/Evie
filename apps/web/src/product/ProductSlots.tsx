@@ -112,7 +112,12 @@ export function ProductSidebarNavigation(props?: {
               }}
             >
               {Icon ? (
-                <span className={cn("flex shrink-0", active && "text-sidebar-foreground")}>
+                <span
+                  className={cn(
+                    "flex w-[26px] shrink-0 items-center justify-center",
+                    active && "text-sidebar-foreground",
+                  )}
+                >
                   <Icon className="size-4 shrink-0" />
                 </span>
               ) : null}
@@ -212,7 +217,9 @@ export function ProductTimelineFooter(props: ExperimentalWebThreadAccessoryProps
 }
 
 export function ProductPeerExchangeCard(props: ExperimentalWebPeerExchangeCardProps) {
-  const feature = WEB_PRODUCT.features.find((candidate) => candidate.peerExchangeCard !== undefined);
+  const feature = WEB_PRODUCT.features.find(
+    (candidate) => candidate.peerExchangeCard !== undefined,
+  );
   if (!feature?.peerExchangeCard) return null;
   return createElement(feature.peerExchangeCard, props);
 }

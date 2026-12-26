@@ -402,6 +402,10 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       node === null ? undefined : registerAppShellCommands(router, node),
   );
 
+  const showTopControl =
+    showSidebar &&
+    (sidebarTriggerShown(isMobile) ? isMobile || !isSidebarVisible : !isSidebarVisible);
+
   return (
     <div
       ref={appShellCommandsRef}
@@ -411,7 +415,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
-      {showSidebar ? (
+      {showTopControl ? (
         <SharedTooltipTrigger
           render={
             sidebarTriggerShown(isMobile) ? (

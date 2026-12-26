@@ -64,7 +64,7 @@ export function SidebarBotRoomRow({
         onOpen();
       }}
       className={cn(
-        "group/sidebar-row relative flex h-9 w-full cursor-pointer items-center gap-2.5 overflow-x-clip rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none select-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/sidebar-row relative flex h-[34px] w-full cursor-pointer items-center gap-3 overflow-x-clip rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none select-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         active
           ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
           : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
@@ -83,10 +83,10 @@ export function SidebarBotRoomRow({
       <div className="flex h-6 min-w-0 flex-1 items-center gap-2">
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-start text-sm transition-colors",
+            "min-w-0 flex-1 truncate text-start text-[13px] transition-colors",
             active
               ? "font-medium text-foreground"
-              : "font-normal text-foreground/80 group-hover/sidebar-row:text-foreground",
+              : "font-normal text-foreground/85 group-hover/sidebar-row:text-foreground",
           )}
           dir={textDirection(room.title)}
         >
