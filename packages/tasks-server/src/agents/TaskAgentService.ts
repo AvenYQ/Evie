@@ -10,7 +10,7 @@ import {
   type TaskEvent,
   type TaskPromptSettings,
 } from "@t3tools/tasks-contracts/v1";
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { taskAgentRunEndInterruptReason } from "@t3tools/shared/taskAgentRunInterrupt";
@@ -444,8 +444,32 @@ function prompt(input: {
   readonly trigger: RunTrigger | null;
   readonly events: ReadonlyArray<TaskEvent>;
   readonly previousRun: TaskAgentRun | null;
+  readonly runProjectId?: ProjectId | undefined;
+  readonly originProject?: {
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot: string;
+  } | null;
 }): string {
-  const { agent, task, runId, threadId, settings, globalPosition, trigger } = input;
+  const {
+    agent,
+    task,
+    runId,
+    threadId,
+    settings,
+    globalPosition,
+    trigger,
+    runProjectId,
+    originProject,
+  } = input;
+  const originProjectLines =
+    originProject != null
+      ? `\n- targetProject: ${originProject.title} (${originProject.id}, ${originProject.workspaceRoot})`
+      : "";
+  const runWorkspaceLine =
+    runProjectId !== undefined && runProjectId !== task.projectId
+      ? `\n- executionWorkspaceProjectId: ${runProjectId} (this run executes in your working project; use the target project path above or your mounted folders when acting on that repository)`
+      : "";
   return `${agent.config.instructions.trim()}
 
 Task execution guidance:
@@ -454,7 +478,7 @@ ${settings.taskExecution.trim() || "(none)"}
 Assigned task:
 - id: ${task.id}
 - rank: ${task.rank} (global position ${globalPosition.index} of ${globalPosition.total} in this environment; informational only)
-- projectId: ${task.projectId}
+- projectId: ${task.projectId}${originProjectLines}${runWorkspaceLine}
 - title: ${task.title}
 - status: ${task.status}
 - tags: ${task.tags.length > 0 ? task.tags.join(", ") : "(none)"}
@@ -569,6 +593,7 @@ const make = Effect.gen(function* () {
   interface BotIdentityRow {
     readonly agentId: string;
     readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
     readonly name: string;
   }
 
@@ -578,8 +603,9 @@ const make = Effect.gen(function* () {
       : sql.value<{
           readonly agentId: string;
           readonly threadId: string;
+          readonly projectId: string;
           readonly name: string;
-        }>`SELECT b.agent_id AS "agentId", b.thread_id AS "threadId", a.name AS "name"
+        }>`SELECT b.agent_id AS "agentId", b.thread_id AS "threadId", b.project_id AS "projectId", a.name AS "name"
            FROM bots b
            JOIN task_agents a ON a.id = b.agent_id
            WHERE b.agent_id = ${agentId}
@@ -590,6 +616,7 @@ const make = Effect.gen(function* () {
               ? {
                   agentId: row.agentId,
                   threadId: ThreadId.make(row.threadId),
+                  projectId: ProjectId.make(row.projectId),
                   name: row.name,
                 }
               : null;
@@ -604,8 +631,9 @@ const make = Effect.gen(function* () {
     const directRows = yield* sql.value<{
       readonly agentId: string;
       readonly threadId: string;
+      readonly projectId: string;
       readonly name: string;
-    }>`SELECT b.agent_id AS "agentId", b.thread_id AS "threadId", a.name AS "name"
+    }>`SELECT b.agent_id AS "agentId", b.thread_id AS "threadId", b.project_id AS "projectId", a.name AS "name"
        FROM bots b
        JOIN task_agents a ON a.id = b.agent_id
        WHERE b.thread_id = ${threadId}
@@ -615,6 +643,7 @@ const make = Effect.gen(function* () {
       return {
         agentId: direct.agentId,
         threadId: ThreadId.make(direct.threadId),
+        projectId: ProjectId.make(direct.projectId),
         name: direct.name,
         viaRunThread: false,
       };
@@ -1760,7 +1789,7 @@ const make = Effect.gen(function* () {
         yield* recordNotStarted(
           latest.value,
           agent,
-          "This is a bot, and this task's project is not one of its projects. Add the project in the bot's settings, or create the task in one of its projects.",
+          "This is a bot, and this task's project is not one of its projects. Create the task in the bot's working project, or give the bot a private workspace so it can accept cross-project tasks.",
         );
       return;
     }
@@ -1786,6 +1815,37 @@ const make = Effect.gen(function* () {
       if (agent.config.readOnly === true) {
         yield* markReadOnlyThread(threadId);
       }
+      // Bots always execute inside their own working project so BotService.context and BotMcpTools
+      // resolve cleanly while cross-project tasks pass the target project path in the prompt.
+      const receiverBot = yield* findBotByAgentId(agent.id);
+      const runProjectId = receiverBot?.projectId ?? task.projectId;
+      const requestedProjectIdRaw =
+        typeof startedTask.metadata === "object" &&
+        startedTask.metadata !== null &&
+        "requestedProjectId" in startedTask.metadata &&
+        typeof (startedTask.metadata as { readonly requestedProjectId?: unknown })
+          .requestedProjectId === "string"
+          ? ProjectId.make(
+              (startedTask.metadata as { readonly requestedProjectId: string }).requestedProjectId,
+            )
+          : null;
+      const originProjectId =
+        startedTask.projectId !== runProjectId
+          ? startedTask.projectId
+          : requestedProjectIdRaw !== null && requestedProjectIdRaw !== runProjectId
+            ? requestedProjectIdRaw
+            : null;
+      const originProjectShell =
+        originProjectId === null
+          ? Option.none()
+          : yield* projects.getShell(originProjectId).pipe(Effect.orElseSucceed(Option.none));
+      const originProject = Option.isSome(originProjectShell)
+        ? {
+            id: originProjectShell.value.id,
+            title: originProjectShell.value.title,
+            workspaceRoot: originProjectShell.value.workspaceRoot,
+          }
+        : null;
       // Task-agent threads run in the project root and stay out of thread
       // lists; the task UI links to them.
       yield* threads.dispatch({
@@ -1794,7 +1854,7 @@ const make = Effect.gen(function* () {
         creationSource: "server",
         commandId: CommandId.make(yield* randomId("task-agent-thread-create")),
         threadId,
-        projectId: task.projectId,
+        projectId: runProjectId,
         title,
         modelSelection,
         runtimeMode,
@@ -1804,7 +1864,7 @@ const make = Effect.gen(function* () {
         sidebarHidden: true,
       });
       yield* threads.sendToThread({
-        projectId: task.projectId,
+        projectId: runProjectId,
         commandId: CommandId.make(yield* randomId("task-agent-turn-start")),
         threadId,
         messageId: taskAgentRunMessageId(run.id),
@@ -1818,6 +1878,8 @@ const make = Effect.gen(function* () {
           trigger,
           events,
           previousRun: previousRun ?? null,
+          runProjectId,
+          originProject,
         }),
         attachments: [],
         modelSelection,

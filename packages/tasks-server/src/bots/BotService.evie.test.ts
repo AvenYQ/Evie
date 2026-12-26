@@ -2204,3 +2204,211 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
     },
   );
 });
+
+describe("Evie Bot-to-Bot cross-project task dispatch", () => {
+  it.live(
+    "starts private-workspace and cross-bot dispatched tasks without project-scope refusal and preserves target project context",
+    () => {
+      const heldByThread = new Map<ThreadId, HeldTurn>();
+      return Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<RecordedTurn>>([]);
+        yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const repository = yield* TaskRepository;
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const sql = yield* SqlClient.SqlClient;
+
+          yield* seedProjects([{ name: "evie", path: "/tmp/evie-external-app/evie" }]);
+          const catPrivateProject = ProjectId.make("project:bot-private-cat");
+          const nonPrivateBotProject = ProjectId.make("project:non-private-bot");
+          const createdAt = IsoDateTime.make(timestamp);
+          for (const [seq, id, title, root] of [
+            [3, catPrivateProject, "交互美学·小猫咪", "/tmp/evie-bot-cat"],
+            [4, nonPrivateBotProject, "Shared Repo Bot Project", "/tmp/evie-shared-repo"],
+          ] as const) {
+            yield* projects.apply({
+              sequence: seq,
+              eventId: EventId.make(`event:project:${id}`),
+              aggregateKind: "project",
+              aggregateId: id,
+              occurredAt: createdAt,
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                projectId: id,
+                title,
+                workspaceRoot: root,
+                defaultModelSelection: botModel,
+                scripts: [],
+                trackedFolders: [],
+                createdAt,
+                updatedAt: createdAt,
+              },
+            });
+          }
+          // Record both whale (botHomeProject) and cat (catPrivateProject) as private Bot workspaces.
+          yield* sql`
+            INSERT OR IGNORE INTO bot_private_workspaces (project_id, workspace_root, created_at)
+            VALUES
+              (${botHomeProject}, ${"/tmp/evie-bot-home"}, ${timestamp}),
+              (${catPrivateProject}, ${"/tmp/evie-bot-cat"}, ${timestamp})
+          `;
+
+          const whale = yield* bots.save({
+            id: TaskAgentId.make("bot:whale"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "项目经理·小鲸鱼",
+            config: {
+              role: "PM",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              instructions: "Coordinate work cleanly.",
+            },
+          });
+          const cat = yield* bots.save({
+            id: TaskAgentId.make("bot:cat"),
+            projectId: catPrivateProject,
+            allowedProjectIds: [catPrivateProject],
+            name: "交互美学·小猫咪",
+            config: {
+              role: "Designer",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              instructions: "Design crisp UIs.",
+            },
+          });
+          const sharedBot = yield* bots.save({
+            id: TaskAgentId.make("bot:shared-worker"),
+            projectId: nonPrivateBotProject,
+            allowedProjectIds: [nonPrivateBotProject],
+            name: "Shared Bot",
+            config: {
+              role: "Shared Worker",
+              modelSelection: botModel,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              instructions: "Handle shared project tasks.",
+            },
+          });
+
+          // Hold a live turn in cat's chat so MCP task_create writes are permitted.
+          yield* threads.sendToThread({
+            projectId: catPrivateProject,
+            commandId: CommandId.make("cmd:cat-live"),
+            threadId: cat.threadId,
+            messageId: MessageId.make("msg:cat-live"),
+            text: `Dispatch tasks to teammates ${HOLD}`,
+            attachments: [],
+            modelSelection: botModel,
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* eventually(
+            "cat live turn held",
+            Effect.sync(() => Option.fromUndefinedOr(heldByThread.get(cat.threadId))),
+          );
+
+          // 1. Cat dispatches a task filed under externalProject (e.g. T3 本地化) to private-workspace Whale.
+          const externalDispatch = yield* callMcpTool(cat.threadId, "task_create", {
+            projectId: externalProject,
+            title: "Sidebar simplification spec",
+            description: `Refine sidebar layout ${HOLD}`,
+            status: "To Do",
+            audience: "agent",
+            tags: [`bot:${whale.agent.id}`],
+          });
+          assert.isFalse(externalDispatch.isError, externalDispatch.text);
+          const externalTaskId = TaskId.make(JSON.parse(externalDispatch.text).task.id);
+          const externalTask = Option.getOrThrow(yield* repository.getById({ id: externalTaskId }));
+          assert.equal(externalTask.projectId, externalProject);
+
+          const whaleRun1 = yield* eventually(
+            "whale run started for externalProject task",
+            repository
+              .searchAgentRuns({ taskId: externalTaskId, limit: 1 })
+              .pipe(Effect.map((runs) => Option.fromNullishOr(runs[0]))),
+          );
+          assert.equal(whaleRun1.agentId, whale.agent.id);
+          const whaleTurn1 = yield* eventually(
+            "whale turn started inside whale's working project with targetProject context",
+            Ref.get(started).pipe(
+              Effect.map((turns) =>
+                Option.fromNullishOr(turns.find((turn) => turn.threadId === whaleRun1.threadId)),
+              ),
+            ),
+          );
+          assert.include(whaleTurn1.text, `Bot identity: ${whale.agent.id}`);
+          assert.include(whaleTurn1.text, `targetProject: External App (${externalProject}`);
+          const whaleThread1 = (yield* threads.getThreadRecords(whaleRun1.threadId, [])).thread;
+          assert.equal(whaleThread1.projectId, botHomeProject);
+          const notStarted1 = yield* repository.events({
+            taskId: externalTaskId,
+            kinds: ["task.agent-not-started"],
+          });
+          assert.deepStrictEqual(notStarted1.events, []);
+          const memCheck = yield* callMcpTool(whaleRun1.threadId, "bot_memory", {});
+          assert.isFalse(memCheck.isError, memCheck.text);
+
+          // 2. Cat omits projectId (defaults to Cat's own private workspace) and tags Whale -> routes to Whale's workspace.
+          const omittedDispatch = yield* callMcpTool(cat.threadId, "task_create", {
+            title: "Follow-up from Cat workspace",
+            description: `Check queue ${HOLD}`,
+            status: "To Do",
+            audience: "agent",
+            tags: [`bot:${whale.agent.id}`],
+          });
+          assert.isFalse(omittedDispatch.isError, omittedDispatch.text);
+          const omittedTaskId = TaskId.make(JSON.parse(omittedDispatch.text).task.id);
+          const omittedTask = Option.getOrThrow(yield* repository.getById({ id: omittedTaskId }));
+          assert.equal(omittedTask.projectId, botHomeProject);
+          const whaleRun2 = yield* eventually(
+            "whale run started for omitted-project dispatch",
+            repository
+              .searchAgentRuns({ taskId: omittedTaskId, limit: 1 })
+              .pipe(Effect.map((runs) => Option.fromNullishOr(runs[0]))),
+          );
+          assert.equal(whaleRun2.agentId, whale.agent.id);
+
+          // 3. Cat dispatches to a non-private Bot in another project -> auto-routes to target Bot's project with requestedProjectId preserved.
+          const crossNonPrivate = yield* callMcpTool(cat.threadId, "task_create", {
+            projectId: externalProject,
+            title: "Shared repo check",
+            description: `Verify repo ${HOLD}`,
+            status: "To Do",
+            audience: "agent",
+            tags: [`bot:${sharedBot.agent.id}`],
+          });
+          assert.isFalse(crossNonPrivate.isError, crossNonPrivate.text);
+          const crossTaskId = TaskId.make(JSON.parse(crossNonPrivate.text).task.id);
+          const crossTask = Option.getOrThrow(yield* repository.getById({ id: crossTaskId }));
+          assert.equal(crossTask.projectId, nonPrivateBotProject);
+          assert.deepStrictEqual(crossTask.metadata, { requestedProjectId: externalProject });
+          const sharedRun = yield* eventually(
+            "shared non-private bot run started via cross-bot routing",
+            repository
+              .searchAgentRuns({ taskId: crossTaskId, limit: 1 })
+              .pipe(Effect.map((runs) => Option.fromNullishOr(runs[0]))),
+          );
+          assert.equal(sharedRun.agentId, sharedBot.agent.id);
+          const sharedTurn = yield* eventually(
+            "shared bot turn carries requestedProject context",
+            Ref.get(started).pipe(
+              Effect.map((turns) =>
+                Option.fromNullishOr(turns.find((turn) => turn.threadId === sharedRun.threadId)),
+              ),
+            ),
+          );
+          assert.include(sharedTurn.text, `targetProject: External App (${externalProject}`);
+        }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
+      });
+    },
+  );
+});

@@ -783,6 +783,86 @@ const make = Effect.gen(function* () {
     return null;
   });
 
+  const resolveBotDispatchTarget = Effect.fn("TaskToolService.resolveBotDispatchTarget")(
+    function* (input: {
+      readonly tags: ReadonlyArray<string>;
+      readonly metadata: unknown;
+      readonly resolvedProjectId: ProjectId;
+      readonly explicitProject: boolean;
+      readonly context: TaskToolInvocationContext;
+      readonly botsList: ReadonlyArray<Bot>;
+      readonly privateWorkspaceIds: ReadonlySet<ProjectId>;
+    }) {
+      const explicitBotId =
+        typeof input.metadata === "object" &&
+        input.metadata !== null &&
+        "botId" in input.metadata &&
+        typeof (input.metadata as { readonly botId?: unknown }).botId === "string"
+          ? (input.metadata as { readonly botId: string }).botId
+          : null;
+      const matchedBots = input.botsList.filter(
+        (bot) =>
+          input.tags.includes(`bot:${bot.agent.id}`) &&
+          (explicitBotId === null || explicitBotId === bot.agent.id),
+      );
+      if (matchedBots.length !== 1) {
+        return { projectId: input.resolvedProjectId, metadata: input.metadata };
+      }
+      const targetBot = matchedBots[0]!;
+      if (targetBot.allowedProjectIds.includes(input.resolvedProjectId)) {
+        return { projectId: input.resolvedProjectId, metadata: input.metadata };
+      }
+      const targetIsPrivate = input.privateWorkspaceIds.has(targetBot.projectId);
+      const resolvedIsPrivate = input.privateWorkspaceIds.has(input.resolvedProjectId);
+      if (targetIsPrivate && !resolvedIsPrivate) {
+        return { projectId: input.resolvedProjectId, metadata: input.metadata };
+      }
+      const callerBot =
+        input.context.threadId !== undefined
+          ? yield* bots.forThread(input.context.threadId).pipe(Effect.orElseSucceed(() => null))
+          : null;
+      const isSelfExplicitOutside =
+        input.explicitProject &&
+        callerBot !== null &&
+        callerBot.agent.id === targetBot.agent.id &&
+        !targetIsPrivate;
+      if (isSelfExplicitOutside) {
+        return { projectId: input.resolvedProjectId, metadata: input.metadata };
+      }
+      const metadata =
+        !resolvedIsPrivate && input.resolvedProjectId !== targetBot.projectId
+          ? typeof input.metadata === "object" &&
+            input.metadata !== null &&
+            !Array.isArray(input.metadata)
+            ? { ...input.metadata, requestedProjectId: input.resolvedProjectId }
+            : { requestedProjectId: input.resolvedProjectId }
+          : input.metadata;
+      return { projectId: targetBot.projectId, metadata };
+    },
+  );
+
+  const loadBotRoutingState = Effect.fn("TaskToolService.loadBotRoutingState")(function* (
+    items: ReadonlyArray<{ readonly tags?: ReadonlyArray<string> | undefined }>,
+  ) {
+    const hasBotTag = items.some((item) => (item.tags ?? []).some((tag) => tag.startsWith("bot:")));
+    if (!hasBotTag) {
+      return {
+        botsList: [] as ReadonlyArray<Bot>,
+        privateWorkspaceIds: new Set<ProjectId>() as ReadonlySet<ProjectId>,
+      };
+    }
+    const botsList = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
+    const privateIds = Option.isSome(botWorkspaces)
+      ? yield* botWorkspaces.value.listPrivateWorkspaceIds.pipe(
+          Effect.orElseSucceed(() => [] as ReadonlyArray<ProjectId>),
+        )
+      : [];
+    return {
+      botsList,
+      privateWorkspaceIds: new Set<ProjectId>(privateIds) as ReadonlySet<ProjectId>,
+    };
+  });
+
   const createTasks = Effect.fn("TaskToolService.createTasks")(function* (
     args: Record<string, unknown>,
     context: TaskToolInvocationContext,
@@ -849,17 +929,32 @@ const make = Effect.gen(function* () {
         }),
       };
     const projectId = resolution.resolvedProject.project.id;
+    const explicitProject = input.projectId !== undefined || input.workspaceRoot !== undefined;
+    const { botsList, privateWorkspaceIds } = yield* loadBotRoutingState(items);
     const timestamp = yield* now;
     const tasks: PersistTaskInput[] = [];
-    for (const item of items)
+    for (const item of items) {
+      const routed = yield* resolveBotDispatchTarget({
+        tags: item.tags ?? [],
+        metadata: item.metadata ?? null,
+        resolvedProjectId: projectId,
+        explicitProject,
+        context,
+        botsList,
+        privateWorkspaceIds,
+      });
       tasks.push(
-        newTask(item, {
-          id: item.id ?? TaskId.make(yield* randomId("task")),
-          projectId,
-          timestamp,
-          context,
-        }),
+        newTask(
+          { ...item, metadata: routed.metadata },
+          {
+            id: item.id ?? TaskId.make(yield* randomId("task")),
+            projectId: routed.projectId,
+            timestamp,
+            context,
+          },
+        ),
       );
+    }
     if (dryRun(context))
       return {
         isError: false,
@@ -999,12 +1094,27 @@ const make = Effect.gen(function* () {
                 resolution,
               }),
             };
-          const task = newTask(input, {
-            id: input.id ?? TaskId.make(yield* randomId("task")),
-            projectId: resolution.resolvedProject.project.id,
-            timestamp: yield* now,
+          const explicitProject =
+            input.projectId !== undefined || input.workspaceRoot !== undefined;
+          const { botsList, privateWorkspaceIds } = yield* loadBotRoutingState([input]);
+          const routed = yield* resolveBotDispatchTarget({
+            tags: input.tags ?? [],
+            metadata: input.metadata ?? null,
+            resolvedProjectId: resolution.resolvedProject.project.id,
+            explicitProject,
             context,
+            botsList,
+            privateWorkspaceIds,
           });
+          const task = newTask(
+            { ...input, metadata: routed.metadata },
+            {
+              id: input.id ?? TaskId.make(yield* randomId("task")),
+              projectId: routed.projectId,
+              timestamp: yield* now,
+              context,
+            },
+          );
           if (isDryRun)
             return {
               isError: false,

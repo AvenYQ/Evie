@@ -1346,6 +1346,10 @@ const makeTaskRepository = Effect.gen(function* () {
               SELECT 1 FROM tasks, json_each(bots.allowed_projects_json) AS allowed
               WHERE tasks.id = ${run.taskId} AND tasks.project_id = allowed.value
             )
+            AND NOT EXISTS (
+              SELECT 1 FROM bot_private_workspaces
+              WHERE bot_private_workspaces.project_id = bots.project_id
+            )
           )
         RETURNING id
       `,
