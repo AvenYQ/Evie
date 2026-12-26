@@ -1,0 +1,88 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { TaskAgentId, type BotRoomMemberView } from "@t3tools/tasks-contracts/v1";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  appendMentionToDraft,
+  buildHumanReplyPayload,
+  extractHandoffMentions,
+  findActiveAtTrigger,
+  formatRelativeRoomTime,
+  insertMentionAtTrigger,
+  parseHumanReplyEnvelope,
+} from "./botRoomUtils.ts";
+
+const MEMBERS: ReadonlyArray<BotRoomMemberView> = [
+  {
+    botId: TaskAgentId.make("penguin"),
+    name: TrimmedNonEmptyString.make("材料把关·小企鹅"),
+    slug: TrimmedNonEmptyString.make("penguin"),
+    role: "lead",
+    enabled: true,
+    joinedAt: "2026-12-26T00:00:00.000Z",
+  },
+  {
+    botId: TaskAgentId.make("panda"),
+    name: TrimmedNonEmptyString.make("材料主笔·小熊猫"),
+    slug: TrimmedNonEmptyString.make("panda"),
+    role: "member",
+    enabled: true,
+    joinedAt: "2026-12-26T00:00:00.000Z",
+  },
+];
+
+describe("botRoomUtils", () => {
+  it("detects active @ and full-width ＠ mention triggers while ignoring emails", () => {
+    expect(findActiveAtTrigger("@", 1)).toEqual({ start: 0, end: 1, query: "" });
+    expect(findActiveAtTrigger("帮我看下 @小企鹅", 9)).toEqual({
+      start: 5,
+      end: 9,
+      query: "小企鹅",
+    });
+    expect(findActiveAtTrigger("麻烦＠panda", 8)).toEqual({ start: 2, end: 8, query: "panda" });
+    expect(findActiveAtTrigger("mail me@evie.dev", 16)).toBeNull();
+    expect(findActiveAtTrigger("@小企鹅 已经结束", 9)).toBeNull();
+  });
+
+  it("inserts mentions cleanly at trigger range and deduplicates appendMentionToDraft", () => {
+    const trigger = findActiveAtTrigger("请 @小", 4)!;
+    const inserted = insertMentionAtTrigger("请 @小 看看", trigger, "材料把关·小企鹅");
+    expect(inserted.nextValue).toBe("请 @材料把关·小企鹅  看看");
+    expect(inserted.nextCursor).toBe("请 @材料把关·小企鹅 ".length);
+
+    const once = appendMentionToDraft("", "材料主笔·小熊猫");
+    expect(once).toBe("@材料主笔·小熊猫 ");
+    expect(appendMentionToDraft(once, "材料主笔·小熊猫")).toBe("@材料主笔·小熊猫 ");
+  });
+
+  it("extracts teammate handoffs excluding self and round-trips human reply envelopes", () => {
+    const handoffs = extractHandoffMentions(
+      "我先起草完毕，请 @材料把关·小企鹅 帮忙审一下，顺便 @panda 自己忽略。",
+      MEMBERS,
+      TaskAgentId.make("panda"),
+    );
+    expect(handoffs.map((m) => m.botId)).toEqual(["penguin"]);
+
+    const payload = buildHumanReplyPayload(
+      "能展开讲下第二点风险吗？",
+      {
+        messageId: "m-1",
+        botId: TaskAgentId.make("penguin"),
+        authorName: "材料把关·小企鹅",
+        snippet: "这里有两个明显的边界风险",
+      },
+      true,
+    );
+    const parsed = parseHumanReplyEnvelope(payload);
+    expect(parsed.replyAuthor).toBe("材料把关·小企鹅");
+    expect(parsed.replySnippet).toBe("这里有两个明显的边界风险");
+    expect(parsed.body).toBe("能展开讲下第二点风险吗？");
+  });
+
+  it("formats relative room timestamps cleanly", () => {
+    const now = Date.parse("2026-12-26T12:00:00.000Z");
+    expect(formatRelativeRoomTime("2026-12-26T11:59:40.000Z", true, now)).toBe("刚刚");
+    expect(formatRelativeRoomTime("2026-12-26T11:55:00.000Z", true, now)).toBe("5分钟前");
+    expect(formatRelativeRoomTime("2026-12-26T10:00:00.000Z", false, now)).toBe("2h");
+  });
+});

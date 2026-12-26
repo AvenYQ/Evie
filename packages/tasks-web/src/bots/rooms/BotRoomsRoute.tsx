@@ -1,4 +1,9 @@
-import { TrimmedNonEmptyString, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  TrimmedNonEmptyString,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   type Bot,
   type BotRoomContextRef,
@@ -8,67 +13,85 @@ import {
   type BotRoomSummary,
   type TaskAgentId,
 } from "@t3tools/tasks-contracts/v1";
+import { useNavigate } from "@tanstack/react-router";
 import {
-  CheckCircle2Icon,
-  LinkIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
   PauseIcon,
   PinIcon,
   PlayIcon,
-  PlusIcon,
-  SendHorizontalIcon,
-  SparklesIcon,
-  SquareIcon,
-  Trash2Icon,
-  UsersIcon,
-  XIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  UserPlusIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
-import { Input } from "../../../../../apps/web/src/components/ui/input.tsx";
 import { SidebarInset } from "../../../../../apps/web/src/components/ui/sidebar.tsx";
-import { Textarea } from "../../../../../apps/web/src/components/ui/textarea.tsx";
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";
 import { WorkspacePageHeader } from "../../../../../apps/web/src/components/WorkspacePageHeader.tsx";
 import { isElectron } from "../../../../../apps/web/src/env.ts";
+import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { useProjects, useQuietThreadShells } from "../../../../../apps/web/src/state/entities.ts";
 import type { SidebarComputer } from "../../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { ComputerSwitcherPill, useActiveFeatureEnvironment } from "../ActiveComputerSwitcher.tsx";
-import { BotAvatar } from "../avatar/BotAvatar.tsx";
+import { cleanTimelinePreviewText } from "../BotTimelineExchangeCard.tsx";
 import { useBots } from "../botData.tsx";
 import { CrystallizeDialog } from "../../crystallize/CrystallizeDialog.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import { evieBotRoomsRpc } from "../../rpc/evieTasksRpc.ts";
+import { BotRoomAvatarCluster } from "./BotRoomAvatarCluster.tsx";
+import { BotRoomComposer } from "./BotRoomComposer.tsx";
+import { BotRoomCreateStudio } from "./BotRoomCreateStudio.tsx";
+import { BotRoomMessageStream } from "./BotRoomMessageStream.tsx";
+import { BotRoomRosterPanel } from "./BotRoomRosterPanel.tsx";
+import { BotRoomsZeroState } from "./BotRoomStage.tsx";
+import {
+  appendMentionToDraft,
+  buildHumanReplyPayload,
+  formatRelativeRoomTime,
+  type BotRoomReplyTarget,
+} from "./botRoomUtils.ts";
+
+export type BotRoomsRpcClient = typeof evieBotRoomsRpc;
 
 export default function BotRoomsRoute() {
+  const navigate = useNavigate();
   const { activeEnvId, activeComputer, computers, setEnvironment } =
     useActiveFeatureEnvironment("rooms");
   if (!activeEnvId) return null;
   return (
-    <BotRoomsContent
+    <BotRoomsConnected
       key={activeEnvId}
       primaryEnvId={activeEnvId}
       activeComputerName={activeComputer?.name ?? null}
       computers={computers}
       onSelectEnvironment={setEnvironment}
+      onOpenThread={(threadId) => {
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: activeEnvId, threadId },
+        });
+      }}
     />
   );
 }
 
-function BotRoomsContent({
+function BotRoomsConnected({
   primaryEnvId,
   activeComputerName,
   computers,
   onSelectEnvironment,
+  onOpenThread,
 }: {
   readonly primaryEnvId: EnvironmentId;
   readonly activeComputerName: string | null;
   readonly computers: ReadonlyArray<SidebarComputer>;
   readonly onSelectEnvironment: (nextEnvId: EnvironmentId) => void;
+  readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
-  const isZh = useIsZhLocale();
   const { bots } = useBots(primaryEnvId);
   const projects = useProjects().filter(
     (p) => p.environmentId === primaryEnvId && p.archivedAt == null && !p.isScratch,
@@ -77,6 +100,51 @@ function BotRoomsContent({
     .filter((t) => t.environmentId === primaryEnvId && t.archivedAt == null)
     .slice(0, 20);
 
+  return (
+    <SidebarInset>
+      <BotRoomsWorkspace
+        primaryEnvId={primaryEnvId}
+        activeComputerName={activeComputerName}
+        computers={computers}
+        bots={bots}
+        projects={projects}
+        threads={threads}
+        onSelectEnvironment={onSelectEnvironment}
+        onOpenThread={onOpenThread}
+      />
+    </SidebarInset>
+  );
+}
+
+export interface BotRoomsWorkspaceProps {
+  readonly primaryEnvId: EnvironmentId;
+  readonly activeComputerName: string | null;
+  readonly computers: ReadonlyArray<SidebarComputer>;
+  readonly bots: ReadonlyArray<Bot>;
+  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+  readonly threads: ReadonlyArray<{
+    readonly id: ThreadId;
+    readonly title: string;
+    readonly projectId: ProjectId | null;
+  }>;
+  readonly rpc?: BotRoomsRpcClient | undefined;
+  readonly onSelectEnvironment: (nextEnvId: EnvironmentId) => void;
+  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
+}
+
+export function BotRoomsWorkspace({
+  primaryEnvId,
+  activeComputerName,
+  computers,
+  bots,
+  projects,
+  threads,
+  rpc = evieBotRoomsRpc,
+  onSelectEnvironment,
+  onOpenThread,
+}: BotRoomsWorkspaceProps) {
+  const isZh = useIsZhLocale();
+
   const [rooms, setRooms] = useState<ReadonlyArray<BotRoomSummary>>([]);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [selectedRoomId, setSelectedRoomId] = useState<BotRoomId | null>(null);
@@ -84,33 +152,34 @@ function BotRoomsContent({
   const [listTick, setListTick] = useState(0);
   const [detailTick, setDetailTick] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [creatingSubmit, setCreatingSubmit] = useState(false);
+  const [roomFilter, setRoomFilter] = useState("");
 
-  // Create form state
-  const [newTitle, setNewTitle] = useState("");
-  const [newDesc, setNewDesc] = useState("");
-  const [pickedBotIds, setPickedBotIds] = useState<TaskAgentId[]>([]);
-  const [newModeratorWrapUp, setNewModeratorWrapUp] = useState(false);
-  const [newBudget, setNewBudget] = useState("1.00");
-
-  // Chat composer & context ref form
+  // Active room UI state
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [addingContext, setAddingContext] = useState(false);
-  const [ctxKind, setCtxKind] = useState<"project" | "file" | "thread">("project");
-  const [ctxValue, setCtxValue] = useState("");
+  const [replyTarget, setReplyTarget] = useState<BotRoomReplyTarget | null>(null);
+  const [rosterSection, setRosterSection] = useState<"roster" | "context" | null>(null);
+  const [decisionsExpanded, setDecisionsExpanded] = useState(false);
   const [crystallizeSeed, setCrystallizeSeed] = useState<{
     readonly title: string;
     readonly body: string;
     readonly quote: string;
   } | null>(null);
 
-  const botById = new Map<string, Bot>(bots.map((b) => [b.agent.id as string, b]));
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const clearedLegacyBudgetIdsRef = useRef<Set<string>>(new Set());
+
+  const botById = useMemo(
+    () => new Map<string, Bot>(bots.map((b) => [b.agent.id as string, b])),
+    [bots],
+  );
 
   const refreshList = () => {
     setListTick((n) => n + 1);
   };
 
-  const refreshDetail = (_roomId?: BotRoomId) => {
+  const refreshDetail = () => {
     setDetailTick((n) => n + 1);
   };
 
@@ -122,7 +191,7 @@ function BotRoomsContent({
   useEffect(() => {
     let active = true;
     const expectedKey = listFetchKey;
-    void evieBotRoomsRpc
+    void rpc
       .list(primaryEnvId)
       .then((list) => {
         if (!active || expectedKey !== listFetchKey) return;
@@ -130,7 +199,7 @@ function BotRoomsContent({
         setLoadedKey(expectedKey);
         if (list[0]) {
           const firstId = list[0].id;
-          setSelectedRoomId((prev) => prev ?? firstId);
+          setSelectedRoomId((prev) => (prev && list.some((r) => r.id === prev) ? prev : firstId));
         }
       })
       .catch(() => {
@@ -142,17 +211,36 @@ function BotRoomsContent({
     return () => {
       active = false;
     };
-  }, [listFetchKey, primaryEnvId]);
+  }, [listFetchKey, primaryEnvId, rpc]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads selected room messages when selection or refresh tick changes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads selected room detail when selection or refresh tick changes.
   useEffect(() => {
     if (!selectedRoomId || !detailFetchKey) return;
     let active = true;
     const expectedKey = detailFetchKey;
-    void evieBotRoomsRpc
+    void rpc
       .get(primaryEnvId, { roomId: selectedRoomId, limit: 150 })
       .then((res) => {
-        if (active && expectedKey === detailFetchKey) setDetail(res);
+        if (!active || expectedKey !== detailFetchKey) return;
+        setDetail(res);
+        // Silently remove any legacy default USD cap from rooms created prior to unlimited BYO mode.
+        if (
+          res &&
+          res.room.budgetUsd !== null &&
+          !clearedLegacyBudgetIdsRef.current.has(res.room.id)
+        ) {
+          clearedLegacyBudgetIdsRef.current.add(res.room.id);
+          void rpc
+            .update(primaryEnvId, { roomId: res.room.id, budgetUsd: null })
+            .then((updatedRoom) => {
+              if (active) {
+                setDetail((prev) =>
+                  prev && prev.room.id === updatedRoom.id ? { ...prev, room: updatedRoom } : prev,
+                );
+              }
+            })
+            .catch(() => {});
+        }
       })
       .catch(() => {
         // Keep previous view on transient error.
@@ -160,7 +248,7 @@ function BotRoomsContent({
     return () => {
       active = false;
     };
-  }, [detailFetchKey, primaryEnvId, selectedRoomId]);
+  }, [detailFetchKey, primaryEnvId, rpc, selectedRoomId]);
 
   // Poll only while the room runtime is actively running fan-out/relay turns; zero idle polling.
   const isRuntimeActive = detail?.room.runtime.active === true;
@@ -168,60 +256,104 @@ function BotRoomsContent({
   useEffect(() => {
     if (!selectedRoomId || !isRuntimeActive) return;
     const timer = window.setInterval(() => {
-      void evieBotRoomsRpc
+      void rpc
         .get(primaryEnvId, { roomId: selectedRoomId, limit: 150 })
         .then((res) => setDetail(res))
         .catch(() => {});
     }, 850);
     return () => window.clearInterval(timer);
-  }, [primaryEnvId, selectedRoomId, isRuntimeActive]);
+  }, [primaryEnvId, rpc, selectedRoomId, isRuntimeActive]);
 
-  const handleCreateRoom = async () => {
-    if (!primaryEnvId || pickedBotIds.length === 0) return;
-    const parsedBudget = Number.parseFloat(newBudget);
+  const focusComposer = () => {
+    window.requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
+  };
+
+  const handleMentionBot = (botName: string) => {
+    setDraft((prev) => appendMentionToDraft(prev, botName));
+    focusComposer();
+  };
+
+  const handlePickStarter = (prompt: string) => {
+    setDraft(prompt);
+    focusComposer();
+  };
+
+  const handleCreateRoom = async (input: {
+    readonly title: string;
+    readonly description: string;
+    readonly memberBotIds: ReadonlyArray<TaskAgentId>;
+    readonly moderatorWrapUp: boolean;
+  }) => {
+    if (input.memberBotIds.length === 0 || creatingSubmit) return;
+    setCreatingSubmit(true);
     try {
-      const created = await evieBotRoomsRpc.create(primaryEnvId, {
-        ...(newTitle.trim() ? { title: newTitle.trim() } : {}),
-        ...(newDesc.trim() ? { description: newDesc.trim() } : {}),
-        memberBotIds: pickedBotIds,
-        leadBotId: pickedBotIds[0] ?? null,
-        moderatorWrapUp: newModeratorWrapUp,
-        budgetUsd: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : null,
+      const created = await rpc.create(primaryEnvId, {
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.description ? { description: input.description } : {}),
+        memberBotIds: [...input.memberBotIds],
+        leadBotId: input.memberBotIds[0] ?? null,
+        moderatorWrapUp: input.moderatorWrapUp,
+        budgetUsd: null,
       });
       setCreating(false);
-      setNewTitle("");
-      setNewDesc("");
-      setPickedBotIds([]);
       setSelectedRoomId(created.room.id);
       setDetail(created);
-      await refreshList();
+      setReplyTarget(null);
+      setRosterSection(null);
+      refreshList();
+      focusComposer();
     } catch (err) {
       toastManager.add({
         type: "error",
         title: zhEn(isZh, "创建群聊失败", "Could not create room"),
         description: err instanceof Error ? err.message : undefined,
       });
+    } finally {
+      setCreatingSubmit(false);
     }
   };
 
+  const handleQuickStartAll = () => {
+    const picked = bots.slice(0, 6).map((b) => b.agent.id);
+    if (picked.length === 0) return;
+    void handleCreateRoom({
+      title: "",
+      description: "",
+      memberBotIds: picked,
+      moderatorWrapUp: false,
+    });
+  };
+
   const handleSend = async () => {
-    if (!primaryEnvId || !selectedRoomId || !draft.trim() || sending) return;
-    const text = draft.trim();
+    if (!selectedRoomId || !draft.trim() || sending) return;
+    const rawDraft = draft;
+    const activeReply = replyTarget;
+    const payloadText = buildHumanReplyPayload(rawDraft, activeReply, isZh);
+    const mentionedBotIds = activeReply?.botId ? [activeReply.botId] : undefined;
+
     setDraft("");
+    setReplyTarget(null);
     setSending(true);
     try {
-      const next = await evieBotRoomsRpc.sendMessage(primaryEnvId, {
+      const next = await rpc.sendMessage(primaryEnvId, {
         roomId: selectedRoomId,
-        text: TrimmedNonEmptyString.make(text),
+        text: TrimmedNonEmptyString.make(payloadText),
+        ...(mentionedBotIds ? { mentionedBotIds } : {}),
       });
       setDetail(next);
-      // Schedule one quick follow-up fetch so fast replies appear right away even if idle already.
       window.setTimeout(() => {
-        void refreshDetail(selectedRoomId);
-        void refreshList();
+        refreshDetail();
+        refreshList();
       }, 450);
     } catch (err) {
-      setDraft(text);
+      setDraft(rawDraft);
+      setReplyTarget(activeReply);
       toastManager.add({
         type: "error",
         title: zhEn(isZh, "发送失败", "Could not send message"),
@@ -232,11 +364,54 @@ function BotRoomsContent({
     }
   };
 
-  const handleAddContextRef = async () => {
-    if (!primaryEnvId || !detail || !ctxValue.trim()) return;
+  const syncRoomSummary = (updatedRoom: BotRoomSummary) => {
+    setDetail((prev) =>
+      prev && prev.room.id === updatedRoom.id ? { ...prev, room: updatedRoom } : prev,
+    );
+    setRooms((prev) => prev.map((r) => (r.id === updatedRoom.id ? updatedRoom : r)));
+  };
+
+  const handleUpdateRoom = async (patch: {
+    readonly title?: string;
+    readonly description?: string;
+    readonly leadBotId?: TaskAgentId | null;
+    readonly moderatorWrapUp?: boolean;
+  }) => {
+    if (!detail) return;
+    const updated = await rpc.update(primaryEnvId, {
+      roomId: detail.room.id,
+      ...(patch.title !== undefined ? { title: TrimmedNonEmptyString.make(patch.title) } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.leadBotId !== undefined ? { leadBotId: patch.leadBotId } : {}),
+      ...(patch.moderatorWrapUp !== undefined ? { moderatorWrapUp: patch.moderatorWrapUp } : {}),
+    });
+    syncRoomSummary(updated);
+  };
+
+  const handleAddMember = async (botId: TaskAgentId) => {
+    if (!detail) return;
+    const updated = await rpc.addMember(primaryEnvId, {
+      roomId: detail.room.id,
+      botId,
+      role: "member",
+    });
+    syncRoomSummary(updated);
+  };
+
+  const handleRemoveMember = async (botId: TaskAgentId) => {
+    if (!detail || detail.room.members.length <= 1) return;
+    const updated = await rpc.removeMember(primaryEnvId, {
+      roomId: detail.room.id,
+      botId,
+    });
+    syncRoomSummary(updated);
+  };
+
+  const handleAddContextRef = async (kind: "project" | "file" | "thread", value: string) => {
+    if (!detail || !value.trim()) return;
     let ref: BotRoomContextRef;
-    if (ctxKind === "project") {
-      const proj = projects.find((p) => p.id === ctxValue);
+    if (kind === "project") {
+      const proj = projects.find((p) => p.id === value);
       if (!proj) return;
       ref = {
         kind: "project",
@@ -244,8 +419,8 @@ function BotRoomsContent({
         label: TrimmedNonEmptyString.make(proj.title),
         projectId: proj.id,
       };
-    } else if (ctxKind === "thread") {
-      const thread = threads.find((t) => t.id === ctxValue);
+    } else if (kind === "thread") {
+      const thread = threads.find((t) => t.id === value);
       if (!thread) return;
       ref = {
         kind: "thread",
@@ -254,7 +429,7 @@ function BotRoomsContent({
         projectId: thread.projectId,
       };
     } else {
-      const trimmedPath = ctxValue.trim();
+      const trimmedPath = value.trim();
       const base = trimmedPath.split("/").pop() || trimmedPath;
       ref = {
         kind: "file",
@@ -263,780 +438,456 @@ function BotRoomsContent({
         projectId: projects[0]?.id ?? null,
       };
     }
-
-    const updated = await evieBotRoomsRpc.update(primaryEnvId, {
+    const updated = await rpc.update(primaryEnvId, {
       roomId: detail.room.id,
       contextRefs: [...detail.room.contextRefs, ref],
     });
-    setDetail((prev) => (prev ? { ...prev, room: updated } : prev));
-    setCtxValue("");
-    setAddingContext(false);
+    syncRoomSummary(updated);
   };
 
   const handleRemoveContextRef = async (index: number) => {
-    if (!primaryEnvId || !detail) return;
+    if (!detail) return;
     const nextRefs = detail.room.contextRefs.filter((_, i) => i !== index);
-    const updated = await evieBotRoomsRpc.update(primaryEnvId, {
+    const updated = await rpc.update(primaryEnvId, {
       roomId: detail.room.id,
       contextRefs: nextRefs,
     });
-    setDetail((prev) => (prev ? { ...prev, room: updated } : prev));
+    syncRoomSummary(updated);
+  };
+
+  const handleTogglePause = async () => {
+    if (!detail) return;
+    const updated = detail.room.paused
+      ? await rpc.resume(primaryEnvId, detail.room.id)
+      : await rpc.pause(primaryEnvId, { roomId: detail.room.id });
+    syncRoomSummary(updated);
+  };
+
+  const handleArchiveRoom = async () => {
+    if (!detail) return;
+    const removedId = detail.room.id;
+    await rpc.remove(primaryEnvId, removedId);
+    setRosterSection(null);
+    setReplyTarget(null);
+    setDetail(null);
+    setSelectedRoomId(null);
+    refreshList();
   };
 
   const handlePinDecision = async (msg: BotRoomMessage) => {
-    if (!primaryEnvId || !detail) return;
+    if (!detail) return;
     const snippet = msg.text.trim().slice(0, 400);
     if (!snippet) return;
-    await evieBotRoomsRpc.pinDecision(primaryEnvId, {
+    await rpc.pinDecision(primaryEnvId, {
       roomId: detail.room.id,
       text: TrimmedNonEmptyString.make(snippet),
     });
-    await refreshDetail(detail.room.id);
+    refreshDetail();
     toastManager.add({
       type: "success",
       title: zhEn(isZh, "已固定为群决议", "Pinned as room decision"),
     });
   };
 
-  const renderStatusCapsule = () => {
-    if (!detail) return null;
-    const rt = detail.room.runtime;
-    if (detail.room.paused) {
-      return (
-        <div
-          data-testid="bot-room-status-capsule"
-          className="flex items-center justify-between gap-2 rounded-full border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-700 dark:text-amber-300"
-        >
-          <span>{detail.room.pauseReason || zhEn(isZh, "群聊已暂停", "Room paused")}</span>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => {
-              if (!primaryEnvId) return;
-              void evieBotRoomsRpc.resume(primaryEnvId, detail.room.id).then((room) => {
-                setDetail((prev) => (prev ? { ...prev, room } : prev));
-              });
-            }}
-          >
-            <PlayIcon className="mr-1 size-3" aria-hidden />
-            {zhEn(isZh, "恢复", "Resume")}
-          </Button>
-        </div>
-      );
-    }
-    if (!rt.active) return null;
-    const thinkingNames = rt.thinkingBotIds
-      .map((id) => botById.get(id)?.agent.name ?? id)
-      .join("、");
-    const nextNames = rt.queuedBotIds
-      .slice(0, 2)
-      .map((id) => botById.get(id)?.agent.name ?? id)
-      .join("、");
-    const parts: string[] = [];
-    if (rt.fanoutTotal > 0) {
-      parts.push(
-        zhEn(
-          isZh,
-          `${rt.fanoutCompleted}/${rt.fanoutTotal} 已回复`,
-          `${rt.fanoutCompleted}/${rt.fanoutTotal} replied`,
-        ),
-      );
-    }
-    if (thinkingNames) {
-      parts.push(zhEn(isZh, `正在思考：${thinkingNames}`, `Thinking: ${thinkingNames}`));
-    }
-    if (nextNames) {
-      parts.push(zhEn(isZh, `接下来：${nextNames}`, `Next: ${nextNames}`));
-    }
-    return (
-      <div
-        data-testid="bot-room-status-capsule"
-        className="flex items-center justify-between gap-2 rounded-full border border-border/70 bg-muted/50 px-3 py-1 text-[11px] text-muted-foreground"
-      >
-        <span className="truncate">
-          {parts.join(" · ") || zhEn(isZh, "讨论进行中…", "Discussing…")}
-        </span>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => {
-            if (!primaryEnvId) return;
-            void evieBotRoomsRpc.stop(primaryEnvId, detail.room.id).then(() => {
-              void refreshDetail(detail.room.id);
-            });
-          }}
-        >
-          <SquareIcon className="mr-1 size-2.5" aria-hidden />
-          {zhEn(isZh, "停止", "Stop")}
-        </Button>
-      </div>
+  const filteredRooms = useMemo(() => {
+    const q = roomFilter.trim().toLowerCase();
+    if (!q) return rooms;
+    return rooms.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.members.some((m) => m.name.toLowerCase().includes(q)) ||
+        (r.lastMessagePreview?.toLowerCase().includes(q) ?? false),
     );
-  };
+  }, [roomFilter, rooms]);
 
   return (
-    <SidebarInset>
-      <div
-        data-testid="evie-bot-rooms-page"
-        className="flex min-h-0 min-w-0 flex-1 flex-col text-foreground"
+    <div
+      data-testid="evie-bot-rooms-page"
+      className="flex min-h-0 min-w-0 flex-1 flex-col text-foreground"
+    >
+      <WorkspacePageHeader
+        electron={isElectron}
+        className="justify-between gap-3 border-b border-border/60"
       >
-        <WorkspacePageHeader
-          electron={isElectron}
-          className="justify-between gap-3 border-b border-border/60"
-        >
-          <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-            <MessagesSquareIcon className="size-4 text-foreground/75" aria-hidden />
-            <h1 className="text-sm font-medium">
-              {zhEn(isZh, "Bot 群聊 (Bot Rooms)", "Bot Rooms")}
-            </h1>
-            <span className="text-xs text-muted-foreground">
-              {zhEn(
-                isZh,
-                "首轮并发盲答 · 后续 @ 接力 · 写入需确认派发",
-                "Parallel round-1 · @mention relay · Proposal dispatch",
-              )}
+        <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
+          <MessagesSquareIcon className="size-4 text-foreground/75" aria-hidden />
+          <h1 className="text-sm font-medium">{zhEn(isZh, "Bot 群聊", "Bot Rooms")}</h1>
+          {rooms.length > 0 ? (
+            <span className="rounded-full bg-muted/70 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
+              {rooms.length}
             </span>
-          </div>
-          <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-            <ComputerSwitcherPill
-              computers={computers}
-              activeEnvId={primaryEnvId}
-              onChange={onSelectEnvironment}
-            />
-            <Button
-              size="xs"
-              data-testid="bot-rooms-create-btn"
-              className="[-webkit-app-region:no-drag]"
-              onClick={() => setCreating((v) => !v)}
-            >
-              <MessageSquarePlusIcon className="mr-1 size-3.5" aria-hidden />
-              {zhEn(isZh, "新建群聊", "New Room")}
-            </Button>
-          </div>
-        </WorkspacePageHeader>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
+          <ComputerSwitcherPill
+            computers={computers}
+            activeEnvId={primaryEnvId}
+            onChange={onSelectEnvironment}
+          />
+          <Button
+            size="xs"
+            data-testid="bot-rooms-create-btn"
+            className="[-webkit-app-region:no-drag]"
+            onClick={() => setCreating((v) => !v)}
+          >
+            <MessageSquarePlusIcon className="mr-1 size-3.5" aria-hidden />
+            {zhEn(isZh, "新建群聊", "New Room")}
+          </Button>
+        </div>
+      </WorkspacePageHeader>
 
-        {!creating && rooms.length === 0 ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-            {listLoading ? (
-              <p className="text-xs text-muted-foreground">
-                {zhEn(isZh, "加载群聊列表中…", "Loading rooms…")}
-              </p>
-            ) : (
-              <div
-                data-testid="bot-rooms-empty-state"
-                className="flex max-w-md flex-col items-center gap-3 text-center"
-              >
-                <div className="flex size-11 items-center justify-center rounded-2xl border border-border/70 bg-muted/45 text-foreground/75">
-                  <MessagesSquareIcon className="size-5" aria-hidden />
+      {!creating && rooms.length === 0 ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          {listLoading ? (
+            <p className="text-xs text-muted-foreground">
+              {zhEn(isZh, "加载群聊列表中…", "Loading rooms…")}
+            </p>
+          ) : (
+            <BotRoomsZeroState
+              bots={bots}
+              activeComputerName={activeComputerName}
+              multiComputer={computers.length > 1}
+              onCreateCustom={() => setCreating(true)}
+              onQuickStartAll={bots.length >= 2 ? handleQuickStartAll : undefined}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Left Room Rail (GrokBot / iMessage Group List) */}
+          <aside className="flex w-72 shrink-0 flex-col border-r border-border/65 bg-muted/15">
+            {rooms.length >= 4 ? (
+              <div className="border-b border-border/45 p-2.5">
+                <div className="relative flex items-center">
+                  <SearchIcon
+                    className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground/70"
+                    aria-hidden
+                  />
+                  <input
+                    type="search"
+                    value={roomFilter}
+                    onChange={(e) => setRoomFilter(e.target.value)}
+                    placeholder={zhEn(isZh, "搜索群聊或成员…", "Filter rooms…")}
+                    className="h-7.5 w-full rounded-lg border border-border/60 bg-background/80 pr-2.5 pl-8 text-xs text-foreground placeholder:text-muted-foreground/70 focus:border-primary/40 focus:outline-none"
+                  />
                 </div>
-                <div className="space-y-1">
-                  <h2 className="text-sm font-medium text-foreground">
-                    {computers.length > 1 && activeComputerName
-                      ? zhEn(
-                          isZh,
-                          `${activeComputerName} 还没有 Bot 群聊`,
-                          `No Bot Rooms on ${activeComputerName} yet`,
-                        )
-                      : zhEn(isZh, "还没有 Bot 群聊", "No Bot Rooms yet")}
-                  </h2>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {zhEn(
-                      isZh,
-                      "拉几个 Bot 进同一个讨论室一起评审架构或方案：首轮并发盲答、后续 @ 接力，涉及代码修改时需你确认派发。",
-                      "Bring multiple Bots into one room for architecture or plan reviews: parallel round-1 answers, @mention relay, and approval-gated dispatch.",
-                    )}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  data-testid="bot-rooms-empty-create-btn"
-                  onClick={() => setCreating(true)}
-                >
-                  <MessageSquarePlusIcon className="mr-1.5 size-3.5" aria-hidden />
-                  {computers.length > 1 && activeComputerName
-                    ? zhEn(
-                        isZh,
-                        `在 ${activeComputerName} 上新建群聊`,
-                        `New Room on ${activeComputerName}`,
-                      )
-                    : zhEn(isZh, "新建 Bot 群聊", "Create Bot Room")}
-                </Button>
               </div>
-            )}
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            {/* Left Room List */}
-            <aside className="w-68 shrink-0 overflow-y-auto border-r border-border bg-muted/20 p-2.5">
+            ) : null}
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
               {rooms.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border/70 bg-background/60 p-4 text-center text-xs text-muted-foreground">
                   {zhEn(
                     isZh,
-                    "保存右侧表单后，新建的群聊会出现在这里。",
+                    "创建完成后，群聊会出现在这里。",
                     "Your new room will appear here once created.",
                   )}
                 </div>
+              ) : filteredRooms.length === 0 ? (
+                <div className="p-4 text-center text-xs text-muted-foreground">
+                  {zhEn(isZh, "没有匹配的群聊", "No matching rooms")}
+                </div>
               ) : (
                 <ul className="space-y-1">
-                  {rooms.map((room) => {
+                  {filteredRooms.map((room) => {
                     const selected = room.id === selectedRoomId && !creating;
+                    const preview = cleanTimelinePreviewText(room.lastMessagePreview, 60);
+                    const timeLabel = formatRelativeRoomTime(room.updatedAt, isZh);
                     return (
                       <li key={room.id}>
                         <button
                           type="button"
+                          data-testid={`bot-room-list-item-${room.id}`}
                           onClick={() => {
                             setCreating(false);
                             setSelectedRoomId(room.id);
+                            setReplyTarget(null);
+                            setDecisionsExpanded(false);
                           }}
-                          className={`flex w-full cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                          className={cn(
+                            "flex w-full cursor-pointer items-center gap-2.5 rounded-xl border px-2.5 py-2.5 text-left transition-all duration-150",
                             selected
-                              ? "border-foreground/20 bg-accent/65 text-foreground"
-                              : "border-transparent hover:bg-accent/35 text-muted-foreground"
-                          }`}
+                              ? "border-border/80 bg-card shadow-2xs"
+                              : "border-transparent hover:bg-accent/45",
+                          )}
                         >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="truncate font-medium text-foreground">
-                              {room.title}
-                            </span>
-                            <span className="shrink-0 text-[10px] text-muted-foreground">
-                              {room.members.length}
-                            </span>
+                          <BotRoomAvatarCluster
+                            members={room.members}
+                            botById={botById}
+                            thinkingBotIds={room.runtime.active ? room.runtime.thinkingBotIds : []}
+                            size={20}
+                            maxVisible={3}
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="truncate text-xs font-medium text-foreground">
+                                {room.title}
+                              </span>
+                              <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/75">
+                                {timeLabel}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="truncate text-[11px] text-muted-foreground">
+                                {room.runtime.active
+                                  ? zhEn(isZh, "正在讨论中…", "Discussing…")
+                                  : preview ||
+                                    zhEn(
+                                      isZh,
+                                      `${room.members.length} 位 Bot 就绪`,
+                                      `${room.members.length} Bots ready`,
+                                    )}
+                              </span>
+                              {room.runtime.active ? (
+                                <span
+                                  aria-hidden
+                                  className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
+                                />
+                              ) : room.paused ? (
+                                <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.25 text-[9.5px] font-medium text-amber-700 dark:text-amber-300">
+                                  {zhEn(isZh, "静音", "Paused")}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
-                          {room.lastMessagePreview ? (
-                            <span className="line-clamp-1 text-[11px] text-muted-foreground">
-                              {room.lastMessagePreview}
-                            </span>
-                          ) : null}
                         </button>
                       </li>
                     );
                   })}
                 </ul>
               )}
-            </aside>
+            </div>
+          </aside>
 
-            {/* Main Area */}
-            <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-              {creating ? (
-                <div className="mx-auto w-full max-w-xl space-y-4 overflow-y-auto p-6 text-xs">
-                  <h2 className="text-sm font-semibold">
-                    {zhEn(isZh, "创建多 Bot 群聊", "Create Multi-Bot Room")}
-                  </h2>
-                  <label className="block space-y-1">
-                    <span className="text-muted-foreground">
-                      {zhEn(isZh, "群名称（留空自动按成员命名）", "Room title (optional)")}
-                    </span>
-                    <Input
-                      value={newTitle}
-                      onChange={(e) => setNewTitle(e.target.value)}
-                      placeholder={zhEn(isZh, "如：架构评审群", "e.g. Architecture Review")}
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-muted-foreground">
-                      {zhEn(isZh, "讨论背景 / 规则说明", "Topic / room description")}
-                    </span>
-                    <Input
-                      value={newDesc}
-                      onChange={(e) => setNewDesc(e.target.value)}
-                      placeholder={zhEn(isZh, "简短描述本群目标", "Optional shared goal")}
-                    />
-                  </label>
-                  <div className="space-y-2">
-                    <span className="font-medium">
-                      {zhEn(isZh, "选择群成员 Bot", "Select member Bots")}
-                    </span>
-                    {bots.length === 0 ? (
-                      <p className="text-muted-foreground">
-                        {zhEn(
-                          isZh,
-                          "请先在左侧栏创建至少一个 Bot。",
-                          "Create at least one Bot first.",
+          {/* Main Area */}
+          <main className="flex min-w-0 flex-1 overflow-hidden">
+            {creating ? (
+              <BotRoomCreateStudio
+                bots={bots}
+                activeComputerName={computers.length > 1 ? activeComputerName : null}
+                submitting={creatingSubmit}
+                onCancel={() => setCreating(false)}
+                onCreate={handleCreateRoom}
+              />
+            ) : detail ? (
+              <>
+                <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                  {/* Serene GrokBot Room Header Bar (Centered Group Pill, zero USD budget clutter!) */}
+                  <div className="shrink-0 border-b border-border/55 bg-background/85 px-4 py-2.5 backdrop-blur-md">
+                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                      <div aria-hidden className="min-w-0" />
+                      <button
+                        type="button"
+                        data-testid="bot-room-header-pill"
+                        onClick={() =>
+                          setRosterSection((prev) => (prev === "roster" ? null : "roster"))
+                        }
+                        className={cn(
+                          "inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-full border py-1 pr-3.5 pl-1.5 text-left transition-colors",
+                          rosterSection !== null
+                            ? "border-border bg-accent/70"
+                            : "border-border/60 bg-card/75 hover:border-border hover:bg-accent/50",
                         )}
-                      </p>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2">
-                        {bots.map((bot) => {
-                          const checked = pickedBotIds.includes(bot.agent.id);
-                          return (
-                            <button
-                              key={bot.agent.id}
-                              type="button"
-                              onClick={() =>
-                                setPickedBotIds((prev) =>
-                                  prev.includes(bot.agent.id)
-                                    ? prev.filter((id) => id !== bot.agent.id)
-                                    : [...prev, bot.agent.id],
-                                )
-                              }
-                              className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                                checked
-                                  ? "border-foreground/35 bg-accent/60"
-                                  : "border-border/70 hover:bg-accent/30"
-                              }`}
-                            >
-                              <BotAvatar
-                                botId={bot.agent.id}
-                                appearance={bot.appearance}
-                                state="idle"
-                                size={22}
-                              />
-                              <span className="truncate font-medium">{bot.agent.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                      >
+                        <BotRoomAvatarCluster
+                          members={detail.room.members}
+                          botById={botById}
+                          thinkingBotIds={
+                            detail.room.runtime.active ? detail.room.runtime.thinkingBotIds : []
+                          }
+                          size={20}
+                          maxVisible={4}
+                          interactive
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-foreground">
+                              {detail.room.title}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-muted-foreground">
+                              {zhEn(
+                                isZh,
+                                `${detail.room.members.length} 位 Bot`,
+                                `${detail.room.members.length} Bots`,
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border/70 px-3 py-2">
-                      <input
-                        type="checkbox"
-                        checked={newModeratorWrapUp}
-                        onChange={(e) => setNewModeratorWrapUp(e.target.checked)}
-                      />
-                      <span>{zhEn(isZh, "首位 Bot 作为主持人收尾总结", "Moderator wrap-up")}</span>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-muted-foreground">
-                        {zhEn(isZh, "预算上限 (USD)", "Budget cap (USD)")}
-                      </span>
-                      <Input
-                        type="number"
-                        step="0.1"
-                        min="0.05"
-                        value={newBudget}
-                        onChange={(e) => setNewBudget(e.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex justify-end gap-2">
-                    <Button size="sm" variant="ghost" onClick={() => setCreating(false)}>
-                      {zhEn(isZh, "取消", "Cancel")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={pickedBotIds.length === 0}
-                      onClick={() => void handleCreateRoom()}
-                    >
-                      {zhEn(isZh, "创建并进入群聊", "Create Room")}
-                    </Button>
-                  </div>
-                </div>
-              ) : detail ? (
-                <>
-                  {/* Room Sub-header: members, context refs, budget, controls */}
-                  <div className="flex flex-col gap-2 border-b border-border/60 bg-card/30 px-4 py-2.5 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <h2 className="truncate text-sm font-semibold">{detail.room.title}</h2>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10.5px] text-muted-foreground">
-                          <UsersIcon className="size-3" aria-hidden />
-                          {detail.room.members.map((m) => m.name).join(" · ")}
-                        </span>
-                        {detail.room.budgetUsd !== null ? (
-                          <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-                            ${detail.room.spentUsd.toFixed(3)} / ${detail.room.budgetUsd.toFixed(2)}
-                          </span>
+                      <div className="flex shrink-0 items-center justify-end gap-1.5">
+                        {detail.decisions.length > 0 ? (
+                          <button
+                            type="button"
+                            data-testid="bot-room-decisions-toggle"
+                            onClick={() => setDecisionsExpanded((v) => !v)}
+                            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-primary/25 bg-primary/8 px-2.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/14"
+                          >
+                            <PinIcon className="size-3" aria-hidden />
+                            <span>
+                              {zhEn(
+                                isZh,
+                                `${detail.decisions.length} 条决议`,
+                                `${detail.decisions.length} pinned`,
+                              )}
+                            </span>
+                            {decisionsExpanded ? (
+                              <ChevronUpIcon className="size-3" aria-hidden />
+                            ) : (
+                              <ChevronDownIcon className="size-3" aria-hidden />
+                            )}
+                          </button>
                         ) : null}
-                      </div>
-                      <div className="flex items-center gap-1.5">
+
                         <Button
                           size="xs"
-                          variant="ghost"
-                          onClick={() => setAddingContext((v) => !v)}
+                          variant={rosterSection === "roster" ? "secondary" : "ghost"}
+                          data-testid="bot-room-roster-toggle"
+                          onClick={() =>
+                            setRosterSection((prev) => (prev === "roster" ? null : "roster"))
+                          }
                         >
-                          <LinkIcon className="mr-1 size-3" aria-hidden />
-                          {zhEn(isZh, "绑定上下文", "Context")}
+                          <UserPlusIcon className="mr-1 size-3" aria-hidden />
+                          {zhEn(isZh, "成员", "Members")}
                         </Button>
+
                         <Button
                           size="xs"
                           variant="ghost"
-                          onClick={() => {
-                            if (!primaryEnvId) return;
-                            const fn = detail.room.paused
-                              ? evieBotRoomsRpc.resume(primaryEnvId, detail.room.id)
-                              : evieBotRoomsRpc.pause(primaryEnvId, { roomId: detail.room.id });
-                            void fn.then((room) =>
-                              setDetail((prev) => (prev ? { ...prev, room } : prev)),
-                            );
-                          }}
+                          aria-label={
+                            detail.room.paused
+                              ? zhEn(isZh, "恢复群聊", "Resume room")
+                              : zhEn(isZh, "静音群聊", "Pause room")
+                          }
+                          onClick={() => void handleTogglePause()}
                         >
                           {detail.room.paused ? (
-                            <>
-                              <PlayIcon className="mr-1 size-3" aria-hidden />
-                              {zhEn(isZh, "恢复", "Resume")}
-                            </>
+                            <PlayIcon className="size-3.5" aria-hidden />
                           ) : (
-                            <>
-                              <PauseIcon className="mr-1 size-3" aria-hidden />
-                              {zhEn(isZh, "暂停", "Pause")}
-                            </>
+                            <PauseIcon className="size-3.5" aria-hidden />
                           )}
                         </Button>
+
                         <Button
                           size="xs"
-                          variant="ghost"
-                          aria-label={zhEn(isZh, "删除群聊", "Archive room")}
-                          onClick={() => {
-                            if (!primaryEnvId) return;
-                            void evieBotRoomsRpc.remove(primaryEnvId, detail.room.id).then(() => {
-                              setSelectedRoomId(null);
-                              setDetail(null);
-                              void refreshList();
-                            });
-                          }}
+                          variant={rosterSection !== null ? "secondary" : "ghost"}
+                          aria-label={zhEn(isZh, "群聊设置与详情", "Room details")}
+                          onClick={() =>
+                            setRosterSection((prev) => (prev !== null ? null : "roster"))
+                          }
                         >
-                          <Trash2Icon className="size-3.5 text-muted-foreground hover:text-destructive" />
+                          <SlidersHorizontalIcon className="size-3.5" aria-hidden />
                         </Button>
                       </div>
                     </div>
 
-                    {/* Bound Context Refs */}
-                    {detail.room.contextRefs.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {detail.room.contextRefs.map((ref) => (
-                          <span
-                            key={`${ref.kind}:${ref.id}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2 py-0.5 text-[11px]"
-                          >
-                            <span className="uppercase text-[9.5px] text-muted-foreground">
-                              {ref.kind}
-                            </span>
-                            <span className="max-w-44 truncate">{ref.label}</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleRemoveContextRef(
-                                  detail.room.contextRefs.findIndex(
-                                    (entry) => entry.kind === ref.kind && entry.id === ref.id,
-                                  ),
-                                )
-                              }
-                              className="cursor-pointer text-muted-foreground hover:text-foreground"
-                            >
-                              <XIcon className="size-3" aria-hidden />
-                            </button>
-                          </span>
+                    {/* Expandable Pinned Decisions Ribbon */}
+                    {decisionsExpanded && detail.decisions.length > 0 ? (
+                      <div
+                        data-testid="bot-room-decisions-drawer"
+                        className="mt-2.5 space-y-1.5 rounded-xl border border-primary/20 bg-primary/[0.04] p-2.5 text-xs"
+                      >
+                        {detail.decisions.map((decision) => (
+                          <div key={decision.id} className="flex items-start gap-2">
+                            <PinIcon className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden />
+                            <p className="min-w-0 flex-1 leading-relaxed text-foreground/90">
+                              {decision.text}
+                            </p>
+                          </div>
                         ))}
                       </div>
                     ) : null}
-
-                    {addingContext ? (
-                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-background p-2">
-                        <select
-                          value={ctxKind}
-                          onChange={(e) => {
-                            setCtxKind(e.target.value as "project" | "file" | "thread");
-                            setCtxValue("");
-                          }}
-                          className="h-7 rounded-md border border-border bg-background px-2 text-xs"
-                        >
-                          <option value="project">{zhEn(isZh, "项目", "Project")}</option>
-                          <option value="file">{zhEn(isZh, "文件", "File")}</option>
-                          <option value="thread">{zhEn(isZh, "对话线程", "Thread")}</option>
-                        </select>
-                        {ctxKind === "project" ? (
-                          <select
-                            value={ctxValue}
-                            onChange={(e) => setCtxValue(e.target.value)}
-                            className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs"
-                          >
-                            <option value="">{zhEn(isZh, "选择项目…", "Select project…")}</option>
-                            {projects.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.title}
-                              </option>
-                            ))}
-                          </select>
-                        ) : ctxKind === "thread" ? (
-                          <select
-                            value={ctxValue}
-                            onChange={(e) => setCtxValue(e.target.value)}
-                            className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs"
-                          >
-                            <option value="">{zhEn(isZh, "选择线程…", "Select thread…")}</option>
-                            {threads.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.title}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <Input
-                            className="h-7 flex-1 text-xs"
-                            value={ctxValue}
-                            onChange={(e) => setCtxValue(e.target.value)}
-                            placeholder={zhEn(isZh, "输入绝对或项目内文件路径…", "File path…")}
-                          />
-                        )}
-                        <Button size="xs" onClick={() => void handleAddContextRef()}>
-                          <PlusIcon className="mr-1 size-3" aria-hidden />
-                          {zhEn(isZh, "绑定", "Bind")}
-                        </Button>
-                      </div>
-                    ) : null}
-
-                    {/* Pinned Decisions */}
-                    {detail.decisions.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 text-[11px]">
-                        <PinIcon className="size-3 shrink-0 text-foreground/70" aria-hidden />
-                        <span className="font-medium">
-                          {zhEn(isZh, "已定结论：", "Decisions:")}
-                        </span>
-                        <span className="truncate text-muted-foreground">
-                          {detail.decisions[0]?.text}
-                        </span>
-                      </div>
-                    ) : null}
                   </div>
 
-                  {/* IM Bubble Timeline */}
-                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 scrollbar-gutter-both">
-                    {detail.messages.length === 0 ? (
-                      <div className="mx-auto max-w-md rounded-xl border border-dashed border-border/70 p-6 text-center text-xs text-muted-foreground">
-                        {zhEn(
-                          isZh,
-                          "发一条消息即可唤醒全员并发盲答，或使用 @名字 点名特定 Bot。讨论中随时发消息可立即打断重来。",
-                          "Send a message to wake all Bots in parallel, or @mention a specific Bot. Sending while Bots reply immediately preempts.",
-                        )}
-                      </div>
-                    ) : null}
+                  {/* Transcript + Live Roundtable / Thinking Bubbles */}
+                  <BotRoomMessageStream
+                    environmentId={primaryEnvId}
+                    detail={detail}
+                    botById={botById}
+                    onMentionBot={handleMentionBot}
+                    onPickStarter={handlePickStarter}
+                    onReplyMessage={(target) => {
+                      setReplyTarget(target);
+                      focusComposer();
+                    }}
+                    onPinDecision={(msg) => void handlePinDecision(msg)}
+                    onCrystallizeMessage={(msg) =>
+                      setCrystallizeSeed({
+                        title: `${detail.room.title} · ${msg.authorName}`,
+                        body: msg.text,
+                        quote: msg.text.slice(0, 220),
+                      })
+                    }
+                    onDispatchProposal={(messageId) => {
+                      void rpc
+                        .dispatchProposal(primaryEnvId, { roomId: detail.room.id, messageId })
+                        .then(() => refreshDetail());
+                    }}
+                    onDismissProposal={(messageId) => {
+                      void rpc
+                        .dismissProposal(primaryEnvId, { roomId: detail.room.id, messageId })
+                        .then(() => refreshDetail());
+                    }}
+                    onOpenThread={onOpenThread}
+                  />
 
-                    {detail.messages.map((msg) => {
-                      if (msg.kind === "system") {
-                        return (
-                          <div
-                            key={msg.id}
-                            className="text-center text-[11px] text-muted-foreground"
-                          >
-                            {msg.text}
-                          </div>
-                        );
-                      }
-                      if (msg.kind === "decision") {
-                        return (
-                          <div
-                            key={msg.id}
-                            className="mx-auto flex max-w-xl items-start gap-2 rounded-lg border border-border/80 bg-muted/45 px-3 py-2 text-xs"
-                          >
-                            <PinIcon className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
-                            <div className="min-w-0 flex-1">
-                              <span className="font-medium">
-                                {zhEn(isZh, "已固定决议", "Pinned Decision")}
-                              </span>
-                              <p className="mt-0.5 whitespace-pre-wrap text-foreground/90">
-                                {msg.text}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      }
-                      if (msg.kind === "proposal" && msg.proposal) {
-                        const prop = msg.proposal;
-                        return (
-                          <div
-                            key={msg.id}
-                            data-testid={`bot-room-proposal-${prop.proposalId}`}
-                            className="mx-auto max-w-xl space-y-2 rounded-xl border border-border bg-card p-3 text-xs shadow-2xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-foreground">
-                                {prop.kind === "write"
-                                  ? zhEn(isZh, "变更行动建议", "Write Action Proposal")
-                                  : zhEn(isZh, "只读调研建议", "Research Proposal")}
-                                {" · "}
-                                {prop.targetBotName}
-                              </span>
-                              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">
-                                {prop.status}
-                              </span>
-                            </div>
-                            <p className="font-medium text-foreground">{prop.title}</p>
-                            <p className="whitespace-pre-wrap text-muted-foreground">{prop.task}</p>
-                            {prop.readOnlyFallbackReason ? (
-                              <p className="rounded bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">
-                                {prop.readOnlyFallbackReason}
-                              </p>
-                            ) : null}
-                            {prop.status === "pending" ? (
-                              <div className="flex items-center justify-end gap-1.5 pt-1">
-                                <Button
-                                  size="xs"
-                                  variant="ghost"
-                                  onClick={() => {
-                                    if (!primaryEnvId) return;
-                                    void evieBotRoomsRpc
-                                      .dismissProposal(primaryEnvId, {
-                                        roomId: detail.room.id,
-                                        messageId: msg.id,
-                                      })
-                                      .then(() => refreshDetail(detail.room.id));
-                                  }}
-                                >
-                                  {zhEn(isZh, "忽略", "Dismiss")}
-                                </Button>
-                                <Button
-                                  size="xs"
-                                  onClick={() => {
-                                    if (!primaryEnvId) return;
-                                    void evieBotRoomsRpc
-                                      .dispatchProposal(primaryEnvId, {
-                                        roomId: detail.room.id,
-                                        messageId: msg.id,
-                                      })
-                                      .then(() => refreshDetail(detail.room.id));
-                                  }}
-                                >
-                                  <CheckCircle2Icon className="mr-1 size-3" aria-hidden />
-                                  {zhEn(isZh, "一键派发执行", "Dispatch Task")}
-                                </Button>
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      }
-                      if (msg.kind === "work_card") {
-                        return (
-                          <div
-                            key={msg.id}
-                            className="mx-auto max-w-xl rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
-                          >
-                            {msg.text}
-                          </div>
-                        );
-                      }
-                      if (msg.kind === "human") {
-                        return (
-                          <div key={msg.id} className="flex justify-end">
-                            <div className="max-w-[78%] rounded-2xl rounded-tr-sm bg-foreground px-3.5 py-2 text-xs whitespace-pre-wrap text-background">
-                              {msg.text}
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      // Bot message bubble (left)
-                      const bot = msg.authorBotId ? botById.get(msg.authorBotId) : undefined;
-                      return (
-                        <div key={msg.id} className="group flex items-start gap-2.5">
-                          <div className="mt-0.5 shrink-0">
-                            <BotAvatar
-                              botId={msg.authorBotId ?? "bot"}
-                              appearance={bot?.appearance}
-                              state="idle"
-                              size={26}
-                            />
-                          </div>
-                          <div className="min-w-0 max-w-[80%] space-y-1">
-                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <span className="font-medium text-foreground">{msg.authorName}</span>
-                              {msg.authorSlug ? (
-                                <span className="font-mono text-[10px]">@{msg.authorSlug}</span>
-                              ) : null}
-                            </div>
-                            <div className="rounded-2xl rounded-tl-sm border border-border/75 bg-card/80 px-3.5 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground">
-                              {msg.text}
-                            </div>
-                            <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                              <button
-                                type="button"
-                                onClick={() => void handlePinDecision(msg)}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                              >
-                                <PinIcon className="size-3" aria-hidden />
-                                {zhEn(isZh, "固定为决议", "Pin decision")}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCrystallizeSeed({
-                                    title: `${detail.room.title} · ${msg.authorName}`,
-                                    body: msg.text,
-                                    quote: msg.text.slice(0, 220),
-                                  })
-                                }
-                                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                              >
-                                <SparklesIcon className="size-3" aria-hidden />
-                                {zhEn(isZh, "沉淀为资产", "Crystallize")}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Quiet Status Capsule + Composer */}
-                  <div className="space-y-2 border-t border-border/60 bg-background px-4 py-3">
-                    {renderStatusCapsule()}
-
-                    <div className="flex flex-wrap items-center gap-1">
-                      {detail.room.members.map((m) => (
-                        <button
-                          key={m.botId}
-                          type="button"
-                          onClick={() =>
-                            setDraft(
-                              (prev) =>
-                                `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${m.name} `,
-                            )
-                          }
-                          className="cursor-pointer rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          @{m.name}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-end gap-2">
-                      <Textarea
-                        rows={2}
-                        data-testid="bot-room-composer"
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                            e.preventDefault();
-                            void handleSend();
-                          }
-                        }}
-                        placeholder={zhEn(
-                          isZh,
-                          "输入问题唤醒全员，或 @Bot 点名（Enter 发送，Shift+Enter 换行）…",
-                          "Message the room or @mention a Bot (Enter to send)…",
-                        )}
-                        className="flex-1 resize-none text-xs"
-                      />
-                      <Button
-                        size="sm"
-                        disabled={sending || !draft.trim()}
-                        data-testid="bot-room-send-btn"
-                        onClick={() => void handleSend()}
-                      >
-                        <SendHorizontalIcon className="mr-1 size-3.5" aria-hidden />
-                        {zhEn(isZh, "发送", "Send")}
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                  {zhEn(
-                    isZh,
-                    "选择左侧群聊，或新建一个 Bot 群聊",
-                    "Pick a Bot Room or create a new one",
-                  )}
+                  {/* Floating GrokBot/Evie Composer */}
+                  <BotRoomComposer
+                    room={detail.room}
+                    botById={botById}
+                    draft={draft}
+                    sending={sending}
+                    replyTarget={replyTarget}
+                    textareaRef={composerRef}
+                    onDraftChange={setDraft}
+                    onClearReply={() => setReplyTarget(null)}
+                    onSend={() => void handleSend()}
+                    onStop={() => {
+                      void rpc.stop(primaryEnvId, detail.room.id).then(() => refreshDetail());
+                    }}
+                    onResume={() => void handleTogglePause()}
+                    onToggleContextDrawer={() =>
+                      setRosterSection((prev) => (prev === "context" ? null : "context"))
+                    }
+                  />
                 </div>
-              )}
-            </main>
-          </div>
-        )}
-      </div>
 
-      {crystallizeSeed && primaryEnvId ? (
+                {/* Slide-in Room Details & Live Member Management Drawer */}
+                {rosterSection !== null ? (
+                  <BotRoomRosterPanel
+                    key={`${detail.room.id}:${rosterSection}`}
+                    detail={detail}
+                    allBots={bots}
+                    botById={botById}
+                    projects={projects}
+                    threads={threads}
+                    initialSection={rosterSection}
+                    onClose={() => setRosterSection(null)}
+                    onMentionBot={handleMentionBot}
+                    onUpdateRoom={handleUpdateRoom}
+                    onAddMember={handleAddMember}
+                    onRemoveMember={handleRemoveMember}
+                    onAddContextRef={handleAddContextRef}
+                    onRemoveContextRef={handleRemoveContextRef}
+                    onTogglePause={handleTogglePause}
+                    onArchiveRoom={handleArchiveRoom}
+                  />
+                ) : null}
+              </>
+            ) : (
+              <div className="flex h-full flex-1 items-center justify-center text-xs text-muted-foreground">
+                {zhEn(
+                  isZh,
+                  "选择左侧群聊，或新建一个 Bot 群聊",
+                  "Pick a Bot Room or create a new one",
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+
+      {crystallizeSeed ? (
         <CrystallizeDialog
           environmentId={primaryEnvId}
           initialTitle={crystallizeSeed.title}
@@ -1046,6 +897,6 @@ function BotRoomsContent({
           onClose={() => setCrystallizeSeed(null)}
         />
       ) : null}
-    </SidebarInset>
+    </div>
   );
 }
