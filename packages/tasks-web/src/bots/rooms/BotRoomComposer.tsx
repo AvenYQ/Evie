@@ -1,22 +1,32 @@
-import type { Bot, BotRoomSummary } from "@t3tools/tasks-contracts/v1";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { Bot, BotRoomSummary, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import {
   ArrowUpIcon,
   CornerUpLeftIcon,
   CrownIcon,
-  LinkIcon,
+  FileCode2Icon,
+  FolderGit2Icon,
+  MessageSquareIcon,
+  PaperclipIcon,
   PlayIcon,
+  PlusIcon,
   SquareIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
+import { Input } from "../../../../../apps/web/src/components/ui/input.tsx";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+} from "../../../../../apps/web/src/components/ui/tooltip.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import {
-  appendMentionToDraft,
   findActiveAtTrigger,
   insertMentionAtTrigger,
   type BotRoomReplyTarget,
@@ -35,34 +45,51 @@ interface MentionOption {
 export interface BotRoomComposerProps {
   readonly room: BotRoomSummary;
   readonly botById: ReadonlyMap<string, Bot>;
+  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+  readonly threads: ReadonlyArray<{
+    readonly id: ThreadId;
+    readonly title: string;
+    readonly projectId: ProjectId | null;
+  }>;
   readonly draft: string;
   readonly sending: boolean;
   readonly replyTarget: BotRoomReplyTarget | null;
+  readonly selectedTargetBotIds: ReadonlyArray<TaskAgentId>;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onDraftChange: (next: string) => void;
   readonly onClearReply: () => void;
+  readonly onToggleTargetBot: (botId: TaskAgentId) => void;
+  readonly onSelectAllTargets: () => void;
+  readonly onAddContextRef: (kind: "project" | "file" | "thread", value: string) => Promise<void>;
+  readonly onRemoveContextRef: (index: number) => Promise<void>;
   readonly onSend: () => void;
   readonly onStop: () => void;
   readonly onResume: () => void;
-  readonly onToggleContextDrawer: () => void;
 }
 
 /**
- * Floating multi-Bot composer with inline `@` autocomplete, reply anchoring, and live status.
+ * Floating multi-Bot composer with inline `@` autocomplete, inline context popover, and real
+ * toggleable recipient buttons (`All` + each Bot).
  */
 export function BotRoomComposer({
   room,
   botById,
+  projects,
+  threads,
   draft,
   sending,
   replyTarget,
+  selectedTargetBotIds,
   textareaRef,
   onDraftChange,
   onClearReply,
+  onToggleTargetBot,
+  onSelectAllTargets,
+  onAddContextRef,
+  onRemoveContextRef,
   onSend,
   onStop,
   onResume,
-  onToggleContextDrawer,
 }: BotRoomComposerProps) {
   const isZh = useIsZhLocale();
   const [cursorPos, setCursorPos] = useState(0);
@@ -71,6 +98,10 @@ export function BotRoomComposer({
     readonly key: string | null;
     readonly index: number;
   }>({ key: null, index: 0 });
+  const [contextOpen, setContextOpen] = useState(false);
+  const [ctxKind, setCtxKind] = useState<"project" | "thread" | "file">("project");
+  const [ctxValue, setCtxValue] = useState("");
+  const contextAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const rt = room.runtime;
 
@@ -85,6 +116,31 @@ export function BotRoomComposer({
     el.style.height = "auto";
     el.style.height = `${Math.min(160, Math.max(40, el.scrollHeight))}px`;
   }, [draft, textareaRef]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes inline context popover on outside pointerdown or Escape
+  useEffect(() => {
+    if (!contextOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        contextAnchorRef.current &&
+        event.target instanceof Node &&
+        !contextAnchorRef.current.contains(event.target)
+      ) {
+        setContextOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setContextOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextOpen]);
 
   const activeTrigger = useMemo(() => findActiveAtTrigger(draft, cursorPos), [draft, cursorPos]);
   const triggerKey = activeTrigger ? `${activeTrigger.start}:${activeTrigger.query}` : null;
@@ -156,8 +212,8 @@ export function BotRoomComposer({
     });
   };
 
-  const hasExplicitMention = useMemo(() => {
-    if (replyTarget?.botId) return true;
+  const selectedSet = useMemo(() => new Set<string>(selectedTargetBotIds), [selectedTargetBotIds]);
+  const hasInlineMention = useMemo(() => {
     const lower = draft.toLowerCase();
     return room.members.some(
       (m) =>
@@ -165,7 +221,20 @@ export function BotRoomComposer({
         lower.includes(`＠${m.name.toLowerCase()}`) ||
         lower.includes(`@${m.slug.toLowerCase()}`),
     );
-  }, [draft, replyTarget?.botId, room.members]);
+  }, [draft, room.members]);
+
+  const isBroadcastingAll =
+    selectedTargetBotIds.length === 0 && replyTarget?.botId == null && !hasInlineMention;
+
+  const selectedNamesSummary = useMemo(() => {
+    const names: string[] = [];
+    for (const member of room.members) {
+      if (selectedSet.has(member.botId) || replyTarget?.botId === member.botId) {
+        names.push(member.name);
+      }
+    }
+    return names;
+  }, [replyTarget?.botId, room.members, selectedSet]);
 
   const renderStatusCapsule = () => {
     if (room.paused) {
@@ -420,80 +489,246 @@ export function BotRoomComposer({
                       `向 ${replyTarget.authorName} 追问或补充…`,
                       `Reply directly to ${replyTarget.authorName}…`,
                     )
-                  : rt.active
+                  : selectedNamesSummary.length > 0
                     ? zhEn(
                         isZh,
-                        "输入新消息可立即打断并切换讨论方向…",
-                        "Send anytime to steer or interrupt…",
+                        `只发给 ${selectedNamesSummary.join("、")}…`,
+                        `Direct message to ${selectedNamesSummary.join(", ")}…`,
                       )
-                    : zhEn(
-                        isZh,
-                        "给群里发消息（唤醒全员），输入 @ 点名特定 Bot…",
-                        "Message all Bots, or type @ to direct a specific Bot…",
-                      )
+                    : rt.active
+                      ? zhEn(
+                          isZh,
+                          "输入新消息可立即打断并切换讨论方向…",
+                          "Send anytime to steer or interrupt…",
+                        )
+                      : zhEn(
+                          isZh,
+                          "给群里发消息（默认唤醒全员），点下方 Bot 胶囊或输入 @ 点名…",
+                          "Message all Bots, click a Bot pill below, or type @…",
+                        )
               }
               className="block max-h-40 w-full resize-none bg-transparent text-sm leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
             />
           </div>
 
-          {/* Bottom Action Bar: Interactive Avatar Mention Strip + Context + Send */}
+          {/* Bottom Action Bar: Inline Context Popover + Real Toggleable Target Pills + Send */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={onToggleContextDrawer}
-                className={cn(
-                  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors",
-                  room.contextRefs.length > 0
-                    ? "border-primary/30 bg-primary/8 text-primary hover:bg-primary/14"
-                    : "border-border/60 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                <LinkIcon className="size-3" aria-hidden />
-                <span>{zhEn(isZh, "上下文", "Context")}</span>
-                {room.contextRefs.length > 0 ? (
-                  <span className="tabular-nums">({room.contextRefs.length})</span>
+              {/* Inline Context Attachment Popover (never opens the right room-details drawer!) */}
+              <div ref={contextAnchorRef} className="relative">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-testid="bot-room-context-trigger"
+                        aria-expanded={contextOpen}
+                        aria-label={zhEn(isZh, "挂载群聊上下文", "Attach room context")}
+                        onClick={() => setContextOpen((v) => !v)}
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                          contextOpen || room.contextRefs.length > 0
+                            ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
+                            : "border-border/60 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    <PaperclipIcon className="size-3.5" aria-hidden />
+                    {room.contextRefs.length > 0 ? (
+                      <span className="tabular-nums">{room.contextRefs.length}</span>
+                    ) : null}
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    {zhEn(isZh, "挂载共享上下文（项目 / 对话 / 文件）", "Attach shared context")}
+                  </TooltipPopup>
+                </Tooltip>
+
+                {contextOpen ? (
+                  <div
+                    data-testid="bot-room-context-popover"
+                    className="absolute bottom-full left-0 z-30 mb-2 w-80 space-y-2.5 rounded-2xl border border-border/80 bg-popover/95 p-3 text-xs shadow-lg backdrop-blur-xl"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-foreground">
+                        {zhEn(isZh, "群聊共享上下文", "Shared Room Context")}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={zhEn(isZh, "关闭", "Close")}
+                        onClick={() => setContextOpen(false)}
+                        className="flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <XIcon className="size-3.5" aria-hidden />
+                      </button>
+                    </div>
+
+                    {room.contextRefs.length > 0 ? (
+                      <ul className="max-h-28 space-y-1 overflow-y-auto">
+                        {room.contextRefs.map((ref, idx) => (
+                          <li
+                            key={`${ref.kind}:${ref.id}`}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/80 px-2.5 py-1.5"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {ref.kind === "project" ? (
+                                <FolderGit2Icon
+                                  className="size-3.5 shrink-0 text-muted-foreground"
+                                  aria-hidden
+                                />
+                              ) : ref.kind === "thread" ? (
+                                <MessageSquareIcon
+                                  className="size-3.5 shrink-0 text-muted-foreground"
+                                  aria-hidden
+                                />
+                              ) : (
+                                <FileCode2Icon
+                                  className="size-3.5 shrink-0 text-muted-foreground"
+                                  aria-hidden
+                                />
+                              )}
+                              <span className="truncate text-foreground/90">{ref.label}</span>
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={zhEn(isZh, "移除上下文", "Remove context")}
+                              onClick={() => void onRemoveContextRef(idx)}
+                              className="cursor-pointer text-muted-foreground hover:text-foreground"
+                            >
+                              <XIcon className="size-3" aria-hidden />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+
+                    <div className="flex gap-1">
+                      {(["project", "thread", "file"] as const).map((kind) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          onClick={() => {
+                            setCtxKind(kind);
+                            setCtxValue("");
+                          }}
+                          className={cn(
+                            "flex-1 cursor-pointer rounded-lg border px-2 py-1 text-[11px] transition-colors",
+                            ctxKind === kind
+                              ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                              : "border-border/60 text-muted-foreground hover:bg-accent/50",
+                          )}
+                        >
+                          {kind === "project"
+                            ? zhEn(isZh, "项目", "Project")
+                            : kind === "thread"
+                              ? zhEn(isZh, "对话", "Thread")
+                              : zhEn(isZh, "文件", "File")}
+                        </button>
+                      ))}
+                    </div>
+
+                    {ctxKind === "project" ? (
+                      <select
+                        value={ctxValue}
+                        onChange={(e) => setCtxValue(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-border bg-background px-2 text-xs"
+                      >
+                        <option value="">{zhEn(isZh, "选择项目…", "Select project…")}</option>
+                        {projects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.title}
+                          </option>
+                        ))}
+                      </select>
+                    ) : ctxKind === "thread" ? (
+                      <select
+                        value={ctxValue}
+                        onChange={(e) => setCtxValue(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-border bg-background px-2 text-xs"
+                      >
+                        <option value="">{zhEn(isZh, "选择对话线程…", "Select thread…")}</option>
+                        {threads.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.title}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Input
+                        value={ctxValue}
+                        onChange={(e) => setCtxValue(e.target.value)}
+                        placeholder={zhEn(isZh, "输入文件路径…", "File path…")}
+                        className="h-8 text-xs"
+                      />
+                    )}
+
+                    <div className="flex justify-end">
+                      <Button
+                        size="xs"
+                        disabled={!ctxValue.trim()}
+                        onClick={() => {
+                          void onAddContextRef(ctxKind, ctxValue).then(() => {
+                            setCtxValue("");
+                          });
+                        }}
+                      >
+                        <PlusIcon className="mr-1 size-3" aria-hidden />
+                        {zhEn(isZh, "挂载", "Attach")}
+                      </Button>
+                    </div>
+                  </div>
                 ) : null}
-              </button>
+              </div>
 
               <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/65" />
 
-              <span
+              {/* Real Clickable "All" Reset Toggle Button */}
+              <button
+                type="button"
+                data-testid="bot-room-target-all"
+                aria-pressed={isBroadcastingAll}
+                onClick={() => {
+                  onSelectAllTargets();
+                  window.requestAnimationFrame(() => textareaRef.current?.focus());
+                }}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors",
-                  !hasExplicitMention ? "bg-accent text-foreground" : "text-muted-foreground",
+                  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  isBroadcastingAll
+                    ? "border-primary/40 bg-primary/12 text-foreground"
+                    : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
                 )}
               >
                 <UsersIcon className="size-3" aria-hidden />
                 <span>{zhEn(isZh, "全员", "All")}</span>
-              </span>
+              </button>
 
+              {/* Real Toggleable Per-Bot Target Pills */}
               {room.members.map((member) => {
                 const bot = botById.get(member.botId);
                 const lowerDraft = draft.toLowerCase();
-                const isTargeted =
-                  replyTarget?.botId === member.botId ||
+                const isInlineMentioned =
                   lowerDraft.includes(`@${member.name.toLowerCase()}`) ||
                   lowerDraft.includes(`＠${member.name.toLowerCase()}`) ||
                   lowerDraft.includes(`@${member.slug.toLowerCase()}`);
+                const isSelected =
+                  selectedSet.has(member.botId) ||
+                  replyTarget?.botId === member.botId ||
+                  isInlineMentioned;
                 const isThinking = rt.active && rt.thinkingBotIds.includes(member.botId);
                 return (
                   <button
                     key={member.botId}
                     type="button"
                     data-testid={`bot-room-quick-mention-${member.botId}`}
+                    aria-pressed={isSelected}
                     onClick={() => {
-                      const next = appendMentionToDraft(draft, member.name);
-                      onDraftChange(next);
-                      setCursorPos(next.length);
-                      window.requestAnimationFrame(() => {
-                        textareaRef.current?.focus();
-                      });
+                      onToggleTargetBot(member.botId);
+                      window.requestAnimationFrame(() => textareaRef.current?.focus());
                     }}
                     className={cn(
-                      "inline-flex h-7 max-w-40 cursor-pointer items-center gap-1.5 rounded-full border pr-2.5 pl-1.5 text-[11px] transition-colors",
-                      isTargeted
-                        ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                      "inline-flex h-7 max-w-40 cursor-pointer items-center gap-1.5 rounded-full border pr-2.5 pl-1.5 text-[11px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      isSelected
+                        ? "border-primary/45 bg-primary/12 font-medium text-foreground"
                         : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
                     )}
                   >

@@ -1,5 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { Bot, BotRoomDetail, BotRoomMessage } from "@t3tools/tasks-contracts/v1";
+import type { Bot, BotRoomDetail, BotRoomMessage, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import { useLocale } from "gt-react";
 import {
   ArrowRightIcon,
@@ -64,7 +64,7 @@ export interface BotRoomMessageStreamProps {
   readonly environmentId: EnvironmentId;
   readonly detail: BotRoomDetail;
   readonly botById: ReadonlyMap<string, Bot>;
-  readonly onMentionBot: (botName: string) => void;
+  readonly onSelectTargetBot: (botId: TaskAgentId) => void;
   readonly onPickStarter: (prompt: string) => void;
   readonly onReplyMessage: (target: BotRoomReplyTarget) => void;
   readonly onPinDecision: (msg: BotRoomMessage) => void;
@@ -77,7 +77,7 @@ export interface BotRoomMessageStreamProps {
 export function BotRoomMessageStream({
   detail,
   botById,
-  onMentionBot,
+  onSelectTargetBot,
   onPickStarter,
   onReplyMessage,
   onPinDecision,
@@ -134,7 +134,7 @@ export function BotRoomMessageStream({
           <BotRoomEmptyRoundtable
             room={room}
             botById={botById}
-            onMentionBot={onMentionBot}
+            onSelectBot={onSelectTargetBot}
             onPickStarter={onPickStarter}
           />
         ) : (
@@ -363,10 +363,12 @@ export function BotRoomMessageStream({
                           type="button"
                           aria-label={zhEn(
                             isZh,
-                            `点击 @${msg.authorName}`,
-                            `Mention @${msg.authorName}`,
+                            `点名 ${msg.authorName}`,
+                            `Target ${msg.authorName}`,
                           )}
-                          onClick={() => onMentionBot(msg.authorName)}
+                          onClick={() => {
+                            if (msg.authorBotId) onSelectTargetBot(msg.authorBotId);
+                          }}
                           className="cursor-pointer rounded-full outline-none transition-transform duration-150 hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <BotAvatar
@@ -404,7 +406,7 @@ export function BotRoomMessageStream({
                                 <button
                                   key={target.botId}
                                   type="button"
-                                  onClick={() => onMentionBot(target.name)}
+                                  onClick={() => onSelectTargetBot(target.botId)}
                                   className="cursor-pointer rounded-full bg-muted/75 px-1.5 py-0.5 text-[10.5px] font-medium text-foreground/85 transition-colors hover:bg-accent"
                                 >
                                   @{target.name}
@@ -450,14 +452,16 @@ export function BotRoomMessageStream({
                           <CornerUpLeftIcon className="size-3" aria-hidden />
                           <span>{zhEn(isZh, "回复", "Reply")}</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onMentionBot(msg.authorName)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                        >
-                          <AtSignIcon className="size-3" aria-hidden />
-                          <span>{zhEn(isZh, "追问", "Follow up")}</span>
-                        </button>
+                        {msg.authorBotId ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectTargetBot(msg.authorBotId!)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            <AtSignIcon className="size-3" aria-hidden />
+                            <span>{zhEn(isZh, "点名追问", "Target")}</span>
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => onPinDecision(msg)}

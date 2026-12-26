@@ -50,7 +50,7 @@ export function SidebarRowTrail(props: {
         <span
           data-sidebar-trail-secondary=""
           className={cn(
-            "pointer-events-none flex size-6 shrink-0 items-center justify-center opacity-0 transition-opacity duration-120 ease-out motion-reduce:transition-none pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+            "pointer-events-none flex h-6 min-w-6 shrink-0 items-center justify-center opacity-0 transition-opacity duration-120 ease-out motion-reduce:transition-none pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
             hoverShowClass,
             hoverInteractiveClass,
           )}

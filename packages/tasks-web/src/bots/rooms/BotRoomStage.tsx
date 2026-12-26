@@ -1,4 +1,4 @@
-import type { Bot, BotRoomSummary } from "@t3tools/tasks-contracts/v1";
+import type { Bot, BotRoomSummary, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import {
   CrownIcon,
   FileCode2Icon,
@@ -42,12 +42,12 @@ function StarterIcon({ kind }: { readonly kind: BotRoomStarterPrompt["icon"] }) 
 export function BotRoomEmptyRoundtable({
   room,
   botById,
-  onMentionBot,
+  onSelectBot,
   onPickStarter,
 }: {
   readonly room: BotRoomSummary;
   readonly botById: ReadonlyMap<string, Bot>;
-  readonly onMentionBot: (botName: string) => void;
+  readonly onSelectBot: (botId: TaskAgentId) => void;
   readonly onPickStarter: (prompt: string) => void;
 }) {
   const isZh = useIsZhLocale();
@@ -68,7 +68,7 @@ export function BotRoomEmptyRoundtable({
               key={member.botId}
               type="button"
               data-testid={`bot-room-stage-member-${member.botId}`}
-              onClick={() => onMentionBot(member.name)}
+              onClick={() => onSelectBot(member.botId)}
               className="group relative flex w-36 cursor-pointer flex-col items-center gap-2 rounded-2xl border border-border/55 bg-card/75 px-3 py-3.5 shadow-2xs outline-none transition-all duration-150 hover:-translate-y-0.5 hover:border-border hover:bg-card hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span

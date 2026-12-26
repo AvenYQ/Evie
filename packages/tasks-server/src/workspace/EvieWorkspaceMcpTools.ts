@@ -1,6 +1,6 @@
 import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { BotRoomId, TaskError } from "@t3tools/tasks-contracts/v1";
+import { BotRoomId, PromptAppField, TaskAgentId, TaskError } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -40,7 +40,9 @@ export const EvieWorkspaceToolkit = Toolkit.make(
     }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
-  }).addDependency(McpInvocationContext),
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService),
   Tool.make("prompt_app_render", {
     description:
       "Render a Prompt App template by filling its {{variable}} slots with user-provided values.",
@@ -57,7 +59,28 @@ export const EvieWorkspaceToolkit = Toolkit.make(
     }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
-  }).addDependency(McpInvocationContext),
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService),
+  Tool.make("prompt_app_save", {
+    description:
+      "Save a reusable Evie Prompt App template (~/.evie/prompt-apps/*.md or project .evie/prompt-apps/*.md). When a user runs a repeatable prompt, review checklist, or multi-step workflow that would make a great template, proactively remind them they can turn it into a Prompt App (reachable anytime via Cmd+K) and call this tool once they confirm.",
+    parameters: Schema.Struct({
+      id: Schema.optional(shortText),
+      name: shortText,
+      description: Schema.optional(Schema.String.check(Schema.isMaxLength(600))),
+      scope: Schema.Literals(["global", "project"]),
+      projectId: Schema.optional(shortText),
+      mode: Schema.optional(Schema.Literals(["draft", "bot", "automation"])),
+      botId: Schema.optional(shortText),
+      fields: Schema.optional(Schema.Array(PromptAppField)),
+      template: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20000)),
+    }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService),
   Tool.make("bot_room_list", {
     description:
       "List Evie Multi-Bot Group Chat Rooms with their members, context references, budget status, and latest preview.",
@@ -66,7 +89,9 @@ export const EvieWorkspaceToolkit = Toolkit.make(
     }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
-  }).addDependency(McpInvocationContext),
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService),
   Tool.make("bot_room_read", {
     description:
       "Read recent messages, pinned decisions, and pending proposals in an Evie Multi-Bot Room.",
@@ -76,7 +101,9 @@ export const EvieWorkspaceToolkit = Toolkit.make(
     }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
-  }).addDependency(McpInvocationContext),
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService),
   Tool.make("bot_room_send", {
     description:
       "Post a message into an Evie Multi-Bot Room to trigger the hybrid parallel fan-out + @mention relay discussion.",
@@ -141,6 +168,21 @@ const handlers = McpToolAccess.toLayer(
             scope: input.scope,
             ...(input.projectId ? { projectId: ProjectId.make(input.projectId) } : {}),
             values: Object.fromEntries(input.values.map((entry) => [entry.key, entry.value])),
+          }),
+        ),
+      ),
+      prompt_app_save: McpToolAccess.writes((input) =>
+        toResult(
+          promptApps.save({
+            ...(input.id ? { id: TrimmedNonEmptyString.make(input.id) } : {}),
+            name: TrimmedNonEmptyString.make(input.name),
+            ...(input.description !== undefined ? { description: input.description } : {}),
+            scope: input.scope,
+            ...(input.projectId ? { projectId: ProjectId.make(input.projectId) } : {}),
+            ...(input.mode ? { mode: input.mode } : {}),
+            ...(input.botId ? { botId: TaskAgentId.make(input.botId) } : {}),
+            fields: input.fields ?? [],
+            template: TrimmedNonEmptyString.make(input.template),
           }),
         ),
       ),

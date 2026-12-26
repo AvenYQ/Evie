@@ -67,6 +67,10 @@ export const CHAT_TOOL_CALL_HINTS: ReadonlyArray<ToolCallHint> = [
       : [{ name, args: argsShape(spec.inputSchema as ObjectSchema, fields) }];
   }),
   { name: "bot_delegate", args: "{agentId, task, isolation?, mode?, title?}" },
+  {
+    name: "prompt_app_save",
+    args: "{name, scope, template, description?, fields?, mode?, projectId?}",
+  },
 ];
 
 /** Chats get the hints; a task-agent run's thread does not, since its runs gain little from it. */

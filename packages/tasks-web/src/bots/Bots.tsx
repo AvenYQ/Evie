@@ -22,6 +22,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MessageCircleQuestionIcon,
+  MessageSquarePlusIcon,
   MoreHorizontalIcon,
   PanelLeftIcon,
   PencilIcon,
@@ -122,7 +123,15 @@ import {
   type BotOrganizationState,
 } from "./botOrganization.ts";
 import { setBotWorkbenchDismissed } from "./botWorkbenchPref.ts";
-import { SidebarBotExtrasBar } from "./SidebarBotExtrasBar.tsx";
+import { useIsZhLocale, zhEn } from "../evieLocale.ts";
+import { evieBotRoomsRpc } from "../rpc/evieTasksRpc.ts";
+import {
+  removeBotRoomFromStore,
+  upsertBotRoomInStore,
+  useSidebarBotRooms,
+  type SidebarBotRoomEntry,
+} from "./rooms/botRoomsStore.ts";
+import { CompactBotRoomRailItem, SidebarBotRoomRow } from "./rooms/SidebarBotRoomRow.tsx";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
   botPage,
@@ -565,6 +574,7 @@ interface PlacedBotEntry {
  */
 export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectionList> }) {
   const gt = useGT();
+  const isZh = useIsZhLocale();
   const [order] = useBotOrder();
   const organization = useBotOrganization();
   const compact = useSidebarCompact();
@@ -573,6 +583,25 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   const canWrite = useExperimentalFeatureRpcPermission(createOn, BOTS_RPC_METHODS.save);
   const navigate = useNavigate();
   const isActive = useIsBotActive();
+  const activeRoomLocation = useLocation({
+    select: (location) => {
+      if (location.pathname !== "/rooms") return null;
+      const search = location.search as Record<string, unknown>;
+      return {
+        environmentId: typeof search.environment === "string" ? search.environment : null,
+        roomId: typeof search.room === "string" ? search.room : null,
+      };
+    },
+  });
+  const envIds = useMemo(() => lists.map((list) => list.environmentId), [lists]);
+  const sidebarRooms = useSidebarBotRooms(envIds);
+  const botsByEnvAndId = useMemo(() => {
+    const outer = new Map<EnvironmentId, Map<string, Bot>>();
+    for (const { environmentId, bots } of lists) {
+      outer.set(environmentId, new Map(bots.map((b) => [b.agent.id as string, b])));
+    }
+    return outer;
+  }, [lists]);
   const { open, toggle } = useBotsSectionOpen();
 
   const [creatingGroup, setCreatingGroup] = useState<{
@@ -597,6 +626,45 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   const create = () => {
     if (canWrite) void navigate(botPage(createOn));
   };
+
+  const openRoom = (environmentId: EnvironmentId, roomId: string) => {
+    void navigate({
+      to: "/$",
+      params: { _splat: "rooms" },
+      search: { environment: environmentId, room: roomId } as never,
+    });
+  };
+
+  const createRoom = (environmentId: EnvironmentId = createOn) => {
+    if (!canWrite) return;
+    void navigate({
+      to: "/$",
+      params: { _splat: "rooms" },
+      search: { environment: environmentId, create: "1" } as never,
+    });
+  };
+
+  const toggleRoomPause = (entry: SidebarBotRoomEntry) => {
+    const fn = entry.room.paused
+      ? evieBotRoomsRpc.resume(entry.environmentId, entry.room.id)
+      : evieBotRoomsRpc.pause(entry.environmentId, { roomId: entry.room.id });
+    void fn.then((updated) => upsertBotRoomInStore(entry.environmentId, updated)).catch(() => {});
+  };
+
+  const archiveRoom = (entry: SidebarBotRoomEntry) => {
+    void evieBotRoomsRpc
+      .remove(entry.environmentId, entry.room.id)
+      .then(() => {
+        removeBotRoomFromStore(entry.environmentId, entry.room.id);
+      })
+      .catch(() => {});
+  };
+
+  const isRoomActive = (entry: SidebarBotRoomEntry) =>
+    activeRoomLocation !== null &&
+    activeRoomLocation.roomId === entry.room.id &&
+    (activeRoomLocation.environmentId === null ||
+      activeRoomLocation.environmentId === entry.environmentId);
 
   const commitNewGroup = () => {
     const trimmed = newGroupName.trim();
@@ -623,14 +691,21 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       <CompactBotsRail
         pinned={partitioned.pinned}
         others={[...partitioned.groups.flatMap((entry) => entry.items), ...partitioned.ungrouped]}
+        rooms={sidebarRooms}
+        botsByEnvAndId={botsByEnvAndId}
         organization={organization}
         isActive={isActive}
+        isRoomActive={isRoomActive}
         canWrite={canWrite}
         onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+        onOpenRoom={(entry) => openRoom(entry.environmentId, entry.room.id)}
+        onToggleRoomPause={toggleRoomPause}
+        onArchiveRoom={archiveRoom}
         onSettings={(environmentId, bot) => {
           void navigate(botPage(environmentId, { bot: bot.agent.id }));
         }}
         onCreate={create}
+        onCreateRoom={() => createRoom(createOn)}
         onStartCreateGroup={startCreateGroup}
       />
     );
@@ -694,14 +769,25 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           groupName="sidebar-section"
           secondaryAction={
             open && hasAnyBots ? (
-              <SidebarHeaderIconButton
-                data-testid="sidebar-bots-new-group-button"
-                label={gt`New group`}
-                className="size-6"
-                onClick={() => startCreateGroup(null)}
-              >
-                <FolderPlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
-              </SidebarHeaderIconButton>
+              <div className="flex items-center gap-0.5">
+                <SidebarHeaderIconButton
+                  data-testid="sidebar-bots-new-room-button"
+                  label={zhEn(isZh, "新建群聊", "New Bot Room")}
+                  className="size-6"
+                  disabled={!canWrite}
+                  onClick={() => createRoom(createOn)}
+                >
+                  <MessageSquarePlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+                </SidebarHeaderIconButton>
+                <SidebarHeaderIconButton
+                  data-testid="sidebar-bots-new-group-button"
+                  label={gt`New group`}
+                  className="size-6"
+                  onClick={() => startCreateGroup(null)}
+                >
+                  <FolderPlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+                </SidebarHeaderIconButton>
+              </div>
             ) : null
           }
           action={
@@ -722,7 +808,6 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       {hasKnownBots ? (
         <BotsDisclosureBody open={open}>
           <div className="flex flex-col gap-1.5 pt-0.5">
-            <SidebarBotExtrasBar environmentId={createOn} />
             {partitioned.pinned.length > 0 ? (
               <PinnedBotsStage
                 entries={partitioned.pinned}
@@ -736,8 +821,26 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
               />
             ) : null}
 
-            {partitioned.pinned.length > 0 && hasSecondaryList ? (
+            {partitioned.pinned.length > 0 && (hasSecondaryList || sidebarRooms.length > 0) ? (
               <div aria-hidden className="mx-3 h-px bg-sidebar-border/50" />
+            ) : null}
+
+            {sidebarRooms.length > 0 ? (
+              <ul data-testid="sidebar-bot-rooms-list" className="flex flex-col gap-0.5">
+                {sidebarRooms.map((entry) => (
+                  <SidebarBotRoomRow
+                    key={`${entry.environmentId}:${entry.room.id}`}
+                    environmentId={entry.environmentId}
+                    room={entry.room}
+                    botById={botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
+                    active={isRoomActive(entry)}
+                    onOpen={() => openRoom(entry.environmentId, entry.room.id)}
+                    onCreateRoom={() => createRoom(entry.environmentId)}
+                    onTogglePause={() => toggleRoomPause(entry)}
+                    onArchive={() => archiveRoom(entry)}
+                  />
+                ))}
+              </ul>
             ) : null}
 
             {creatingGroup !== null ? (
@@ -1338,22 +1441,32 @@ function BotGroupBlock(props: {
   );
 }
 
+const EMPTY_BOT_MAP: ReadonlyMap<string, Bot> = new Map();
+
 /**
  * Slim vertical icon-rail Bots view when the sidebar collapses to a narrow strip.
- * Keeps Pinned Bots larger and prominent at the top, followed by regular bots and a quick `+` button.
+ * Keeps Pinned Bots larger and prominent at the top, followed by group rooms, regular bots, and create actions.
  */
 function CompactBotsRail(props: {
   readonly pinned: ReadonlyArray<PlacedBotEntry>;
   readonly others: ReadonlyArray<PlacedBotEntry>;
+  readonly rooms: ReadonlyArray<SidebarBotRoomEntry>;
+  readonly botsByEnvAndId: ReadonlyMap<EnvironmentId, ReadonlyMap<string, Bot>>;
   readonly organization: BotOrganizationState;
   readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
+  readonly isRoomActive: (entry: SidebarBotRoomEntry) => boolean;
   readonly canWrite: boolean;
   readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onOpenRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onToggleRoomPause: (entry: SidebarBotRoomEntry) => void;
+  readonly onArchiveRoom: (entry: SidebarBotRoomEntry) => void;
   readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
   readonly onCreate: () => void;
+  readonly onCreateRoom: () => void;
   readonly onStartCreateGroup: (botKey: string) => void;
 }) {
   const gt = useGT();
+  const isZh = useIsZhLocale();
   return (
     <div
       data-testid="sidebar-bots-compact-rail"
@@ -1393,7 +1506,7 @@ function CompactBotsRail(props: {
         <TooltipPopup side="right">{gt`Search`}</TooltipPopup>
       </Tooltip>
 
-      {props.pinned.length > 0 || props.others.length > 0 ? (
+      {props.pinned.length > 0 || props.others.length > 0 || props.rooms.length > 0 ? (
         <div aria-hidden className="h-px w-6 bg-sidebar-border/60" />
       ) : null}
 
@@ -1411,9 +1524,22 @@ function CompactBotsRail(props: {
         />
       ))}
 
-      {props.pinned.length > 0 && props.others.length > 0 ? (
+      {props.pinned.length > 0 && (props.others.length > 0 || props.rooms.length > 0) ? (
         <div aria-hidden className="h-px w-5 bg-sidebar-border/55" />
       ) : null}
+
+      {props.rooms.map((entry) => (
+        <CompactBotRoomRailItem
+          key={`${entry.environmentId}:${entry.room.id}`}
+          room={entry.room}
+          botById={props.botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
+          active={props.isRoomActive(entry)}
+          onOpen={() => props.onOpenRoom(entry)}
+          onCreateRoom={props.onCreateRoom}
+          onTogglePause={() => props.onToggleRoomPause(entry)}
+          onArchive={() => props.onArchiveRoom(entry)}
+        />
+      ))}
 
       {props.others.map(({ environmentId, bot }) => (
         <CompactBotRailItem
@@ -1430,22 +1556,40 @@ function CompactBotsRail(props: {
       ))}
 
       {props.canWrite ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`New bot`}
-                data-testid="sidebar-bots-new-button"
-                onClick={props.onCreate}
-                className="mt-0.5 inline-flex size-10 cursor-pointer items-center justify-center rounded-xl border border-dashed border-sidebar-border/75 text-sidebar-muted-foreground outline-none transition-all hover:border-sidebar-border hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            }
-          >
-            <PlusIcon aria-hidden className="size-4" />
-          </TooltipTrigger>
-          <TooltipPopup side="right">{gt`New bot`}</TooltipPopup>
-        </Tooltip>
+        <>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={zhEn(isZh, "新建群聊", "New Bot Room")}
+                  data-testid="sidebar-bots-new-room-button"
+                  onClick={props.onCreateRoom}
+                  className="mt-0.5 inline-flex size-10 cursor-pointer items-center justify-center rounded-xl border border-dashed border-sidebar-border/75 text-sidebar-muted-foreground outline-none transition-all hover:border-sidebar-border hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              }
+            >
+              <MessageSquarePlusIcon aria-hidden className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="right">{zhEn(isZh, "新建群聊", "New Bot Room")}</TooltipPopup>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`New bot`}
+                  data-testid="sidebar-bots-new-button"
+                  onClick={props.onCreate}
+                  className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl border border-dashed border-sidebar-border/75 text-sidebar-muted-foreground outline-none transition-all hover:border-sidebar-border hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              }
+            >
+              <PlusIcon aria-hidden className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="right">{gt`New bot`}</TooltipPopup>
+          </Tooltip>
+        </>
       ) : null}
     </div>
   );

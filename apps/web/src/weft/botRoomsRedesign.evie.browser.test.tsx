@@ -22,6 +22,8 @@ import {
   BotRoomsWorkspace,
   type BotRoomsRpcClient,
 } from "../../../../packages/tasks-web/src/bots/rooms/BotRoomsRoute";
+import { resetBotRoomsStoreForTests } from "../../../../packages/tasks-web/src/bots/rooms/botRoomsStore";
+import { SidebarBotRoomRow } from "../../../../packages/tasks-web/src/bots/rooms/SidebarBotRoomRow";
 import { render } from "../../test/render";
 
 const ENV_ID = EnvironmentId.make("env-rooms-test");
@@ -145,15 +147,22 @@ function makeMockRpc(overrides: Partial<BotRoomsRpcClient>): BotRoomsRpcClient {
 }
 
 describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)", () => {
-  it("hides all USD budget UI, silently clears legacy room budgetUsd, and renders the interactive Roundtable Stage", async () => {
+  it("renders full-bleed Roundtable Stage, real toggleable All/Bot pills, inline context popover, and zero USD budget UI", async () => {
+    resetBotRoomsStoreForTests();
     const legacyRoom = makeRoomSummary({ budgetUsd: 1, spentUsd: 0.12 });
     const clearedRoom = makeRoomSummary({ budgetUsd: null, spentUsd: 0.12 });
     const updateSpy = vi.fn(async () => clearedRoom);
+    const sendSpy = vi.fn<BotRoomsRpcClient["sendMessage"]>(async () => ({
+      room: clearedRoom,
+      messages: [],
+      decisions: [],
+    }));
 
     const rpc = makeMockRpc({
       list: vi.fn(async () => [legacyRoom]),
       get: vi.fn(async () => ({ room: legacyRoom, messages: [], decisions: [] })),
       update: updateSpy,
+      sendMessage: sendSpy,
     });
 
     await using screen = await render(
@@ -170,28 +179,41 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     );
 
     await expect.element(screen.getByTestId("bot-room-roundtable-stage")).toBeVisible();
-    // No USD budget text anywhere in the rendered page
+    // Single centered Group Pill header and zero nested room-list sidebar
+    await expect.element(screen.getByTestId("bot-room-header-pill")).toBeVisible();
     expect(document.body.textContent).not.toContain("$1.00");
     expect(document.body.textContent).not.toContain("$0.120");
     expect(updateSpy).toHaveBeenCalledWith(ENV_ID, { roomId: legacyRoom.id, budgetUsd: null });
 
-    // Clicking a Bot on the roundtable stage inserts @BotName into the composer
+    // Real toggleable recipient buttons: All starts pressed; clicking a Bot on stage selects that Bot cleanly
+    const allBtn = screen.getByTestId("bot-room-target-all");
+    const penguinBtn = screen.getByTestId(`bot-room-quick-mention-${BOT_PENGUIN.agent.id}`);
+    await expect.element(allBtn).toHaveAttribute("aria-pressed", "true");
+
     await userEvent.click(screen.getByTestId(`bot-room-stage-member-${BOT_PENGUIN.agent.id}`));
-    await expect.element(screen.getByTestId("bot-room-composer")).toHaveValue("@材料把关·小企鹅 ");
+    await expect.element(penguinBtn).toHaveAttribute("aria-pressed", "true");
+    await expect.element(allBtn).toHaveAttribute("aria-pressed", "false");
 
-    // Clicking a starter prompt populates the composer
-    await userEvent.click(screen.getByTestId("bot-room-starter-parallel-review"));
-    const composerEl = screen.getByTestId("bot-room-composer").element() as HTMLTextAreaElement;
-    expect(composerEl.value.length).toBeGreaterThan(15);
+    // Clicking All resets target back to broadcast
+    await userEvent.click(allBtn);
+    await expect.element(allBtn).toHaveAttribute("aria-pressed", "true");
+    await expect.element(penguinBtn).toHaveAttribute("aria-pressed", "false");
 
-    // Opening Create Studio also has zero USD budget field
-    await userEvent.click(screen.getByTestId("bot-rooms-create-btn"));
-    await expect.element(screen.getByTestId("bot-room-create-studio")).toBeVisible();
-    expect(document.body.textContent).not.toContain("USD");
-    expect(document.body.textContent).not.toContain("预算上限");
+    // Clicking composer context button opens inline popover WITHOUT opening the right roster drawer
+    await userEvent.click(screen.getByTestId("bot-room-context-trigger"));
+    await expect.element(screen.getByTestId("bot-room-context-popover")).toBeVisible();
+    await expect.element(screen.getByTestId("bot-room-roster-panel")).not.toBeInTheDocument();
+
+    // Selecting a Bot pill + sending routes via mentionedBotIds cleanly
+    await userEvent.click(penguinBtn);
+    await userEvent.type(screen.getByTestId("bot-room-composer"), "请帮我核对数据口径");
+    await userEvent.click(screen.getByTestId("bot-room-send-btn"));
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy.mock.calls[0]?.[1].mentionedBotIds).toEqual([BOT_PENGUIN.agent.id]);
   });
 
   it("supports inline @ mention autocomplete, Reply-to-Bot targeting, live thinking bubbles, and member roster add/remove", async () => {
+    resetBotRoomsStoreForTests();
     const activeRoom = makeRoomSummary({
       runtime: {
         active: true,
@@ -264,7 +286,6 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       />,
     );
 
-    // Live thinking ghost bubble & queued strip render inside the transcript
     await expect.element(screen.getByTestId("bot-room-thinking-bubble")).toBeVisible();
     await expect.element(screen.getByTestId("bot-room-queued-strip")).toBeVisible();
     await expect.element(screen.getByTestId("bot-room-status-capsule")).toBeVisible();
@@ -290,7 +311,7 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     expect(sentPayload.mentionedBotIds).toEqual([BOT_PANDA.agent.id]);
     expect(sentPayload.text).toContain("帮我把第三段再精简一下");
 
-    // Opening the Room Details drawer exposes live Add Member & Remove Member controls
+    // Opening the Room Details drawer via the single centered pill exposes live Add & Remove Member
     await userEvent.click(screen.getByTestId("bot-room-header-pill"));
     await expect.element(screen.getByTestId("bot-room-roster-panel")).toBeVisible();
     await userEvent.click(screen.getByTestId("bot-room-add-member-toggle"));
@@ -306,5 +327,69 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       roomId: activeRoom.id,
       botId: BOT_PANDA.agent.id,
     });
+  });
+
+  it("opens Create Studio directly via requestedCreateMode with zero USD budget inputs", async () => {
+    resetBotRoomsStoreForTests();
+    const rpc = makeMockRpc({ list: vi.fn(async () => []) });
+
+    await using screen = await render(
+      <BotRoomsWorkspace
+        primaryEnvId={ENV_ID}
+        activeComputerName="Mac mini"
+        computers={[]}
+        bots={[BOT_PENGUIN, BOT_PANDA]}
+        projects={[{ id: PROJECT_ID, title: "Evie" }]}
+        threads={[]}
+        requestedCreateMode
+        rpc={rpc}
+        onSelectEnvironment={() => {}}
+      />,
+    );
+
+    await expect.element(screen.getByTestId("bot-room-create-studio")).toBeVisible();
+    expect(document.body.textContent).not.toContain("USD");
+    expect(document.body.textContent).not.toContain("预算上限");
+  });
+
+  it("renders first-class SidebarBotRoomRow in the main sidebar with live status and direct click navigation", async () => {
+    const openSpy = vi.fn();
+    const liveRoom = makeRoomSummary({
+      runtime: {
+        active: true,
+        phase: "fanout",
+        thinkingBotIds: [BOT_PENGUIN.agent.id],
+        queuedBotIds: [],
+        fanoutCompleted: 0,
+        fanoutTotal: 2,
+        chainTurns: 0,
+      },
+    });
+    const botById = new Map<string, Bot>([
+      [BOT_PENGUIN.agent.id, BOT_PENGUIN],
+      [BOT_PANDA.agent.id, BOT_PANDA],
+    ]);
+
+    await using screen = await render(
+      <ul>
+        <SidebarBotRoomRow
+          environmentId={ENV_ID}
+          room={liveRoom}
+          botById={botById}
+          active
+          onOpen={openSpy}
+          onCreateRoom={() => {}}
+          onTogglePause={() => {}}
+          onArchive={() => {}}
+        />
+      </ul>,
+    );
+
+    const row = screen.getByTestId("sidebar-bot-room-row");
+    await expect.element(row).toBeVisible();
+    await expect.element(row).toHaveAttribute("aria-current", "page");
+    await expect.element(screen.getByText("文档交付")).toBeVisible();
+    await userEvent.click(row);
+    expect(openSpy).toHaveBeenCalledTimes(1);
   });
 });

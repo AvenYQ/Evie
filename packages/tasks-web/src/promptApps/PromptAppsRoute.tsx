@@ -11,7 +11,7 @@ import type {
   PromptAppScope,
   TaskAgentId,
 } from "@t3tools/tasks-contracts/v1";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   CopyIcon,
@@ -150,16 +150,63 @@ const STARTER_PRESETS: ReadonlyArray<PromptAppStarter> = [
   },
 ];
 
+interface PromptAppInitialDraft {
+  readonly openNew: boolean;
+  readonly name: string;
+  readonly description: string;
+  readonly template: string;
+}
+
+function readPromptAppDraftSearch(
+  search: Record<string, unknown> | undefined,
+): PromptAppInitialDraft {
+  const name = typeof search?.name === "string" ? search.name.trim() : "";
+  const description = typeof search?.desc === "string" ? search.desc.trim() : "";
+  const template = typeof search?.template === "string" ? search.template.trim() : "";
+  const openNew =
+    search?.new === "1" ||
+    search?.new === true ||
+    search?.new === "true" ||
+    name.length > 0 ||
+    template.length > 0;
+  return { openNew, name, description, template };
+}
+
+function extractFieldsFromTemplate(template: string): EditableField[] {
+  const seen = new Set<string>();
+  const fields: EditableField[] = [];
+  for (const match of template.matchAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_-]{0,47})\s*\}\}/g)) {
+    const varName = match[1];
+    if (!varName || seen.has(varName)) continue;
+    seen.add(varName);
+    fields.push(
+      toEditableField({
+        name: TrimmedNonEmptyString.make(varName),
+        label: TrimmedNonEmptyString.make(varName),
+        type: "text",
+        required: true,
+        defaultValue: "",
+      }),
+    );
+  }
+  return fields.length > 0 ? fields : [emptyField()];
+}
+
 export default function PromptAppsRoute() {
+  const search = useLocation({
+    select: (location) => location.search as Record<string, unknown> | undefined,
+  });
   const { activeEnvId, activeComputer, computers, setEnvironment } =
     useActiveFeatureEnvironment("prompt-apps");
   if (!activeEnvId) return null;
+  const initialDraft = readPromptAppDraftSearch(search);
   return (
     <PromptAppsContent
-      key={activeEnvId}
+      key={`${activeEnvId}:${initialDraft.openNew ? "new" : "list"}:${initialDraft.name}`}
       primaryEnvId={activeEnvId}
       activeComputerName={activeComputer?.name ?? null}
       computers={computers}
+      initialDraft={initialDraft}
       onSelectEnvironment={setEnvironment}
     />
   );
@@ -169,11 +216,13 @@ function PromptAppsContent({
   primaryEnvId,
   activeComputerName,
   computers,
+  initialDraft,
   onSelectEnvironment,
 }: {
   readonly primaryEnvId: EnvironmentId;
   readonly activeComputerName: string | null;
   readonly computers: ReadonlyArray<SidebarComputer>;
+  readonly initialDraft: PromptAppInitialDraft;
   readonly onSelectEnvironment: (nextEnvId: EnvironmentId) => void;
 }) {
   const isZh = useIsZhLocale();
@@ -190,7 +239,7 @@ function PromptAppsContent({
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [modeTab, setModeTab] = useState<"run" | "edit">("run");
+  const [modeTab, setModeTab] = useState<"run" | "edit">(initialDraft.openNew ? "edit" : "run");
 
   // Runner state
   const [values, setValues] = useState<Record<string, string>>({});
@@ -201,12 +250,16 @@ function PromptAppsContent({
   // Editor state
   const [editId, setEditId] = useState("");
   const [editScope, setEditScope] = useState<PromptAppScope>("global");
-  const [editName, setEditName] = useState("");
-  const [editDesc, setEditDesc] = useState("");
+  const [editName, setEditName] = useState(initialDraft.name);
+  const [editDesc, setEditDesc] = useState(initialDraft.description);
   const [editRunMode, setEditRunMode] = useState<PromptAppRunMode>("draft");
   const [editBotId, setEditBotId] = useState<TaskAgentId | null>(null);
-  const [editFields, setEditFields] = useState<EditableField[]>([emptyField()]);
-  const [editTemplate, setEditTemplate] = useState("Help me with {{topic}}.");
+  const [editFields, setEditFields] = useState<EditableField[]>(() =>
+    initialDraft.template ? extractFieldsFromTemplate(initialDraft.template) : [emptyField()],
+  );
+  const [editTemplate, setEditTemplate] = useState(
+    initialDraft.template || "Help me with {{topic}}.",
+  );
   const [saving, setSaving] = useState(false);
 
   const fetchKey = `${primaryEnvId}:${selectedProjectId ?? "global"}:${reloadTick}`;
