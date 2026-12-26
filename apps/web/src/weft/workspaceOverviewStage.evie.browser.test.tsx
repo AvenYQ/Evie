@@ -10,14 +10,23 @@ import "./weft.css";
 import evieCraftSkinCss from "../../../../weft/themes/evie-craft/skin.css?raw";
 import evieSkinCss from "../../../../weft/themes/evie/skin.css?raw";
 import duneShellCss from "../../../../weft/themes/partials/dune-shell.css?raw";
-import { describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
+import { makeThreadFixture } from "../test-fixtures";
+import type { Project } from "../types";
+import { setEvieAssistTransportForTest } from "./evieAssistClient";
+import {
+  OverviewDoneStagePane,
+  resetDoneStageResourcesCacheForTests,
+} from "./OverviewDoneStagePane";
 import { OverviewPriorityGlyph } from "./OverviewPriorityGlyph";
 import { OverviewStatusGlyph } from "./OverviewStatusGlyph";
 import { resetOverviewTriageStateForTests } from "./overviewTriageStore";
+import { resetThreadRecapStoreForTests } from "./threadRecapStore";
 import WorkspaceOverviewPage from "./WorkspaceOverviewPage";
 
 function mountThemeSkin(themeId: string, css: string, dark = false): Disposable {
@@ -37,7 +46,7 @@ function mountThemeSkin(themeId: string, css: string, dark = false): Disposable 
 }
 
 describe("Evie Overview Command Center (zero-mock)", () => {
-  it("renders All/Needs-you/In-progress tabs without duplicate Done, persists layout, and keeps a single header + well sibling", async () => {
+  it("renders unified All/Needs-you/Working/Completed tabs, persists layout, and keeps a single header + well sibling", async () => {
     window.localStorage.removeItem("evie:overview-layout:v2");
 
     await using screen = await render(
@@ -54,12 +63,11 @@ describe("Evie Overview Command Center (zero-mock)", () => {
     const well = header?.nextElementSibling as HTMLElement | null;
     expect(well?.hasAttribute("data-weft-overview-well")).toBe(true);
     expect(well?.nextElementSibling).toBeNull();
-    // Completed stays in the left sidebar only — never duplicated in Overview's header.
-    expect(screen.container.querySelector('[data-testid="overview-bucket-done"]')).toBeNull();
 
     const allTab = screen.getByTestId("overview-bucket-all");
     const needsYouTab = screen.getByTestId("overview-bucket-needs-you");
     const workingTab = screen.getByTestId("overview-bucket-working");
+    const doneTab = screen.getByTestId("overview-bucket-done");
     const splitTab = screen.getByTestId("overview-layout-split");
     const streamTab = screen.getByTestId("overview-layout-stream");
     const projectsTab = screen.getByTestId("overview-layout-projects");
@@ -67,6 +75,7 @@ describe("Evie Overview Command Center (zero-mock)", () => {
     await expect.element(allTab).toHaveAttribute("aria-selected", "true");
     await expect.element(needsYouTab).toHaveAttribute("aria-selected", "false");
     await expect.element(workingTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(doneTab).toHaveAttribute("aria-selected", "false");
     await expect.element(splitTab).toHaveAttribute("aria-selected", "true");
     await expect.element(screen.getByTestId("overview-empty-state")).toBeVisible();
 
@@ -80,13 +89,18 @@ describe("Evie Overview Command Center (zero-mock)", () => {
     await expect.element(needsYouTab).toHaveAttribute("aria-selected", "false");
     await expect.element(screen.getByTestId("overview-empty-state")).toBeVisible();
 
+    await userEvent.click(doneTab);
+    await expect.element(doneTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(workingTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(screen.getByTestId("done-empty-state")).toBeVisible();
+
     await userEvent.click(streamTab);
     await expect.element(streamTab).toHaveAttribute("aria-selected", "true");
     expect(window.localStorage.getItem("evie:overview-layout:v2")).toBe("stream");
 
     await userEvent.click(projectsTab);
     await expect.element(projectsTab).toHaveAttribute("aria-selected", "true");
-    await expect.element(workingTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(doneTab).toHaveAttribute("aria-selected", "false");
     await expect.element(screen.getByTestId("overview-projects-layout")).toBeVisible();
     expect(window.localStorage.getItem("evie:overview-layout:v2")).toBe("projects");
 
@@ -287,5 +301,135 @@ describe("Evie Overview Command Center (zero-mock)", () => {
     const dock = screen.container.querySelector<HTMLElement>("[data-weft-decision-dock]")!;
     expect(window.getComputedStyle(card).backdropFilter).toContain("blur(");
     expect(window.getComputedStyle(dock).backdropFilter).toContain("blur(");
+  });
+
+  it("auto-loads, persists, and displays Completed session summary and outputs in OverviewDoneStagePane", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      setEvieAssistTransportForTest(null);
+      resetThreadRecapStoreForTests();
+      resetDoneStageResourcesCacheForTests();
+    });
+    resetThreadRecapStoreForTests();
+    resetDoneStageResourcesCacheForTests();
+
+    const envId = EnvironmentId.make("env-done-stage");
+    const projectId = ProjectId.make("proj-done-stage");
+    const threadId = ThreadId.make("thread-done-stage");
+    const recapSpy = vi.fn(async () => ({
+      summary: "Fixed comet caret relocation lag and collapsed sidebar layout.",
+      bullets: ["Snaps caret on viewport relocation", "Hides duplicate search header"],
+      anchorMessageId: "msg-last",
+      generatedAt: "2026-12-26T06:40:00.000Z",
+      cached: false,
+    }));
+    const resourcesSpy = vi.fn(async () => ({
+      files: [
+        {
+          path: "apps/web/src/weft/cometCaret.ts",
+          kind: "modified" as const,
+          additions: 62,
+          deletions: 2,
+          count: 1,
+        },
+      ],
+      urls: [{ url: "http://localhost:5173", kind: "local" as const, label: "Local preview" }],
+      attachments: [],
+    }));
+    setEvieAssistTransportForTest({
+      enhancePrompt: async () => ({ enhanced: "", contextTags: [] }),
+      translate: async () => ({ translated: "" }),
+      recapThread: recapSpy,
+      threadResources: resourcesSpy,
+    });
+
+    const thread = {
+      ...makeThreadFixture({
+        id: threadId,
+        projectId,
+        title: "Sidebar & caret polish",
+        settledOverride: "settled",
+      }),
+      environmentId: envId,
+    };
+    const project: Project = {
+      id: projectId,
+      environmentId: envId,
+      title: "EVIE",
+      workspaceRoot: "/tmp/evie",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-12-26T00:00:00.000Z",
+      updatedAt: "2026-12-26T00:00:00.000Z",
+    };
+
+    const onStageModeChange = vi.fn();
+    const onRestore = vi.fn();
+    const onOpenFull = vi.fn();
+
+    await using screen = await render(
+      <OverviewDoneStagePane
+        entry={{
+          key: `${envId}:${threadId}`,
+          thread,
+          project,
+          device: {
+            environmentId: envId,
+            label: "MacBook",
+            machine: "laptop",
+            primary: true,
+            status: "online",
+          },
+        }}
+        stageMode="card"
+        showDeviceName={false}
+        onStageModeChange={onStageModeChange}
+        onRestore={onRestore}
+        onOpenFull={onOpenFull}
+      />,
+      { router: "/overview" },
+    );
+
+    await expect.element(screen.getByTestId("done-summary-body")).toBeVisible();
+    await expect
+      .element(screen.getByText("Fixed comet caret relocation lag and collapsed sidebar layout."))
+      .toBeVisible();
+    await expect.element(screen.getByTestId("done-outputs-card")).toBeVisible();
+    await expect.element(screen.getByText("apps/web/src/weft/cometCaret.ts")).toBeVisible();
+    expect(recapSpy).toHaveBeenCalledTimes(1);
+
+    // Re-mounting the same completed thread reuses the persisted recap with zero extra LLM call.
+    await using secondScreen = await render(
+      <OverviewDoneStagePane
+        entry={{
+          key: `${envId}:${threadId}`,
+          thread,
+          project,
+          device: {
+            environmentId: envId,
+            label: "MacBook",
+            machine: "laptop",
+            primary: true,
+            status: "online",
+          },
+        }}
+        stageMode="card"
+        showDeviceName={false}
+        onStageModeChange={onStageModeChange}
+        onRestore={onRestore}
+        onOpenFull={onOpenFull}
+      />,
+      { router: "/overview" },
+    );
+
+    await expect
+      .element(
+        secondScreen.getByText("Fixed comet caret relocation lag and collapsed sidebar layout."),
+      )
+      .toBeVisible();
+    expect(recapSpy).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(secondScreen.getByTestId("overview-done-mode-chat"));
+    expect(onStageModeChange).toHaveBeenCalledWith("chat");
   });
 });

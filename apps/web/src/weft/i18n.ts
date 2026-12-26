@@ -42,6 +42,26 @@ export interface WeftMessages {
   readonly doneLoadMore: (count: number) => string;
   readonly doneLoadingMore: string;
   readonly doneLoadFailedRetry: string;
+  readonly overviewBucketDone: string;
+  readonly doneStageModeSummary: string;
+  readonly doneGroupToday: string;
+  readonly doneGroupYesterday: string;
+  readonly doneGroupThisWeek: string;
+  readonly doneGroupEarlier: string;
+  readonly doneSummaryTitle: string;
+  readonly doneSummaryLoading: string;
+  readonly doneSummaryGenerate: string;
+  readonly doneSummaryRefresh: string;
+  readonly doneSummaryEmpty: string;
+  readonly doneSummaryNoModelHint: string;
+  readonly doneOutputsTitle: string;
+  readonly doneInitialPromptLabel: string;
+  readonly doneFinalReplyLabel: string;
+  readonly doneFollowUpPlaceholder: string;
+  readonly doneKeyHint: string;
+  readonly doneSettledNotice: (title: string) => string;
+  readonly doneViewCompleted: string;
+  readonly doneUndoSettle: string;
   // Workspace Overview (/overview)
   readonly overviewNavLabel: string;
   readonly overviewTitle: string;
@@ -334,7 +354,7 @@ const EN_MESSAGES: WeftMessages = {
   sidebarSnoozedLabel: "Snoozed",
   sidebarSettledLabel: "Completed",
   doneTitle: "Completed",
-  doneSearchPlaceholder: "Filter completed threads…",
+  doneSearchPlaceholder: "Search title, project, or summary…",
   doneEmptyTitle: "No completed threads",
   doneEmptyDesc: "Threads you settle across any device will show up here for easy reference.",
   doneRestoreAction: "Move back",
@@ -342,6 +362,26 @@ const EN_MESSAGES: WeftMessages = {
   doneLoadMore: (count) => `Show ${count} more`,
   doneLoadingMore: "Loading older threads…",
   doneLoadFailedRetry: "Could not load older threads. Retry",
+  overviewBucketDone: "Completed",
+  doneStageModeSummary: "Summary",
+  doneGroupToday: "Today",
+  doneGroupYesterday: "Yesterday",
+  doneGroupThisWeek: "This week",
+  doneGroupEarlier: "Earlier",
+  doneSummaryTitle: "Session summary",
+  doneSummaryLoading: "Summarizing this completed thread…",
+  doneSummaryGenerate: "Generate summary",
+  doneSummaryRefresh: "Regenerate",
+  doneSummaryEmpty: "No conversation turns to summarize yet.",
+  doneSummaryNoModelHint: "Summary model unavailable right now. Showing latest reply below.",
+  doneOutputsTitle: "Outputs & references",
+  doneInitialPromptLabel: "Started with",
+  doneFinalReplyLabel: "Final conclusion",
+  doneFollowUpPlaceholder: "Follow up to move back to In Progress…",
+  doneKeyHint: "↑ ↓ Switch · C Full chat · U Move back",
+  doneSettledNotice: (title) => `Moved "${title}" to Completed`,
+  doneViewCompleted: "View Completed",
+  doneUndoSettle: "Undo",
   overviewNavLabel: "In Progress",
   overviewTitle: "In Progress",
   overviewFilterActive: "Active",
@@ -637,14 +677,34 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     sidebarSnoozedLabel: "已延后",
     sidebarSettledLabel: "已完成",
     doneTitle: "已完成",
-    doneSearchPlaceholder: "筛选已完成对话…",
+    doneSearchPlaceholder: "搜索标题、项目或总结…",
     doneEmptyTitle: "暂无已完成对话",
-    doneEmptyDesc: "你在各台设备上标记完成的对话会归档到这里，不占用侧边栏空间。",
+    doneEmptyDesc: "你在各台设备上标记完成的对话会归档到这里，点击即可在右侧查看总结与产出。",
     doneRestoreAction: "移回进行中",
     doneCount: (count) => `${count} 条已完成`,
     doneLoadMore: (count) => `加载更多（还有 ${count} 条）`,
     doneLoadingMore: "正在加载更早记录…",
     doneLoadFailedRetry: "加载更早记录失败，点击重试",
+    overviewBucketDone: "已完成",
+    doneStageModeSummary: "总结卡片",
+    doneGroupToday: "今天",
+    doneGroupYesterday: "昨天",
+    doneGroupThisWeek: "本周",
+    doneGroupEarlier: "更早",
+    doneSummaryTitle: "会话总结",
+    doneSummaryLoading: "正在提炼本次对话总结…",
+    doneSummaryGenerate: "生成总结",
+    doneSummaryRefresh: "重新总结",
+    doneSummaryEmpty: "这条对话暂无可总结的正文记录。",
+    doneSummaryNoModelHint: "当前暂未检测到可用的总结模型，以下展示本对话最终回复。",
+    doneOutputsTitle: "本对话产出",
+    doneInitialPromptLabel: "初始需求",
+    doneFinalReplyLabel: "最终回复",
+    doneFollowUpPlaceholder: "继续追问（将自动移回进行中）…",
+    doneKeyHint: "↑ ↓ 切换 · C 完整对话 · U 移回进行中",
+    doneSettledNotice: (title) => `已将「${title}」移入已完成`,
+    doneViewCompleted: "查看已完成",
+    doneUndoSettle: "撤销",
     overviewNavLabel: "进行中",
     overviewTitle: "进行中",
     overviewFilterActive: "进行中",

@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import type { ExperimentalWebThreadAccessoryProps } from "../product/WebFeature";
 import { fetchThreadRecap } from "./evieAssistClient";
 import { useWeftMessages } from "./i18n";
+import { saveCachedThreadRecap } from "./threadRecapStore";
 
 export function ThreadRecapCard(props: ExperimentalWebThreadAccessoryProps) {
   const t = useWeftMessages();
@@ -28,6 +29,12 @@ export function ThreadRecapCard(props: ExperimentalWebThreadAccessoryProps) {
         targetLocale: locale,
       });
       setRecap(res);
+      saveCachedThreadRecap({
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        locale,
+        recap: res,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : t.recapTitle);
     } finally {

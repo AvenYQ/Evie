@@ -60,7 +60,14 @@ export type OverviewFilterMode = "active" | "attention" | "all-projects";
 
 export type OverviewLayoutMode = "split" | "stream" | "projects";
 
-export type OverviewQueueBucket = "all" | "needs-you" | "working";
+export type OverviewQueueBucket = "all" | "needs-you" | "working" | "done";
+
+export type DoneTimeGroupKey = "today" | "yesterday" | "this-week" | "earlier";
+
+export interface DoneTimeGroup<T> {
+  readonly key: DoneTimeGroupKey;
+  readonly items: ReadonlyArray<T>;
+}
 
 export interface OverviewProjectFilterOption {
   readonly key: string;
@@ -327,6 +334,51 @@ export function sortDoneThreads<
         (left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0),
     )
     .map(({ thread }) => thread);
+}
+
+/**
+ * Partitions already-sorted completed threads into Today / Yesterday / This week / Earlier
+ * calendar buckets in local time so long completed histories stay scannable in the split rail.
+ */
+export function groupDoneThreadsByTime<
+  T extends Pick<
+    EnvironmentThreadShell,
+    "latestUserMessageAt" | "latestRun" | "createdAt" | "settledAt" | "updatedAt"
+  >,
+>(threads: ReadonlyArray<T>, nowMs: number): ReadonlyArray<DoneTimeGroup<T>> {
+  const nowDate = new Date(nowMs);
+  const startOfToday = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
+
+  const buckets: Record<DoneTimeGroupKey, T[]> = {
+    today: [],
+    yesterday: [],
+    "this-week": [],
+    earlier: [],
+  };
+
+  for (const thread of threads) {
+    const ts = resolveDoneThreadTimestamp(thread);
+    const ms = ts !== null ? Date.parse(ts) : Number.NaN;
+    if (Number.isNaN(ms) || ms < startOfWeek) {
+      buckets.earlier.push(thread);
+    } else if (ms >= startOfToday) {
+      buckets.today.push(thread);
+    } else if (ms >= startOfYesterday) {
+      buckets.yesterday.push(thread);
+    } else {
+      buckets["this-week"].push(thread);
+    }
+  }
+
+  return (["today", "yesterday", "this-week", "earlier"] as const)
+    .map((key) => ({ key, items: buckets[key] }))
+    .filter((group) => group.items.length > 0);
 }
 
 function threadSortMs(thread: EnvironmentThreadShell): number {

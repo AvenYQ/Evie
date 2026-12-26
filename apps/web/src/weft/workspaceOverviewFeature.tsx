@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { ActivityIcon, CheckCircle2Icon, FolderOpenIcon, ListTodoIcon } from "lucide-react";
+import { ActivityIcon, FolderOpenIcon, ListTodoIcon } from "lucide-react";
 import { lazy, Suspense } from "react";
 
 // Pure feature manifest: `productEntry.ts` imports this module while the connection runtime is
@@ -52,8 +52,9 @@ function ThreadRecapCardSlot(props: ExperimentalWebThreadAccessoryProps) {
 }
 
 /**
- * Evie's global top sidebar navigation: three device-agnostic task status views
- * ("In Progress", "Todos", "Completed") above the Bots section and device project tree.
+ * Evie's global top sidebar navigation: unified In Progress / Completed workbench ("In Progress")
+ * and "Todos" above the Bots section and device project tree. `/done` stays routed directly to the
+ * unified workbench on the Completed tab so bookmarks and deep links continue to work.
  */
 export const EVIE_WORKSPACE_WEB_FEATURE = defineExperimentalWebFeature({
   id: "evie.workspace",
@@ -104,13 +105,6 @@ export const EVIE_WORKSPACE_WEB_FEATURE = defineExperimentalWebFeature({
       order: 20,
       icon: ListTodoIcon,
       accessory: TodosNavAccessorySlot,
-    },
-    {
-      id: "done",
-      label: msg("Completed"),
-      path: "/done",
-      order: 30,
-      icon: CheckCircle2Icon,
     },
   ],
 });

@@ -186,12 +186,12 @@ describe("Evie sidebar row unification", () => {
     expect(getComputedStyle(newThreadButton).borderRadius).toBe("8px");
     expect(Math.abs(relRight(newThreadBox.right) - 8)).toBeLessThanOrEqual(1);
 
-    // 2. Top 3 bold global status rows (In Progress, Todos, Completed) + workspace divider
+    // 2. Top 2 bold global status rows (In Progress [unified with Completed], Todos) + workspace divider
     const navSection = screen.getByTestId("sidebar-nav-section").element() as HTMLElement;
     const navItems = Array.from(
       navSection.querySelectorAll<HTMLElement>('[data-sidebar="menu-item"]'),
     );
-    expect(navItems).toHaveLength(3);
+    expect(navItems).toHaveLength(2);
     for (const [index, navItem] of navItems.entries()) {
       expect(navItem.getBoundingClientRect().height, `nav item ${index} height`).toBeCloseTo(32, 0);
       const button = navItem.querySelector<HTMLElement>('[data-sidebar="menu-button"]')!;

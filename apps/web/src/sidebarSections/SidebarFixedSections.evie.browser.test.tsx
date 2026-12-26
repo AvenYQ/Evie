@@ -35,6 +35,7 @@ import {
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
 import { useUiStateStore } from "../uiStateStore";
+import { resetThreadRecapStoreForTests, saveCachedThreadRecap } from "../weft/threadRecapStore";
 import WorkspaceDonePage from "../weft/WorkspaceDonePage";
 import WorkspaceOverviewPage from "../weft/WorkspaceOverviewPage";
 
@@ -131,7 +132,7 @@ describe("Evie sidebar sections", () => {
       { router: "/tasks" },
     );
 
-    // Top fixed section hosts 3 global status views (In Progress, Todos, Completed), the single Bots slot, and the workspace divider.
+    // Top fixed section hosts 2 unified global status views (In Progress [with Completed tab], Todos), the single Bots slot, and the workspace divider.
     const fixed = screen.getByTestId("sidebar-fixed-sections");
     await expect.element(fixed).toBeInTheDocument();
     expect(screen.container.querySelector('[data-testid="sidebar-projects-section"]')).toBeNull();
@@ -140,7 +141,7 @@ describe("Evie sidebar sections", () => {
     const navTracks = Array.from(
       navSection.element().querySelectorAll<HTMLElement>("[data-track]"),
     ).map((el) => el.dataset.track);
-    expect(navTracks).toEqual(["nav.overview", "nav.todos", "nav.done"]);
+    expect(navTracks).toEqual(["nav.overview", "nav.todos"]);
     await expect.element(screen.getByTestId("sidebar-bots-slot")).toBeInTheDocument();
     await expect.element(screen.getByTestId("sidebar-workspace-divider")).toBeInTheDocument();
 
@@ -625,15 +626,56 @@ describe("Evie sidebar sections", () => {
     await expect.element(overview.getByTestId(`overview-device-section-${mbp}`)).toBeVisible();
     window.localStorage.removeItem("evie:overview-layout:v2");
 
-    // WorkspaceDonePage lists settled threads cleanly grouped by device.
-    await using donePage = await render(
-      <SidebarProvider>
-        <WorkspaceDonePage />
-      </SidebarProvider>,
-      { router: "/done" },
-    );
-    await expect.element(donePage.getByTestId(`done-device-section-${mbp}`)).toBeVisible();
-    await expect.element(donePage.getByText("Finished laptop migration").first()).toBeVisible();
+    // WorkspaceDonePage opens the unified Overview workbench directly on the Completed split-view tab,
+    // previews cached session summaries in the rail, supports searching by summary keywords, and switches
+    // back to Active tabs in-place without leaving the workbench.
+    resetThreadRecapStoreForTests();
+    saveCachedThreadRecap({
+      environmentId: mbp,
+      threadId: mbpDoneThread.id,
+      locale: "en",
+      recap: {
+        summary: "Migrated deployment pipeline to zero-downtime blue-green rollouts.",
+        bullets: ["Verified rollback health checks"],
+        anchorMessageId: "msg-done-1",
+        generatedAt: "2026-12-26T06:00:00.000Z",
+        cached: false,
+      },
+    });
+    try {
+      await using donePage = await render(
+        <SidebarProvider>
+          <WorkspaceDonePage />
+        </SidebarProvider>,
+        { router: "/done" },
+      );
+      await expect
+        .element(donePage.getByTestId("overview-bucket-done"))
+        .toHaveAttribute("aria-selected", "true");
+      await expect.element(donePage.getByTestId("overview-done-split-layout")).toBeVisible();
+      await expect.element(donePage.getByTestId(`overview-device-pill-${mbp}`)).toBeVisible();
+      await expect.element(donePage.getByText("Finished laptop migration").first()).toBeVisible();
+      await expect.element(donePage.getByTestId("overview-done-stage-pane")).toBeVisible();
+      await expect
+        .element(
+          donePage
+            .getByText("Migrated deployment pipeline to zero-downtime blue-green rollouts.")
+            .first(),
+        )
+        .toBeVisible();
+
+      // Search matches cached summary keywords even when not present in the thread title.
+      await userEvent.fill(donePage.getByTestId("done-search-input"), "blue-green");
+      await expect.element(donePage.getByText("Finished laptop migration").first()).toBeVisible();
+      await userEvent.fill(donePage.getByTestId("done-search-input"), "nonexistent-keyword");
+      await expect.element(donePage.getByTestId("done-empty-state")).toBeVisible();
+
+      // Switching back to the Active tab stays inside the same workbench.
+      await userEvent.click(donePage.getByTestId("overview-bucket-all"));
+      await expect.element(donePage.getByTestId("overview-split-layout")).toBeVisible();
+    } finally {
+      resetThreadRecapStoreForTests();
+    }
 
     // DraftHeroHeadline on MacBook Pro scopes its dropdown strictly to MacBook Pro + No project + Add project.
     const mbpPrint: Project = {

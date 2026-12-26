@@ -1496,26 +1496,30 @@ export const recapThread = Effect.fn("EvieAssist.recapThread")(function* (
     } satisfies EvieThreadRecapResult;
   }
 
-  const chronological = selectChronologicalConversationMessages({
+  const allChronological = selectChronologicalConversationMessages({
     messages: records.messages,
     runs: records.runs,
-  })
-    .flatMap((message) => {
-      const text =
-        message.role === "assistant"
-          ? assistantCitationsToPlainText(message.text).trim()
-          : message.text.trim();
-      return text.length > 0
-        ? [
-            {
-              id: message.id,
-              role: message.role as "user" | "assistant",
-              text: truncateSafe(redactSensitiveContext(text), 700),
-            },
-          ]
-        : [];
-    })
-    .slice(-10);
+  }).flatMap((message) => {
+    const text =
+      message.role === "assistant"
+        ? assistantCitationsToPlainText(message.text).trim()
+        : message.text.trim();
+    return text.length > 0
+      ? [
+          {
+            id: message.id,
+            role: message.role as "user" | "assistant",
+            text: truncateSafe(redactSensitiveContext(text), 700),
+          },
+        ]
+      : [];
+  });
+  // Keep the opening user goal alongside the latest turns so summaries of long completed threads
+  // preserve both what was originally asked and the final outcome.
+  const chronological =
+    allChronological.length > 10
+      ? [allChronological[0]!, ...allChronological.slice(-9)]
+      : allChronological;
 
   if (chronological.length === 0) {
     return {

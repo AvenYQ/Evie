@@ -264,6 +264,13 @@ class CursorEngine {
   private caretDirty = true;
   private lastMeasureAt = 0;
   private lastMeasuredComposer: HTMLElement | null = null;
+  private lastComposerBox: {
+    readonly left: number;
+    readonly top: number;
+    readonly bottom: number;
+    readonly height: number;
+  } | null = null;
+  private lastComposerScrollTop = 0;
   private hasPromptSuggestion = false;
   private lastSelCollapsed = false;
   private lastSelAnchorNode: Node | null = null;
@@ -299,6 +306,8 @@ class CursorEngine {
     this.clear();
     this.trailPts = [];
     this.initialized = false;
+    this.lastComposerBox = null;
+    this.lastComposerScrollTop = 0;
     this.pause();
   };
 
@@ -416,6 +425,8 @@ class CursorEngine {
     this.suppressed = suppressed;
     this.trailPts = [];
     this.initialized = false;
+    this.lastComposerBox = null;
+    this.lastComposerScrollTop = 0;
     this.lastDrawn = null;
     this.caretDirty = true;
     if (suppressed) {
@@ -436,6 +447,8 @@ class CursorEngine {
     this.clearWatchdog();
     this.running = true;
     this.initialized = false;
+    this.lastComposerBox = null;
+    this.lastComposerScrollTop = 0;
     this.lastDrawn = null;
     this.needsResize = true;
     this.caretDirty = true;
@@ -543,6 +556,8 @@ class CursorEngine {
       this.clearDirty();
       this.trailPts = [];
       this.initialized = false;
+      this.lastComposerBox = null;
+      this.lastComposerScrollTop = 0;
       return;
     }
 
@@ -554,12 +569,33 @@ class CursorEngine {
       this.trailPts = [];
       this.initialized = false;
       this.lastMeasuredComposer = null;
+      this.lastComposerBox = null;
+      this.lastComposerScrollTop = 0;
       this.caretDirty = true;
       this.scheduleIdlePause();
       return;
     }
 
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const composerChanged = composer !== this.lastMeasuredComposer;
+    const box = composer.getBoundingClientRect();
+    const prevBox = composerChanged ? null : this.lastComposerBox;
+    const boxDx = prevBox !== null ? box.left - prevBox.left : 0;
+    const boxDy = prevBox !== null ? box.top - prevBox.top : 0;
+    const boxBottomDy = prevBox !== null ? box.bottom - prevBox.bottom : 0;
+    const boxHeightDelta = prevBox !== null ? box.height - prevBox.height : 0;
+    const boxMoved =
+      Math.abs(boxDx) > 0.25 || Math.abs(boxDy) > 0.25 || Math.abs(boxBottomDy) > 0.25;
+    // Pure multiline growth/shrink keeps top, bottom, or vertical center anchored; any other
+    // box shift (e.g. centered draft -> bottom dock FLIP, sidebar/panel slide) is a relocation.
+    const sameVerticalAnchor =
+      Math.abs(boxDy) <= 1 || Math.abs(boxBottomDy) <= 1 || Math.abs(boxDy + boxBottomDy) <= 2;
+    const boxRelocated =
+      prevBox !== null && (Math.abs(boxDx) > 0.5 || (boxMoved && !sameVerticalAnchor));
+    const scrollTop = composer.scrollTop;
+    const scrollDy = prevBox !== null ? this.lastComposerScrollTop - scrollTop : 0;
+    const scrollChanged = Math.abs(scrollDy) > 0.25;
+
     const sel = window.getSelection();
     const selCollapsed = sel?.isCollapsed ?? false;
     const selAnchorNode = sel?.anchorNode ?? null;
@@ -575,7 +611,9 @@ class CursorEngine {
 
     if (
       this.caretDirty ||
-      composer !== this.lastMeasuredComposer ||
+      composerChanged ||
+      boxMoved ||
+      scrollChanged ||
       selChanged ||
       this.caret === null ||
       now - this.lastMeasureAt >= 250
@@ -588,11 +626,22 @@ class CursorEngine {
       this.lastSelAnchorOffset = selAnchorOffset;
       this.lastSelFocusNode = selFocusNode;
       this.lastSelFocusOffset = selFocusOffset;
+      if (composerChanged || boxRelocated) {
+        this.lastPointer = null;
+      }
       const pointer =
         this.lastPointer !== null && now - this.lastPointer.at < 2000 ? this.lastPointer : null;
       this.caret = measureRichCaret(composer, pointer);
       this.hasPromptSuggestion = composerHasPromptSuggestion(composer);
     }
+
+    this.lastComposerBox = {
+      left: box.left,
+      top: box.top,
+      bottom: box.bottom,
+      height: box.height,
+    };
+    this.lastComposerScrollTop = scrollTop;
 
     if (this.caret === null) {
       this.clearDirty();
@@ -604,10 +653,20 @@ class CursorEngine {
     this.targetY = this.caret.top;
     this.currentHeight = this.caret.height;
 
-    if (!this.initialized) {
+    if (!this.initialized || composerChanged || boxRelocated) {
       this.currentX = this.targetX;
       this.currentY = this.targetY;
+      this.trailPts = [];
       this.initialized = true;
+    } else if (scrollChanged) {
+      this.currentY += scrollDy;
+      this.trailPts = [];
+    } else if (boxMoved && boxHeightDelta > 0.5) {
+      this.currentX += boxDx;
+      this.currentY += boxDy;
+      if (this.trailPts.length > 0) {
+        this.trailPts = this.trailPts.map((pt) => ({ x: pt.x + boxDx, y: pt.y + boxDy }));
+      }
     }
 
     this.renderComet(ctx, now, this.hasPromptSuggestion);

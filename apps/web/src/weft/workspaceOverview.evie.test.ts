@@ -47,6 +47,12 @@ import {
 } from "./overviewTriageStore";
 import { resolveSidebarDeviceSplit } from "./sidebarDeviceSplit";
 import {
+  ensureThreadRecap,
+  getCachedThreadRecap,
+  resetThreadRecapStoreForTests,
+} from "./threadRecapStore";
+import { setEvieAssistTransportForTest } from "./evieAssistClient";
+import {
   buildWorkspaceOverviewSnapshot,
   canRowQuickSettle,
   canStageSettle,
@@ -56,6 +62,7 @@ import {
   extractShellActivityLine,
   formatCompactAge,
   formatElapsedClock,
+  groupDoneThreadsByTime,
   resolveDoneThreadTimestamp,
   resolveOverviewProvider,
   resolveOverviewSelectionKey,
@@ -1464,5 +1471,85 @@ describe("workspaceOverview.logic", () => {
     expect(
       extractInferredDecisionPrompt("```ts\nconst mode = ok ? 'a' : 'b';\n```\n\n改动已完成。"),
     ).toBeNull();
+  });
+
+  it("groups completed threads into Today / Yesterday / This week / Earlier calendar buckets", () => {
+    const now = new Date(2026, 11, 26, 15, 0, 0).getTime();
+    const todayThread = makeThreadFixture({
+      id: ThreadId.make("t-today"),
+      latestUserMessageAt: new Date(2026, 11, 26, 10, 0, 0).toISOString(),
+    });
+    const yesterdayThread = makeThreadFixture({
+      id: ThreadId.make("t-yesterday"),
+      latestUserMessageAt: new Date(2026, 11, 25, 18, 0, 0).toISOString(),
+    });
+    const weekThread = makeThreadFixture({
+      id: ThreadId.make("t-week"),
+      latestUserMessageAt: new Date(2026, 11, 22, 12, 0, 0).toISOString(),
+    });
+    const earlierThread = makeThreadFixture({
+      id: ThreadId.make("t-earlier"),
+      latestUserMessageAt: new Date(2026, 11, 10, 12, 0, 0).toISOString(),
+    });
+
+    const groups = groupDoneThreadsByTime(
+      [todayThread, yesterdayThread, weekThread, earlierThread],
+      now,
+    );
+    expect(groups.map((group) => [group.key, group.items.map((item) => item.id)])).toEqual([
+      ["today", ["t-today"]],
+      ["yesterday", ["t-yesterday"]],
+      ["this-week", ["t-week"]],
+      ["earlier", ["t-earlier"]],
+    ]);
+  });
+
+  it("caches and deduplicates completed thread recaps in threadRecapStore", async () => {
+    resetThreadRecapStoreForTests();
+    let calls = 0;
+    setEvieAssistTransportForTest({
+      enhancePrompt: async () => ({ enhanced: "", contextTags: [] }),
+      translate: async () => ({ translated: "" }),
+      recapThread: async () => {
+        calls += 1;
+        return {
+          summary: `Summary v${calls}`,
+          bullets: ["Completed unified workbench"],
+          anchorMessageId: "m-1",
+          generatedAt: "2026-12-26T07:00:00.000Z",
+          cached: false,
+        };
+      },
+    });
+    try {
+      const envId = EnvironmentId.make("env-recap-unit");
+      const threadId = ThreadId.make("thread-recap-unit");
+      const first = await ensureThreadRecap({
+        environmentId: envId,
+        threadId,
+        locale: "zh-CN",
+      });
+      const second = await ensureThreadRecap({
+        environmentId: envId,
+        threadId,
+        locale: "zh",
+      });
+      expect(calls).toBe(1);
+      expect(first?.summary).toBe("Summary v1");
+      expect(second?.summary).toBe("Summary v1");
+      expect(getCachedThreadRecap(`${envId}:${threadId}`, "zh")?.summary).toBe("Summary v1");
+
+      const refreshed = await ensureThreadRecap({
+        environmentId: envId,
+        threadId,
+        locale: "zh",
+        force: true,
+      });
+      expect(calls).toBe(2);
+      expect(refreshed?.summary).toBe("Summary v2");
+    } finally {
+      setEvieAssistTransportForTest(null);
+      resetThreadRecapStoreForTests();
+    }
   });
 });

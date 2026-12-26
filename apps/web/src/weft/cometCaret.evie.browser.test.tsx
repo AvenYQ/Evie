@@ -397,4 +397,42 @@ describe("startCometCaret", () => {
       root.style.removeProperty("--app-theme-accent");
     }
   });
+
+  it("snaps immediately with zero drag trail when the composer relocates in the viewport", async () => {
+    using draw = spyCanvas2d();
+    using _timers = fakeTimers();
+    await using screen = await render(<TestComposer />, { router: false });
+    using _caret = startCaretDisposable();
+
+    const wrapper = screen.container.firstElementChild as HTMLElement;
+    const editor = screen.container.querySelector<HTMLElement>('[data-testid="composer-editor"]')!;
+    editor.focus();
+    vi.advanceTimersByTime(32);
+
+    const beforeHead = draw.fillRects.at(-1)!;
+    const beforeBox = editor.getBoundingClientRect();
+
+    // Simulate centered draft hero composer docking to the bottom without firing input/scroll events.
+    draw.fillRects.length = 0;
+    draw.strokes.length = 0;
+    wrapper.style.transform = "translate3d(0px, 320px, 0px)";
+    const afterBox = editor.getBoundingClientRect();
+    expect(Math.round(afterBox.top - beforeBox.top)).toBe(320);
+
+    // Must land on the very next frame (no 250ms stale wait, no dragging comet tail).
+    vi.advanceTimersByTime(20);
+    expect(draw.fillRects.length).toBeGreaterThan(0);
+    const landedHead = draw.fillRects.at(-1)!;
+    expect(Math.abs(landedHead.y - (beforeHead.y + 320))).toBeLessThan(2);
+    expect(draw.strokes).toHaveLength(0);
+
+    // Horizontal relocation (e.g. sidebar / right panel slide) also snaps cleanly with no trail.
+    draw.fillRects.length = 0;
+    draw.strokes.length = 0;
+    wrapper.style.transform = "translate3d(140px, 320px, 0px)";
+    vi.advanceTimersByTime(20);
+    const shiftedHead = draw.fillRects.at(-1)!;
+    expect(Math.abs(shiftedHead.x - (beforeHead.x + 140))).toBeLessThan(2);
+    expect(draw.strokes).toHaveLength(0);
+  });
 });
