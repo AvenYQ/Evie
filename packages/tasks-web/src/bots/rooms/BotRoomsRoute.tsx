@@ -19,18 +19,19 @@ import {
   ChevronUpIcon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
-  PauseIcon,
   PinIcon,
-  PlayIcon,
   SearchIcon,
-  SlidersHorizontalIcon,
-  UserPlusIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { SidebarInset } from "../../../../../apps/web/src/components/ui/sidebar.tsx";
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+} from "../../../../../apps/web/src/components/ui/tooltip.tsx";
 import { WorkspacePageHeader } from "../../../../../apps/web/src/components/WorkspacePageHeader.tsx";
 import { isElectron } from "../../../../../apps/web/src/env.ts";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
@@ -672,48 +673,64 @@ export function BotRoomsWorkspace({
             ) : detail ? (
               <>
                 <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                  {/* Serene GrokBot Room Header Bar (Centered Group Pill, zero USD budget clutter!) */}
+                  {/* Serene GrokBot Room Header Bar: ONE centered Group Pill matching single-Bot chats */}
                   <div className="shrink-0 border-b border-border/55 bg-background/85 px-4 py-2.5 backdrop-blur-md">
                     <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
                       <div aria-hidden className="min-w-0" />
-                      <button
-                        type="button"
-                        data-testid="bot-room-header-pill"
-                        onClick={() =>
-                          setRosterSection((prev) => (prev === "roster" ? null : "roster"))
-                        }
-                        className={cn(
-                          "inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-full border py-1 pr-3.5 pl-1.5 text-left transition-colors",
-                          rosterSection !== null
-                            ? "border-border bg-accent/70"
-                            : "border-border/60 bg-card/75 hover:border-border hover:bg-accent/50",
-                        )}
-                      >
-                        <BotRoomAvatarCluster
-                          members={detail.room.members}
-                          botById={botById}
-                          thinkingBotIds={
-                            detail.room.runtime.active ? detail.room.runtime.thinkingBotIds : []
-                          }
-                          size={20}
-                          maxVisible={4}
-                          interactive
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-semibold text-foreground">
-                              {detail.room.title}
-                            </span>
-                            <span className="shrink-0 text-[11px] text-muted-foreground">
-                              {zhEn(
-                                isZh,
-                                `${detail.room.members.length} 位 Bot`,
-                                `${detail.room.members.length} Bots`,
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              data-testid="bot-room-header-pill"
+                              aria-label={zhEn(isZh, "群聊成员与设置", "Room members & settings")}
+                              aria-pressed={rosterSection !== null}
+                              onClick={() =>
+                                setRosterSection((prev) => (prev !== null ? null : "roster"))
+                              }
+                              className={cn(
+                                "inline-flex max-w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-full border py-1 pr-3.5 pl-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                                rosterSection !== null
+                                  ? "border-border bg-accent/70"
+                                  : "border-border/60 bg-card/75 hover:border-border hover:bg-accent/50",
                               )}
-                            </span>
+                            />
+                          }
+                        >
+                          <BotRoomAvatarCluster
+                            members={detail.room.members}
+                            botById={botById}
+                            thinkingBotIds={
+                              detail.room.runtime.active ? detail.room.runtime.thinkingBotIds : []
+                            }
+                            size={20}
+                            maxVisible={4}
+                            interactive
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-semibold text-foreground">
+                                {detail.room.title}
+                              </span>
+                              <span className="shrink-0 text-[11px] text-muted-foreground">
+                                {zhEn(
+                                  isZh,
+                                  `${detail.room.members.length} 位 Bot`,
+                                  `${detail.room.members.length} Bots`,
+                                )}
+                              </span>
+                              {detail.room.paused ? (
+                                <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.25 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                  {zhEn(isZh, "已静音", "Paused")}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
-                        </div>
-                      </button>
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom">
+                          {zhEn(isZh, "群聊成员与设置", "Room members & settings")}
+                        </TooltipPopup>
+                      </Tooltip>
 
                       <div className="flex shrink-0 items-center justify-end gap-1.5">
                         {detail.decisions.length > 0 ? (
@@ -738,46 +755,6 @@ export function BotRoomsWorkspace({
                             )}
                           </button>
                         ) : null}
-
-                        <Button
-                          size="xs"
-                          variant={rosterSection === "roster" ? "secondary" : "ghost"}
-                          data-testid="bot-room-roster-toggle"
-                          onClick={() =>
-                            setRosterSection((prev) => (prev === "roster" ? null : "roster"))
-                          }
-                        >
-                          <UserPlusIcon className="mr-1 size-3" aria-hidden />
-                          {zhEn(isZh, "成员", "Members")}
-                        </Button>
-
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          aria-label={
-                            detail.room.paused
-                              ? zhEn(isZh, "恢复群聊", "Resume room")
-                              : zhEn(isZh, "静音群聊", "Pause room")
-                          }
-                          onClick={() => void handleTogglePause()}
-                        >
-                          {detail.room.paused ? (
-                            <PlayIcon className="size-3.5" aria-hidden />
-                          ) : (
-                            <PauseIcon className="size-3.5" aria-hidden />
-                          )}
-                        </Button>
-
-                        <Button
-                          size="xs"
-                          variant={rosterSection !== null ? "secondary" : "ghost"}
-                          aria-label={zhEn(isZh, "群聊设置与详情", "Room details")}
-                          onClick={() =>
-                            setRosterSection((prev) => (prev !== null ? null : "roster"))
-                          }
-                        >
-                          <SlidersHorizontalIcon className="size-3.5" aria-hidden />
-                        </Button>
                       </div>
                     </div>
 
