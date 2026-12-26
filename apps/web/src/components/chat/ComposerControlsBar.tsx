@@ -28,6 +28,10 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import {
+  ComposerGalaxyEffortButton,
+  hasComposerGalaxyEffort,
+} from "../../weft/ComposerGalaxyEffort";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -163,7 +167,10 @@ export function ComposerControlsBar(props: {
     promptUltrathink,
     onPromptEdit,
   });
-  const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  const showGalaxyEffort = hasComposerGalaxyEffort(traitsInput);
+  const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m, {
+    omitEffort: showGalaxyEffort,
+  });
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -266,6 +273,13 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      {showGalaxyEffort ? (
+        <ComposerGalaxyEffortButton
+          traits={traitsInput}
+          size={controlSize}
+          disabled={providerCatalogPending || isSendBusy}
+        />
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

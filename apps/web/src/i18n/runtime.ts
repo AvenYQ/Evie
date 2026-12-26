@@ -9,16 +9,27 @@ let requested: ReturnType<typeof resolveWebLocaleSelection> | undefined;
 let pending = Promise.resolve();
 let started = false;
 
+function syncDocumentLang(selection: ReturnType<typeof resolveWebLocaleSelection>): void {
+  if (typeof document === "undefined") return;
+  const raw = selection.formattingLocale ?? selection.catalogLocale ?? DEFAULT_LOCALE;
+  const normalized = raw.toLowerCase() === "zh" ? "zh-CN" : raw;
+  if (document.documentElement.lang !== normalized) {
+    document.documentElement.lang = normalized;
+  }
+}
+
 async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>): Promise<void> {
   let next = selection.formattingLocale;
   try {
     await setLocale(selection.catalogLocale);
+    syncDocumentLang(selection);
   } catch (error) {
     if (requested !== selection) return;
     console.warn("Could not load language", selection.catalogLocale, error);
     // A failed switch keeps the working catalog. On startup a stale cookie isn't a loaded catalog.
     if (started) return;
     await setLocale(DEFAULT_LOCALE);
+    syncDocumentLang({ catalogLocale: DEFAULT_LOCALE, formattingLocale: undefined });
     next = undefined;
   }
   if (requested !== selection) return;

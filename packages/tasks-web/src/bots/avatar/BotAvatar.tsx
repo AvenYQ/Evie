@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import type { BotAppearance, BotAvatarEngineId } from "@t3tools/tasks-contracts/v1";
 import {
   fluffy,
@@ -44,6 +52,7 @@ export interface AvatarProximitySample {
 
 const MAX_PROXIMITY_GAZE = 0.78;
 const MAX_CONCURRENT_PROXIMITY_WAKES = 3;
+const PROXIMITY_WAKE_DWELL_MS = 55;
 const PROXIMITY_SETTLE_MS = 540;
 const RECT_CACHE_TTL_MS = 180;
 const FRESH_POINTER_MOUNT_WINDOW_MS = 120;
@@ -65,6 +74,7 @@ interface InteractiveAvatarEntry {
   sample: AvatarProximitySample | null;
   rect: DOMRect | null;
   rectTime: number;
+  wakeTimer: number | null;
   settleTimer: number | null;
 }
 
@@ -158,6 +168,13 @@ export function computeAvatarProximitySample(
   };
 }
 
+function clearEntryWakeTimer(entry: InteractiveAvatarEntry) {
+  if (entry.wakeTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(entry.wakeTimer);
+  }
+  entry.wakeTimer = null;
+}
+
 function clearEntrySettleTimer(entry: InteractiveAvatarEntry) {
   if (entry.settleTimer !== null && typeof window !== "undefined") {
     window.clearTimeout(entry.settleTimer);
@@ -185,8 +202,25 @@ function applyProximitySample(
   if (nextSample !== null) {
     clearEntrySettleTimer(entry);
     const changed = samplesMeaningfullyDiffer(entry.sample, nextSample);
-    const phaseChanged = entry.phase !== "active";
     entry.sample = nextSample;
+
+    // Brief wake dwell prevents sleeping sidebar avatars from thrashing live
+    // WebGL2/SVG canvases when the pointer sweeps vertically across the list.
+    if (entry.needsWake && entry.phase === "idle" && typeof window !== "undefined") {
+      if (entry.wakeTimer === null) {
+        entry.wakeTimer = window.setTimeout(() => {
+          entry.wakeTimer = null;
+          if (entry.sample === null || entry.phase !== "idle") return;
+          entry.phase = "active";
+          entry.onSample(entry.sample);
+          entry.listener?.();
+        }, PROXIMITY_WAKE_DWELL_MS);
+      }
+      return;
+    }
+
+    clearEntryWakeTimer(entry);
+    const phaseChanged = entry.phase !== "active";
     entry.phase = "active";
     if (changed || phaseChanged) {
       entry.onSample(nextSample);
@@ -197,6 +231,7 @@ function applyProximitySample(
     return;
   }
 
+  clearEntryWakeTimer(entry);
   const hadSample = entry.sample !== null;
   entry.sample = null;
   if (entry.phase !== "active") {
@@ -375,6 +410,7 @@ export function resetBotAvatarProximityForTests() {
   proximityRafId = null;
   proximityEvaluationScheduled = false;
   for (const entry of INTERACTIVE_AVATARS_BY_ID.values()) {
+    clearEntryWakeTimer(entry);
     clearEntrySettleTimer(entry);
     entry.rect = null;
     entry.rectTime = 0;
@@ -403,7 +439,7 @@ function renderCachedGrokPreviewSvg(
         color,
         state: "idle",
         size,
-        fill: 0.78,
+        fill: 0.76,
         isStatic: true,
       });
       if (GROK_STATIC_SVG_CACHE.size >= MAX_GROK_STATIC_SVG_CACHE) {
@@ -604,6 +640,7 @@ function subscribeInteractiveAvatar(
     sample: null,
     rect: null,
     rectTime: 0,
+    wakeTimer: null,
     settleTimer: null,
   };
   entry.size = size;
@@ -623,6 +660,7 @@ function subscribeInteractiveAvatar(
     const active = INTERACTIVE_AVATARS_BY_ID.get(id);
     if (!active) return;
     active.listener = null;
+    clearEntryWakeTimer(active);
     clearEntrySettleTimer(active);
     INTERACTIVE_AVATARS_BY_ID.delete(id);
   };
@@ -721,6 +759,7 @@ export function BotAvatar({
   const safeId = reactId.replaceAll(/[^a-zA-Z0-9_-]/g, "");
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const staticUnderlayRef = useRef<HTMLDivElement | null>(null);
   const grokControllerRef = useRef<GrokAvatarController | null>(null);
   const openBotMountedRef = useRef<OpenBotMountedAvatar | null>(null);
   const latestProximitySampleRef = useRef<AvatarProximitySample | null>(null);
@@ -761,12 +800,12 @@ export function BotAvatar({
   );
   const proximityAwake = proximityPhase !== "idle";
   const shouldAnimate = !reducedMotion && (live || proximityAwake || state !== "idle");
-  // Static small avatars (sidebar rows, compact rail items, task pills, peer badges) render
-  // cached 3D static sprites (offscreen-baked OpenBot textures or cached Grok SVGs) so they keep
-  // full fluffy/glass/3D material fidelity without running live WebGL2 loops while idle.
+  // Keep the offscreen-baked 3D static sprite mounted as an underlay whenever size <= 36 &&
+  // state === "idle" so waking/settling WebGL2 canvases hand off with zero blank frames.
   const useCachedStatic = !shouldAnimate && size <= 36;
+  const keepStaticUnderlay = useCachedStatic || (size <= 36 && state === "idle");
   const cachedStaticSprite = useOpenBotStaticSprite(
-    useCachedStatic,
+    keepStaticUnderlay,
     config.engine,
     config.icon,
     config.color,
@@ -785,16 +824,42 @@ export function BotAvatar({
     latestProximityEnabledRef.current = proximityEnabled;
   }, [state, proximityEnabled]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative WebGL2/SVG avatar engines into the host DOM element and cleans up on unmount or appearance change
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative WebGL2/SVG avatar engines synchronously before paint and hands off from the static underlay only after live pixels are drawn
+  useLayoutEffect(() => {
     const host = hostRef.current;
+    const underlay = staticUnderlayRef.current;
     if (!host) return;
     if (useCachedStatic) {
+      if (underlay) underlay.style.opacity = "1";
+      host.style.opacity = "0";
       host.replaceChildren();
       grokControllerRef.current = null;
       openBotMountedRef.current = null;
       return;
     }
+
+    let cancelled = false;
+    let readyRafId: number | null = null;
+
+    const revealLiveLayer = () => {
+      if (cancelled) return;
+      host.style.opacity = "1";
+      if (underlay) underlay.style.opacity = "0";
+    };
+
+    const restoreUnderlay = () => {
+      if (underlay) underlay.style.opacity = "1";
+      host.style.opacity = "0";
+    };
+
+    // Keep static underlay visible while the live layer initializes and paints frame 1.
+    if (keepStaticUnderlay && underlay) {
+      underlay.style.opacity = "1";
+      host.style.opacity = "0";
+    } else {
+      host.style.opacity = "1";
+    }
+
     host.replaceChildren();
     grokControllerRef.current = null;
     openBotMountedRef.current = null;
@@ -824,7 +889,10 @@ export function BotAvatar({
             svgEl.style.height = "100%";
             svgEl.style.display = "block";
           }
+          revealLiveLayer();
           return () => {
+            cancelled = true;
+            restoreUnderlay();
             host.replaceChildren();
           };
         } catch {
@@ -848,7 +916,10 @@ export function BotAvatar({
         if (mountSample) {
           controller.gaze(mountSample.grokGaze);
         }
+        revealLiveLayer();
         return () => {
+          cancelled = true;
+          restoreUnderlay();
           grokControllerRef.current = null;
           try {
             controller.destroy();
@@ -858,6 +929,7 @@ export function BotAvatar({
           host.replaceChildren();
         };
       } catch {
+        restoreUnderlay();
         return;
       }
     }
@@ -877,7 +949,10 @@ export function BotAvatar({
         });
         const surface = mountCanvas(host, `${def.id}|6`, def, 6);
         paintCanvas(surface, frame, size, frame.color, frame.ink, material);
+        revealLiveLayer();
         return () => {
+          cancelled = true;
+          restoreUnderlay();
           host.replaceChildren();
         };
       } catch {
@@ -898,7 +973,48 @@ export function BotAvatar({
         label: "",
       });
       openBotMountedRef.current = mounted;
+
+      // OpenBot's mountAvatar paints its first frame on rAF; wait until the canvas or
+      // fallback SVG has actually rendered before atomically swapping off the static underlay.
+      if (keepStaticUnderlay && underlay) {
+        let attempts = 0;
+        const pollFirstPaint = () => {
+          readyRafId = null;
+          if (cancelled) return;
+          const canvas = host.querySelector("canvas");
+          const hasCanvasPaint =
+            canvas !== null && canvas.width > 0 && canvas.height > 0 && canvas.style.width !== "";
+          const hasSvgPaint = host.querySelector("svg") !== null;
+          if (hasCanvasPaint || hasSvgPaint || attempts >= 12) {
+            revealLiveLayer();
+            return;
+          }
+          attempts += 1;
+          if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+            readyRafId = window.requestAnimationFrame(pollFirstPaint);
+          } else {
+            revealLiveLayer();
+          }
+        };
+        if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+          readyRafId = window.requestAnimationFrame(pollFirstPaint);
+        } else {
+          revealLiveLayer();
+        }
+      } else {
+        revealLiveLayer();
+      }
+
       return () => {
+        cancelled = true;
+        if (
+          readyRafId !== null &&
+          typeof window !== "undefined" &&
+          typeof window.cancelAnimationFrame === "function"
+        ) {
+          window.cancelAnimationFrame(readyRafId);
+        }
+        restoreUnderlay();
         openBotMountedRef.current = null;
         try {
           mounted.destroy();
@@ -908,6 +1024,7 @@ export function BotAvatar({
         host.replaceChildren();
       };
     } catch {
+      restoreUnderlay();
       return;
     }
   }, [
@@ -917,6 +1034,7 @@ export function BotAvatar({
     size,
     shouldAnimate,
     useCachedStatic,
+    keepStaticUnderlay,
     staticStateKey,
     safeId,
   ]);
@@ -975,45 +1093,52 @@ export function BotAvatar({
         className,
       )}
     >
-      {useCachedStatic ? (
-        cachedStaticSprite ? (
-          <div
-            key="static-sprite"
-            aria-hidden="true"
-            data-evie-static-sprite="true"
-            className="pointer-events-none relative size-full overflow-visible"
-          >
-            <img
-              src={cachedStaticSprite.src}
-              alt=""
-              draggable={false}
-              style={{
-                position: "absolute",
-                left: cachedStaticSprite.left,
-                top: cachedStaticSprite.top,
-                width: cachedStaticSprite.width,
-                height: cachedStaticSprite.height,
-                maxWidth: "none",
-              }}
-            />
-          </div>
-        ) : (
-          <BotShapePreview
-            key="shape-preview"
-            engine={config.engine}
-            icon={config.icon}
-            color={config.color}
-            size={size}
-          />
-        )
-      ) : (
+      {keepStaticUnderlay ? (
         <div
-          key="live-host"
-          ref={hostRef}
+          ref={staticUnderlayRef}
           aria-hidden="true"
-          className="relative size-full overflow-visible [&>canvas]:block [&>canvas]:size-full [&>svg]:block [&>svg]:size-full"
-        />
-      )}
+          data-evie-static-underlay="true"
+          className="pointer-events-none absolute inset-0 size-full overflow-visible"
+        >
+          {cachedStaticSprite ? (
+            <div
+              key="static-sprite"
+              aria-hidden="true"
+              data-evie-static-sprite="true"
+              className="pointer-events-none relative size-full overflow-visible"
+            >
+              <img
+                src={cachedStaticSprite.src}
+                alt=""
+                decoding="sync"
+                draggable={false}
+                style={{
+                  position: "absolute",
+                  left: cachedStaticSprite.left,
+                  top: cachedStaticSprite.top,
+                  width: cachedStaticSprite.width,
+                  height: cachedStaticSprite.height,
+                  maxWidth: "none",
+                }}
+              />
+            </div>
+          ) : (
+            <BotShapePreview
+              key="shape-preview"
+              engine={config.engine}
+              icon={config.icon}
+              color={config.color}
+              size={size}
+            />
+          )}
+        </div>
+      ) : null}
+      <div
+        key="live-host"
+        ref={hostRef}
+        aria-hidden="true"
+        className="relative z-1 size-full overflow-visible [&>canvas]:block [&>canvas]:size-full [&>svg]:block [&>svg]:size-full"
+      />
     </span>
   );
 }

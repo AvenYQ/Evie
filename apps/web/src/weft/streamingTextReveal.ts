@@ -5,9 +5,10 @@ const REVEAL_BACKLOG_THRESHOLD_SEC = 0.8;
 const REVEAL_BACKLOG_SLOPE = 0.9;
 const REVEAL_SLOW_TAIL_CHARS = 6;
 const REVEAL_SLOW_FLOOR = 0.25;
-const REVEAL_BLUR_MS = 860;
+const REVEAL_SETTLE_MS = 440;
 const REVEAL_SETTLE_GRACE_MS = 300;
 const MAX_LINK_LABEL_LOOKAHEAD = 120;
+const CJK_CLOSING_PUNCT_PATTERN = /^[，。！？；：、）》」】”’]$/;
 
 type RevealBlockKind = "reveal" | "markdown";
 
@@ -580,7 +581,18 @@ export function createMarkdownStream(
         }
       }
 
-      return { ch: c, el: inline ?? block ?? root };
+      // Attach trailing CJK closing punctuation already in the buffer to the preceding char
+      // so punctuation never pops in as an orphaned blurred glyph.
+      let tokenText = c;
+      if (inlineKind !== "code" && c !== " " && c !== "\t" && c !== "\n") {
+        while (remaining() > 0) {
+          const next = peek();
+          if (next === undefined || !CJK_CLOSING_PUNCT_PATTERN.test(next)) break;
+          tokenText += shift();
+        }
+      }
+
+      return { ch: tokenText, el: inline ?? block ?? root };
     },
     get pending() {
       return remaining();
@@ -684,7 +696,7 @@ export function createRevealer(el: HTMLElement, options: RevealerOptions = {}): 
     span.textContent = item.ch;
     span.style.animationDelay = `${delayMs}ms, ${delayMs}ms`;
     span.addEventListener("animationend", (event) => {
-      if (event.animationName !== "dsrBlur") return;
+      if (event.animationName !== "dsrFade") return;
       settleSpan(span);
     });
     span.addEventListener("animationcancel", () => {
@@ -694,7 +706,7 @@ export function createRevealer(el: HTMLElement, options: RevealerOptions = {}): 
       span,
       host,
       ch: item.ch,
-      deadline: frameNow + REVEAL_BLUR_MS + Math.min(0, delayMs) + REVEAL_SETTLE_GRACE_MS,
+      deadline: frameNow + REVEAL_SETTLE_MS + Math.min(0, delayMs) + REVEAL_SETTLE_GRACE_MS,
     });
     active += 1;
     host.appendChild(span);

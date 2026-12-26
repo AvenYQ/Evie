@@ -225,6 +225,7 @@ import {
   ComposerPromptEnhancerButton,
   useComposerPromptEnhancer,
 } from "../../weft/ComposerPromptEnhancer";
+import { ComposerUsageQuotaButton } from "../../weft/ComposerUsageQuotaButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -5613,7 +5614,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <div
                 data-chat-composer-footer="true"
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2.5 pt-0.5 pb-2.5",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     keys.length === 0 &&
@@ -5640,16 +5641,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5"
                 >
                   <div
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-1")}
                   >
                     {composerControls}
                   </div>
+                  <span
+                    aria-hidden="true"
+                    data-composer-footer-divider="true"
+                    className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-foreground/10 sm:block"
+                  />
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
@@ -5683,6 +5689,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
+                    <ComposerUsageQuotaButton
+                      environmentId={environmentId}
+                      cwd={gitCwd}
+                      providerInstanceId={selectedInstanceId}
+                      model={selectedModel}
+                    />
                     <ComposerPromptEnhancerButton controller={promptEnhancer} />
                     {speechControls}
                     <VoiceInputSetup

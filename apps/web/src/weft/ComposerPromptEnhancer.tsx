@@ -336,8 +336,8 @@ export function ComposerPromptEnhancerButton({
             onClick={controller.enhanceOrCancel}
             className={
               isEnhancing
-                ? "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-primary transition-colors"
-                : "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:border-border/60 hover:bg-secondary/75 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                ? "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-primary transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.95] active:duration-65"
+                : "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-border/60 hover:bg-secondary/75 hover:text-foreground active:scale-[0.95] active:duration-65 disabled:cursor-not-allowed disabled:opacity-40"
             }
           />
         }
@@ -353,7 +353,7 @@ export function ComposerPromptEnhancerButton({
             strokeWidth="1.5"
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="size-3.5"
+            className="size-[15px]"
             aria-hidden="true"
           >
             <path d="M7.5 1.75L9 5.5L12.75 7L9 8.5L7.5 12.25L6 8.5L2.25 7L6 5.5L7.5 1.75Z" />

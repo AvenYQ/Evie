@@ -147,7 +147,7 @@ function SelectPopup({
       >
         <SelectPrimitive.Popup
           // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
-          className="origin-(--transform-origin) rounded-lg text-foreground outline-none [-webkit-app-region:no-drag]"
+          className="origin-(--transform-origin) rounded-lg text-foreground outline-none [-webkit-app-region:no-drag] transition-[scale,opacity] duration-130 ease-[cubic-bezier(0.22,1,0.36,1)] data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:duration-80 data-ending-style:scale-96 data-ending-style:opacity-0 motion-reduce:transition-none"
           data-slot="select-popup"
           {...props}
         >

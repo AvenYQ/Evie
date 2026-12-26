@@ -1,8 +1,8 @@
 :root {
-  --dsr-dur-reveal: 680ms;
-  --dsr-dur-reveal-blur: 860ms;
+  --dsr-dur-reveal: 440ms;
+  --dsr-dur-reveal-blur: 260ms;
   --dsr-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --dsr-blur: 4px;
+  --dsr-blur: 1.8px;
   --dsr-from: color-mix(in srgb, var(--muted-foreground, #71717a) 45%, var(--background, #ffffff));
 }
 
@@ -27,7 +27,7 @@
 
 @keyframes dsrBlur {
   from {
-    filter: blur(var(--dsr-blur, 4px));
+    filter: blur(var(--dsr-blur, 1.8px));
   }
 }
 

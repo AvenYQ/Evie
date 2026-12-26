@@ -285,8 +285,11 @@ html.dark [data-weft-motion] {
 
 [data-weft-usage] {
   --lg-fg: var(--foreground);
-  --lg-fg-2: color-mix(in srgb, var(--foreground) 62%, transparent);
-  --lg-fg-3: color-mix(in srgb, var(--foreground) 44%, transparent);
+  --lg-fg-2: color-mix(in srgb, var(--foreground) 72%, transparent);
+  --lg-fg-3: var(
+    --contrast-secondary-label,
+    color-mix(in srgb, var(--foreground) 62%, transparent)
+  );
   --lg-sub-bg: color-mix(in srgb, var(--foreground) 3.5%, transparent);
   --lg-pill-bg: color-mix(in srgb, var(--foreground) 4%, transparent);
   --lg-pill-active: color-mix(in srgb, var(--foreground) 9%, transparent);
@@ -329,9 +332,9 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="title"] {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   color: var(--lg-fg-2);
   user-select: none;
 }
@@ -340,7 +343,7 @@ html.dark [data-weft-usage] {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--lg-fg-3);
   text-decoration: none;
   padding: 1px 6px;
@@ -373,7 +376,7 @@ html.dark [data-weft-usage] {
 [data-weft-usage] [data-weft-lg="ring-btn"] {
   position: relative;
   border: none;
-  border-radius: 13px;
+  border-radius: 9px;
   padding: 6px 3px 5px;
   background: var(--lg-pill-bg);
   box-shadow: 0 0 0 0.75px var(--lg-rim-soft);
@@ -463,7 +466,7 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="ring-name"] {
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
   color: inherit;
   max-width: 100%;
@@ -473,8 +476,8 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="ring-pct"] {
-  font-size: 9px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--lg-fg-3);
 }
@@ -490,7 +493,7 @@ html.dark [data-weft-usage] {
 
 /* Focused quota & KPI card */
 [data-weft-usage] [data-weft-lg="focus-card"] {
-  border-radius: 14px;
+  border-radius: 10px;
   padding: 11px 11px 10px;
   background: var(--lg-sub-bg);
   box-shadow:
@@ -515,7 +518,7 @@ html.dark [data-weft-usage] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.3;
   color: var(--lg-fg-2);
@@ -524,8 +527,8 @@ html.dark [data-weft-usage] {
 [data-weft-usage] [data-weft-lg="hero-tag"] {
   flex: 0 0 auto;
   min-width: 0;
-  max-width: 46%;
-  font-size: 9.5px;
+  max-width: 52%;
+  font-size: 11px;
   line-height: 1.35;
   padding: 1px 6px;
   border-radius: 99px;
@@ -563,7 +566,7 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="hero-big"] span {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--lg-fg-2);
 }
 
@@ -578,8 +581,8 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="hero-reset"] {
-  font-size: 10px;
-  line-height: 1.2;
+  font-size: 11px;
+  line-height: 1.25;
   color: var(--lg-fg-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -589,8 +592,8 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="hero-used"] {
-  font-size: 10.5px;
-  line-height: 1.15;
+  font-size: 11px;
+  line-height: 1.2;
   color: var(--lg-fg-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -626,11 +629,12 @@ html.dark [data-weft-usage] {
 
 [data-weft-usage] [data-weft-lg="tube-fill"] {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
   border-radius: 99px;
   background: var(--lg-bar);
   box-shadow: 0 0 10px var(--lg-bar-glow);
-  transition: width 340ms var(--weft-ease-out);
+  transform-origin: left center;
+  transition: transform 300ms var(--weft-ease-out);
 }
 
 [data-weft-usage] [data-weft-lg="tube-pin"] {
@@ -664,7 +668,7 @@ html.dark [data-weft-usage] {
   align-items: baseline;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--lg-fg-2);
   font-variant-numeric: tabular-nums;
 }
@@ -690,14 +694,14 @@ html.dark [data-weft-usage] {
   flex: none;
 }
 [data-weft-usage] [data-weft-lg="submeta"] {
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1.25;
   color: var(--lg-fg-3);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-top: -1.5px;
+  margin-top: -1px;
 }
 [data-weft-usage] [data-weft-lg="subwin"][data-tone="warning"] [data-weft-lg="subhead"] strong {
   color: var(--lg-warn);
@@ -732,7 +736,7 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="kpi-label"] {
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--lg-fg-3);
   white-space: nowrap;
   overflow: hidden;
@@ -750,7 +754,7 @@ html.dark [data-weft-usage] {
 
 /* Compact multi-agent dominant calendar heatmap */
 [data-weft-usage] [data-weft-lg="heat-card"] {
-  border-radius: 14px;
+  border-radius: 10px;
   padding: 10px 11px;
   background: var(--lg-sub-bg);
   box-shadow:
@@ -769,7 +773,7 @@ html.dark [data-weft-usage] {
 }
 
 [data-weft-usage] [data-weft-lg="heat-title"] {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--lg-fg-2);
 }
@@ -786,7 +790,7 @@ html.dark [data-weft-usage] {
   border: none;
   background: transparent;
   color: var(--lg-fg-3);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 999px;
@@ -834,7 +838,7 @@ html.dark [data-weft-usage] {
   align-items: center;
   justify-content: space-between;
   min-height: 14px;
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--lg-fg-3);
   font-variant-numeric: tabular-nums;
 }
@@ -1119,5 +1123,191 @@ html
 
 /* Hide the host composer while inspecting an in-place Bot-to-Bot conversation overlay. */
 [data-chat-canvas]:has([data-bot-conversation-overlay="true"]) [data-chat-composer-overlay="true"] {
+  display: none;
+}
+
+/* ==========================================================================
+   Galaxy Brain Effort Slider Popover & Optical Label Transition
+   ========================================================================== */
+
+[data-evie-galaxy-brain] {
+  --evie-galaxy-brain-stop-1: #8b91fd;
+  --evie-galaxy-brain-stop-2: #b781f3;
+}
+
+[data-evie-galaxy-brain="peak"] {
+  filter: drop-shadow(0 0 5px rgb(124 116 255 / 65%));
+}
+
+[data-testid="composer-galaxy-effort-trigger"][data-galaxy-peak="true"] {
+  color: #4f46e5;
+}
+
+html.dark [data-testid="composer-galaxy-effort-trigger"][data-galaxy-peak="true"] {
+  color: #a5b4fc;
+}
+
+[data-evie-galaxy-popover="true"] {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible !important;
+}
+[data-evie-galaxy-popover="true"]::before {
+  display: none !important;
+}
+[data-evie-galaxy-popover="true"] [data-slot="popover-viewport"] {
+  overflow: visible !important;
+}
+
+[data-testid="composer-galaxy-effort-card"] {
+  border-radius: 9px;
+  box-shadow: 0 18px 44px -16px rgb(0 0 0 / 58%);
+}
+
+html.dark [data-testid="composer-galaxy-effort-card"] {
+  border-color: #262626;
+  background-color: #171717;
+  box-shadow: 0 22px 48px -12px rgb(0 0 0 / 82%);
+}
+
+[data-evie-galaxy-title] {
+  font-size: 13px;
+}
+
+[data-evie-galaxy-meta] {
+  font-size: 11.5px;
+}
+
+[data-evie-galaxy-peak-label="true"] {
+  color: #4f46e5;
+}
+
+html.dark [data-evie-galaxy-peak-label="true"] {
+  color: #8fd0f6;
+}
+
+[data-evie-galaxy-track] {
+  border-radius: 5px;
+  background-color: #eceef2;
+}
+
+html.dark [data-evie-galaxy-track] {
+  background-color: #262626;
+}
+
+[data-evie-galaxy-word="out"] {
+  display: inline-block;
+  animation: evieGalaxyWordOut 190ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+[data-evie-galaxy-char="in"] {
+  display: inline-block;
+  opacity: 0;
+  animation: evieGalaxyCharIn 215ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes evieGalaxyWordOut {
+  from {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes evieGalaxyCharIn {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-evie-galaxy-word="out"] {
+    animation: none;
+    opacity: 0;
+  }
+  [data-evie-galaxy-char="in"] {
+    animation: none;
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   Composer Pure-Icon Dual-Arc Usage Quota Ring (zero % text underneath)
+   ========================================================================== */
+
+[data-weft-composer-quota="true"] {
+  --lg-ring-track: color-mix(in srgb, var(--foreground) 13%, transparent);
+  --lg-ok: #16b84b;
+  --lg-warn: #d9820b;
+  --lg-err: #e03e3e;
+}
+
+html.dark [data-weft-composer-quota="true"] {
+  --lg-ring-track: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --lg-ok: #22e55b;
+  --lg-warn: #f5a623;
+  --lg-err: #ff5c5c;
+}
+
+[data-weft-composer-quota="true"] [data-weft-lg="ring-wrap"] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+[data-weft-composer-quota="true"] [data-weft-lg="ring-svg"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+[data-weft-composer-quota="true"] [data-weft-lg="ring-track"] {
+  fill: none;
+  stroke: var(--lg-ring-track);
+  stroke-width: 2.9;
+  stroke-linecap: round;
+}
+
+[data-weft-composer-quota="true"] [data-weft-lg="ring-arc"] {
+  fill: none;
+  stroke-width: 2.9;
+  stroke-linecap: round;
+  transition:
+    stroke-dasharray 320ms var(--weft-ease-out),
+    stroke-dashoffset 320ms var(--weft-ease-out);
+}
+
+[data-weft-composer-quota="true"] [data-weft-lg="ring-core"] {
+  position: relative;
+  z-index: 1;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+
+/* Hide the footer divider when inline resting controls take over (footer slot is empty). */
+[data-chat-composer-footer-controls="true"]:empty + [data-composer-footer-divider="true"] {
   display: none;
 }

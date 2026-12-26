@@ -148,13 +148,31 @@ function ringToneVar(tone: WeftUsageTone): string {
   return "var(--lg-ok)";
 }
 
-function QuotaSplitRing({ card }: { readonly card: WeftAgentUsageCard }) {
+export function QuotaSplitRing({
+  card,
+  size = 34,
+}: {
+  readonly card: WeftAgentUsageCard;
+  readonly size?: number;
+}) {
   const hasDual = card.shortWindow !== null && card.longWindow !== null;
   const single = card.longWindow ?? card.primary;
+  const compact = size <= 24;
 
   return (
-    <span data-weft-lg="ring-wrap" aria-hidden>
-      <svg data-weft-lg="ring-svg" viewBox="0 0 36 36" width="34" height="34">
+    <span
+      data-weft-lg="ring-wrap"
+      data-ring-compact={compact ? "true" : undefined}
+      style={{ width: size, height: size }}
+      aria-hidden
+    >
+      <svg
+        data-weft-lg="ring-svg"
+        viewBox="0 0 36 36"
+        width={size}
+        height={size}
+        style={{ width: size, height: size }}
+      >
         {hasDual ? (
           <>
             <path d={TOP_SHORT_ARC} data-weft-lg="ring-track" pathLength={100} />
@@ -209,6 +227,7 @@ function QuotaSplitRing({ card }: { readonly card: WeftAgentUsageCard }) {
           accentColor={card.accentColor}
           size="compact"
           showBadge={false}
+          {...(compact ? { iconClassName: "size-[11px]" } : {})}
         />
       </span>
     </span>
@@ -240,7 +259,7 @@ function UsageBar({
       <span
         data-weft-lg="tube-fill"
         style={{
-          width: window.remainingPercent > 0 ? `max(${window.remainingPercent}%, 5px)` : "0%",
+          transform: `scaleX(${window.remainingPercent > 0 ? Math.max(window.remainingPercent / 100, 0.03) : 0})`,
         }}
       />
       {window.timeLeftPercent !== null ? (
@@ -413,6 +432,8 @@ type WeftUsageLimitsProps = Omit<ThreadDetailsUsageInput, "contextWindow"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd?: string | null | undefined;
   readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+  readonly dailyUsage?: ReadonlyArray<DailyTotals> | undefined;
+  readonly nowMinute?: string | undefined;
 };
 
 type ResolvedWeftUsageLimitsProps = Omit<WeftUsageLimitsProps, "providers"> & {
@@ -425,6 +446,7 @@ function WeftUsageLimitsContent({
   model,
   providers,
   sources,
+  dailyUsage: explicitDailyUsage,
   now,
   todayKey,
 }: ResolvedWeftUsageLimitsProps & { readonly now: number; readonly todayKey: string }) {
@@ -455,7 +477,8 @@ function WeftUsageLimitsContent({
   const envFilter = getSingleEnvFilter(environmentId);
   const usage = useUsage(heatmapWindow, envFilter);
   const mergedUsage = usage.shown?.merged ?? usage.merged;
-  const shownWindow = usage.shown?.window ?? heatmapWindow;
+  const dailyTotals = explicitDailyUsage ?? mergedUsage.daily;
+  const shownWindow = explicitDailyUsage ? heatmapWindow : (usage.shown?.window ?? heatmapWindow);
   const heatmapDays = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
 
   // Selected provider tab, scoped to the current thread's agent so switching threads re-focuses it.
@@ -472,7 +495,7 @@ function WeftUsageLimitsContent({
 
   const activeProviderTotals = computeProviderWindowTotals(
     heatmapDays,
-    mergedUsage.daily,
+    dailyTotals,
     activeCard.usageProvider ?? null,
   );
 
@@ -682,7 +705,7 @@ function WeftUsageLimitsContent({
 
         <UsageHeatmapCard
           heatmapDays={heatmapDays}
-          daily={mergedUsage.daily}
+          daily={dailyTotals}
           activeCard={activeCard}
           locale={locale}
         />
@@ -703,8 +726,11 @@ export function WeftUsageLimitsSection({
   model,
   providers: explicitProviders,
   sources,
+  dailyUsage,
+  nowMinute: explicitNowMinute,
 }: WeftUsageLimitsProps) {
-  const nowMinute = useNowMinute();
+  const liveNowMinute = useNowMinute();
+  const nowMinute = explicitNowMinute ?? liveNowMinute;
   const now = Date.parse(`${nowMinute}:00Z`);
   const todayKey = nowMinute.slice(0, 10);
   const environmentProviders =
@@ -738,6 +764,7 @@ export function WeftUsageLimitsSection({
       model={model}
       providers={providers}
       sources={sources}
+      dailyUsage={dailyUsage}
       now={now}
       todayKey={todayKey}
     />

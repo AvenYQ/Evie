@@ -6,9 +6,9 @@ import ChatMarkdown from "../components/ChatMarkdown";
 import { act, fakeTimers, render } from "../../test/render";
 import { createMarkdownStream, createRevealer } from "./streamingTextReveal";
 
-function finishBlurAnimations(container: ParentNode) {
+function finishRevealAnimations(container: ParentNode) {
   for (const span of container.querySelectorAll<HTMLSpanElement>(".dsr_tk")) {
-    span.dispatchEvent(new AnimationEvent("animationend", { animationName: "dsrBlur" }));
+    span.dispatchEvent(new AnimationEvent("animationend", { animationName: "dsrFade" }));
   }
 }
 
@@ -22,7 +22,7 @@ async function advanceFrames(ms: number, stepMs = 16) {
 }
 
 describe("createRevealer and createMarkdownStream", () => {
-  it("wraps non-whitespace chars in .dsr_tk spans with staggered negative delays and unwraps on dsrBlur end", async () => {
+  it("wraps non-whitespace chars in .dsr_tk spans with staggered negative delays and unwraps on dsrFade end", async () => {
     using _timers = fakeTimers();
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -37,7 +37,7 @@ describe("createRevealer and createMarkdownStream", () => {
     try {
       revealer.push("Hi there");
       revealer.end();
-      await advanceFrames(1200);
+      await advanceFrames(450);
 
       const spans = [...host.querySelectorAll<HTMLSpanElement>(".dsr_tk")];
       expect(spans.map((span) => span.textContent).join("")).toBe("Hithere");
@@ -47,7 +47,7 @@ describe("createRevealer and createMarkdownStream", () => {
       }
       expect(frames.at(-1)?.done).toBe(false);
 
-      finishBlurAnimations(host);
+      finishRevealAnimations(host);
       await advanceFrames(32);
 
       expect(host.querySelectorAll(".dsr_tk")).toHaveLength(0);
@@ -80,7 +80,7 @@ describe("createRevealer and createMarkdownStream", () => {
       );
       revealer.end();
       await advanceFrames(3500);
-      finishBlurAnimations(host);
+      finishRevealAnimations(host);
       await advanceFrames(32);
 
       const heading = host.querySelector("h2");
@@ -117,7 +117,7 @@ describe("createRevealer and createMarkdownStream", () => {
 
       revealer.push("new!");
       revealer.end();
-      await advanceFrames(1000);
+      await advanceFrames(350);
 
       const spans = [...host.querySelectorAll<HTMLSpanElement>(".dsr_tk")];
       expect(spans.map((span) => span.textContent).join("")).toBe("new!");
@@ -130,7 +130,7 @@ describe("createRevealer and createMarkdownStream", () => {
 });
 
 describe("ChatMarkdown characterReveal integration", () => {
-  it("applies exact dsrFade 680ms + dsrBlur 860ms animations without transform", async () => {
+  it("applies exact dsrFade 440ms + dsrBlur 260ms animations without transform and binds CJK closing punctuation", async () => {
     using _timers = fakeTimers();
     await using screen = await render(
       <ChatMarkdown
@@ -145,7 +145,7 @@ describe("ChatMarkdown characterReveal integration", () => {
     await screen.rerender(
       <ChatMarkdown
         cwd="/tmp/project"
-        text="Blur"
+        text="好的，开始。"
         isStreaming
         streamingId="css-anim-check"
         characterReveal
@@ -153,11 +153,12 @@ describe("ChatMarkdown characterReveal integration", () => {
     );
     await advanceFrames(400);
 
-    const span = screen.container.querySelector<HTMLSpanElement>(".dsr_tk");
-    expect(span).not.toBeNull();
-    const style = getComputedStyle(span!);
+    const spans = [...screen.container.querySelectorAll<HTMLSpanElement>(".dsr_tk")];
+    expect(spans.length).toBeGreaterThan(0);
+    expect(spans.map((node) => node.textContent)).toEqual(["好", "的，", "开", "始。"]);
+    const style = getComputedStyle(spans[0]!);
     expect(style.animationName).toBe("dsrFade, dsrBlur");
-    expect(style.animationDuration).toBe("0.68s, 0.86s");
+    expect(style.animationDuration).toBe("0.44s, 0.26s");
     expect(style.transform).toBe("none");
   });
 
@@ -297,7 +298,7 @@ describe("ChatMarkdown characterReveal integration", () => {
       />,
     );
     await advanceFrames(2500);
-    finishBlurAnimations(screen.container);
+    finishRevealAnimations(screen.container);
     await advanceFrames(64);
 
     // Code block and table stay rendered as formal Markdown elements during streaming.
@@ -314,7 +315,7 @@ describe("ChatMarkdown characterReveal integration", () => {
       />,
     );
     await advanceFrames(2500);
-    finishBlurAnimations(screen.container);
+    finishRevealAnimations(screen.container);
     await advanceFrames(64);
 
     expect(screen.container.querySelector("[data-evie-reveal-block]")).toBeNull();

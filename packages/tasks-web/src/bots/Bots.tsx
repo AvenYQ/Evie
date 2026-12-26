@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
@@ -576,16 +577,38 @@ interface PlacedBotEntry {
   readonly bot: Bot;
 }
 
-/**
- * Grok-Bot-inspired Evie Bots sidebar section:
- * - Centered, prominent Pinned Bots showcase stage (single centered hero or spread symmetrical grid)
- * - Collapsible custom Bot groups with smooth CSS grid-row transitions
- * - Dual-engine animated `<BotAvatar>` in both expanded sidebar and collapsed icon-rail strip
- */
+export const BOTS_MAX_HEIGHT_STORAGE_KEY = "evie:sidebar:bots-max-height";
+const DEFAULT_BOTS_MAX_HEIGHT_PX = 224;
+const MIN_BOTS_MAX_HEIGHT_PX = 104;
+const MAX_BOTS_MAX_HEIGHT_PX = 460;
+const DEFAULT_VISIBLE_UNGROUPED_BOTS = 4;
+
+function clampBotsMaxHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_BOTS_MAX_HEIGHT_PX;
+  return Math.max(MIN_BOTS_MAX_HEIGHT_PX, Math.min(MAX_BOTS_MAX_HEIGHT_PX, Math.round(height)));
+}
+
+function isBotPriorityVisible(bot: Bot, active: boolean): boolean {
+  return (
+    active ||
+    isActiveBotTaskRunStatus(bot.latestTaskRun?.status) ||
+    (bot.activeTaskRunThreadIds?.length ?? 0) > 0 ||
+    (bot.activeSubagentThreadIds?.length ?? 0) > 0 ||
+    bot.notStartedTask != null ||
+    (bot.openTaskCount ?? 0) > 0
+  );
+}
+
+/** Evie Bots sidebar section with pinned stage, custom groups, bounded scroll pane, and resizer. */
 export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectionList> }) {
   const gt = useGT();
   const isZh = useIsZhLocale();
   const [order] = useBotOrder();
+  const [storedMaxHeight, setStoredMaxHeight] = useLocalStorage(
+    BOTS_MAX_HEIGHT_STORAGE_KEY,
+    DEFAULT_BOTS_MAX_HEIGHT_PX,
+    Schema.Number,
+  );
   const organization = useBotOrganization();
   const compact = useSidebarCompact();
   const shown = orderBots(useShownBots(lists), order);
@@ -629,6 +652,14 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     readonly pendingBotKey: string | null;
   } | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
+  const [showAllUngrouped, setShowAllUngrouped] = useState(false);
+  const [dragMaxHeight, setDragMaxHeight] = useState<number | null>(null);
+  const [scrollState, setScrollState] = useState<{
+    readonly overflows: boolean;
+    readonly showBottomFade: boolean;
+  }>({ overflows: false, showBottomFade: false });
+  const scrollPaneRef = useRef<HTMLDivElement | null>(null);
+  const effectiveMaxHeight = clampBotsMaxHeight(dragMaxHeight ?? storedMaxHeight);
 
   const chatKeys = lists
     .flatMap(({ environmentId, bots }) =>
@@ -643,6 +674,101 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       partitionBots(shown, (entry) => botOrderKey(entry.environmentId, entry.bot), organization),
     [shown, organization],
   );
+
+  const visibleUngrouped = useMemo(() => {
+    const entries = partitioned.ungrouped;
+    if (showAllUngrouped || entries.length <= DEFAULT_VISIBLE_UNGROUPED_BOTS) {
+      return entries;
+    }
+    const kept = new Set<string>();
+    for (const entry of entries) {
+      if (isBotPriorityVisible(entry.bot, isActive(entry.environmentId, entry.bot))) {
+        kept.add(botOrderKey(entry.environmentId, entry.bot));
+      }
+    }
+    for (const entry of entries) {
+      if (kept.size >= DEFAULT_VISIBLE_UNGROUPED_BOTS) break;
+      kept.add(botOrderKey(entry.environmentId, entry.bot));
+    }
+    return entries.filter((entry) => kept.has(botOrderKey(entry.environmentId, entry.bot)));
+  }, [partitioned.ungrouped, showAllUngrouped, isActive]);
+
+  const visibleUngroupedKeys = useMemo(
+    () => new Set(visibleUngrouped.map((entry) => botOrderKey(entry.environmentId, entry.bot))),
+    [visibleUngrouped],
+  );
+
+  const hiddenUngroupedCount = Math.max(0, partitioned.ungrouped.length - visibleUngrouped.length);
+  const canCollapseUngrouped =
+    showAllUngrouped && partitioned.ungrouped.length > DEFAULT_VISIBLE_UNGROUPED_BOTS;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks independent scroll overflow & bottom fade mask on the bounded Bots pane
+  useEffect(() => {
+    const pane = scrollPaneRef.current;
+    if (!pane || !open || compact) {
+      setScrollState((prev) =>
+        prev.overflows || prev.showBottomFade ? { overflows: false, showBottomFade: false } : prev,
+      );
+      return;
+    }
+    const measure = () => {
+      const overflows = pane.scrollHeight > pane.clientHeight + 2;
+      const showBottomFade =
+        overflows && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 4;
+      setScrollState((prev) =>
+        prev.overflows === overflows && prev.showBottomFade === showBottomFade
+          ? prev
+          : { overflows, showBottomFade },
+      );
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(pane);
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(measure) : null;
+    mo?.observe(pane, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    pane.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      ro?.disconnect();
+      mo?.disconnect();
+      pane.removeEventListener("scroll", measure);
+    };
+  }, [open, compact]);
+
+  const showResizer =
+    open &&
+    (shown.length > 0 || sidebarRooms.length > 0) &&
+    (scrollState.overflows ||
+      effectiveMaxHeight !== DEFAULT_BOTS_MAX_HEIGHT_PX ||
+      shown.length + sidebarRooms.length > DEFAULT_VISIBLE_UNGROUPED_BOTS);
+
+  const handleResizerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const startY = event.clientY;
+    const startHeight = effectiveMaxHeight;
+    let latestHeight = startHeight;
+    const onMove = (moveEvent: PointerEvent) => {
+      latestHeight = clampBotsMaxHeight(startHeight + (moveEvent.clientY - startY));
+      setDragMaxHeight(latestHeight);
+    };
+    const onEnd = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onEnd);
+      handle.removeEventListener("pointercancel", onEnd);
+      setDragMaxHeight(null);
+      setStoredMaxHeight(latestHeight);
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onEnd);
+    handle.addEventListener("pointercancel", onEnd);
+  };
 
   const create = () => {
     if (canWrite) void navigate(botPage(createOn));
@@ -742,6 +868,30 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     );
   }
 
+  const visibleDeviceEnvs = useMemo(() => {
+    if (showAllUngrouped) return nonEmptyDeviceEnvs;
+    return nonEmptyDeviceEnvs.filter((environmentId) => {
+      if (sidebarRooms.some((entry) => entry.environmentId === environmentId)) return true;
+      const deviceEntries = shown.filter((entry) => entry.environmentId === environmentId);
+      const devicePartitioned = partitionBots(
+        deviceEntries,
+        (entry) => botOrderKey(entry.environmentId, entry.bot),
+        organization,
+      );
+      if (devicePartitioned.pinned.length > 0 || devicePartitioned.groups.length > 0) return true;
+      return devicePartitioned.ungrouped.some((entry) =>
+        visibleUngroupedKeys.has(botOrderKey(entry.environmentId, entry.bot)),
+      );
+    });
+  }, [
+    nonEmptyDeviceEnvs,
+    organization,
+    shown,
+    showAllUngrouped,
+    sidebarRooms,
+    visibleUngroupedKeys,
+  ]);
+
   const multiActiveDevices = nonEmptyDeviceEnvs.length >= 2;
   const soleActiveDeviceEnvId =
     lists.length > 1 && nonEmptyDeviceEnvs.length === 1 ? nonEmptyDeviceEnvs[0]! : null;
@@ -759,10 +909,15 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       (entry) => botOrderKey(entry.environmentId, entry.bot),
       organization,
     );
+    const deviceVisibleUngrouped = showAllUngrouped
+      ? devicePartitioned.ungrouped
+      : devicePartitioned.ungrouped.filter((entry) =>
+          visibleUngroupedKeys.has(botOrderKey(entry.environmentId, entry.bot)),
+        );
     const hasDeviceBody =
       deviceRooms.length > 0 ||
       devicePartitioned.groups.length > 0 ||
-      devicePartitioned.ungrouped.length > 0;
+      deviceVisibleUngrouped.length > 0;
 
     return (
       <div className="flex flex-col gap-1">
@@ -780,7 +935,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
         ) : null}
 
         {devicePartitioned.pinned.length > 0 && hasDeviceBody ? (
-          <div aria-hidden className="mx-3 h-px bg-sidebar-border/50" />
+          <div aria-hidden className="mx-3 h-px shrink-0 bg-sidebar-border/50" />
         ) : null}
 
         {devicePartitioned.groups.map(({ group, items }) => (
@@ -798,7 +953,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           />
         ))}
 
-        {deviceRooms.length > 0 || devicePartitioned.ungrouped.length > 0 ? (
+        {deviceRooms.length > 0 || deviceVisibleUngrouped.length > 0 ? (
           <ul data-testid="sidebar-bot-rooms-and-list" className="flex flex-col gap-0.5">
             {deviceRooms.map((entry) => (
               <SidebarBotRoomRow
@@ -813,7 +968,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
                 onArchive={() => archiveRoom(entry)}
               />
             ))}
-            {devicePartitioned.ungrouped.map(({ environmentId, bot }) => (
+            {deviceVisibleUngrouped.map(({ environmentId, bot }) => (
               <BotRow
                 key={botOrderKey(environmentId, bot)}
                 environmentId={environmentId}
@@ -940,11 +1095,21 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
 
       {hasKnownBots ? (
         <BotsDisclosureBody open={open}>
-          <div className="flex flex-col gap-1 pt-0.5">
+          <div
+            ref={scrollPaneRef}
+            data-testid="sidebar-bots-scroll-pane"
+            data-bots-overflow={scrollState.overflows ? "true" : "false"}
+            style={{ maxHeight: `${effectiveMaxHeight}px` }}
+            className={cn(
+              "flex flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-y-contain pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+              scrollState.showBottomFade &&
+                "pb-3 [mask-image:linear-gradient(to_bottom,#000_calc(100%-14px),transparent_100%)]",
+            )}
+          >
             {creatingGroup !== null ? (
               <div
                 data-testid="sidebar-bots-create-group-row"
-                className="flex items-center gap-1.5 rounded-lg bg-sidebar-row-hover/60 px-2 py-1.5 ring-1 ring-inset ring-sidebar-border/70"
+                className="flex shrink-0 items-center gap-1.5 rounded-lg bg-sidebar-row-hover/60 px-2 py-1.5 ring-1 ring-inset ring-sidebar-border/70"
               >
                 <FolderIcon
                   aria-hidden
@@ -974,7 +1139,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             ) : null}
 
             {multiActiveDevices
-              ? nonEmptyDeviceEnvs.map((envId, idx) => (
+              ? visibleDeviceEnvs.map((envId, idx) => (
                   <BotsDeviceSubSection key={envId} environmentId={envId} isFirst={idx === 0}>
                     {renderDeviceContent(
                       shown.filter((entry) => entry.environmentId === envId),
@@ -983,6 +1148,29 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
                   </BotsDeviceSubSection>
                 ))
               : renderDeviceContent(shown, sidebarRooms)}
+
+            {hiddenUngroupedCount > 0 || canCollapseUngrouped ? (
+              <button
+                type="button"
+                data-testid="sidebar-bots-show-more"
+                onClick={() => setShowAllUngrouped((current) => !current)}
+                className="flex h-7 w-full shrink-0 cursor-pointer items-center justify-between rounded-(--control-radius) px-(--sidebar-row-content-inset) text-[12px] text-sidebar-muted-foreground outline-none transition-colors duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <span className="truncate tabular-nums">
+                  {hiddenUngroupedCount > 0
+                    ? gt`Show ${{ count: hiddenUngroupedCount }} more bots`
+                    : gt`Show fewer bots`}
+                </span>
+                <ChevronDownIcon
+                  aria-hidden
+                  strokeWidth={2}
+                  className={cn(
+                    "size-3 shrink-0 opacity-70 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                    canCollapseUngrouped && "rotate-180",
+                  )}
+                />
+              </button>
+            ) : null}
 
             {shown.length === 0 &&
             sidebarRooms.length === 0 &&
@@ -993,6 +1181,53 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             ) : null}
           </div>
         </BotsDisclosureBody>
+      ) : null}
+
+      {showResizer ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={gt`Resize bots list`}
+                aria-valuemin={MIN_BOTS_MAX_HEIGHT_PX}
+                aria-valuemax={MAX_BOTS_MAX_HEIGHT_PX}
+                aria-valuenow={effectiveMaxHeight}
+                tabIndex={0}
+                data-testid="sidebar-bots-resizer"
+                data-resizing={dragMaxHeight !== null ? "true" : undefined}
+                onPointerDown={handleResizerPointerDown}
+                onDoubleClick={() => {
+                  setDragMaxHeight(null);
+                  setStoredMaxHeight(DEFAULT_BOTS_MAX_HEIGHT_PX);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setStoredMaxHeight(clampBotsMaxHeight(effectiveMaxHeight - 24));
+                  } else if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setStoredMaxHeight(clampBotsMaxHeight(effectiveMaxHeight + 24));
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    setStoredMaxHeight(DEFAULT_BOTS_MAX_HEIGHT_PX);
+                  }
+                }}
+                className="group/bots-resizer relative -mb-1 flex h-2.5 w-full cursor-ns-resize touch-none items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "h-[3px] w-7 rounded-full bg-sidebar-border/80 transition-[width,background-color,opacity] duration-150 ease-out group-hover/bots-resizer:w-10 group-hover/bots-resizer:bg-sidebar-muted-foreground/70",
+                dragMaxHeight !== null && "w-11 bg-ring",
+              )}
+            />
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{gt`Drag to resize · Double-click to reset`}</TooltipPopup>
+        </Tooltip>
       ) : null}
     </div>
   );
@@ -1177,21 +1412,21 @@ function PinnedBotsStage(props: {
   readonly onStartCreateGroup: (botKey: string) => void;
 }) {
   const count = props.entries.length;
-  const avatarSize = count === 1 ? 74 : count === 2 ? 58 : 48;
+  const avatarSize = count === 1 ? 48 : count === 2 ? 42 : 36;
   const tileWidthClass =
     count === 1
-      ? "w-[152px] px-3 py-2.5"
+      ? "w-[128px] px-2.5 py-1.5"
       : count === 2
-        ? "w-[104px] px-2 py-2"
-        : "w-[74px] px-1.5 py-2";
+        ? "w-[92px] px-1.5 py-1.5"
+        : "w-[68px] px-1 py-1.5";
 
   return (
     <div
       data-testid="sidebar-bots-pinned-stage"
       data-pinned-count={count}
       className={cn(
-        "flex flex-wrap items-start justify-center px-1.5 py-1.5",
-        count === 1 ? "gap-0" : count === 2 ? "gap-2" : "gap-1.5",
+        "flex flex-wrap items-start justify-center px-1.5 py-1",
+        count === 1 ? "gap-0" : count === 2 ? "gap-1.5" : "gap-1",
       )}
     >
       {props.entries.map(({ environmentId, bot }) => (
@@ -1306,8 +1541,8 @@ function PinnedBotTile(props: {
               <span
                 dir={textDirection(props.bot.agent.name)}
                 className={cn(
-                  "mt-1.5 max-w-full truncate leading-tight transition-colors",
-                  props.isHero ? "text-sm font-medium" : "text-xs font-medium",
+                  "mt-1 max-w-full truncate leading-tight transition-colors",
+                  props.isHero ? "text-[13px] font-medium" : "text-xs font-medium",
                   props.active
                     ? "text-foreground"
                     : "text-foreground/85 group-hover/pinned-bot:text-foreground",
@@ -1323,8 +1558,8 @@ function PinnedBotTile(props: {
         <span
           dir={textDirection(props.bot.agent.name)}
           className={cn(
-            "mt-1.5 max-w-full truncate leading-tight transition-colors",
-            props.isHero ? "text-sm font-medium" : "text-xs font-medium",
+            "mt-1 max-w-full truncate leading-tight transition-colors",
+            props.isHero ? "text-[13px] font-medium" : "text-xs font-medium",
             props.active
               ? "text-foreground"
               : "text-foreground/85 group-hover/pinned-bot:text-foreground",

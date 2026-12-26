@@ -16,6 +16,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { useQuietThreadShell } from "../state/entities";
 import { makeThreadFixture } from "../test-fixtures";
 import {
+  BOTS_MAX_HEIGHT_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
   BotsSection,
   resetBotAvatarProximityForTests,
@@ -157,7 +158,8 @@ describe("Evie Grok-Bot sidebar section", () => {
     const heroAvatar = pinnedTile.element().querySelector<HTMLElement>("[data-evie-bot-avatar]");
     expect(heroAvatar).not.toBeNull();
     expect(heroAvatar?.dataset.avatarEngine).toBe("openbot-fluffy");
-    expect(Number.parseInt(heroAvatar?.style.width ?? "0", 10)).toBeGreaterThanOrEqual(70);
+    expect(Number.parseInt(heroAvatar?.style.width ?? "0", 10)).toBeGreaterThanOrEqual(44);
+    expect(Number.parseInt(heroAvatar?.style.width ?? "0", 10)).toBeLessThanOrEqual(52);
 
     // Grouped bot renders inside its custom collapsible group with a smaller row avatar.
     const groupBlock = screen.getByTestId("sidebar-bot-group");
@@ -902,5 +904,97 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(
       rowDone.querySelector('[data-testid="sidebar-row-status"]')?.getAttribute("data-status"),
     ).toBe("done");
+  });
+
+  it("caps multi-device vertical bots with smart active priority, independent scroll overflow, and resizable height persistence", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      resetBotAvatarProximityForTests();
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      window.localStorage.removeItem(BOTS_MAX_HEIGHT_STORAGE_KEY);
+      setSidebarCompactForTests(false);
+      resetBotOrganizationCacheForTests();
+    });
+    await page.viewport(1280, 800);
+    setSidebarCompactForTests(false);
+
+    const localEnv = EnvironmentId.make("local");
+    const miniEnv = EnvironmentId.make("mac-mini");
+    const localBots = Array.from({ length: 4 }, (_, index) =>
+      makeBot({
+        id: `bot:local-${index}`,
+        name: `本机助手 ${index + 1}`,
+        threadId: `thread-local-${index}`,
+        projectId: "proj-alpha",
+      }),
+    );
+    const miniBots = Array.from({ length: 4 }, (_, index) =>
+      makeBot({
+        id: `bot:mini-${index}`,
+        name: `Mini 助手 ${index + 1}`,
+        threadId: `thread-mini-${index}`,
+        projectId: "proj-beta",
+        // Put a running bot at the tail of the second machine to verify priority visibility!
+        ...(index === 3 ? { latestTaskRunStatus: "running" as const } : {}),
+      }),
+    );
+
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({ pinnedKeys: [], groups: [] }),
+    );
+    resetBotOrganizationCacheForTests();
+
+    await using screen = await render(
+      <div style={{ width: 256 }}>
+        <SidebarProvider>
+          <TooltipProvider>
+            <BotsSection
+              lists={[
+                { environmentId: localEnv, bots: localBots, loaded: true },
+                { environmentId: miniEnv, bots: miniBots, loaded: true },
+              ]}
+            />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+      { router: "/" },
+    );
+
+    // 1. Default smart cap shows 4 bots (including the running bot from the 2nd machine) + show-more button.
+    const initialRows = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-bot-row"]'),
+    );
+    expect(initialRows).toHaveLength(4);
+    expect(initialRows.some((el) => el.dataset.botId === "bot:mini-3")).toBe(true);
+
+    const showMoreBtn = screen.getByTestId("sidebar-bots-show-more");
+    await expect.element(showMoreBtn).toBeVisible();
+
+    // 2. Expanding reveals all 8 vertical bots inside the bounded scroll pane without unbounded growth.
+    await act(() => {
+      (showMoreBtn.element() as HTMLButtonElement).click();
+    });
+    const expandedRows = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-bot-row"]'),
+    );
+    expect(expandedRows).toHaveLength(8);
+
+    const scrollPane = screen.getByTestId("sidebar-bots-scroll-pane").element() as HTMLElement;
+    expect(scrollPane.style.maxHeight).toBe("224px");
+    expect(scrollPane.getBoundingClientRect().height).toBeLessThanOrEqual(226);
+
+    // 3. Resizer handle adjusts maxHeight via keyboard and double-click resets back to default 224px.
+    const resizer = screen.getByTestId("sidebar-bots-resizer").element() as HTMLElement;
+    await act(() => {
+      resizer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(scrollPane.style.maxHeight).toBe("248px");
+    expect(window.localStorage.getItem(BOTS_MAX_HEIGHT_STORAGE_KEY)).toBe("248");
+
+    await act(() => {
+      resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(scrollPane.style.maxHeight).toBe("224px");
   });
 });

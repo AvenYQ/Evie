@@ -867,7 +867,7 @@ export function ComposerAttachButton({
 }) {
   const gt = useGT();
   // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
-  const icon = <PaperclipIcon className="translate-y-px" />;
+  const icon = <PaperclipIcon className="size-[15px] translate-y-px" />;
   if (onPickFolder === undefined && onAddSecret === undefined) {
     return (
       <SharedTooltipTrigger
@@ -875,7 +875,7 @@ export function ComposerAttachButton({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon-sm-pill"
             onPointerDown={(event) => event.preventDefault()}
             onClick={onOpenPicker}
             aria-label={gt`Attach files`}
@@ -902,7 +902,7 @@ export function ComposerAttachButton({
       <SharedTooltipTrigger
         render={
           <MenuTrigger
-            render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} />}
+            render={<Button type="button" variant="ghost" size="icon-sm-pill" aria-label={label} />}
           />
         }
         label={label}

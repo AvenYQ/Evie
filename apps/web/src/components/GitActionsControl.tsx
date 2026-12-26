@@ -1867,7 +1867,7 @@ function CheckoutGitActionsControl({
             }
           >
             <FileDiffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-            <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span className="flex min-w-0 flex-1 items-baseline gap-1">
               <span className="shrink-0">
                 <T>Changes</T>
               </span>
@@ -1876,7 +1876,7 @@ function CheckoutGitActionsControl({
                   render={
                     <span
                       dir="ltr"
-                      className="pointer-events-auto min-w-0 truncate font-normal text-muted-foreground"
+                      className="pointer-events-auto min-w-0 truncate text-xs font-normal text-muted-foreground"
                     />
                   }
                   label={<bdi dir="ltr">{changesBaseLabel}</bdi>}

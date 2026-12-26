@@ -139,7 +139,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       render={
         <Button
           type="button"
-          size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+          size={props.size === "compact" ? "icon-xs-pill" : "icon-sm-pill"}
           variant="ghost"
           aria-label={label}
           aria-busy={!idle && !recording ? true : undefined}
@@ -162,7 +162,13 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? (
+        <MicIcon className="size-[15px]" />
+      ) : recording ? (
+        <StopGlyph />
+      ) : (
+        <Spinner aria-hidden size="sm" />
+      )}
     </SharedTooltipTrigger>
   );
 }
