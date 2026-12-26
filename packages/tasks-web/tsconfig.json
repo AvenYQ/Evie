@@ -2,6 +2,7 @@
   "extends": "../../apps/web/tsconfig.json",
   "compilerOptions": {
     "composite": false,
+    "lib": ["ES2024", "ESNext.Disposable", "DOM", "DOM.Iterable"],
     "types": ["node", "vite/client"],
     "paths": {
       "~/*": ["../../apps/web/src/*"],
