@@ -25,6 +25,7 @@ import {
   type BotRoomSummary,
   type BotRoomUpdateInput,
 } from "@t3tools/tasks-contracts/v1";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -69,6 +70,7 @@ const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const HARD_MAX_CHAIN_TURNS = 20;
 const DEFAULT_MAX_CHAIN_TURNS = 8;
 const MAX_FANOUT_CONCURRENCY = 4;
+const BOT_ROOM_VOICE_TIMEOUT_MS = 180_000;
 const CONTEXT_FILE_BUDGET_BYTES = 4_000;
 const CONTEXT_DIGEST_MAX_CHARS = 8_000;
 const ROOM_HISTORY_WINDOW = 60;
@@ -749,16 +751,20 @@ const make = Effect.gen(function* () {
     const slot = getSlot(input.roomId);
     if (slot.generation !== input.generation) {
       return {
+        botName: input.bot.agent.name,
         spoke: false,
         passed: false,
+        errorMessage: null as string | null,
         mentionedBotIds: [] as TaskAgentId[],
         budgetExceeded: false,
       };
     }
     if (Option.isNone(voiceOpt)) {
       return {
+        botName: input.bot.agent.name,
         spoke: false,
         passed: true,
+        errorMessage: null as string | null,
         mentionedBotIds: [] as TaskAgentId[],
         budgetExceeded: false,
       };
@@ -801,22 +807,37 @@ const make = Effect.gen(function* () {
         .filter(Boolean)
         .join("\n");
 
-      const spoken = yield* voiceOpt.value
+      const speakResult = yield* voiceOpt.value
         .speak({
           bot: input.bot,
           systemPrompt,
           userPrompt,
-          timeoutMs: 25_000,
+          timeoutMs: BOT_ROOM_VOICE_TIMEOUT_MS,
         })
-        .pipe(Effect.orElseSucceed(() => null));
+        .pipe(Effect.result);
 
       if (slot.generation !== input.generation) {
         return {
+          botName: input.bot.agent.name,
           spoke: false,
           passed: false,
+          errorMessage: null as string | null,
           mentionedBotIds: [] as TaskAgentId[],
           budgetExceeded: false,
         };
+      }
+
+      const spoken = speakResult._tag === "Success" ? speakResult.success : null;
+      const errorMessage = speakResult._tag === "Failure" ? speakResult.failure.message : null;
+      if (speakResult._tag === "Failure") {
+        yield* Effect.logWarning("BotRoomService.runBotTurn voice call failed", {
+          roomId: input.roomId,
+          botId: input.bot.agent.id,
+          botName: input.bot.agent.name,
+          phase: input.phase,
+          code: speakResult.failure.code,
+          error: speakResult.failure.message,
+        });
       }
 
       // Every LLM call (including passes / errors) counts toward budget so passes never spin free.
@@ -824,18 +845,34 @@ const make = Effect.gen(function* () {
       const budgetExceeded = spend.budgetUsd !== null && spend.spentUsd >= spend.budgetUsd;
 
       if (!spoken) {
-        return { spoke: false, passed: true, mentionedBotIds: [] as TaskAgentId[], budgetExceeded };
+        return {
+          botName: input.bot.agent.name,
+          spoke: false,
+          passed: errorMessage === null,
+          errorMessage,
+          mentionedBotIds: [] as TaskAgentId[],
+          budgetExceeded,
+        };
       }
 
       const parsed = parseBotRoomReply(spoken.text);
       if (parsed.passed) {
-        return { spoke: false, passed: true, mentionedBotIds: [] as TaskAgentId[], budgetExceeded };
+        return {
+          botName: input.bot.agent.name,
+          spoke: false,
+          passed: true,
+          errorMessage: null as string | null,
+          mentionedBotIds: [] as TaskAgentId[],
+          budgetExceeded,
+        };
       }
 
       if (slot.generation !== input.generation) {
         return {
+          botName: input.bot.agent.name,
           spoke: false,
           passed: false,
+          errorMessage: null as string | null,
           mentionedBotIds: [] as TaskAgentId[],
           budgetExceeded,
         };
@@ -845,8 +882,10 @@ const make = Effect.gen(function* () {
       const currentLog = yield* loadMessages(input.roomId, ROOM_HISTORY_WINDOW);
       if (slot.generation !== input.generation) {
         return {
+          botName: input.bot.agent.name,
           spoke: false,
           passed: false,
+          errorMessage: null as string | null,
           mentionedBotIds: [] as TaskAgentId[],
           budgetExceeded,
         };
@@ -860,8 +899,10 @@ const make = Effect.gen(function* () {
         );
         if (repeatedId !== null && parsed.proposals.length === 0) {
           return {
+            botName: input.bot.agent.name,
             spoke: false,
             passed: true,
+            errorMessage: null as string | null,
             mentionedBotIds: [] as TaskAgentId[],
             budgetExceeded,
           };
@@ -901,7 +942,14 @@ const make = Effect.gen(function* () {
           }).map((c) => TaskAgentId.make(c.id))
         : [];
 
-      return { spoke: true, passed: false, mentionedBotIds: mentioned, budgetExceeded };
+      return {
+        botName: input.bot.agent.name,
+        spoke: true,
+        passed: false,
+        errorMessage: null as string | null,
+        mentionedBotIds: mentioned,
+        budgetExceeded,
+      };
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
@@ -1022,6 +1070,25 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    // Surface a visible system notice whenever Bots fail/time out instead of ghosting silently.
+    const failedRound1 = fanoutResults.filter((r) => r.errorMessage !== null);
+    if (failedRound1.length > 0) {
+      const names = failedRound1.map((r) => r.botName).join("、");
+      const firstReason = failedRound1[0]!.errorMessage!;
+      yield* appendMessage({
+        roomId: input.roomId,
+        kind: "system",
+        authorBotId: null,
+        authorName: "Room",
+        authorSlug: null,
+        text:
+          distinctSpeakers.size === 0
+            ? `${names} failed to reply this round (${firstReason}). Try sending again.`
+            : `${names} could not reply this round (${firstReason}).`,
+      });
+      if (distinctSpeakers.size === 0) return;
+    }
+
     // Round 2: Serial @mention relay queue (strict turn cap & 2-consecutive-pass stop).
     const maxChain = Math.max(
       1,
@@ -1075,6 +1142,16 @@ const make = Effect.gen(function* () {
         }
         slot.queuedBotIds = [...relayQueue];
       } else {
+        if (res.errorMessage !== null) {
+          yield* appendMessage({
+            roomId: input.roomId,
+            kind: "system",
+            authorBotId: null,
+            authorName: "Room",
+            authorSlug: null,
+            text: `${res.botName} failed to reply to @mention (${res.errorMessage}).`,
+          });
+        }
         consecutivePasses += 1;
       }
     }
@@ -1357,13 +1434,27 @@ const make = Effect.gen(function* () {
       });
 
       if (existing.paused === 0) {
+        // Flip runtime active synchronously before `get({ roomId })` returns so UI starts live polling immediately.
+        slot.phase = "fanout";
+        slot.fanoutCompleted = 0;
+        slot.fanoutTotal = 0;
+        slot.chainTurns = 0;
+
         const runner = runHybridFloor({
           roomId: input.roomId,
           generation,
           ownerText: input.text,
           explicitMentionIds: input.mentionedBotIds ?? [],
         }).pipe(
-          Effect.ignoreCause,
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : Effect.logWarning("BotRoomService.runHybridFloor failed", {
+                  roomId: input.roomId,
+                  generation,
+                  cause: String(cause),
+                }),
+          ),
           Effect.ensuring(
             Effect.sync(() => {
               if (slot.generation === generation) {

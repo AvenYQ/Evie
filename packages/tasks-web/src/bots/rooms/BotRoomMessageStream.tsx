@@ -487,6 +487,18 @@ export function BotRoomMessageStream({
             })}
 
             {/* Live Multi-Bot Thinking Bubbles (GrokBot live presence inside transcript) */}
+            {rt.active && thinkingBotIds.length === 0 ? (
+              <div
+                data-testid="bot-room-waking-indicator"
+                className="flex items-center justify-center py-1"
+              >
+                <span className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-card/75 px-3 py-1 text-[11px] text-muted-foreground">
+                  <span className="size-1.5 animate-pulse rounded-full bg-primary/80" aria-hidden />
+                  <span>{zhEn(isZh, "正在唤醒群内 Bot…", "Waking Bots in room…")}</span>
+                </span>
+              </div>
+            ) : null}
+
             {thinkingBotIds.map((botId) => {
               const bot = botById.get(botId);
               const member = room.members.find((m) => m.botId === botId);

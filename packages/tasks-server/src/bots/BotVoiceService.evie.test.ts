@@ -5,14 +5,10 @@ import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  ProviderRegistry,
-  ServerSettingsService,
-  TextGeneration,
-} from "../../../../apps/server/src/extensionApi.ts";
+import { ServerSettingsService, TextGeneration } from "../../../../apps/server/src/extensionApi.ts";
 import { BotVoiceService, BotVoiceServiceLive } from "./BotVoiceService.ts";
 
-function makeTestBot(): Bot {
+function makeTestBot(modelSelection?: Bot["agent"]["config"]["modelSelection"]): Bot {
   return {
     agent: {
       id: TaskAgentId.make("architect"),
@@ -24,7 +20,7 @@ function makeTestBot(): Bot {
       startRunStatuses: [],
       config: {
         instructions: "Focus on minimal architecture.",
-        modelSelection: {
+        modelSelection: modelSelection ?? {
           instanceId: ProviderInstanceId.make("codex"),
           model: "gpt-5.4",
         },
@@ -44,68 +40,58 @@ function makeTestBot(): Bot {
   };
 }
 
-it.effect("BotVoiceService.speak invokes TextGeneration with low-latency reasoning option", () =>
-  Effect.gen(function* () {
-    let seenSelection: unknown = null;
-    const textGenLayer = Layer.succeed(TextGeneration, {
-      generateTranscriptionPostProcessing: (input: {
-        readonly prompt: string;
-        readonly modelSelection: unknown;
-      }) => {
-        seenSelection = input.modelSelection;
-        return Effect.succeed({ transcription: "Keep it small and isolated." });
-      },
-    } as never);
-
-    const providerLayer = Layer.succeed(ProviderRegistry, {
-      getProviders: Effect.succeed([
-        {
-          instanceId: "codex",
-          driver: "codex",
-          models: [
-            {
-              slug: "gpt-5.4",
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "reasoningEffort",
-                    type: "select",
-                    role: "reasoning",
-                    options: [{ id: "low" }, { id: "high" }],
-                  },
-                ],
-              },
-            },
-          ],
+it.effect(
+  "BotVoiceService.speak preserves the Bot's exact configured model and xhigh reasoning options",
+  () =>
+    Effect.gen(function* () {
+      let seenSelection: unknown = null;
+      const textGenLayer = Layer.succeed(TextGeneration, {
+        generateTranscriptionPostProcessing: (input: {
+          readonly prompt: string;
+          readonly modelSelection: unknown;
+        }) => {
+          seenSelection = input.modelSelection;
+          return Effect.succeed({ transcription: "Keep it small and isolated." });
         },
-      ]),
-    } as never);
+      } as never);
 
-    const settingsLayer = Layer.succeed(ServerSettingsService, {
-      getSettings: Effect.succeed({ textGenerators: {} }),
-    } as never);
+      const settingsLayer = Layer.succeed(ServerSettingsService, {
+        getSettings: Effect.succeed({ textGenerators: {} }),
+      } as never);
 
-    const layer = BotVoiceServiceLive.pipe(
-      Layer.provide(Layer.mergeAll(textGenLayer, providerLayer, settingsLayer)),
-    );
+      const layer = BotVoiceServiceLive.pipe(
+        Layer.provide(Layer.mergeAll(textGenLayer, settingsLayer)),
+      );
 
-    const result = yield* Effect.flatMap(BotVoiceService, (voice) =>
-      voice.speak({
-        bot: makeTestBot(),
-        systemPrompt: "You are 磐石.",
-        userPrompt: "Should we fork orchestration-v2?",
-      }),
-    ).pipe(Effect.provide(layer));
+      const xhighBot = makeTestBot({
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+        options: [
+          { id: "thought_level", value: "xhigh" },
+          { id: "fastMode", value: true },
+        ],
+      });
 
-    expect(result.text).toBe("Keep it small and isolated.");
-    expect(result.model).toBe("codex:gpt-5.4");
-    expect(result.estimatedCostUsd).toBeGreaterThan(0);
-    expect(seenSelection).toMatchObject({
-      instanceId: "codex",
-      model: "gpt-5.4",
-      options: [{ id: "reasoningEffort", value: "low" }],
-    });
-  }),
+      const result = yield* Effect.flatMap(BotVoiceService, (voice) =>
+        voice.speak({
+          bot: xhighBot,
+          systemPrompt: "You are 小鲸鱼.",
+          userPrompt: "打磨 PPT 呼吸感",
+        }),
+      ).pipe(Effect.provide(layer));
+
+      expect(result.text).toBe("Keep it small and isolated.");
+      expect(result.model).toBe("antigravity:gemini-4-neon");
+      expect(result.estimatedCostUsd).toBeGreaterThan(0);
+      expect(seenSelection).toEqual({
+        instanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: [
+          { id: "thought_level", value: "xhigh" },
+          { id: "fastMode", value: true },
+        ],
+      });
+    }),
 );
 
 it.effect("BotVoiceService.speak fails cleanly when TextGeneration service is absent", () =>

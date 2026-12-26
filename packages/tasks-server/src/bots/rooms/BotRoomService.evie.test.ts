@@ -1,7 +1,7 @@
 import { expect, it, describe } from "@effect/vitest";
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { TaskAgentId, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
+import { TaskAgentId, TaskError, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -492,4 +492,61 @@ it.effect("counts (no output) passes toward budget and auto-pauses when budget i
       expect(resumed.paused).toBe(false);
     }).pipe(Effect.provide(layer));
   }),
+);
+
+it.effect(
+  "sendMessage returns runtime.active=true immediately and surfaces a visible system notice when all Bots time out or fail",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("proj-room-fail");
+      const botA = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
+      const botB = makeBot("penguin", "材料把关·小企鹅", "antigravity", projectId);
+      const gate = yield* Deferred.make<void>();
+      let seenTimeoutMs: number | undefined;
+
+      const { layer } = makeRoomHarness({
+        bots: [botA, botB],
+        speak: (input) =>
+          Effect.gen(function* () {
+            seenTimeoutMs = input.timeoutMs;
+            yield* Deferred.await(gate);
+            return yield* Effect.fail(
+              new TaskError({
+                message: `${input.bot.agent.name} timed out after 180s.`,
+                code: "bot_voice_timeout",
+              }),
+            );
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const rooms = yield* BotRoomService;
+        const created = yield* rooms.create({
+          title: "文档交付组",
+          memberBotIds: [botA.agent.id, botB.agent.id],
+        });
+
+        const sent = yield* rooms.sendMessage({
+          roomId: created.room.id,
+          text: TrimmedNonEmptyString.make("最新版开关年度规划 ppt 重新打磨一番"),
+        });
+
+        // Immediately active on frame 1 so UI starts polling with zero race window.
+        expect(sent.room.runtime.active).toBe(true);
+        expect(sent.room.runtime.phase).toBe("fanout");
+
+        yield* Deferred.succeed(gate, undefined);
+        yield* rooms.waitForIdle(created.room.id);
+
+        expect(seenTimeoutMs).toBe(180_000);
+
+        const detail = yield* rooms.get({ roomId: created.room.id });
+        expect(detail!.room.runtime.active).toBe(false);
+        const systemMsgs = detail!.messages.filter((m) => m.kind === "system");
+        expect(systemMsgs).toHaveLength(1);
+        expect(systemMsgs[0]?.text).toContain("项目经理·小鲸鱼");
+        expect(systemMsgs[0]?.text).toContain("材料把关·小企鹅");
+        expect(systemMsgs[0]?.text).toContain("timed out after 180s");
+      }).pipe(Effect.provide(layer));
+    }),
 );

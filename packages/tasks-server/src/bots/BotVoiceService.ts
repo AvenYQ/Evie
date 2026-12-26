@@ -1,5 +1,4 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ServerProvider } from "@t3tools/contracts/server";
 import { TaskError, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -8,11 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import {
-  ProviderRegistry,
-  ServerSettingsService,
-  TextGeneration,
-} from "../../../../apps/server/src/extensionApi.ts";
+import { ServerSettingsService, TextGeneration } from "../../../../apps/server/src/extensionApi.ts";
 
 export interface BotVoiceSpeakInput {
   readonly bot: Bot;
@@ -42,34 +37,9 @@ export class BotVoiceService extends Context.Service<BotVoiceService, BotVoiceSe
   "evie/BotVoiceService",
 ) {}
 
-const DEFAULT_VOICE_TIMEOUT_MS = 25_000;
-const REASONING_ID_RE = /^(?:reasoningEffort|effort|thought_level|thinking)$/i;
-
-function pickLowLatencySelection(
-  base: ModelSelection,
-  providers: ReadonlyArray<ServerProvider> | undefined,
-): ModelSelection {
-  if (base.options && base.options.length > 0) return base;
-  const provider = providers?.find((p) => p.instanceId === base.instanceId);
-  const model = provider?.models.find((m) => m.slug === base.model);
-  const descriptors = model?.capabilities?.optionDescriptors;
-  if (!descriptors) return base;
-  const reasoning = descriptors.find(
-    (d) => d.type === "select" && (d.role === "reasoning" || REASONING_ID_RE.test(d.id)),
-  );
-  if (!reasoning || reasoning.type !== "select") return base;
-  const target = ["low", "minimal", "medium"].find((wanted) =>
-    reasoning.options.some((opt) => opt.id.toLowerCase() === wanted),
-  );
-  const matched = target
-    ? reasoning.options.find((opt) => opt.id.toLowerCase() === target)
-    : undefined;
-  if (!matched) return base;
-  return {
-    ...base,
-    options: [{ id: reasoning.id, value: matched.id }],
-  };
-}
+// Match upstream provider text-generation ceiling (Antigravity/Codex/Claude/Pi = 180s)
+// so high/xhigh reasoning Bots finish full-depth replies instead of being cut off mid-thought.
+const DEFAULT_VOICE_TIMEOUT_MS = 180_000;
 
 function estimateTurnCostUsd(promptChars: number, replyChars: number): number {
   const inputTokens = Math.max(1, Math.ceil(promptChars / 3.5));
@@ -93,7 +63,6 @@ function buildVoicePrompt(systemPrompt: string, userPrompt: string): string {
 const make = Effect.gen(function* () {
   const textGenOpt = yield* Effect.serviceOption(TextGeneration);
   const settingsOpt = yield* Effect.serviceOption(ServerSettingsService);
-  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry);
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
 
   const speak: BotVoiceServiceShape["speak"] = Effect.fn("BotVoiceService.speak")(
@@ -107,23 +76,20 @@ const make = Effect.gen(function* () {
       const settings = Option.isSome(settingsOpt)
         ? yield* settingsOpt.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
-      const providers = Option.isSome(providerRegistryOpt)
-        ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
-        : undefined;
 
-      const rawSelection =
+      // Always honor the Bot's exact configured model and reasoning options (never silently downgrade).
+      const selection =
         input.modelOverride ??
         input.bot.agent.config.modelSelection ??
         settings?.textGenerationModelSelection;
 
-      if (!rawSelection) {
+      if (!selection) {
         return yield* new TaskError({
           message: `No model configured for ${input.bot.agent.name}. Pick a model in Bot settings or Settings → Text Generation.`,
           code: "bot_voice_no_model",
         });
       }
 
-      const selection = pickLowLatencySelection(rawSelection, providers);
       const fullPrompt = buildVoicePrompt(input.systemPrompt, input.userPrompt);
       const isDirectHttpGenerator =
         settings !== undefined &&
