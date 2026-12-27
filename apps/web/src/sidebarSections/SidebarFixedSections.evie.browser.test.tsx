@@ -37,6 +37,9 @@ import type { Project } from "../types";
 import { useUiStateStore } from "../uiStateStore";
 import { resetThreadRecapStoreForTests, saveCachedThreadRecap } from "../weft/threadRecapStore";
 import {
+  getDeviceLastRoute,
+  getSelectedSidebarDeviceId,
+  recordDeviceLastRoute,
   resetSelectedSidebarDeviceIdForTests,
   setSelectedSidebarDeviceId,
 } from "../weft/sidebarDeviceSplit";
@@ -974,5 +977,140 @@ describe("Evie sidebar sections", () => {
     expect(directChildren[miniPinned1Index]?.textContent).not.toContain("Mac mini");
     expect(directChildren[miniPinned2Index]?.textContent).not.toContain("Mac mini");
     resetSelectedSidebarDeviceIdForTests();
+  });
+
+  it("synchronizes machine workspace on switch (per-machine route memory + global page preservation) and reverse-syncs sidebar on route change", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      resetSelectedSidebarDeviceIdForTests();
+    });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const mbp = EnvironmentId.make("env-mbp-sync");
+    const mini = EnvironmentId.make("env-mini-sync");
+    const mbpProject: Project = {
+      ...makeProject("proj-mbp-sync", "Evie"),
+      environmentId: mbp,
+    };
+    const miniProject: Project = {
+      ...makeProject("proj-mini-sync", "Pane"),
+      environmentId: mini,
+    };
+    const mbpThread = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("t-mbp-sync"),
+      projectId: mbpProject.id,
+      title: "MacBook chief thread",
+    });
+    const miniThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-mini-sync"),
+      projectId: miniProject.id,
+      title: "Mac mini whale thread",
+    });
+
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mbp);
+    vi.mocked(useEnvironments).mockReturnValue({
+      environments: [
+        {
+          environmentId: mbp,
+          label: "MacBook",
+          connection: { phase: "connected" },
+        } as never,
+        {
+          environmentId: mini,
+          label: "Mac mini",
+          connection: { phase: "connected" },
+        } as never,
+      ],
+      hasEnvironments: true,
+    } as never);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: mbp, label: "MacBook" },
+      { environmentId: mini, label: "Mac mini" },
+    ] as never);
+    vi.mocked(useEnvironmentMachines).mockReturnValue(
+      new Map<EnvironmentId, EnvironmentMachineKind>([
+        [mbp, "laptop"],
+        [mini, "mac-mini"],
+      ]),
+    );
+    const startScratchThread = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useScratchProject).mockReturnValue({
+      scratchWorkspaceRootFor: (environmentId) =>
+        environmentId === mini
+          ? "/Users/mini/.evie/scratch"
+          : environmentId === mbp
+            ? "/Users/mbp/.evie/scratch"
+            : null,
+      scratchEnvironmentId: () => mbp,
+      resolveScratchEnvironmentFor: (preferred) => preferred ?? mbp,
+      openScratchProject: vi.fn().mockResolvedValue(null),
+      startScratchThread,
+    });
+    vi.mocked(useProjects).mockReturnValue([mbpProject, miniProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([mbpThread, miniThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: mbp, projectId: mbpProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    resetSelectedSidebarDeviceIdForTests();
+    // 1) Opening directly on a Mac mini route reverse-syncs sidebar machine to Mac mini (Rule 2).
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <SidebarDeviceSwitcher />
+      </SidebarProvider>,
+      { router: `/${mini}/${miniThread.id}` },
+    );
+
+    await expect.element(screen.getByText("Mac mini whale thread").first()).toBeVisible();
+    expect(getSelectedSidebarDeviceId()).toBe(mini);
+    expect(getDeviceLastRoute(mini)).toEqual({
+      pathname: `/${mini}/${miniThread.id}`,
+      searchStr: "",
+    });
+
+    // 2) Switching Mac mini -> MacBook (with no saved route yet) opens a clean draft on MacBook (Rule 1).
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mbp}`));
+    expect(startScratchThread).toHaveBeenCalledWith(mbp);
+    await expect.element(screen.getByText("MacBook chief thread").first()).toBeVisible();
+
+    // 3) Switching MacBook -> Mac mini restores Mac mini's remembered route cleanly without calling startScratchThread again.
+    recordDeviceLastRoute(mbp, { pathname: `/${mbp}/bot-chat:chief`, searchStr: "" });
+    startScratchThread.mockClear();
+    await act(async () => {
+      await screen.router?.navigate({ href: `/${mbp}/bot-chat:chief` });
+    });
+    expect(getSelectedSidebarDeviceId()).toBe(mbp);
+
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mini}`));
+    expect(startScratchThread).not.toHaveBeenCalled();
+    expect(screen.router?.state.location.pathname).toBe(`/${mini}/${miniThread.id}`);
+
+    // 4) Switching back Mac mini -> MacBook restores MacBook's remembered Bot route.
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mbp}`));
+    expect(screen.router?.state.location.pathname).toBe(`/${mbp}/bot-chat:chief`);
+
+    // 5) On a global cross-machine page (/overview), switching machines keeps /overview intact.
+    await act(async () => {
+      await screen.router?.navigate({ href: "/overview" });
+    });
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mini}`));
+    expect(screen.router?.state.location.pathname).toBe("/overview");
+    expect(getSelectedSidebarDeviceId()).toBe(mini);
   });
 });

@@ -1,18 +1,36 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import { CheckIcon, ChevronDownIcon, ChevronsUpDownIcon, PlusIcon } from "lucide-react";
 
+import { useComposerDraftStore } from "../composerDraftStore";
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../components/Sidebar.logic";
 import { SidebarHeaderIconButton } from "../components/sidebar/SidebarThreadHeader";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { useIsScratchProjectGroup } from "../sidebarProjects/sidebarProjectIcons";
 import { cn } from "../lib/utils";
 import { useQuietThreadShells } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { useWeftMessages } from "./i18n";
 import { SidebarRowTrail } from "./SidebarRowTrail";
-import { useActiveSidebarDevice, type SidebarSplitDevice } from "./sidebarDeviceSplit";
+import {
+  getDeviceLastRoute,
+  isGlobalCrossDevicePathname,
+  isSavedDeviceRouteStillValid,
+  recordDeviceLastRoute,
+  resolveEnvironmentIdFromLocation,
+  useActiveSidebarDevice,
+  useDeviceSeparatedProjectGroups,
+  type SidebarSplitDevice,
+} from "./sidebarDeviceSplit";
 
 type DeviceActivityDot = "attention" | "working" | null;
 
@@ -216,11 +234,100 @@ export function SidebarDeviceSwitcher({
   readonly tooltipSide?: "top" | "right";
 }) {
   const t = useWeftMessages();
+  const router = useRouter();
+  const location = useLocation({
+    select: (loc) => ({
+      pathname: loc.pathname,
+      searchStr: loc.searchStr,
+      search: loc.search as Record<string, unknown>,
+    }),
+  });
   const { split, activeDevice, selectDevice } = useActiveSidebarDevice();
   const allThreads = useQuietThreadShells();
+  const deviceProjectGroups = useDeviceSeparatedProjectGroups();
+  const isScratchGroup = useIsScratchProjectGroup();
+  const { scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const openProjectDraft = useNewThreadHandler();
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
 
   if (!split.isSplit || !activeDevice) return null;
+
+  const openCleanDraftOnDevice = (targetDevice: SidebarSplitDevice): boolean => {
+    if (targetDevice.status === "offline") return false;
+    const envId = targetDevice.environmentId;
+    if (scratchWorkspaceRootFor(envId) !== null) {
+      void startScratchThread(envId);
+      return true;
+    }
+    const firstProjectGroup = deviceProjectGroups.find(
+      (group) =>
+        group.environmentId === envId &&
+        !isScratchGroup(group) &&
+        group.memberProjects.some((member) => member.archivedAt == null),
+    );
+    const targetMember = firstProjectGroup?.memberProjects.find(
+      (member) => member.archivedAt == null,
+    );
+    if (targetMember) {
+      void openProjectDraft(scopeProjectRef(targetMember.environmentId, targetMember.id));
+      return true;
+    }
+    return false;
+  };
+
+  const handleSelectDevice = (targetDevice: SidebarSplitDevice) => {
+    const targetEnvId = targetDevice.environmentId;
+    selectDevice(targetEnvId);
+    if (targetEnvId === activeDevice.environmentId) return;
+
+    // Rule 1a: Global cross-device views stay intact when switching sidebar machine.
+    if (isGlobalCrossDevicePathname(location.pathname)) return;
+
+    const draftStore = useComposerDraftStore.getState();
+    const knownEnvIds = new Set(split.allDevices.map((device) => String(device.environmentId)));
+    const currentRouteEnvId = resolveEnvironmentIdFromLocation({
+      pathname: location.pathname,
+      search: location.search,
+      knownEnvironmentIds: knownEnvIds,
+      resolveDraftEnvironment: (draftId) =>
+        draftStore.getDraftSession(draftId)?.environmentId ?? null,
+    });
+
+    // Save the departing machine's current route before jumping.
+    if (currentRouteEnvId !== null && knownEnvIds.has(String(currentRouteEnvId))) {
+      recordDeviceLastRoute(currentRouteEnvId, {
+        pathname: location.pathname,
+        searchStr: location.searchStr,
+      });
+    }
+
+    // Rule 1b: Restore target machine's last visited view if still valid, else open a fresh draft on target machine.
+    const savedRoute = getDeviceLastRoute(targetEnvId);
+    const targetThreadIds = new Set(
+      allThreads
+        .filter((thread) => thread.environmentId === targetEnvId)
+        .map((thread) => String(thread.id)),
+    );
+    if (
+      savedRoute !== null &&
+      isSavedDeviceRouteStillValid({
+        route: savedRoute,
+        environmentId: targetEnvId,
+        threadIds: targetThreadIds,
+        hasDraft: (draftId) => draftStore.getDraftSession(draftId) !== null,
+      })
+    ) {
+      if (
+        savedRoute.pathname !== location.pathname ||
+        savedRoute.searchStr !== location.searchStr
+      ) {
+        void router.navigate({ href: `${savedRoute.pathname}${savedRoute.searchStr}` });
+      }
+      return;
+    }
+
+    openCleanDraftOnDevice(targetDevice);
+  };
 
   const dotByDevice = new Map<string, DeviceActivityDot>();
   let otherDeviceDot: DeviceActivityDot = null;
@@ -296,7 +403,7 @@ export function SidebarDeviceSwitcher({
             <MenuItem
               key={device.environmentId}
               data-testid={`sidebar-device-option-${device.environmentId}`}
-              onClick={() => selectDevice(device.environmentId)}
+              onClick={() => handleSelectDevice(device)}
             >
               <span
                 className={cn("flex min-w-0 flex-1 items-center gap-2", isOffline && "opacity-60")}

@@ -186,7 +186,32 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       <BotRoomsWorkspace
         primaryEnvId={ENV_ID}
         activeComputerName="Mac mini"
-        computers={[]}
+        computers={[
+          {
+            environmentId: ENV_ID,
+            name: "Mac mini",
+            machine: "mac-mini",
+            status: "online",
+            unsupported: false,
+            stale: false,
+            serverVersion: null,
+            description: "Online",
+            counts: { working: 0, approval: 0, input: 0, failed: 0 },
+            presentation: {} as never,
+          },
+          {
+            environmentId: EnvironmentId.make("env-mbp-room"),
+            name: "MacBook",
+            machine: "laptop",
+            status: "online",
+            unsupported: false,
+            stale: false,
+            serverVersion: null,
+            description: "Online",
+            counts: { working: 0, approval: 0, input: 0, failed: 0 },
+            presentation: {} as never,
+          },
+        ]}
         bots={[BOT_PENGUIN, BOT_PANDA, BOT_WHALE]}
         projects={[{ id: PROJECT_ID, title: "Evie" }]}
         threads={[]}
@@ -196,8 +221,12 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     );
 
     await expect.element(screen.getByTestId("bot-room-roundtable-stage")).toBeVisible();
-    // Single centered Group Pill header and zero nested room-list sidebar
-    await expect.element(screen.getByTestId("bot-room-header-pill")).toBeVisible();
+    // Single centered Group Pill header stays pure at rest (no permanent machine suffix) and reveals machine on hover.
+    const headerPill = screen.getByTestId("bot-room-header-pill");
+    await expect.element(headerPill).toBeVisible();
+    expect(headerPill.element().textContent).not.toContain("Mac mini");
+    await userEvent.hover(headerPill);
+    await expect.element(screen.getByText("Mac mini").first()).toBeVisible();
     expect(document.body.textContent).not.toContain("$1.00");
     expect(document.body.textContent).not.toContain("$0.120");
     expect(updateSpy).toHaveBeenCalledWith(ENV_ID, { roomId: legacyRoom.id, budgetUsd: null });

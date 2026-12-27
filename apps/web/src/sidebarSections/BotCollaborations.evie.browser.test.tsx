@@ -506,6 +506,7 @@ describe("Evie GrokBot assistant posture & left-right in-place Bot-to-Bot conver
             <div data-chat-header="">
               <BotHeaderPill
                 bot={xuWithRun}
+                machineLabel="Mac mini"
                 avatarState="idle"
                 inspectorOpen={false}
                 activeConversation={null}
@@ -537,6 +538,12 @@ describe("Evie GrokBot assistant posture & left-right in-place Bot-to-Bot conver
     expect(whisperButton?.getAttribute("data-task-title")).toBe(
       "[Evie文本审计-阶段2]18组盲法消融独立重复实验与盲化打包",
     );
+
+    const pillTrigger = screen.getByTestId("bot-chat-header-workbench-toggle");
+    await expect.element(pillTrigger).toBeVisible();
+    expect(pillTrigger.element().textContent ?? "").not.toContain("Mac mini");
+    await userEvent.hover(pillTrigger);
+    await expect.element(screen.getByText("Mac mini").first()).toBeVisible();
 
     const controls = screen.container.querySelector<HTMLElement>(
       "[data-workspace-titlebar-controls]",

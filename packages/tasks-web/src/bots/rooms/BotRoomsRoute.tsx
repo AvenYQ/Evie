@@ -886,7 +886,17 @@ export function BotRoomsWorkspace({
                   </div>
                 </TooltipTrigger>
                 <TooltipPopup side="bottom">
-                  {zhEn(isZh, "群聊成员与设置", "Room members & settings")}
+                  {computers.length > 1 && activeComputerName ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{zhEn(isZh, "群聊成员与设置", "Room members & settings")}</span>
+                      <span aria-hidden className="opacity-50">
+                        ·
+                      </span>
+                      <span className="text-muted-foreground">{activeComputerName}</span>
+                    </span>
+                  ) : (
+                    zhEn(isZh, "群聊成员与设置", "Room members & settings")
+                  )}
                 </TooltipPopup>
               </Tooltip>
             </div>

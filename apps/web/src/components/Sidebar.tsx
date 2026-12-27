@@ -270,6 +270,7 @@ import { createWeftSidebarListMotion } from "../weft/sidebarListMotion";
 import {
   useActiveSidebarDevice,
   useDeviceSeparatedProjectGroups,
+  useSyncSidebarDeviceWithRoute,
 } from "../weft/sidebarDeviceSplit";
 import { SidebarDeviceGroupHeader } from "../weft/SidebarDeviceSplitPane";
 import { SidebarRowTrail } from "../weft/SidebarRowTrail";
@@ -1244,6 +1245,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const weftMessages = useWeftMessages();
+  useSyncSidebarDeviceWithRoute();
   const { split: deviceSplit, activeDevice: activeSidebarDevice } = useActiveSidebarDevice();
   const deviceSeparatedProjectGroups = useDeviceSeparatedProjectGroups();
   const isScratchGroup = useIsScratchProjectGroup();

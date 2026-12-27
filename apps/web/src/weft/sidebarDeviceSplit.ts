@@ -1,5 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useLocation } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DraftId } from "../composerDraftStore";
+import { useComposerDraftStore } from "../composerDraftStore";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
   getProjectOrderKey,
@@ -233,9 +236,279 @@ export function resetSelectedSidebarDeviceIdForTests(): void {
       window.localStorage.removeItem(SIDEBAR_ACTIVE_DEVICE_STORAGE_KEY);
     } catch {}
   }
+  resetDeviceLastRoutesForTests();
   for (const listener of selectedDeviceListeners) {
     listener();
   }
+}
+
+export interface SavedDeviceRoute {
+  readonly pathname: string;
+  readonly searchStr: string;
+}
+
+const SIDEBAR_DEVICE_LAST_ROUTE_STORAGE_KEY = "evie:sidebar-device-last-route:v1";
+
+let deviceLastRouteMap: Record<string, SavedDeviceRoute> | null = null;
+
+function readStoredDeviceLastRoutes(): Record<string, SavedDeviceRoute> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_DEVICE_LAST_ROUTE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, SavedDeviceRoute> = {};
+    for (const [envId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof (value as { pathname?: unknown }).pathname === "string" &&
+        typeof (value as { searchStr?: unknown }).searchStr === "string"
+      ) {
+        out[envId] = {
+          pathname: (value as { pathname: string }).pathname,
+          searchStr: (value as { searchStr: string }).searchStr,
+        };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function ensureDeviceLastRouteMap(): Record<string, SavedDeviceRoute> {
+  if (deviceLastRouteMap === null) {
+    deviceLastRouteMap = readStoredDeviceLastRoutes();
+  }
+  return deviceLastRouteMap;
+}
+
+export function recordDeviceLastRoute(environmentId: EnvironmentId, route: SavedDeviceRoute): void {
+  const map = ensureDeviceLastRouteMap();
+  const key = String(environmentId);
+  const existing = map[key];
+  if (existing && existing.pathname === route.pathname && existing.searchStr === route.searchStr) {
+    return;
+  }
+  map[key] = route;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(SIDEBAR_DEVICE_LAST_ROUTE_STORAGE_KEY, JSON.stringify(map));
+    } catch {}
+  }
+}
+
+export function getDeviceLastRoute(environmentId: EnvironmentId): SavedDeviceRoute | null {
+  return ensureDeviceLastRouteMap()[String(environmentId)] ?? null;
+}
+
+export function resetDeviceLastRoutesForTests(): void {
+  deviceLastRouteMap = {};
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(SIDEBAR_DEVICE_LAST_ROUTE_STORAGE_KEY);
+    } catch {}
+  }
+}
+
+const GLOBAL_CROSS_DEVICE_PREFIXES = new Set([
+  "overview",
+  "todos",
+  "done",
+  "settings",
+  "usage",
+  "pull-requests",
+  "issues",
+  "wrapped",
+  "workflows",
+  "connect",
+  "pair",
+  "welcome",
+  "guest",
+  "approve-agent",
+  "connect-agent",
+  "new",
+]);
+
+const NON_ENVIRONMENT_FIRST_SEGMENTS = new Set([
+  ...GLOBAL_CROSS_DEVICE_PREFIXES,
+  "draft",
+  "bots",
+  "rooms",
+  "projects",
+  "linked",
+  "threads",
+]);
+
+function safeDecodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function isGlobalCrossDevicePathname(pathname: string): boolean {
+  const trimmed = pathname.replace(/^\/+|\/+$/g, "");
+  if (trimmed.length === 0) return true;
+  const first = trimmed.split("/")[0] ?? "";
+  return GLOBAL_CROSS_DEVICE_PREFIXES.has(first);
+}
+
+export function extractDraftIdFromPathname(pathname: string): DraftId | null {
+  const segments = pathname.replace(/^\/+|\/+$/g, "").split("/");
+  if (segments.length === 2 && segments[0] === "draft" && segments[1]) {
+    return safeDecodeSegment(segments[1]) as DraftId;
+  }
+  return null;
+}
+
+export function resolveEnvironmentIdFromLocation(input: {
+  readonly pathname: string;
+  readonly search: Record<string, unknown>;
+  readonly knownEnvironmentIds?: ReadonlySet<string>;
+  readonly resolveDraftEnvironment?: (draftId: DraftId) => EnvironmentId | null;
+}): EnvironmentId | null {
+  const segments = input.pathname
+    .replace(/^\/+|\/+$/g, "")
+    .split("/")
+    .filter((segment) => segment.length > 0);
+  if (segments.length === 0) return null;
+
+  const first = segments[0]!;
+  if (first === "rooms" || first === "bots") {
+    const rawEnv = input.search.environment;
+    if (typeof rawEnv === "string" && rawEnv.trim().length > 0) {
+      return rawEnv.trim() as EnvironmentId;
+    }
+    return null;
+  }
+
+  if (first === "draft" && segments.length === 2) {
+    const draftId = safeDecodeSegment(segments[1]!) as DraftId;
+    return input.resolveDraftEnvironment?.(draftId) ?? null;
+  }
+
+  if (first === "linked" && segments.length >= 4) {
+    const linkedEnvId = safeDecodeSegment(segments[2]!);
+    if (!input.knownEnvironmentIds || input.knownEnvironmentIds.has(linkedEnvId)) {
+      return linkedEnvId as EnvironmentId;
+    }
+    return safeDecodeSegment(segments[1]!) as EnvironmentId;
+  }
+
+  if (first === "threads" && segments.length >= 3) {
+    return safeDecodeSegment(segments[1]!) as EnvironmentId;
+  }
+
+  if (segments.length === 2 && !NON_ENVIRONMENT_FIRST_SEGMENTS.has(first)) {
+    return safeDecodeSegment(first) as EnvironmentId;
+  }
+
+  return null;
+}
+
+export function isSavedDeviceRouteStillValid(input: {
+  readonly route: SavedDeviceRoute;
+  readonly environmentId: EnvironmentId;
+  readonly threadIds: ReadonlySet<string>;
+  readonly hasDraft: (draftId: DraftId) => boolean;
+}): boolean {
+  const segments = input.route.pathname
+    .replace(/^\/+|\/+$/g, "")
+    .split("/")
+    .filter((segment) => segment.length > 0);
+  if (segments.length === 0) return false;
+  const first = segments[0]!;
+
+  if (first === "rooms" || first === "bots") {
+    const searchEnv = new URLSearchParams(input.route.searchStr).get("environment");
+    return searchEnv === null || searchEnv === String(input.environmentId);
+  }
+
+  if (first === "draft" && segments.length === 2) {
+    const draftId = safeDecodeSegment(segments[1]!) as DraftId;
+    return input.hasDraft(draftId);
+  }
+
+  if (first === "linked" && segments.length >= 4) {
+    return (
+      safeDecodeSegment(segments[2]!) === String(input.environmentId) ||
+      safeDecodeSegment(segments[1]!) === String(input.environmentId)
+    );
+  }
+
+  if (first === "threads" && segments.length >= 3) {
+    const envSeg = safeDecodeSegment(segments[1]!);
+    const threadSeg = safeDecodeSegment(segments[2]!);
+    return (
+      envSeg === String(input.environmentId) &&
+      (threadSeg.startsWith("bot-chat:") || input.threadIds.has(threadSeg))
+    );
+  }
+
+  if (segments.length === 2 && !NON_ENVIRONMENT_FIRST_SEGMENTS.has(first)) {
+    const envSeg = safeDecodeSegment(first);
+    const threadSeg = safeDecodeSegment(segments[1]!);
+    return (
+      envSeg === String(input.environmentId) &&
+      (threadSeg.startsWith("bot-chat:") || input.threadIds.has(threadSeg))
+    );
+  }
+
+  return false;
+}
+
+/**
+ * Bidirectional route->sidebar alignment (Rule 2) + per-machine last-route memory (Rule 1):
+ * - Whenever the active URL changes to a route owned by a known machine, aligns the sidebar's
+ *   active machine to that route and records it as that machine's last-opened view.
+ * - Fires ONLY on route changes (never when only `selectedSidebarDeviceId` changes), avoiding loops.
+ */
+export function useSyncSidebarDeviceWithRoute(): void {
+  const split = useSidebarDeviceSplit();
+  const location = useLocation({
+    select: (loc) => ({
+      pathname: loc.pathname,
+      searchStr: loc.searchStr,
+      search: loc.search as Record<string, unknown>,
+    }),
+  });
+  const draftId = extractDraftIdFromPathname(location.pathname);
+  const draftEnvId = useComposerDraftStore((store) =>
+    draftId ? (store.getDraftSession(draftId)?.environmentId ?? null) : null,
+  );
+  const knownEnvIdsKey = split.allDevices.map((d) => String(d.environmentId)).join("\n");
+  const lastSyncedKeyRef = useRef<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aligns sidebar machine selection and per-machine route memory on explicit navigation transitions
+  useEffect(() => {
+    const syncKey = `${location.pathname}${location.searchStr}|${draftEnvId ?? ""}`;
+    if (lastSyncedKeyRef.current === syncKey) return;
+
+    const knownEnvIds = new Set(knownEnvIdsKey ? knownEnvIdsKey.split("\n") : []);
+    const routeEnvId = resolveEnvironmentIdFromLocation({
+      pathname: location.pathname,
+      search: location.search,
+      knownEnvironmentIds: knownEnvIds,
+      resolveDraftEnvironment: () => draftEnvId,
+    });
+
+    if (routeEnvId === null) {
+      lastSyncedKeyRef.current = syncKey;
+      return;
+    }
+    if (!knownEnvIds.has(String(routeEnvId))) return;
+
+    lastSyncedKeyRef.current = syncKey;
+    recordDeviceLastRoute(routeEnvId, {
+      pathname: location.pathname,
+      searchStr: location.searchStr,
+    });
+    setSelectedSidebarDeviceId(routeEnvId);
+  }, [draftEnvId, knownEnvIdsKey, location.pathname, location.search, location.searchStr]);
 }
 
 function subscribeSelectedSidebarDevice(listener: () => void): () => void {

@@ -45,7 +45,16 @@ import {
   saveAiTriageResult,
   setManualThreadPriority,
 } from "./overviewTriageStore";
-import { resolveSidebarDeviceSplit } from "./sidebarDeviceSplit";
+import {
+  getDeviceLastRoute,
+  isGlobalCrossDevicePathname,
+  isSavedDeviceRouteStillValid,
+  recordDeviceLastRoute,
+  resetDeviceLastRoutesForTests,
+  resolveEnvironmentIdFromLocation,
+  resolveSidebarDeviceSplit,
+} from "./sidebarDeviceSplit";
+import type { DraftId } from "../composerDraftStore";
 import {
   ensureThreadRecap,
   getCachedThreadRecap,
@@ -156,6 +165,116 @@ describe("sidebarDeviceSplit", () => {
       ["MacBook Pro", false, "online"],
       ["Linux VPS", false, "offline"],
     ]);
+  });
+
+  it("classifies global routes, resolves route environments, remembers last routes, and validates saved routes", () => {
+    resetDeviceLastRoutesForTests();
+    const mini = EnvironmentId.make("env-mini");
+    const mbp = EnvironmentId.make("env-mbp");
+    const known = new Set<string>([mini, mbp]);
+
+    expect(isGlobalCrossDevicePathname("/")).toBe(true);
+    expect(isGlobalCrossDevicePathname("/overview")).toBe(true);
+    expect(isGlobalCrossDevicePathname("/todos")).toBe(true);
+    expect(isGlobalCrossDevicePathname("/settings/general")).toBe(true);
+    expect(isGlobalCrossDevicePathname(`/${mbp}/bot-chat:chief`)).toBe(false);
+    expect(isGlobalCrossDevicePathname("/rooms")).toBe(false);
+    expect(isGlobalCrossDevicePathname("/draft/d-1")).toBe(false);
+
+    expect(
+      resolveEnvironmentIdFromLocation({
+        pathname: `/${mbp}/bot-chat:chief`,
+        search: {},
+        knownEnvironmentIds: known,
+      }),
+    ).toBe(mbp);
+    expect(
+      resolveEnvironmentIdFromLocation({
+        pathname: "/rooms",
+        search: { environment: mini, room: "room-doc" },
+        knownEnvironmentIds: known,
+      }),
+    ).toBe(mini);
+    expect(
+      resolveEnvironmentIdFromLocation({
+        pathname: "/draft/d-42",
+        search: {},
+        knownEnvironmentIds: known,
+        resolveDraftEnvironment: (draftId) => (draftId === ("d-42" as DraftId) ? mini : null),
+      }),
+    ).toBe(mini);
+    expect(
+      resolveEnvironmentIdFromLocation({
+        pathname: "/overview",
+        search: {},
+        knownEnvironmentIds: known,
+      }),
+    ).toBeNull();
+
+    recordDeviceLastRoute(mbp, { pathname: `/${mbp}/bot-chat:chief`, searchStr: "" });
+    expect(getDeviceLastRoute(mbp)).toEqual({
+      pathname: `/${mbp}/bot-chat:chief`,
+      searchStr: "",
+    });
+
+    const threadIds = new Set<string>(["t-live"]);
+    expect(
+      isSavedDeviceRouteStillValid({
+        route: { pathname: `/${mbp}/bot-chat:chief`, searchStr: "" },
+        environmentId: mbp,
+        threadIds,
+        hasDraft: () => false,
+      }),
+    ).toBe(true);
+    expect(
+      isSavedDeviceRouteStillValid({
+        route: { pathname: `/${mbp}/t-live`, searchStr: "" },
+        environmentId: mbp,
+        threadIds,
+        hasDraft: () => false,
+      }),
+    ).toBe(true);
+    expect(
+      isSavedDeviceRouteStillValid({
+        route: { pathname: `/${mbp}/t-deleted`, searchStr: "" },
+        environmentId: mbp,
+        threadIds,
+        hasDraft: () => false,
+      }),
+    ).toBe(false);
+    expect(
+      isSavedDeviceRouteStillValid({
+        route: { pathname: "/rooms", searchStr: `?environment=${mini}&room=r1` },
+        environmentId: mini,
+        threadIds,
+        hasDraft: () => false,
+      }),
+    ).toBe(true);
+    expect(
+      isSavedDeviceRouteStillValid({
+        route: { pathname: "/rooms", searchStr: `?environment=${mbp}&room=r1` },
+        environmentId: mini,
+        threadIds,
+        hasDraft: () => false,
+      }),
+    ).toBe(false);
+    expect(
+      isSavedDeviceRouteStillValid({
+        route: { pathname: "/draft/d-live", searchStr: "" },
+        environmentId: mini,
+        threadIds,
+        hasDraft: (draftId) => draftId === ("d-live" as DraftId),
+      }),
+    ).toBe(true);
+    expect(
+      isSavedDeviceRouteStillValid({
+        route: { pathname: "/draft/d-gone", searchStr: "" },
+        environmentId: mini,
+        threadIds,
+        hasDraft: () => false,
+      }),
+    ).toBe(false);
+    resetDeviceLastRoutesForTests();
   });
 });
 
