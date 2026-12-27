@@ -108,6 +108,11 @@ export const BotRoomMessage = Schema.Struct({
   workThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   workTaskId: Schema.optional(Schema.NullOr(TaskId)),
   workStatus: Schema.optional(Schema.NullOr(Schema.String)),
+  workTitle: Schema.optional(Schema.NullOr(Schema.String)),
+  workStartedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  workCompletedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  workSummary: Schema.optional(Schema.NullOr(Schema.String)),
+  workError: Schema.optional(Schema.NullOr(Schema.String)),
   hiddenReason: Schema.optional(Schema.NullOr(Schema.String)),
   createdAt: IsoDateTime,
 });
@@ -121,6 +126,7 @@ export const BotRoomRuntimeState = Schema.Struct({
   fanoutCompleted: Schema.Number,
   fanoutTotal: Schema.Number,
   chainTurns: Schema.Number,
+  activeWorkCount: Schema.optional(Schema.Number),
 });
 export type BotRoomRuntimeState = typeof BotRoomRuntimeState.Type;
 
@@ -130,6 +136,7 @@ export const BotRoomSummary = Schema.Struct({
   description: Schema.String,
   leadBotId: Schema.NullOr(TaskAgentId),
   moderatorWrapUp: Schema.Boolean,
+  autoContinue: Schema.optional(Schema.Boolean),
   contextRefs: Schema.Array(BotRoomContextRef),
   maxChainTurns: Schema.Number,
   budgetUsd: Schema.NullOr(Schema.Number),
@@ -157,6 +164,7 @@ export const BotRoomCreateInput = Schema.Struct({
   memberBotIds: Schema.Array(TaskAgentId),
   leadBotId: Schema.optional(Schema.NullOr(TaskAgentId)),
   moderatorWrapUp: Schema.optional(Schema.Boolean),
+  autoContinue: Schema.optional(Schema.Boolean),
   contextRefs: Schema.optional(Schema.Array(BotRoomContextRef)),
   maxChainTurns: Schema.optional(Schema.Number),
   budgetUsd: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -169,6 +177,7 @@ export const BotRoomUpdateInput = Schema.Struct({
   description: Schema.optional(Schema.String),
   leadBotId: Schema.optional(Schema.NullOr(TaskAgentId)),
   moderatorWrapUp: Schema.optional(Schema.Boolean),
+  autoContinue: Schema.optional(Schema.Boolean),
   contextRefs: Schema.optional(Schema.Array(BotRoomContextRef)),
   maxChainTurns: Schema.optional(Schema.Number),
   budgetUsd: Schema.optional(Schema.NullOr(Schema.Number)),

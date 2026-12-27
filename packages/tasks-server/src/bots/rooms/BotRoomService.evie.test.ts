@@ -23,7 +23,12 @@ import {
 } from "./BotPerspective.ts";
 import { extractMentionedBots, mentionsAllBots, type MentionCandidate } from "./BotRoomMentions.ts";
 import { findRepeatedPeerMessageId, roomRestates } from "./BotRoomRestatement.ts";
-import { BotRoomService, BotRoomServiceLive } from "./BotRoomService.ts";
+import {
+  BotRoomService,
+  BotRoomServiceLive,
+  detectRoomAutonomousIntent,
+} from "./BotRoomService.ts";
+import { TaskAgentService, type RoomTaskObserver } from "../../agents/TaskAgentService.ts";
 
 function mentionTeam(): MentionCandidate[] {
   return [
@@ -234,18 +239,41 @@ function makeRoomHarness(options: {
     seedBots: options.bots,
   });
 
-  const assignedCalls: Array<{ readonly agentId: TaskAgentId; readonly title: string }> = [];
+  const assignedCalls: Array<{
+    readonly agentId: TaskAgentId;
+    readonly title: string;
+    readonly sourceRoomId?: string | undefined;
+    readonly autoContinue?: boolean | undefined;
+  }> = [];
+  let registeredObserver: RoomTaskObserver | null = null;
 
   const botServiceLayer = Layer.succeed(BotService, {
     list: Effect.succeed(options.bots),
     memory: () => Effect.succeed([]),
-    assign: (input: { readonly agentId: TaskAgentId; readonly title: string }) => {
-      assignedCalls.push({ agentId: input.agentId, title: input.title });
+    assign: (input: {
+      readonly agentId: TaskAgentId;
+      readonly title: string;
+      readonly sourceRoomId?: string | undefined;
+      readonly autoContinue?: boolean | undefined;
+    }) => {
+      assignedCalls.push({
+        agentId: input.agentId,
+        title: input.title,
+        sourceRoomId: input.sourceRoomId,
+        autoContinue: input.autoContinue,
+      });
       return Effect.succeed({
         id: TaskId.make(`task-${assignedCalls.length}`),
         status: "To Do",
       });
     },
+  } as never);
+
+  const taskAgentLayer = Layer.succeed(TaskAgentService, {
+    setRoomTaskObserver: (observer: RoomTaskObserver | null) =>
+      Effect.sync(() => {
+        registeredObserver = observer;
+      }),
   } as never);
 
   const voiceLayer = Layer.succeed(BotVoiceService, {
@@ -257,10 +285,16 @@ function makeRoomHarness(options: {
   } as never);
 
   const layer = BotRoomServiceLive.pipe(
-    Layer.provideMerge(Layer.mergeAll(base.toolLayer, botServiceLayer, voiceLayer, providerLayer)),
+    Layer.provideMerge(
+      Layer.mergeAll(base.toolLayer, botServiceLayer, taskAgentLayer, voiceLayer, providerLayer),
+    ),
   );
 
-  return { layer, assignedCalls };
+  return {
+    layer,
+    assignedCalls,
+    getObserver: () => registeredObserver,
+  };
 }
 
 it.effect(
@@ -547,6 +581,130 @@ it.effect(
         expect(systemMsgs[0]?.text).toContain("项目经理·小鲸鱼");
         expect(systemMsgs[0]?.text).toContain("材料把关·小企鹅");
         expect(systemMsgs[0]?.text).toContain("timed out after 180s");
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "syncs live work_card progress from Queued -> In Progress -> Completed, posts completion report back into the room, and supports autonomous end-to-end relay",
+  () =>
+    Effect.gen(function* () {
+      expect(detectRoomAutonomousIntent("请你们自己完成所有步骤，不用等我点确认")).toBe("auto");
+      expect(detectRoomAutonomousIntent("下一步做完等我确认再继续")).toBe("manual");
+      expect(detectRoomAutonomousIntent("先把框架梳理一下")).toBeNull();
+
+      const projectId = ProjectId.make("proj-room-loop");
+      const lead = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
+      const writer = makeBot("panda", "材料主笔·小熊猫", "antigravity", projectId);
+      let speakCount = 0;
+
+      const { layer, assignedCalls, getObserver } = makeRoomHarness({
+        bots: [lead, writer],
+        speak: (input) => {
+          speakCount += 1;
+          if (input.bot.agent.id === lead.agent.id && speakCount === 1) {
+            return Effect.succeed({
+              text: [
+                "收到老大，我先让小熊猫执行初稿修改。",
+                "```evie_proposal",
+                JSON.stringify({
+                  kind: "write",
+                  title: "重构年度规划 PPT 第 1-3 页",
+                  task: "按图示化蓝图重构前 3 页。",
+                  targetBotSlug: "panda",
+                }),
+                "```",
+              ].join("\n"),
+              estimatedCostUsd: 0.002,
+            });
+          }
+          return Effect.succeed({ text: "(no output)", estimatedCostUsd: 0.001 });
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const rooms = yield* BotRoomService;
+        const created = yield* rooms.create({
+          title: "文档交付组",
+          memberBotIds: [lead.agent.id, writer.agent.id],
+          leadBotId: lead.agent.id,
+        });
+        expect(created.room.autoContinue).toBe(false);
+
+        // 1. Autonomous directive in natural language auto-dispatches write proposal & emits live work_card.
+        yield* rooms.sendMessage({
+          roomId: created.room.id,
+          text: TrimmedNonEmptyString.make("你们自己完成所有修改，不用等我确认"),
+          mentionedBotIds: [lead.agent.id],
+        });
+        yield* rooms.waitForIdle(created.room.id);
+
+        expect(assignedCalls).toHaveLength(1);
+        expect(assignedCalls[0]?.sourceRoomId).toBe(created.room.id);
+        expect(assignedCalls[0]?.autoContinue).toBe(true);
+
+        const afterDispatch = (yield* rooms.get({ roomId: created.room.id }))!;
+        expect(afterDispatch.room.runtime.activeWorkCount).toBe(1);
+        const queuedCard = afterDispatch.messages.find((m) => m.kind === "work_card");
+        expect(queuedCard?.workStatus).toBe("Queued");
+        expect(queuedCard?.workTitle).toBe("重构年度规划 PPT 第 1-3 页");
+
+        // 2. Observer onTaskStarted binds workThreadId and upgrades card to In Progress.
+        const observer = getObserver();
+        expect(observer).not.toBeNull();
+        const runThreadId = ThreadId.make("thread:room-work-run-1");
+        yield* observer!.onTaskStarted({
+          roomId: created.room.id,
+          task: {
+            id: TaskId.make("task-1"),
+            title: "重构年度规划 PPT 第 1-3 页",
+            status: "In Progress",
+            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
+          } as never,
+          agent: writer.agent,
+          runId: "run-1" as never,
+          runThreadId,
+          startedAt: "2026-12-27T03:00:00.000Z",
+        });
+
+        const whileRunning = (yield* rooms.get({ roomId: created.room.id }))!;
+        const runningCard = whileRunning.messages.find((m) => m.kind === "work_card");
+        expect(runningCard?.workStatus).toBe("In Progress");
+        expect(runningCard?.workThreadId).toBe(runThreadId);
+        expect(whileRunning.room.runtime.activeWorkCount).toBe(1);
+
+        // 3. Observer onTaskCompleted settles work_card, clears activeWorkCount, and posts completion report right in the room.
+        yield* observer!.onTaskCompleted({
+          roomId: created.room.id,
+          task: {
+            id: TaskId.make("task-1"),
+            title: "重构年度规划 PPT 第 1-3 页",
+            status: "Needs Review",
+            metadata: { sourceRoomId: created.room.id, roomAutoContinue: false },
+          } as never,
+          agentId: writer.agent.id,
+          agentName: writer.agent.name,
+          runId: "run-1" as never,
+          runThreadId,
+          status: "completed",
+          summary: "前 3 页已完成图示化重构，已输出至 ~/Desktop/年度规划-v2.pptx。",
+          completedAt: "2026-12-27T03:02:00.000Z",
+        });
+        yield* rooms.waitForIdle(created.room.id);
+
+        const afterFinish = (yield* rooms.get({ roomId: created.room.id }))!;
+        expect(afterFinish.room.runtime.activeWorkCount).toBe(0);
+        const doneCard = afterFinish.messages.find((m) => m.kind === "work_card");
+        expect(doneCard?.workStatus).toBe("Needs Review");
+        expect(doneCard?.workSummary).toContain("年度规划-v2.pptx");
+        const reportMsg = afterFinish.messages.find(
+          (m) =>
+            m.kind === "bot" &&
+            m.authorBotId === writer.agent.id &&
+            m.text.includes("已完成任务：重构年度规划 PPT 第 1-3 页"),
+        );
+        expect(reportMsg).toBeDefined();
+        expect(reportMsg?.text).toContain("年度规划-v2.pptx");
       }).pipe(Effect.provide(layer));
     }),
 );

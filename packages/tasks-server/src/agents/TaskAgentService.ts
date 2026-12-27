@@ -113,6 +113,32 @@ export type MessageRunResult =
       readonly activeRunId?: TaskAgentRunId;
     };
 
+export interface RoomTaskStartedEvent {
+  readonly roomId: string;
+  readonly task: Task;
+  readonly agent: TaskAgent;
+  readonly runId: TaskAgentRunId;
+  readonly runThreadId: ThreadId;
+  readonly startedAt: string;
+}
+
+export interface RoomTaskCompletedEvent {
+  readonly roomId: string;
+  readonly task: Task;
+  readonly agentId: TaskAgent["id"];
+  readonly agentName: string;
+  readonly runId: TaskAgentRunId;
+  readonly runThreadId: ThreadId;
+  readonly status: string;
+  readonly summary: string | null;
+  readonly completedAt: string;
+}
+
+export interface RoomTaskObserver {
+  readonly onTaskStarted: (event: RoomTaskStartedEvent) => Effect.Effect<void>;
+  readonly onTaskCompleted: (event: RoomTaskCompletedEvent) => Effect.Effect<void>;
+}
+
 export interface TaskAgentServiceShape {
   readonly scheduleTaskChanged: (input: TaskChangedInput) => Effect.Effect<void>;
   readonly scheduleAgentChanged: (input: TaskAgentChangedInput) => Effect.Effect<void>;
@@ -129,6 +155,8 @@ export interface TaskAgentServiceShape {
     readonly id: TaskAgentRunId;
     readonly text: string;
   }) => Effect.Effect<MessageRunResult, unknown>;
+  /** Registers an observer for Bot Room task lifecycle updates without circular layers. */
+  readonly setRoomTaskObserver: (observer: RoomTaskObserver | null) => Effect.Effect<void>;
   readonly recover: Effect.Effect<void, unknown>;
 }
 
@@ -574,6 +602,13 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry);
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const jobs = yield* Queue.bounded<ReconciliationJob>(RECONCILIATION_QUEUE_CAPACITY);
+  let roomTaskObserver: RoomTaskObserver | null = null;
+
+  const extractSourceRoomId = (task: Task): string | null => {
+    const taskMeta = task.metadata as Record<string, unknown> | null | undefined;
+    const raw = taskMeta?.sourceRoomId;
+    return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+  };
 
   const clipTimelineSnippet = (raw: string | null | undefined, max = 240): string | undefined => {
     if (!raw) return undefined;
@@ -754,6 +789,26 @@ const make = Effect.gen(function* () {
       readonly runId: TaskAgentRunId;
       readonly runThreadId: ThreadId;
     }) {
+      // Bot Room tasks stay 100% isolated inside their originating room and never post into
+      // the target Bot's 1:1 main chat.
+      const sourceRoomId = extractSourceRoomId(input.task);
+      if (sourceRoomId !== null) {
+        if (roomTaskObserver !== null) {
+          const startedAt = yield* now;
+          yield* roomTaskObserver
+            .onTaskStarted({
+              roomId: sourceRoomId,
+              task: input.task,
+              agent: input.agent,
+              runId: input.runId,
+              runThreadId: input.runThreadId,
+              startedAt,
+            })
+            .pipe(Effect.ignoreCause);
+        }
+        return;
+      }
+
       if (Option.isNone(sql)) return;
       const receiverBot = yield* findBotByAgentId(input.agent.id);
       const origin = yield* resolveTaskOriginPeer(input.task, input.agent.id);
@@ -868,6 +923,33 @@ const make = Effect.gen(function* () {
         .getAgentById({ id: run.agentId })
         .pipe(Effect.orElseSucceed(() => Option.none<TaskAgent>()));
       const receiverName = receiverBot?.name ?? Option.getOrNull(agentOption)?.name ?? "Bot";
+
+      // Bot Room tasks report completion exclusively back to their originating room, never to 1:1 main chat.
+      const sourceRoomId = extractSourceRoomId(task);
+      if (sourceRoomId !== null) {
+        if (roomTaskObserver !== null) {
+          const completedAt = yield* now;
+          const roomSummary = clipTimelineSnippet(
+            input.outputText ?? task.output ?? undefined,
+            1600,
+          );
+          yield* roomTaskObserver
+            .onTaskCompleted({
+              roomId: sourceRoomId,
+              task,
+              agentId: run.agentId,
+              agentName: receiverName,
+              runId: input.runId,
+              runThreadId: input.runThreadId,
+              status: input.status,
+              summary: roomSummary ?? null,
+              completedAt,
+            })
+            .pipe(Effect.ignoreCause);
+        }
+        return;
+      }
+
       const origin = yield* resolveTaskOriginPeer(task, run.agentId);
 
       const outcome: "completed" | "failed" | "cancelled" =
@@ -2474,6 +2556,10 @@ ${message.text}`,
       Queue.offer(jobs, { type: "agent", input }).pipe(Effect.asVoid),
     stopRun,
     messageRun,
+    setRoomTaskObserver: (observer) =>
+      Effect.sync(() => {
+        roomTaskObserver = observer;
+      }),
     recover,
   } satisfies TaskAgentServiceShape;
 });

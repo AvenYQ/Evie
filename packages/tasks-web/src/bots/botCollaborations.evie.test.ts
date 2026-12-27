@@ -581,7 +581,7 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
     expect(standalone?.peerName).not.toBe("材料把关·小企鹅");
   });
 
-  it("surfaces live room-dispatched and self-assigned background task runs in the Bot's main chat footer instead of hiding them", () => {
+  it("excludes Bot Room tasks from 1:1 main chat collaborations while keeping live self-assigned background runs visible", () => {
     const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "bot-chat:whale", "项目经理");
     const roomRunThreadId = ThreadId.make("run-thread-whale-room-1");
     const selfRunThreadId = ThreadId.make("run-thread-whale-self-1");
@@ -618,7 +618,8 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
           status: "In Progress",
           tags: [`bot:${whale.agent.id}`],
           audience: "agent",
-          sourceThreadId: whale.threadId,
+          sourceThreadId: null,
+          sourceRoomId: "room-doc-delivery",
           sourceRoomTitle: "文档交付组",
           updatedAt: "2026-12-27T01:55:00.000Z",
           latestRun: roomRun,
@@ -640,11 +641,8 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
       projection: null,
     });
 
-    const roomItem = items.find((item) => item.targetThreadId === roomRunThreadId);
-    expect(roomItem).toBeDefined();
-    expect(roomItem?.direction).toBe("incoming");
-    expect(roomItem?.status).toBe("live");
-    expect(roomItem?.peerName).toBe("文档交付组");
+    // Room-dispatched tasks stay strictly inside the Bot Room and NEVER pollute the Bot's 1:1 main chat.
+    expect(items.find((item) => item.targetThreadId === roomRunThreadId)).toBeUndefined();
 
     const selfItem = items.find((item) => item.targetThreadId === selfRunThreadId);
     expect(selfItem).toBeDefined();

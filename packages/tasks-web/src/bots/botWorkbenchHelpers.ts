@@ -19,6 +19,7 @@ export interface WorkbenchTaskItem {
   readonly audience: Task["audience"];
   readonly sourceThreadId?: ThreadId | null | undefined;
   readonly rootThreadId?: ThreadId | null | undefined;
+  readonly sourceRoomId?: string | null | undefined;
   readonly sourceRoomTitle?: string | null | undefined;
   readonly updatedAt: string;
   readonly latestRun?: TaskAgentRun | undefined;
@@ -70,6 +71,11 @@ export function mergeBotWorkbenchTasks(input: {
       audience: task.audience,
       sourceThreadId: task.sourceThreadId,
       rootThreadId: task.rootThreadId,
+      sourceRoomId: (() => {
+        const meta = task.metadata as Record<string, unknown> | null | undefined;
+        const rawId = meta?.sourceRoomId;
+        return typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : null;
+      })(),
       sourceRoomTitle: (() => {
         const meta = task.metadata as Record<string, unknown> | null | undefined;
         const rawTitle = meta?.sourceRoomTitle;

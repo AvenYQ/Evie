@@ -243,14 +243,16 @@ describe("ComposerGalaxyEffortButton", () => {
     await expect.element(badge).toHaveTextContent("Medium");
     await expect.element(badge).toHaveAttribute("data-galaxy-peak", "false");
 
-    // Plain-text radio items are replaced by the embedded Galaxy Brain slider inside ComposerEffortColumn.
+    // Plain-text radio items and duplicate "Thinking Level" header are replaced by the embedded Galaxy Brain slider.
     expect(screen.container.querySelector('[role="menuitemradio"]')).toBeNull();
+    expect(screen.container.textContent).not.toContain("Thinking Level");
     const inlineCard = screen.getByTestId("composer-galaxy-effort-card");
     await expect.element(inlineCard).toBeVisible();
     await expect.element(inlineCard).toHaveAttribute("data-galaxy-embedded", "true");
     expect(inlineCard.element().closest('[data-evie-galaxy-inline="true"]')).not.toBeNull();
 
     const slider = screen.getByTestId("composer-galaxy-effort-slider");
+    expect((slider.element() as HTMLElement).offsetWidth).toBe(236);
     (slider.element() as HTMLElement).focus();
     await userEvent.keyboard("{End}");
 

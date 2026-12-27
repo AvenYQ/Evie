@@ -37,6 +37,8 @@ import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { useProjects, useQuietThreadShells } from "../../../../../apps/web/src/state/entities.ts";
 import type { SidebarComputer } from "../../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { ComputerSwitcherPill, useActiveFeatureEnvironment } from "../ActiveComputerSwitcher.tsx";
+import { BotConversationOverlay } from "../BotConversationOverlay.tsx";
+import type { ActiveBotConversation } from "../botConversationStore.ts";
 import { useBots } from "../botData.tsx";
 import { CrystallizeDialog } from "../../crystallize/CrystallizeDialog.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
@@ -224,6 +226,7 @@ export function BotRoomsWorkspace({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [replyTarget, setReplyTarget] = useState<BotRoomReplyTarget | null>(null);
+  const [inspectedWorkCard, setInspectedWorkCard] = useState<BotRoomMessage | null>(null);
   const [selectedTargetBotIds, setSelectedTargetBotIds] = useState<ReadonlyArray<TaskAgentId>>([]);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [decisionsExpanded, setDecisionsExpanded] = useState(false);
@@ -248,6 +251,7 @@ export function BotRoomsWorkspace({
     prevRouteKeyRef.current = routeSelectionKey;
     setLocalCreateOverride(null);
     setReplyTarget(null);
+    setInspectedWorkCard(null);
     setSelectedTargetBotIds([]);
     setDecisionsExpanded(false);
   }, [routeSelectionKey]);
@@ -270,6 +274,7 @@ export function BotRoomsWorkspace({
     setFallbackRoomId(nextRoomId);
     setLocalCreateOverride(false);
     setReplyTarget(null);
+    setInspectedWorkCard(null);
     setSelectedTargetBotIds([]);
     setDecisionsExpanded(false);
     onNavigateRoom?.(nextRoomId);
@@ -357,11 +362,13 @@ export function BotRoomsWorkspace({
     };
   }, [creating, detailFetchKey, primaryEnvId, rpc, selectedRoomId]);
 
-  // Poll only while the room runtime is actively running fan-out/relay turns; zero idle polling.
-  const isRuntimeActive = !creating && detail?.room.runtime.active === true;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls active room progress while bot turns are executing, stopping immediately on idle.
+  // Poll while the room runtime is discussing OR any room task is actively queued/running.
+  const hasActiveRoomWork = !creating && (detail?.room.runtime.activeWorkCount ?? 0) > 0;
+  const isRuntimeActive = !creating && (detail?.room.runtime.active === true || hasActiveRoomWork);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls active room progress while bot turns or dispatched room tasks are executing, stopping immediately on idle.
   useEffect(() => {
     if (!selectedRoomId || !isRuntimeActive) return;
+    const intervalMs = detail?.room.runtime.active === true ? 850 : 1400;
     const timer = window.setInterval(() => {
       void rpc
         .get(primaryEnvId, { roomId: selectedRoomId, limit: 150 })
@@ -370,9 +377,9 @@ export function BotRoomsWorkspace({
           if (res) upsertBotRoomInStore(primaryEnvId, res.room);
         })
         .catch(() => {});
-    }, 850);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [primaryEnvId, rpc, selectedRoomId, isRuntimeActive]);
+  }, [detail?.room.runtime.active, primaryEnvId, rpc, selectedRoomId, isRuntimeActive]);
 
   const focusComposer = () => {
     window.requestAnimationFrame(() => {
@@ -505,6 +512,7 @@ export function BotRoomsWorkspace({
     readonly description?: string;
     readonly leadBotId?: TaskAgentId | null;
     readonly moderatorWrapUp?: boolean;
+    readonly autoContinue?: boolean;
   }) => {
     if (!detail) return;
     const updated = await rpc.update(primaryEnvId, {
@@ -513,6 +521,7 @@ export function BotRoomsWorkspace({
       ...(patch.description !== undefined ? { description: patch.description } : {}),
       ...(patch.leadBotId !== undefined ? { leadBotId: patch.leadBotId } : {}),
       ...(patch.moderatorWrapUp !== undefined ? { moderatorWrapUp: patch.moderatorWrapUp } : {}),
+      ...(patch.autoContinue !== undefined ? { autoContinue: patch.autoContinue } : {}),
     });
     syncRoomSummary(updated);
   };
@@ -621,6 +630,24 @@ export function BotRoomsWorkspace({
   };
 
   const showingActiveRoom = !creating && detail !== null;
+  const inspectedConversation: ActiveBotConversation | null = useMemo(() => {
+    if (!inspectedWorkCard || !detail || !inspectedWorkCard.workThreadId) return null;
+    const workerBot = inspectedWorkCard.authorBotId
+      ? (botById.get(inspectedWorkCard.authorBotId) ?? null)
+      : null;
+    const leadBot = detail.room.leadBotId ? (botById.get(detail.room.leadBotId) ?? null) : null;
+    const hostBot = workerBot ?? leadBot ?? bots[0] ?? null;
+    if (!hostBot) return null;
+    return {
+      environmentId: primaryEnvId,
+      hostThreadId: hostBot.threadId,
+      targetThreadId: inspectedWorkCard.workThreadId,
+      currentBot: hostBot,
+      peerBot: null,
+      peerName: detail.room.title,
+      direction: "incoming",
+    };
+  }, [botById, bots, detail, inspectedWorkCard, primaryEnvId]);
 
   return (
     <div
@@ -796,7 +823,13 @@ export function BotRoomsWorkspace({
           </div>
         ) : detail ? (
           <>
-            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+              {inspectedConversation ? (
+                <BotConversationOverlay
+                  conversation={inspectedConversation}
+                  onClose={() => setInspectedWorkCard(null)}
+                />
+              ) : null}
               <BotRoomMessageStream
                 environmentId={primaryEnvId}
                 detail={detail}
@@ -825,6 +858,9 @@ export function BotRoomsWorkspace({
                     .dismissProposal(primaryEnvId, { roomId: detail.room.id, messageId })
                     .then(() => refreshDetail());
                 }}
+                onInspectWorkCard={(card) => {
+                  if (card.workThreadId) setInspectedWorkCard(card);
+                }}
                 onOpenThread={onOpenThread}
               />
 
@@ -849,6 +885,9 @@ export function BotRoomsWorkspace({
                   void rpc.stop(primaryEnvId, detail.room.id).then(() => refreshDetail());
                 }}
                 onResume={() => void handleTogglePause()}
+                onToggleAutoContinue={() =>
+                  void handleUpdateRoom({ autoContinue: detail.room.autoContinue !== true })
+                }
               />
             </div>
 
@@ -866,6 +905,9 @@ export function BotRoomsWorkspace({
                   if (matched) handleSelectTargetBot(matched.botId);
                 }}
                 onUpdateRoom={handleUpdateRoom}
+                onInspectWorkCard={(card) => {
+                  if (card.workThreadId) setInspectedWorkCard(card);
+                }}
                 onAddMember={handleAddMember}
                 onRemoveMember={handleRemoveMember}
                 onAddContextRef={handleAddContextRef}

@@ -22,6 +22,24 @@ export type SidebarRadarTint = "monochrome" | "follow";
 
 export type ReadingFontStyle = "workbench" | "editorial";
 
+export const DEFAULT_CLAUDE_SERIF_FONT_STACK =
+  '"Anthropic Serif", "Charter", "Iowan Old Style", Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", serif';
+
+export const CLAUDE_SERIF_FONT_CHOICES = [
+  { id: "", stack: DEFAULT_CLAUDE_SERIF_FONT_STACK },
+  {
+    id: "Anthropic Serif",
+    stack: `"Anthropic Serif", ${DEFAULT_CLAUDE_SERIF_FONT_STACK}`,
+  },
+  { id: "Charter", stack: `"Charter", ${DEFAULT_CLAUDE_SERIF_FONT_STACK}` },
+  {
+    id: "Iowan Old Style",
+    stack: `"Iowan Old Style", ${DEFAULT_CLAUDE_SERIF_FONT_STACK}`,
+  },
+  { id: "Georgia", stack: `Georgia, ${DEFAULT_CLAUDE_SERIF_FONT_STACK}` },
+  { id: "Songti SC", stack: `"Songti SC", ${DEFAULT_CLAUDE_SERIF_FONT_STACK}` },
+] as const;
+
 export interface ResolvedWeatherCity {
   readonly name: string;
   readonly latitude: number;
@@ -44,6 +62,7 @@ export interface ComposerAtmosphereConfig {
   readonly sidebarRadarStyle: SidebarRadarStyle;
   readonly sidebarRadarTint: SidebarRadarTint;
   readonly readingFontStyle: ReadingFontStyle;
+  readonly claudeSerifFont: string;
 }
 
 export const MIN_COMPOSER_GLOW_SPEED = 0.15;
@@ -66,6 +85,7 @@ export const DEFAULT_COMPOSER_ATMOSPHERE_CONFIG: ComposerAtmosphereConfig = {
   sidebarRadarStyle: "hairline",
   sidebarRadarTint: "monochrome",
   readingFontStyle: "workbench",
+  claudeSerifFont: "",
 };
 
 const STORAGE_KEY = "weft:composer-atmosphere:v1";
@@ -124,9 +144,29 @@ export function normalizeReadingFontStyle(value: unknown): ReadingFontStyle {
     : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.readingFontStyle;
 }
 
-export function syncReadingFontAttribute(style: ReadingFontStyle): void {
+export function normalizeClaudeSerifFont(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, 120);
+}
+
+export function resolveClaudeSerifFontStack(customFont: string): string {
+  const trimmed = customFont.trim();
+  if (!trimmed) return DEFAULT_CLAUDE_SERIF_FONT_STACK;
+  const matched = CLAUDE_SERIF_FONT_CHOICES.find((choice) => choice.id === trimmed);
+  if (matched) return matched.stack;
+  const quoted = /^[a-zA-Z][a-zA-Z0-9-]*$/.test(trimmed)
+    ? trimmed
+    : `"${trimmed.replaceAll('"', "")}"`;
+  return `${quoted}, ${DEFAULT_CLAUDE_SERIF_FONT_STACK}`;
+}
+
+export function syncReadingFontAttribute(style: ReadingFontStyle, claudeSerifFont = ""): void {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.evieReadingFont = style;
+  document.documentElement.style.setProperty(
+    "--evie-claude-serif-font",
+    resolveClaudeSerifFontStack(claudeSerifFont),
+  );
 }
 
 export function normalizeWeatherMode(value: unknown): ComposerWeatherMode {
@@ -234,6 +274,7 @@ export function parseStoredComposerAtmosphereConfig(raw: string | null): Compose
           ? (parsed.sidebarRadarTint as SidebarRadarTint)
           : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.sidebarRadarTint,
       readingFontStyle: normalizeReadingFontStyle(parsed.readingFontStyle),
+      claudeSerifFont: normalizeClaudeSerifFont(parsed.claudeSerifFont),
     };
   } catch {
     return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG;
@@ -299,9 +340,13 @@ export function updateComposerAtmosphereConfig(
       patch.readingFontStyle !== undefined
         ? normalizeReadingFontStyle(patch.readingFontStyle)
         : current.readingFontStyle,
+    claudeSerifFont:
+      patch.claudeSerifFont !== undefined
+        ? normalizeClaudeSerifFont(patch.claudeSerifFont)
+        : current.claudeSerifFont,
   };
   cachedConfig = next;
-  syncReadingFontAttribute(next.readingFontStyle);
+  syncReadingFontAttribute(next.readingFontStyle, next.claudeSerifFont);
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

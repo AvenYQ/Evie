@@ -1174,11 +1174,10 @@ html.dark [data-testid="composer-galaxy-effort-card"]:not([data-galaxy-embedded=
 }
 
 [data-model-picker-effort]:has([data-evie-galaxy-inline="true"]) {
-  width: 15.75rem;
   overflow: visible;
 }
 
-[data-model-picker-effort]:has([data-evie-galaxy-inline="true"]) > div:last-child {
+[data-model-picker-effort]:has([data-evie-galaxy-inline="true"]) > div {
   overflow: visible;
 }
 
@@ -1327,7 +1326,7 @@ html.dark [data-weft-composer-quota="true"] {
 }
 
 /* ==========================================================================
-   Evie Reading Typography Presets (Scheme A Workbench & Scheme B Editorial)
+   Evie Reading Typography Presets (Unified Modern & Claude 1:1 Classic)
    ========================================================================== */
 
 html[data-weft] {
@@ -1336,28 +1335,56 @@ html[data-weft] {
     "cv03" 1,
     "cv04" 1,
     "cv11" 1;
+  font-variant-numeric: lining-nums;
 }
 
 html[data-weft] :is(code, pre, kbd, .font-mono) {
   font-feature-settings: normal;
 }
 
-html[data-weft][data-evie-reading-font="editorial"] .chat-markdown[data-chat-prose] {
-  font-family: "New York", ui-serif, Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+/* Hard boundary: in Claude 1:1 mode, ONLY AI replies & empty greeting use serif;
+   sidebar, composer, user message bubbles, and thinking traces stay strictly on interface sans. */
+html[data-weft][data-evie-reading-font="editorial"]
+  :is([data-message-role="assistant"], [data-testid="bot-room-bot-message"])
+  .chat-markdown[data-chat-prose] {
+  font-family: var(
+    --evie-claude-serif-font,
+    "Anthropic Serif",
+    "Charter",
+    "Iowan Old Style",
+    Georgia,
+    "Songti SC",
+    "STSong",
+    "Noto Serif CJK SC",
+    serif
+  );
   font-size: 0.96875rem;
   line-height: 1.74;
   letter-spacing: 0;
   font-weight: 400;
   font-feature-settings: normal;
+  font-variant-numeric: lining-nums;
 }
 
 html[data-weft][data-evie-reading-font="editorial"]
+  :is([data-message-role="assistant"], [data-testid="bot-room-bot-message"])
   .chat-markdown[data-chat-prose]
   :is(code, pre, kbd) {
   font-family: var(--font-mono);
 }
 
 html[data-weft][data-evie-reading-font="editorial"] [data-evie-greeting-headline="true"] {
-  font-family: "New York", ui-serif, Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  font-family: var(
+    --evie-claude-serif-font,
+    "Anthropic Serif",
+    "Charter",
+    "Iowan Old Style",
+    Georgia,
+    "Songti SC",
+    "STSong",
+    "Noto Serif CJK SC",
+    serif
+  );
   letter-spacing: -0.01em;
+  font-variant-numeric: lining-nums;
 }

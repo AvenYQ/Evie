@@ -27,9 +27,9 @@ import { cn } from "~/lib/utils";
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
 const TRACK_W = 208;
+const EMBEDDED_TRACK_W = 236;
 const TRACK_H = 20;
 const PAD_X = 11;
-const OVER_W = 312;
 const OVER_H = 132;
 const OVER_OX = 52;
 const OVER_OY = 52;
@@ -353,6 +353,8 @@ function GalaxyBrainEffortCard({
   readonly onSelectIndex: (index: number) => void;
 }) {
   const gt = useGT();
+  const trackW = embedded ? EMBEDDED_TRACK_W : TRACK_W;
+  const overW = trackW + OVER_OX * 2;
   const maxIndex = Math.max(1, choices.length - 1);
   const currentChoice = choices[activeIndex] ?? choices[0]!;
   const isPeak = activeIndex === maxIndex;
@@ -479,7 +481,7 @@ function GalaxyBrainEffortCard({
           : g;
       const secs = reducedMotion ? 0 : st.peakAt > 0 ? (now - st.peakAt) / 1000 : now / 1000;
       const norm = pos / maxIndex;
-      const thumbX = PAD_X + norm * (TRACK_W - PAD_X * 2);
+      const thumbX = PAD_X + norm * (trackW - PAD_X * 2);
       const fillEnd = Math.max(0, thumbX - 8);
 
       // 1. 14-frame organic sub-pixel card micro-tremor on entering Galaxy
@@ -502,7 +504,7 @@ function GalaxyBrainEffortCard({
       }
 
       // 2. Single-track base fill + 5-row 3x3px Galaxy cosmic pixel starfield
-      const bw = Math.round(TRACK_W * dpr);
+      const bw = Math.round(trackW * dpr);
       const bh = Math.round(TRACK_H * dpr);
       if (trackCanvas.width !== bw || trackCanvas.height !== bh) {
         trackCanvas.width = bw;
@@ -512,10 +514,10 @@ function GalaxyBrainEffortCard({
       }
       bg.save();
       bg.setTransform(dpr, 0, 0, dpr, 0, 0);
-      bg.clearRect(0, 0, TRACK_W, TRACK_H);
+      bg.clearRect(0, 0, trackW, TRACK_H);
 
       if (fillEnd > 1) {
-        const grad = bg.createLinearGradient(0, 0, TRACK_W, 0);
+        const grad = bg.createLinearGradient(0, 0, trackW, 0);
         grad.addColorStop(0, "#9f5a7a");
         grad.addColorStop(1, "#6958a7");
         bg.fillStyle = grad;
@@ -566,9 +568,9 @@ function GalaxyBrainEffortCard({
       // 3. Detent dots + vertical Recommended tick bar
       tg.save();
       tg.setTransform(dpr, 0, 0, dpr, 0, 0);
-      tg.clearRect(0, 0, TRACK_W, TRACK_H);
+      tg.clearRect(0, 0, trackW, TRACK_H);
       for (let i = 0; i < choices.length; i += 1) {
-        const x = PAD_X + (i / maxIndex) * (TRACK_W - PAD_X * 2);
+        const x = PAD_X + (i / maxIndex) * (trackW - PAD_X * 2);
         if (i === recommendedIndex) {
           tg.fillStyle = g > 0.45 ? "#c8c4dc" : dark ? "#5f5f5f" : "#8e929e";
           tg.beginPath();
@@ -586,7 +588,7 @@ function GalaxyBrainEffortCard({
       tg.restore();
 
       // 4. Overflow canvas: dotted rays, Gaussian glow, 24->32px Lucide Brain, sparkles, burst, flash
-      const ow = Math.round(OVER_W * dpr);
+      const ow = Math.round(overW * dpr);
       const oh = Math.round(OVER_H * dpr);
       if (overCanvas.width !== ow || overCanvas.height !== oh) {
         overCanvas.width = ow;
@@ -594,7 +596,7 @@ function GalaxyBrainEffortCard({
       }
       og.save();
       og.setTransform(dpr, 0, 0, dpr, 0, 0);
-      og.clearRect(0, 0, OVER_W, OVER_H);
+      og.clearRect(0, 0, overW, OVER_H);
 
       const bx = OVER_OX + thumbX;
       const by = OVER_OY + 14;
@@ -678,7 +680,7 @@ function GalaxyBrainEffortCard({
       disposed = true;
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
     };
-  }, [choices.length, maxIndex, recommendedIndex, activeIndex]);
+  }, [choices.length, maxIndex, recommendedIndex, activeIndex, trackW, overW]);
 
   const posFromClientX = (clientX: number): number => {
     const hit = hitRef.current;
@@ -686,7 +688,7 @@ function GalaxyBrainEffortCard({
     const rect = hit.getBoundingClientRect();
     const u = Math.max(
       0,
-      Math.min(1, (clientX - rect.left - PAD_X) / Math.max(1, TRACK_W - PAD_X * 2)),
+      Math.min(1, (clientX - rect.left - PAD_X) / Math.max(1, trackW - PAD_X * 2)),
     );
     return u * maxIndex;
   };
@@ -742,7 +744,7 @@ function GalaxyBrainEffortCard({
     if (next !== activeIndex) onSelectIndex(next);
   };
 
-  const recLeftPx = PAD_X + (recommendedIndex / maxIndex) * (TRACK_W - PAD_X * 2);
+  const recLeftPx = PAD_X + (recommendedIndex / maxIndex) * (trackW - PAD_X * 2);
   const labelGlyphs =
     labelTransition.seq === 0
       ? null
@@ -752,7 +754,8 @@ function GalaxyBrainEffortCard({
     <div
       ref={cardWrapRef}
       data-evie-galaxy-inline={embedded ? "true" : undefined}
-      className="will-change-transform"
+      className={cn("will-change-transform", embedded && "mx-auto")}
+      style={embedded ? { width: trackW } : undefined}
     >
       <div
         data-testid="composer-galaxy-effort-card"
@@ -761,14 +764,19 @@ function GalaxyBrainEffortCard({
         className={cn(
           "relative flex select-none flex-col text-popover-foreground",
           embedded
-            ? "w-full px-1.5 pt-1 pb-2"
+            ? "w-full py-0.5"
             : "h-[134px] w-[236px] border border-border bg-popover px-3.25 py-2.75",
         )}
       >
         <div className="flex h-5 items-center justify-between">
           <div data-evie-galaxy-title="" className="flex items-center gap-1.5 leading-4">
-            {!embedded ? (
-              <span className="font-normal text-muted-foreground">{descriptorLabel}</span>
+            <span className="font-normal text-muted-foreground">
+              {embedded ? gt`Thinking effort` : descriptorLabel}
+            </span>
+            {embedded ? (
+              <span aria-hidden="true" className="text-muted-foreground/45">
+                ·
+              </span>
             ) : null}
             <span className="relative inline-flex h-4 min-w-[72px] items-center">
               {labelTransition.prevLabel !== null ? (
@@ -832,7 +840,10 @@ function GalaxyBrainEffortCard({
 
         <div
           data-evie-galaxy-meta=""
-          className="mt-5 flex items-center justify-between leading-none text-muted-foreground"
+          className={cn(
+            "flex items-center justify-between leading-none text-muted-foreground",
+            embedded ? "mt-3" : "mt-5",
+          )}
         >
           <span>{gt`Faster`}</span>
           <span>{gt`Smarter`}</span>
@@ -860,7 +871,11 @@ function GalaxyBrainEffortCard({
             locked ? "cursor-not-allowed opacity-60" : "cursor-pointer",
           )}
         >
-          <div data-evie-galaxy-track="" className="relative h-[20px] w-[208px] overflow-hidden">
+          <div
+            data-evie-galaxy-track=""
+            style={{ width: trackW, height: TRACK_H }}
+            className="relative overflow-hidden"
+          >
             <canvas
               ref={trackCanvasRef}
               aria-hidden="true"
@@ -875,7 +890,8 @@ function GalaxyBrainEffortCard({
           <canvas
             ref={overCanvasRef}
             aria-hidden="true"
-            className="pointer-events-none absolute -top-[52px] -left-[52px] z-2 h-[132px] w-[312px]"
+            style={{ width: overW, height: OVER_H, top: -OVER_OY, left: -OVER_OX }}
+            className="pointer-events-none absolute z-2"
           />
         </div>
 
@@ -888,11 +904,6 @@ function GalaxyBrainEffortCard({
             {gt`Recommended`}
           </span>
         </div>
-        {embedded && (lockedNote ?? currentChoice.description) ? (
-          <p className="mt-3 text-xs leading-relaxed text-muted-foreground/85">
-            {lockedNote ?? currentChoice.description}
-          </p>
-        ) : null}
       </div>
     </div>
   );

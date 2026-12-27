@@ -571,6 +571,21 @@ export function ComposerEffortColumn(props: {
     props.traits && visibility
       ? columnControls(visibility.selectDescriptors, visibility.booleanDescriptors)
       : null;
+  if (props.effortSlot) {
+    return (
+      <div
+        className="flex flex-col gap-1 px-3 py-2.5"
+        // Capture, so Up and Down on an option row move rows instead of opening its menu.
+        onKeyDownCapture={moveBetweenRows}
+      >
+        {props.traits ? (
+          <EffortLevels traits={props.traits} effortSlot={props.effortSlot} />
+        ) : (
+          <NoEffortRow />
+        )}
+      </div>
+    );
+  }
   return (
     <>
       {/* Matches the search row's box, so one rule runs across the top of the popup. */}

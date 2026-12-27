@@ -413,6 +413,7 @@ export class BotService extends Context.Service<
       readonly description: string;
       readonly sourceRoomId?: string | undefined;
       readonly sourceRoomTitle?: string | undefined;
+      readonly autoContinue?: boolean | undefined;
     }) => Effect.Effect<Task, TaskError>;
     readonly extract: (agentId: TaskAgentId, requestId: string) => Effect.Effect<void, TaskError>;
   }
@@ -1506,13 +1507,16 @@ const make = Effect.gen(function* () {
         priority: null,
         createdBy: "user",
         assigneeAgentRunId: null,
-        sourceThreadId: bot.threadId,
+        // Tasks dispatched from a Bot Room stay strictly isolated inside that room
+        // and never wake or pollute the target Bot's 1:1 main chat.
+        sourceThreadId: input.sourceRoomId ? null : bot.threadId,
         sourceRunId: null,
         metadata: {
           botId: bot.agent.id,
           targetAgentId: bot.agent.id,
           ...(input.sourceRoomId ? { sourceRoomId: input.sourceRoomId } : {}),
           ...(input.sourceRoomTitle ? { sourceRoomTitle: input.sourceRoomTitle } : {}),
+          ...(input.autoContinue ? { roomAutoContinue: true } : {}),
         },
         tags: [TaskTag.make(`bot:${bot.agent.id}`)],
         notBefore: null,

@@ -543,13 +543,16 @@ describe("Evie assist browser suite", () => {
       const editorialBtn = page.getByTestId("evie-reading-font-editorial");
       const workbenchBtn = page.getByTestId("evie-reading-font-workbench");
       await expect.element(workbenchBtn).toHaveAttribute("aria-checked", "true");
+      expect(screen.container.querySelector('[data-testid="evie-claude-serif-select"]')).toBeNull();
       await userEvent.click(editorialBtn);
       await expect.element(editorialBtn).toHaveAttribute("aria-checked", "true");
       expect(getComposerAtmosphereConfig().readingFontStyle).toBe("editorial");
+      await expect.element(page.getByTestId("evie-claude-serif-select")).toBeVisible();
 
       await userEvent.click(workbenchBtn);
       await expect.element(workbenchBtn).toHaveAttribute("aria-checked", "true");
       expect(getComposerAtmosphereConfig().readingFontStyle).toBe("workbench");
+      expect(screen.container.querySelector('[data-testid="evie-claude-serif-select"]')).toBeNull();
     } finally {
       resetComposerAtmosphereConfigForTests();
     }

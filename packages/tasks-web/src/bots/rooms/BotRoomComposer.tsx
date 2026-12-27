@@ -10,6 +10,7 @@ import {
   PaperclipIcon,
   PlayIcon,
   PlusIcon,
+  Repeat2Icon,
   SquareIcon,
   UsersIcon,
   XIcon,
@@ -65,6 +66,7 @@ export interface BotRoomComposerProps {
   readonly onSend: () => void;
   readonly onStop: () => void;
   readonly onResume: () => void;
+  readonly onToggleAutoContinue?: (() => void) | undefined;
 }
 
 /**
@@ -90,6 +92,7 @@ export function BotRoomComposer({
   onSend,
   onStop,
   onResume,
+  onToggleAutoContinue,
 }: BotRoomComposerProps) {
   const isZh = useIsZhLocale();
   const [cursorPos, setCursorPos] = useState(0);
@@ -746,6 +749,46 @@ export function BotRoomComposer({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              {onToggleAutoContinue ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-testid="bot-room-auto-continue-toggle"
+                        aria-pressed={room.autoContinue === true}
+                        onClick={onToggleAutoContinue}
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                          room.autoContinue === true
+                            ? "border-primary/40 bg-primary/12 text-primary"
+                            : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    <Repeat2Icon className="size-3" aria-hidden />
+                    <span>
+                      {room.autoContinue === true
+                        ? zhEn(isZh, "全自动接力", "Auto relay")
+                        : zhEn(isZh, "手动下一棒", "Step-by-step")}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipPopup side="top" className="max-w-60">
+                    {room.autoContinue === true
+                      ? zhEn(
+                          isZh,
+                          "已开启全自动：Bot 完成后自动在群里交接并推进后续任务，无需逐棒确认。",
+                          "Autonomous relay is on: bots report back and automatically dispatch the next baton until done.",
+                        )
+                      : zhEn(
+                          isZh,
+                          "默认手动交接：每棒完成后在群里汇报并等你点下一棒；也可在消息里直接交代「你们自己完成所有」。",
+                          "Manual handoff: bots report back and wait for your click on the next baton (or say 'complete everything autonomously').",
+                        )}
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
               <button
                 type="button"
                 disabled={!canSend}

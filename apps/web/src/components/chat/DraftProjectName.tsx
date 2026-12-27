@@ -11,7 +11,7 @@ export function DraftProjectName({
     <span
       aria-label={value}
       dir={textDirection(value)}
-      className={`min-w-0 ${singleLine ? "block truncate text-left" : "line-clamp-2 whitespace-normal [overflow-wrap:anywhere]"}`}
+      className={`min-w-0 ${singleLine ? "block overflow-x-clip overflow-y-visible text-ellipsis whitespace-nowrap text-left" : "line-clamp-2 whitespace-normal [overflow-wrap:anywhere]"}`}
     >
       {value}
     </span>

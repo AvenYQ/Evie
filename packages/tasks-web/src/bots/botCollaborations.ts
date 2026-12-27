@@ -306,15 +306,17 @@ export function buildBotCollaborations(
       continue;
     }
 
-    // Incoming delegation: another Bot, Bot Room, or chat dispatched this task to `currentBot`,
-    // OR ANY live background run executing on a separate run thread so the Bot chat is never a black box.
+    // Room-dispatched tasks stay strictly scoped to their Bot Room and never appear in a Bot's 1:1 main chat.
+    if (task.sourceRoomId) continue;
+
+    // Incoming delegation: another Bot or chat dispatched this task to `currentBot`,
+    // OR a live background run executing on a separate run thread so 1:1 Bot work is never a black box.
     const originThreadId = task.sourceThreadId ?? null;
     const isAssignedToCurrentBot =
       assignedBots.some((entry) => entry.agentId === input.currentBot.agent.id) ||
       task.latestRun?.agentId === input.currentBot.agent.id;
     const fromAnotherOrigin =
-      (originThreadId !== null && originThreadId !== input.currentBot.threadId) ||
-      Boolean(task.sourceRoomTitle);
+      originThreadId !== null && originThreadId !== input.currentBot.threadId;
     const isLiveBackgroundRun =
       task.latestRun !== undefined &&
       task.latestRun.completedAt === null &&

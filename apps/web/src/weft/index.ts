@@ -20,7 +20,8 @@ const pageRoot = typeof document === "undefined" ? null : document.documentEleme
 
 if (pageRoot) {
   pageRoot.dataset.weft = "";
-  syncReadingFontAttribute(getComposerAtmosphereConfig().readingFontStyle);
+  const initialReading = getComposerAtmosphereConfig();
+  syncReadingFontAttribute(initialReading.readingFontStyle, initialReading.claudeSerifFont);
   const stopBootScene = startWeftBootScene();
   const stopCometCaret = startCometCaret({
     enabled: getClientSettings().animatedCaretEnabled,
@@ -32,7 +33,8 @@ if (pageRoot) {
     setCometCaretEnabled(getClientSettings().animatedCaretEnabled);
   });
   const unsubscribeReadingFont = subscribeComposerAtmosphereConfig(() => {
-    syncReadingFontAttribute(getComposerAtmosphereConfig().readingFontStyle);
+    const nextReading = getComposerAtmosphereConfig();
+    syncReadingFontAttribute(nextReading.readingFontStyle, nextReading.claudeSerifFont);
   });
   import.meta.hot?.dispose(() => {
     unsubscribeCaretSettings();

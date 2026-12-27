@@ -1,6 +1,7 @@
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { Bot, BotRoomDetail, TaskAgentId } from "@t3tools/tasks-contracts/v1";
+import type { Bot, BotRoomDetail, BotRoomMessage, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import {
+  ArrowUpRightIcon,
   AtSignIcon,
   CheckIcon,
   CrownIcon,
@@ -43,7 +44,9 @@ export interface BotRoomRosterPanelProps {
     readonly description?: string;
     readonly leadBotId?: TaskAgentId | null;
     readonly moderatorWrapUp?: boolean;
+    readonly autoContinue?: boolean;
   }) => Promise<void>;
+  readonly onInspectWorkCard?: ((msg: BotRoomMessage) => void) | undefined;
   readonly onAddMember: (botId: TaskAgentId) => Promise<void>;
   readonly onRemoveMember: (botId: TaskAgentId) => Promise<void>;
   readonly onAddContextRef: (kind: "project" | "file" | "thread", value: string) => Promise<void>;
@@ -67,6 +70,7 @@ export function BotRoomRosterPanel({
   onClose,
   onMentionBot,
   onUpdateRoom,
+  onInspectWorkCard,
   onAddMember,
   onRemoveMember,
   onAddContextRef,
@@ -75,7 +79,8 @@ export function BotRoomRosterPanel({
   onArchiveRoom,
 }: BotRoomRosterPanelProps) {
   const isZh = useIsZhLocale();
-  const { room, decisions } = detail;
+  const { room, messages, decisions } = detail;
+  const roomWorkCards = messages.filter((msg) => msg.kind === "work_card").toReversed();
 
   const [titleDraft, setTitleDraft] = useState<string>(room.title);
   const [descDraft, setDescDraft] = useState<string>(room.description);
@@ -128,6 +133,72 @@ export function BotRoomRosterPanel({
       </div>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+        {/* Room Tasks Progress List */}
+        {roomWorkCards.length > 0 ? (
+          <section className="space-y-2" data-testid="bot-room-roster-tasks">
+            <div className="text-[11px] font-medium text-muted-foreground">
+              {zhEn(
+                isZh,
+                `本群任务 (${roomWorkCards.length})`,
+                `Room Tasks (${roomWorkCards.length})`,
+              )}
+            </div>
+            <ul className="space-y-1.5">
+              {roomWorkCards.map((card) => {
+                const st = (card.workStatus ?? "").trim().toLowerCase();
+                const isLive = st === "in progress" || st === "running" || st === "queued";
+                const isWarn = st === "blocked" || st === "needs you" || st === "failed";
+                const worker = card.authorBotId ? botById.get(card.authorBotId) : undefined;
+                return (
+                  <li
+                    key={card.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border/55 bg-background/70 px-2.5 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      {card.authorBotId ? (
+                        <BotAvatar
+                          botId={card.authorBotId}
+                          appearance={worker?.appearance}
+                          size={20}
+                          state={isLive ? "working" : isWarn ? "idle" : "done"}
+                          live={isLive}
+                        />
+                      ) : null}
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-foreground">
+                          {card.workTitle ?? card.text}
+                        </div>
+                        <div className="truncate text-[10.5px] text-muted-foreground">
+                          {card.authorName} ·{" "}
+                          {st === "in progress" || st === "running"
+                            ? zhEn(isZh, "执行中", "Working")
+                            : st === "queued"
+                              ? zhEn(isZh, "已入队", "Queued")
+                              : st === "blocked" || st === "needs you"
+                                ? zhEn(isZh, "需你确认", "Needs You")
+                                : st === "failed"
+                                  ? zhEn(isZh, "失败", "Failed")
+                                  : zhEn(isZh, "已完成", "Done")}
+                        </div>
+                      </div>
+                    </div>
+                    {card.workThreadId && onInspectWorkCard ? (
+                      <button
+                        type="button"
+                        onClick={() => onInspectWorkCard(card)}
+                        aria-label={zhEn(isZh, "查看执行过程", "Inspect execution")}
+                        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      >
+                        <ArrowUpRightIcon className="size-3.5" aria-hidden />
+                      </button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : null}
+
         {/* Room Name & Topic */}
         <section className="space-y-2">
           <div className="text-[11px] font-medium text-muted-foreground">
@@ -166,6 +237,16 @@ export function BotRoomRosterPanel({
               type="checkbox"
               checked={room.moderatorWrapUp}
               onChange={(e) => void onUpdateRoom({ moderatorWrapUp: e.target.checked })}
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
+            <span className="text-[11.5px] text-foreground/90">
+              {zhEn(isZh, "全自动接力完成（免手动确认下一棒）", "Auto-relay tasks to completion")}
+            </span>
+            <input
+              type="checkbox"
+              checked={room.autoContinue === true}
+              onChange={(e) => void onUpdateRoom({ autoContinue: e.target.checked })}
             />
           </label>
         </section>

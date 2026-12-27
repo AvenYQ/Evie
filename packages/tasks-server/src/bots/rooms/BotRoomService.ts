@@ -52,6 +52,11 @@ import {
   readOnlyDriverRefusal,
   resolveAgentProviderDriver,
 } from "../../agents/readOnlyGate.ts";
+import {
+  TaskAgentService,
+  type RoomTaskCompletedEvent,
+  type RoomTaskStartedEvent,
+} from "../../agents/TaskAgentService.ts";
 import { TaskRepository } from "../../persistence/TaskRepository.ts";
 import { selectRelevantBotMemories } from "../BotMemorySearch.ts";
 import { BotService } from "../BotService.ts";
@@ -80,12 +85,25 @@ const asError = (cause: unknown) =>
     ? cause
     : new TaskError({ message: "Evie couldn't update this Bot Room.", cause });
 
+const AUTONOMOUS_RUN_INTENT_RE =
+  /(?:自己|自行|自主|全程|全部|全流程)(?:直接)?(?:完成|推进|执行|搞定|处理)(?:所有|全部|到底|全流程)?|不用等我(?:点|确认|拍板|回复)|无需(?:我)?确认|直接(?:全部|全程)(?:完成|推进|执行)|complete\s+(?:everything|all(?:\s+steps)?)\s+(?:autonomously|yourself|yourselves)|without\s+waiting\s+for\s+(?:me|confirmation)/iu;
+
+const MANUAL_GATE_INTENT_RE =
+  /(?:每步|下一步|做完)(?:等我|先给我)(?:确认|看|拍板)|手动确认|不要自动派|wait\s+for\s+my\s+confirmation/iu;
+
+export function detectRoomAutonomousIntent(text: string): "auto" | "manual" | null {
+  if (MANUAL_GATE_INTENT_RE.test(text)) return "manual";
+  if (AUTONOMOUS_RUN_INTENT_RE.test(text)) return "auto";
+  return null;
+}
+
 interface RoomRow {
   readonly id: string;
   readonly title: string;
   readonly description: string;
   readonly leadBotId: string | null;
   readonly moderatorWrapUp: number;
+  readonly autoContinue: number;
   readonly contextRefsJson: string;
   readonly maxChainTurns: number;
   readonly budgetUsd: number | null;
@@ -127,6 +145,7 @@ interface RoomRuntimeSlot {
   fanoutCompleted: number;
   fanoutTotal: number;
   chainTurns: number;
+  turnAutoContinue: boolean;
   activeFibers: Set<Fiber.Fiber<void, never>>;
   writeLock: Semaphore.Semaphore;
   idleWaiters: Array<Deferred.Deferred<void>>;
@@ -141,13 +160,17 @@ function createRuntimeSlot(generation = 0): RoomRuntimeSlot {
     fanoutCompleted: 0,
     fanoutTotal: 0,
     chainTurns: 0,
+    turnAutoContinue: false,
     activeFibers: new Set(),
     writeLock: Semaphore.makeUnsafe(1),
     idleWaiters: [],
   };
 }
 
-function toRuntimeState(slot: RoomRuntimeSlot | undefined): BotRoomRuntimeState {
+function toRuntimeState(
+  slot: RoomRuntimeSlot | undefined,
+  activeWorkCount = 0,
+): BotRoomRuntimeState {
   if (!slot) {
     return {
       active: false,
@@ -157,6 +180,7 @@ function toRuntimeState(slot: RoomRuntimeSlot | undefined): BotRoomRuntimeState 
       fanoutCompleted: 0,
       fanoutTotal: 0,
       chainTurns: 0,
+      activeWorkCount,
     };
   }
   return {
@@ -167,6 +191,7 @@ function toRuntimeState(slot: RoomRuntimeSlot | undefined): BotRoomRuntimeState 
     fanoutCompleted: slot.fanoutCompleted,
     fanoutTotal: slot.fanoutTotal,
     chainTurns: slot.chainTurns,
+    activeWorkCount,
   };
 }
 
@@ -203,21 +228,23 @@ function parseContextRefs(raw: string): BotRoomContextRef[] {
   }
 }
 
-function parseMessageMetadata(raw: string): {
+interface RoomMessageMetadata {
   proposal?: BotRoomActionProposal | null;
   workThreadId?: ThreadId | null;
   workTaskId?: TaskId | null;
   workStatus?: string | null;
-} {
+  workTitle?: string | null;
+  workStartedAt?: string | null;
+  workCompletedAt?: string | null;
+  workSummary?: string | null;
+  workError?: string | null;
+}
+
+function parseMessageMetadata(raw: string): RoomMessageMetadata {
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
-    return parsed as {
-      proposal?: BotRoomActionProposal | null;
-      workThreadId?: ThreadId | null;
-      workTaskId?: TaskId | null;
-      workStatus?: string | null;
-    };
+    return parsed as RoomMessageMetadata;
   } catch {
     return {};
   }
@@ -238,6 +265,11 @@ function toMessage(row: MessageRow): BotRoomMessage {
     ...(meta.workThreadId !== undefined ? { workThreadId: meta.workThreadId } : {}),
     ...(meta.workTaskId !== undefined ? { workTaskId: meta.workTaskId } : {}),
     ...(meta.workStatus !== undefined ? { workStatus: meta.workStatus } : {}),
+    ...(meta.workTitle !== undefined ? { workTitle: meta.workTitle } : {}),
+    ...(meta.workStartedAt !== undefined ? { workStartedAt: meta.workStartedAt } : {}),
+    ...(meta.workCompletedAt !== undefined ? { workCompletedAt: meta.workCompletedAt } : {}),
+    ...(meta.workSummary !== undefined ? { workSummary: meta.workSummary } : {}),
+    ...(meta.workError !== undefined ? { workError: meta.workError } : {}),
     ...(row.hiddenReason !== null ? { hiddenReason: row.hiddenReason } : {}),
     createdAt: row.createdAt,
   };
@@ -288,6 +320,7 @@ export class BotRoomService extends Context.Service<BotRoomService, BotRoomServi
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const bots = yield* BotService;
+  const taskAgentsOpt = yield* Effect.serviceOption(TaskAgentService);
   const voiceOpt = yield* Effect.serviceOption(BotVoiceService);
   const repository = yield* TaskRepository;
   const projectsOpt = yield* Effect.serviceOption(ProjectStoreV2);
@@ -351,6 +384,7 @@ const make = Effect.gen(function* () {
       SELECT id, title, description,
              lead_bot_id AS "leadBotId",
              moderator_wrap_up AS "moderatorWrapUp",
+             auto_continue AS "autoContinue",
              context_refs_json AS "contextRefsJson",
              max_chain_turns AS "maxChainTurns",
              budget_usd AS "budgetUsd",
@@ -409,19 +443,43 @@ const make = Effect.gen(function* () {
     return text.length > 100 ? `${text.slice(0, 99)}…` : text;
   });
 
+  const countActiveRoomWork = Effect.fn("BotRoomService.countActiveRoomWork")(function* (
+    roomId: BotRoomId,
+  ) {
+    const rows = yield* sql<{ readonly metadataJson: string }>`
+      SELECT metadata_json AS "metadataJson"
+      FROM bot_room_messages
+      WHERE room_id = ${roomId} AND kind = 'work_card'
+      ORDER BY seq DESC
+      LIMIT 30
+    `;
+    let active = 0;
+    for (const row of rows) {
+      const meta = parseMessageMetadata(row.metadataJson);
+      const st = (meta.workStatus ?? "").trim().toLowerCase();
+      if (st === "queued" || st === "to do" || st === "in progress" || st === "running") {
+        active += 1;
+      }
+    }
+    return active;
+  });
+
   const buildSummary = Effect.fn("BotRoomService.buildSummary")(function* (
     row: RoomRow,
     botMap: ReadonlyMap<string, Bot>,
   ) {
-    const members = yield* loadMembers(BotRoomId.make(row.id), botMap);
-    const preview = yield* loadLastPreview(BotRoomId.make(row.id));
+    const roomId = BotRoomId.make(row.id);
+    const members = yield* loadMembers(roomId, botMap);
+    const preview = yield* loadLastPreview(roomId);
+    const activeWorkCount = yield* countActiveRoomWork(roomId);
     const slot = slots.get(row.id);
     return {
-      id: BotRoomId.make(row.id),
+      id: roomId,
       title: TrimmedNonEmptyString.make(row.title),
       description: row.description,
       leadBotId: row.leadBotId ? TaskAgentId.make(row.leadBotId) : null,
       moderatorWrapUp: row.moderatorWrapUp === 1,
+      autoContinue: row.autoContinue === 1,
       contextRefs: parseContextRefs(row.contextRefsJson),
       maxChainTurns: row.maxChainTurns,
       budgetUsd: row.budgetUsd,
@@ -429,7 +487,7 @@ const make = Effect.gen(function* () {
       paused: row.paused === 1,
       pauseReason: row.pauseReason,
       members,
-      runtime: toRuntimeState(slot),
+      runtime: toRuntimeState(slot, activeWorkCount),
       lastMessagePreview: preview,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -623,6 +681,7 @@ const make = Effect.gen(function* () {
   const handleBotProposals = Effect.fn("BotRoomService.handleBotProposals")(function* (input: {
     readonly roomId: BotRoomId;
     readonly roomTitle: string;
+    readonly autoContinue: boolean;
     readonly speakerBot: Bot;
     readonly speakerSlug: string;
     readonly membersBySlug: ReadonlyMap<string, Bot>;
@@ -644,50 +703,70 @@ const make = Effect.gen(function* () {
           : undefined) ?? input.speakerBot;
       const proposalId = TrimmedNonEmptyString.make(`prop-${yield* crypto.uuidV4()}`);
 
-      if (spec.kind === "research") {
-        const instanceId = targetBot.agent.config.modelSelection.instanceId;
-        const driver = providers ? resolveAgentProviderDriver(providers, instanceId) : undefined;
-        const canAutoReadOnly = driver !== undefined && READ_ONLY_SUPPORTED_DRIVERS.has(driver);
+      const instanceId = targetBot.agent.config.modelSelection.instanceId;
+      const driver = providers ? resolveAgentProviderDriver(providers, instanceId) : undefined;
+      const canAutoReadOnly =
+        spec.kind === "research" && driver !== undefined && READ_ONLY_SUPPORTED_DRIVERS.has(driver);
+      const shouldAutoDispatch = input.autoContinue || canAutoReadOnly;
 
-        if (canAutoReadOnly) {
-          const assigned = yield* bots
-            .assign({
-              agentId: targetBot.agent.id,
-              requestId: proposalId,
-              title: `[Read-Only Research] ${spec.title}`,
-              description: `${spec.task}\n\n[Room ${input.roomId}: read-only research request]`,
-              sourceRoomId: input.roomId,
-              sourceRoomTitle: input.roomTitle,
-            })
-            .pipe(Effect.orElseSucceed(() => null));
+      if (shouldAutoDispatch) {
+        const assigned = yield* bots
+          .assign({
+            agentId: targetBot.agent.id,
+            requestId: proposalId,
+            title:
+              spec.kind === "research" && !input.autoContinue
+                ? `[Read-Only Research] ${spec.title}`
+                : spec.title,
+            description: `${spec.task}\n\n[Room ${input.roomId}: ${input.autoContinue ? "autonomous room execution" : "read-only research request"}]`,
+            sourceRoomId: input.roomId,
+            sourceRoomTitle: input.roomTitle,
+            autoContinue: input.autoContinue,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
 
-          if (assigned) {
-            const proposal: BotRoomActionProposal = {
-              proposalId,
-              kind: "research",
-              targetBotId: targetBot.agent.id,
-              targetBotName: TrimmedNonEmptyString.make(targetBot.agent.name),
-              title: TrimmedNonEmptyString.make(spec.title),
-              task: TrimmedNonEmptyString.make(spec.task),
-              projectId: targetBot.projectId,
-              status: "dispatched",
-              dispatchedTaskId: assigned.id,
-              autoDispatched: true,
-              readOnlyFallbackReason: null,
-            };
-            yield* appendMessage({
-              roomId: input.roomId,
-              kind: "proposal",
-              authorBotId: input.speakerBot.agent.id,
-              authorName: input.speakerBot.agent.name,
-              authorSlug: input.speakerSlug,
-              text: `${targetBot.agent.name} auto-started read-only research: ${spec.title}`,
-              metadata: { proposal, workTaskId: assigned.id, workStatus: assigned.status },
-            });
-            continue;
-          }
+        if (assigned) {
+          const proposal: BotRoomActionProposal = {
+            proposalId,
+            kind: spec.kind,
+            targetBotId: targetBot.agent.id,
+            targetBotName: TrimmedNonEmptyString.make(targetBot.agent.name),
+            title: TrimmedNonEmptyString.make(spec.title),
+            task: TrimmedNonEmptyString.make(spec.task),
+            projectId: targetBot.projectId,
+            status: "dispatched",
+            dispatchedTaskId: assigned.id,
+            autoDispatched: true,
+            readOnlyFallbackReason: null,
+          };
+          yield* appendMessage({
+            roomId: input.roomId,
+            kind: "proposal",
+            authorBotId: input.speakerBot.agent.id,
+            authorName: input.speakerBot.agent.name,
+            authorSlug: input.speakerSlug,
+            text: spec.title,
+            metadata: { proposal, workTaskId: assigned.id, workStatus: "Queued" },
+          });
+          yield* appendMessage({
+            roomId: input.roomId,
+            kind: "work_card",
+            authorBotId: targetBot.agent.id,
+            authorName: targetBot.agent.name,
+            authorSlug: botSlugFor(targetBot),
+            text: spec.title,
+            metadata: {
+              workTaskId: assigned.id,
+              workTitle: spec.title,
+              workStatus: "Queued",
+              workThreadId: null,
+            },
+          });
+          continue;
         }
+      }
 
+      if (spec.kind === "research") {
         // Unverified readOnly driver (e.g. antigravity / pi) degrades safely to a 1-click proposal card.
         const fallbackReason = readOnlyDriverRefusal(driver, instanceId);
         const proposal: BotRoomActionProposal = {
@@ -714,7 +793,7 @@ const make = Effect.gen(function* () {
         continue;
       }
 
-      // Write actions NEVER auto-execute: always emit a 1-click proposal card requiring human dispatch.
+      // Write actions require human dispatch unless autonomous room execution was explicitly requested.
       const proposal: BotRoomActionProposal = {
         proposalId,
         kind: "write",
@@ -925,6 +1004,7 @@ const make = Effect.gen(function* () {
         yield* handleBotProposals({
           roomId: input.roomId,
           roomTitle: input.roomRow.title,
+          autoContinue: input.roomRow.autoContinue === 1 || slot.turnAutoContinue,
           speakerBot: input.bot,
           speakerSlug: slug,
           membersBySlug: input.membersBySlug,
@@ -1224,6 +1304,7 @@ const make = Effect.gen(function* () {
       SELECT id, title, description,
              lead_bot_id AS "leadBotId",
              moderator_wrap_up AS "moderatorWrapUp",
+             auto_continue AS "autoContinue",
              context_refs_json AS "contextRefsJson",
              max_chain_turns AS "maxChainTurns",
              budget_usd AS "budgetUsd",
@@ -1283,12 +1364,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* sql`
             INSERT INTO bot_rooms (
-              id, title, description, lead_bot_id, moderator_wrap_up,
+              id, title, description, lead_bot_id, moderator_wrap_up, auto_continue,
               context_refs_json, max_chain_turns, budget_usd, spent_usd,
               paused, pause_reason, generation, created_at, updated_at, archived_at
             ) VALUES (
               ${roomId}, ${title}, ${input.description?.trim() ?? ""}, ${leadBotId},
               ${input.moderatorWrapUp ? 1 : 0},
+              ${input.autoContinue ? 1 : 0},
               ${JSON.stringify(input.contextRefs ?? [])},
               ${maxChainTurns}, ${budgetUsd}, 0,
               0, NULL, 0, ${at}, ${at}, NULL
@@ -1329,6 +1411,8 @@ const make = Effect.gen(function* () {
           ? 1
           : 0
         : existing.moderatorWrapUp;
+    const autoContinue =
+      input.autoContinue !== undefined ? (input.autoContinue ? 1 : 0) : existing.autoContinue;
     const contextRefsJson =
       input.contextRefs !== undefined
         ? JSON.stringify(input.contextRefs)
@@ -1350,12 +1434,17 @@ const make = Effect.gen(function* () {
             description = ${description},
             lead_bot_id = ${leadBotId},
             moderator_wrap_up = ${moderatorWrapUp},
+            auto_continue = ${autoContinue},
             context_refs_json = ${contextRefsJson},
             max_chain_turns = ${maxChainTurns},
             budget_usd = ${budgetUsd},
             updated_at = ${at}
         WHERE id = ${input.roomId}
       `;
+    if (input.autoContinue !== undefined) {
+      const slot = getSlot(input.roomId, existing.generation);
+      slot.turnAutoContinue = input.autoContinue;
+    }
 
     const refreshed = yield* loadRoomRow(input.roomId);
     const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
@@ -1427,6 +1516,13 @@ const make = Effect.gen(function* () {
       yield* preemptRoom(input.roomId);
       const slot = getSlot(input.roomId, existing.generation);
       const generation = slot.generation;
+      const detectedIntent = detectRoomAutonomousIntent(input.text);
+      slot.turnAutoContinue =
+        detectedIntent === "auto"
+          ? true
+          : detectedIntent === "manual"
+            ? false
+            : existing.autoContinue === 1;
 
       yield* appendMessage({
         roomId: input.roomId,
@@ -1578,18 +1674,17 @@ const make = Effect.gen(function* () {
       return toMessage(row);
     }
 
-    const roomTitleRows = yield* sql<{ readonly title: string }>`
-      SELECT title FROM bot_rooms WHERE id = ${input.roomId} LIMIT 1
-    `;
-    const roomTitle = roomTitleRows[0]?.title?.trim() || undefined;
-
+    const roomRow = yield* loadRoomRow(input.roomId);
+    const slot = getSlot(input.roomId, roomRow?.generation ?? 0);
+    const autoContinue = roomRow?.autoContinue === 1 || slot.turnAutoContinue;
     const assigned = yield* bots.assign({
       agentId: proposal.targetBotId,
       requestId: proposal.proposalId,
       title: proposal.title,
       description: `${proposal.task}\n\n[Dispatched from Bot Room ${input.roomId}]`,
       sourceRoomId: input.roomId,
-      sourceRoomTitle: roomTitle,
+      sourceRoomTitle: roomRow?.title?.trim() || undefined,
+      autoContinue,
     });
 
     const updatedProposal: BotRoomActionProposal = {
@@ -1602,7 +1697,7 @@ const make = Effect.gen(function* () {
       ...meta,
       proposal: updatedProposal,
       workTaskId: assigned.id,
-      workStatus: assigned.status,
+      workStatus: "Queued",
     });
     const at = yield* nowIso;
     yield* sql`
@@ -1618,8 +1713,13 @@ const make = Effect.gen(function* () {
       authorBotId: proposal.targetBotId,
       authorName: proposal.targetBotName,
       authorSlug: null,
-      text: `Dispatched task "${proposal.title}" to ${proposal.targetBotName} (${assigned.status}).`,
-      metadata: { workTaskId: assigned.id, workStatus: assigned.status },
+      text: proposal.title,
+      metadata: {
+        workTaskId: assigned.id,
+        workTitle: proposal.title,
+        workStatus: "Queued",
+        workThreadId: null,
+      },
     });
 
     return toMessage({ ...row, metadataJson: nextMeta });
@@ -1658,6 +1758,350 @@ const make = Effect.gen(function* () {
     return toMessage({ ...row, metadataJson: nextMeta });
   }, Effect.mapError(asError));
 
+  const updateRoomTaskMessages = Effect.fn("BotRoomService.updateRoomTaskMessages")(
+    function* (input: {
+      readonly roomId: BotRoomId;
+      readonly taskId: TaskId;
+      readonly workThreadId?: ThreadId | null | undefined;
+      readonly workStatus: string;
+      readonly workTitle?: string | undefined;
+      readonly workStartedAt?: string | null | undefined;
+      readonly workCompletedAt?: string | null | undefined;
+      readonly workSummary?: string | null | undefined;
+      readonly workError?: string | null | undefined;
+      readonly proposalStatus?: BotRoomActionProposal["status"] | undefined;
+    }) {
+      const slot = getSlot(input.roomId);
+      return yield* slot.writeLock.withPermits(1)(
+        Effect.gen(function* () {
+          const rows = yield* sql<MessageRow>`
+          SELECT id, room_id AS "roomId", seq, kind,
+                 author_bot_id AS "authorBotId", author_name AS "authorName",
+                 author_slug AS "authorSlug", text, metadata_json AS "metadataJson",
+                 hidden_reason AS "hiddenReason", created_at AS "createdAt"
+          FROM bot_room_messages
+          WHERE room_id = ${input.roomId} AND kind IN ('work_card', 'proposal')
+          ORDER BY seq DESC
+          LIMIT 60
+        `;
+          const at = yield* nowIso;
+          let updatedWorkCard = false;
+          for (const row of rows) {
+            const meta = parseMessageMetadata(row.metadataJson);
+            const matchesWorkCard = row.kind === "work_card" && meta.workTaskId === input.taskId;
+            const matchesProposal =
+              row.kind === "proposal" &&
+              (meta.workTaskId === input.taskId ||
+                meta.proposal?.dispatchedTaskId === input.taskId);
+            if (!matchesWorkCard && !matchesProposal) continue;
+
+            if (matchesWorkCard) {
+              updatedWorkCard = true;
+              const nextMeta: RoomMessageMetadata = {
+                ...meta,
+                workTaskId: input.taskId,
+                workStatus: input.workStatus,
+                ...(input.workThreadId !== undefined ? { workThreadId: input.workThreadId } : {}),
+                ...(input.workTitle !== undefined ? { workTitle: input.workTitle } : {}),
+                ...(input.workStartedAt !== undefined
+                  ? { workStartedAt: input.workStartedAt }
+                  : {}),
+                ...(input.workCompletedAt !== undefined
+                  ? { workCompletedAt: input.workCompletedAt }
+                  : {}),
+                ...(input.workSummary !== undefined ? { workSummary: input.workSummary } : {}),
+                ...(input.workError !== undefined ? { workError: input.workError } : {}),
+              };
+              yield* sql`
+              UPDATE bot_room_messages
+              SET metadata_json = ${JSON.stringify(nextMeta)}
+              WHERE id = ${row.id}
+            `;
+            } else if (matchesProposal && meta.proposal) {
+              const nextProposal: BotRoomActionProposal = {
+                ...meta.proposal,
+                ...(input.proposalStatus !== undefined ? { status: input.proposalStatus } : {}),
+                ...(input.workThreadId !== undefined
+                  ? { dispatchedThreadId: input.workThreadId }
+                  : {}),
+              };
+              const nextMeta: RoomMessageMetadata = {
+                ...meta,
+                proposal: nextProposal,
+                workStatus: input.workStatus,
+                ...(input.workThreadId !== undefined ? { workThreadId: input.workThreadId } : {}),
+              };
+              yield* sql`
+              UPDATE bot_room_messages
+              SET metadata_json = ${JSON.stringify(nextMeta)}
+              WHERE id = ${row.id}
+            `;
+            }
+          }
+          yield* sql`UPDATE bot_rooms SET updated_at = ${at} WHERE id = ${input.roomId}`;
+          return updatedWorkCard;
+        }),
+      );
+    },
+  );
+
+  const scheduleRoomTaskFollowUp = Effect.fn("BotRoomService.scheduleRoomTaskFollowUp")(
+    function* (input: {
+      readonly roomId: BotRoomId;
+      readonly targetBotId: TaskAgentId;
+      readonly wakeNote: string;
+      readonly autoContinue: boolean;
+    }) {
+      const roomRow = yield* loadRoomRow(input.roomId);
+      if (!roomRow || roomRow.paused === 1) return;
+      const slot = getSlot(input.roomId, roomRow.generation);
+      if (slot.activeFibers.size > 0 || slot.phase !== "idle") return;
+      const maxChain = Math.max(
+        1,
+        Math.min(roomRow.maxChainTurns || DEFAULT_MAX_CHAIN_TURNS, HARD_MAX_CHAIN_TURNS),
+      );
+      if (slot.chainTurns >= maxChain) return;
+
+      const generation = slot.generation;
+      slot.turnAutoContinue = input.autoContinue;
+      slot.phase = "relay";
+
+      const runner = Effect.gen(function* () {
+        const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
+        const botMap = new Map(allBots.map((b) => [b.agent.id as string, b]));
+        const latestRoom = yield* loadRoomRow(input.roomId);
+        if (!latestRoom || latestRoom.paused === 1 || slot.generation !== generation) return;
+        const members = yield* loadMembers(input.roomId, botMap);
+        const enabledMembers = members.filter((m) => m.enabled);
+        const membersBySlug = new Map<string, Bot>();
+        for (const m of enabledMembers) {
+          const b = botMap.get(m.botId);
+          if (b) membersBySlug.set(m.slug.toLowerCase(), b);
+        }
+        const targetBot = botMap.get(input.targetBotId);
+        if (!targetBot || !enabledMembers.some((m) => m.botId === targetBot.agent.id)) return;
+
+        const refs = parseContextRefs(latestRoom.contextRefsJson);
+        const contextDigest = yield* buildContextDigest(refs).pipe(Effect.orElseSucceed(() => ""));
+        const latestMessages = yield* loadMessages(input.roomId, ROOM_HISTORY_WINDOW);
+        if (slot.generation !== generation) return;
+
+        slot.chainTurns += 1;
+        yield* runBotTurn({
+          roomId: input.roomId,
+          roomRow: latestRoom,
+          generation,
+          bot: targetBot,
+          members,
+          membersBySlug,
+          snapshotMessages: latestMessages,
+          contextDigest,
+          phase: "relay",
+          wakeNote: input.wakeNote,
+        });
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logWarning("BotRoomService.scheduleRoomTaskFollowUp failed", {
+                roomId: input.roomId,
+                cause: String(cause),
+              }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (slot.generation === generation) {
+              slot.phase = "idle";
+              slot.thinkingBotIds.clear();
+              slot.queuedBotIds = [];
+            }
+          }),
+        ),
+      );
+
+      const fiber = yield* Effect.forkDetach(
+        runner.pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              slot.activeFibers.delete(fiber);
+              notifyIdleWaiters(slot);
+            }),
+          ),
+        ),
+      );
+      slot.activeFibers.add(fiber);
+    },
+  );
+
+  const handleRoomTaskStarted = Effect.fn("BotRoomService.handleRoomTaskStarted")(function* (
+    event: RoomTaskStartedEvent,
+  ) {
+    const roomId = BotRoomId.make(event.roomId);
+    const roomRow = yield* loadRoomRow(roomId);
+    if (!roomRow) return;
+    const found = yield* updateRoomTaskMessages({
+      roomId,
+      taskId: event.task.id,
+      workThreadId: event.runThreadId,
+      workStatus: "In Progress",
+      workTitle: event.task.title,
+      workStartedAt: event.startedAt,
+      proposalStatus: "dispatched",
+    });
+    if (!found) {
+      yield* appendMessage({
+        roomId,
+        kind: "work_card",
+        authorBotId: event.agent.id,
+        authorName: event.agent.name,
+        authorSlug: null,
+        text: event.task.title,
+        metadata: {
+          workTaskId: event.task.id,
+          workTitle: event.task.title,
+          workStatus: "In Progress",
+          workThreadId: event.runThreadId,
+          workStartedAt: event.startedAt,
+        },
+      });
+    }
+  });
+
+  const handleRoomTaskCompleted = Effect.fn("BotRoomService.handleRoomTaskCompleted")(function* (
+    event: RoomTaskCompletedEvent,
+  ) {
+    const roomId = BotRoomId.make(event.roomId);
+    const roomRow = yield* loadRoomRow(roomId);
+    if (!roomRow) return;
+    const isCompleted = event.status === "completed";
+    const isBlocked = event.status === "blocked" || event.task.status.toLowerCase() === "blocked";
+    const isFailed = event.status === "failed";
+    const finalWorkStatus = isCompleted
+      ? event.task.status && event.task.status !== "In Progress" && event.task.status !== "To Do"
+        ? event.task.status
+        : "Completed"
+      : isBlocked
+        ? "Blocked"
+        : isFailed
+          ? "Failed"
+          : "Stopped";
+
+    yield* updateRoomTaskMessages({
+      roomId,
+      taskId: event.task.id,
+      workThreadId: event.runThreadId,
+      workStatus: finalWorkStatus,
+      workTitle: event.task.title,
+      workCompletedAt: event.completedAt,
+      workSummary: event.summary,
+      workError: isBlocked || isFailed ? (event.summary ?? finalWorkStatus) : null,
+      proposalStatus: isCompleted ? "completed" : "failed",
+    });
+
+    const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
+    const botMap = new Map(allBots.map((b) => [b.agent.id as string, b]));
+    const workerBot = botMap.get(event.agentId);
+    const workerSlug = workerBot ? botSlugFor(workerBot) : null;
+
+    const cleanSummary = event.summary?.trim();
+    const reportText = isCompleted
+      ? cleanSummary
+        ? `**已完成任务：${event.task.title}**\n\n${cleanSummary}`
+        : `**已完成任务：${event.task.title}**`
+      : isBlocked
+        ? cleanSummary
+          ? `**任务受阻，需要你确认：${event.task.title}**\n\n${cleanSummary}`
+          : `**任务受阻，需要你确认：${event.task.title}**`
+        : isFailed
+          ? cleanSummary
+            ? `**任务执行失败：${event.task.title}**\n\n${cleanSummary}`
+            : `**任务执行失败：${event.task.title}**`
+          : `**任务已停止：${event.task.title}**`;
+
+    yield* appendMessage({
+      roomId,
+      kind: "bot",
+      authorBotId: event.agentId,
+      authorName: event.agentName,
+      authorSlug: workerSlug,
+      text: reportText,
+      metadata: {
+        workTaskId: event.task.id,
+        workThreadId: event.runThreadId,
+        workStatus: finalWorkStatus,
+      },
+    });
+
+    if (!isCompleted || roomRow.paused === 1) return;
+
+    const slot = getSlot(roomId, roomRow.generation);
+    const taskMeta = event.task.metadata as Record<string, unknown> | null | undefined;
+    const isAutoContinue =
+      roomRow.autoContinue === 1 || slot.turnAutoContinue || taskMeta?.roomAutoContinue === true;
+    const members = yield* loadMembers(roomId, botMap);
+    const enabledMembers = members.filter((m) => m.enabled);
+    const candidates: MentionCandidate[] = enabledMembers.map((m) => ({
+      id: m.botId,
+      slug: m.slug,
+      name: m.name,
+      enabled: true,
+    }));
+
+    if (isAutoContinue) {
+      const mentioned = cleanSummary
+        ? extractMentionedBots(cleanSummary, candidates, {
+            excludeBotId: event.agentId,
+            maxCount: 1,
+            matchBareName: false,
+          })
+        : [];
+      const nextBotId = mentioned[0]
+        ? TaskAgentId.make(mentioned[0].id)
+        : roomRow.leadBotId
+          ? TaskAgentId.make(roomRow.leadBotId)
+          : event.agentId;
+      yield* scheduleRoomTaskFollowUp({
+        roomId,
+        targetBotId: nextBotId,
+        autoContinue: true,
+        wakeNote: `Task "${event.task.title}" just completed in this room. Autonomous mode is active: review the result and immediately dispatch the next step if work remains, or deliver a concise final wrap-up if everything requested by the owner is done.`,
+      });
+    } else if (roomRow.leadBotId && roomRow.leadBotId !== event.agentId) {
+      // Manual next-baton gating: let the Lead summarize progress and propose the next 1-click card, then stop.
+      yield* scheduleRoomTaskFollowUp({
+        roomId,
+        targetBotId: TaskAgentId.make(roomRow.leadBotId),
+        autoContinue: false,
+        wakeNote: `${event.agentName} just completed "${event.task.title}". Briefly report progress to the owner and, if a next baton is needed, emit one pending action proposal card and wait for the owner to click Dispatch.`,
+      });
+    }
+  });
+
+  if (Option.isSome(taskAgentsOpt)) {
+    yield* taskAgentsOpt.value.setRoomTaskObserver({
+      onTaskStarted: (event) =>
+        handleRoomTaskStarted(event).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("BotRoomService.onTaskStarted failed", {
+              roomId: event.roomId,
+              taskId: event.task.id,
+              cause,
+            }),
+          ),
+        ),
+      onTaskCompleted: (event) =>
+        handleRoomTaskCompleted(event).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("BotRoomService.onTaskCompleted failed", {
+              roomId: event.roomId,
+              taskId: event.task.id,
+              cause,
+            }),
+          ),
+        ),
+    });
+  }
+
   const waitForIdle: BotRoomServiceShape["waitForIdle"] = Effect.fn("BotRoomService.waitForIdle")(
     function* (roomId) {
       const slot = slots.get(roomId);
@@ -1668,9 +2112,68 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const recover: BotRoomServiceShape["recover"] = Effect.sync(() => {
+  const recover: BotRoomServiceShape["recover"] = Effect.gen(function* () {
     slots.clear();
-  }).pipe(Effect.withSpan("BotRoomService.recover"));
+    const rows = yield* sql<MessageRow>`
+      SELECT id, room_id AS "roomId", seq, kind,
+             author_bot_id AS "authorBotId", author_name AS "authorName",
+             author_slug AS "authorSlug", text, metadata_json AS "metadataJson",
+             hidden_reason AS "hiddenReason", created_at AS "createdAt"
+      FROM bot_room_messages
+      WHERE kind = 'work_card'
+      ORDER BY seq DESC
+      LIMIT 100
+    `;
+    for (const row of rows) {
+      const meta = parseMessageMetadata(row.metadataJson);
+      const st = (meta.workStatus ?? "").trim().toLowerCase();
+      if (
+        !meta.workTaskId ||
+        (st !== "queued" && st !== "to do" && st !== "in progress" && st !== "running")
+      ) {
+        continue;
+      }
+      const taskOpt = yield* repository
+        .getById({ id: meta.workTaskId })
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(taskOpt)) continue;
+      const task = taskOpt.value;
+      const runs = yield* repository
+        .searchAgentRuns({ taskId: task.id, limit: 1 })
+        .pipe(Effect.orElseSucceed(() => []));
+      const latestRun = runs[0];
+      const nextThreadId = latestRun?.threadId ?? meta.workThreadId ?? null;
+      const nextStatus =
+        latestRun?.status === "completed"
+          ? task.status === "In Progress" || task.status === "To Do"
+            ? "Completed"
+            : task.status
+          : latestRun?.status === "failed"
+            ? "Failed"
+            : latestRun?.status === "blocked"
+              ? "Blocked"
+              : latestRun?.status === "stopped"
+                ? "Stopped"
+                : latestRun?.status === "running"
+                  ? "In Progress"
+                  : (meta.workStatus ?? "Queued");
+      if (nextStatus !== meta.workStatus || nextThreadId !== meta.workThreadId) {
+        const nextMeta: RoomMessageMetadata = {
+          ...meta,
+          workStatus: nextStatus,
+          workThreadId: nextThreadId,
+          ...(latestRun?.startedAt ? { workStartedAt: latestRun.startedAt } : {}),
+          ...(latestRun?.completedAt ? { workCompletedAt: latestRun.completedAt } : {}),
+          ...(task.output ? { workSummary: task.output.slice(0, 1200) } : {}),
+        };
+        yield* sql`
+          UPDATE bot_room_messages
+          SET metadata_json = ${JSON.stringify(nextMeta)}
+          WHERE id = ${row.id}
+        `;
+      }
+    }
+  }).pipe(Effect.withSpan("BotRoomService.recover"), Effect.mapError(asError));
 
   return {
     list,

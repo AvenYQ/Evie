@@ -4,16 +4,10 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   MAX_CODE_FONT_SIZE,
   MAX_INTERFACE_FONT_SIZE,
-  MAX_PROMPT_FONT_SIZE,
-  MAX_TERMINAL_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
-  MIN_PROMPT_FONT_SIZE,
-  MIN_TERMINAL_FONT_SIZE,
 } from "@t3tools/contracts/settings";
-import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { isMacPlatform } from "../../lib/utils";
 import { Input } from "../ui/input";
@@ -23,27 +17,15 @@ import {
   isFontFamilyAvailable,
   isMonospaceFamily,
   resolveDefaultFamilyLabel,
-  resolveTerminalFontPreference,
-  resolveTerminalFontSizePreference,
-  TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../../appearanceFonts";
-import { AdvancedSettings } from "./AdvancedSettings";
-import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
+import { CodeFontPreview } from "./SettingsFontPreviews";
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { useComposerAtmosphereConfig } from "../../weft/composerAtmosphereConfig";
 import { EvieReadingFontRow } from "../../weft/EvieReadingFontRow";
-import {
-  SettingResetButton,
-  SettingsRow,
-  SettingsSection,
-  useSettingsSearchTargetId,
-} from "./settingsLayout";
-import {
-  isAdvancedTypographyTarget,
-  revealSettingsSearchTarget,
-  useSearchableSetting,
-} from "./settingsSearch";
+import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
 
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
 
@@ -59,13 +41,11 @@ function resolveFontDefaultFamilies() {
 
 function useFontDefaultFamilies() {
   const gt = useGT();
-  const settings = useScopedSettings();
   const [defaults] = useState(resolveFontDefaultFamilies);
   const sans = defaults.sans ?? gt`System default`;
   return {
     sans,
     code: defaults.code ?? gt`System monospace`,
-    interfaceFamily: settings.fontFamilySans.trim() || sans,
   };
 }
 
@@ -75,11 +55,16 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
+  const readingMode = useComposerAtmosphereConfig().readingFontStyle;
   return (
     <FontFamilySettingsRow
       {...searchableSetting("interface-font")}
       resetLabel={gt`Reset interface font to default`}
-      description={gt`Everything outside code blocks and the terminal.`}
+      description={
+        readingMode === "editorial"
+          ? gt`Used for sidebar, composer, user messages, and thinking traces (AI replies use serif).`
+          : gt`Used uniformly across interface, composer, user messages, thinking traces, and AI replies.`
+      }
       defaultFamily={defaults.sans}
       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilySans}
       value={settings.fontFamilySans}
@@ -99,40 +84,6 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
         onChange: (fontSizeInterface) => updateSettings({ fontSizeInterface }),
       }}
       {...(preview !== undefined ? { preview } : {})}
-    />
-  );
-}
-
-function PromptFontRow() {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const defaults = useFontDefaultFamilies();
-  return (
-    <FontFamilySettingsRow
-      {...searchableSetting("prompt-font")}
-      resetLabel={gt`Reset prompt font to default`}
-      description={gt`Only the box you write prompts in. Mono works well here.`}
-      defaultFamily={defaults.interfaceFamily}
-      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer}
-      value={settings.fontFamilyComposer}
-      onValueChange={(fontFamilyComposer) => updateSettings({ fontFamilyComposer })}
-      onReset={() =>
-        updateSettings({
-          fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
-          fontSizePrompt: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
-        })
-      }
-      size={{
-        label: gt`Prompt font size`,
-        min: MIN_PROMPT_FONT_SIZE,
-        max: MAX_PROMPT_FONT_SIZE,
-        value: settings.fontSizePrompt,
-        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
-        onChange: (fontSizePrompt) => updateSettings({ fontSizePrompt }),
-      }}
-      preview={<PromptFontPreview />}
     />
   );
 }
@@ -179,50 +130,6 @@ function CodeFontRow({
         onChange: (fontSizeCode) => updateSettings({ fontSizeCode }),
       }}
       preview={preview ?? <CodeFontPreview />}
-    />
-  );
-}
-
-function TerminalFontRow() {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const defaults = useFontDefaultFamilies();
-  return (
-    <FontFamilySettingsRow
-      {...searchableSetting("terminal-font")}
-      resetLabel={gt`Reset terminal font to default`}
-      description={gt`Terminal output, independent from code blocks and diffs.`}
-      defaultFamily={defaults.code}
-      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal}
-      value={settings.fontFamilyTerminal}
-      onValueChange={(fontFamilyTerminal) => updateSettings({ fontFamilyTerminal })}
-      onReset={() =>
-        updateSettings({
-          fontFamilyTerminal: DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal,
-          fontSizeTerminal: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
-        })
-      }
-      requireMonospace
-      size={{
-        label: gt`Terminal font size`,
-        min: MIN_TERMINAL_FONT_SIZE,
-        max: MAX_TERMINAL_FONT_SIZE,
-        value: settings.fontSizeTerminal,
-        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
-        onChange: (fontSizeTerminal) => updateSettings({ fontSizeTerminal }),
-      }}
-      preview={
-        <TerminalFontPreview
-          family={resolveTerminalFontPreference({
-            advanced: true,
-            code: settings.fontFamilyCode,
-            terminal: settings.fontFamilyTerminal,
-          })}
-          size={settings.fontSizeTerminal}
-        />
-      }
     />
   );
 }
@@ -286,102 +193,20 @@ function WordWrapRow() {
   );
 }
 
-function FontSettingsGroup() {
+export function TypographySection() {
+  const gt = useGT();
   return (
-    <>
+    <SettingsSection id="typography" title={gt`Typography`}>
+      <EvieReadingFontRow />
       <InterfaceFontRow />
-      <PromptFontRow />
-      <CodeFontRow />
-      <TerminalFontRow />
-    </>
-  );
-}
-
-function SeparateFontsRow({
-  checked,
-  onCheckedChange,
-}: {
-  readonly checked: boolean;
-  readonly onCheckedChange: (checked: boolean) => void;
-}) {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  return (
-    <SettingsRow
-      {...searchableSetting("separate-fonts")}
-      description={gt`Set the prompt, code, and terminal fonts separately instead of one monospace font.`}
-      control={
-        <Switch
-          checked={checked}
-          onCheckedChange={(next) => onCheckedChange(Boolean(next))}
-          aria-label={gt`Separate fonts`}
-        />
-      }
-    />
-  );
-}
-
-function SimpleFontRows() {
-  const gt = useGT();
-  const settings = useScopedSettings();
-  return (
-    <>
-      <InterfaceFontRow preview={<PromptFontPreview />} />
       <CodeFontRow
         title={gt`Monospace font`}
         resetLabel={gt`Reset monospace font to default`}
         description={gt`Code blocks, diffs, file previews, and the terminal.`}
-        preview={
-          <>
-            <CodeFontPreview />
-            <TerminalFontPreview
-              family={resolveTerminalFontPreference({
-                advanced: false,
-                code: settings.fontFamilyCode,
-                terminal: settings.fontFamilyTerminal,
-              })}
-              size={resolveTerminalFontSizePreference({
-                advanced: false,
-                code: settings.fontSizeCode,
-                terminal: settings.fontSizeTerminal,
-              })}
-            />
-          </>
-        }
+        preview={<CodeFontPreview />}
       />
-    </>
-  );
-}
-
-export function TypographySection() {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const [advanced, setAdvanced] = useLocalStorage(
-    TYPOGRAPHY_ADVANCED_STORAGE_KEY,
-    false,
-    Schema.Boolean,
-  );
-  // A deep link or history step must persist the flag too: the terminal reads it, so advanced
-  // rows without it would make terminal font edits do nothing. The rows follow the target
-  // directly so its row mounts in the first commit; the target clears once handled.
-  const searchTargetId = useSettingsSearchTargetId();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the advanced typography flag to localStorage when a search target needs it
-  useEffect(() => {
-    if (searchTargetId !== null) revealSettingsSearchTarget(searchTargetId);
-  }, [searchTargetId]);
-  const showAdvanced =
-    advanced || (searchTargetId !== null && isAdvancedTypographyTarget(searchTargetId));
-  return (
-    <SettingsSection id="typography" title={gt`Typography`}>
-      <EvieReadingFontRow />
-      {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
       <WordWrapRow />
-      <AdvancedSettings
-        targetIds={[searchableSetting("separate-fonts").id, searchableSetting("font-smoothing").id]}
-      >
-        <SeparateFontsRow checked={showAdvanced} onCheckedChange={setAdvanced} />
-        <FontSmoothingRow />
-      </AdvancedSettings>
+      <FontSmoothingRow />
     </SettingsSection>
   );
 }

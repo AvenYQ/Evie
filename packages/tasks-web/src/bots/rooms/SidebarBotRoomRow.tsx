@@ -47,6 +47,8 @@ export function SidebarBotRoomRow({
 }) {
   const isZh = useIsZhLocale();
   const isDiscussing = room.runtime.active;
+  const activeWorkCount = room.runtime.activeWorkCount ?? 0;
+  const isWorking = !isDiscussing && activeWorkCount > 0;
 
   const rowSurface = (
     <div
@@ -97,6 +99,15 @@ export function SidebarBotRoomRow({
           <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary">
             <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-primary" />
             <span>{zhEn(isZh, "讨论中", "Live")}</span>
+          </span>
+        ) : isWorking ? (
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary">
+            <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-primary" />
+            <span>
+              {activeWorkCount > 1
+                ? zhEn(isZh, `执行中 · ${activeWorkCount}`, `Working · ${activeWorkCount}`)
+                : zhEn(isZh, "执行中", "Working")}
+            </span>
           </span>
         ) : room.paused ? (
           <span className="ml-auto shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.25 text-[10px] font-medium text-amber-700 dark:text-amber-300">
@@ -156,6 +167,7 @@ export function CompactBotRoomRailItem({
 }) {
   const isZh = useIsZhLocale();
   const isDiscussing = room.runtime.active;
+  const isBusy = isDiscussing || (room.runtime.activeWorkCount ?? 0) > 0;
 
   const button = (
     <button
@@ -179,7 +191,7 @@ export function CompactBotRoomRailItem({
         size={28}
         active={active}
       />
-      {isDiscussing ? (
+      {isBusy ? (
         <span
           aria-hidden
           className="absolute right-1 bottom-1 size-2 animate-pulse rounded-full bg-primary ring-2 ring-sidebar"
