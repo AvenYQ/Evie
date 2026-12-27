@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
@@ -183,4 +184,94 @@ export function useSidebarDeviceSplit(): SidebarDeviceSplitModel {
     projects,
     threads,
   });
+}
+
+const SIDEBAR_ACTIVE_DEVICE_STORAGE_KEY = "evie:sidebar-active-device:v1";
+
+let selectedSidebarDeviceId: EnvironmentId | null | undefined;
+const selectedDeviceListeners = new Set<() => void>();
+
+function readStoredSidebarDeviceId(): EnvironmentId | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_ACTIVE_DEVICE_STORAGE_KEY);
+    return raw && raw.trim().length > 0 ? (raw.trim() as EnvironmentId) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getSelectedSidebarDeviceId(): EnvironmentId | null {
+  if (selectedSidebarDeviceId === undefined) {
+    selectedSidebarDeviceId = readStoredSidebarDeviceId();
+  }
+  return selectedSidebarDeviceId;
+}
+
+export function setSelectedSidebarDeviceId(environmentId: EnvironmentId | null): void {
+  const normalized = environmentId ?? null;
+  if (getSelectedSidebarDeviceId() === normalized) return;
+  selectedSidebarDeviceId = normalized;
+  if (typeof window !== "undefined") {
+    try {
+      if (normalized === null) {
+        window.localStorage.removeItem(SIDEBAR_ACTIVE_DEVICE_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(SIDEBAR_ACTIVE_DEVICE_STORAGE_KEY, String(normalized));
+      }
+    } catch {}
+  }
+  for (const listener of selectedDeviceListeners) {
+    listener();
+  }
+}
+
+export function resetSelectedSidebarDeviceIdForTests(): void {
+  selectedSidebarDeviceId = null;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(SIDEBAR_ACTIVE_DEVICE_STORAGE_KEY);
+    } catch {}
+  }
+  for (const listener of selectedDeviceListeners) {
+    listener();
+  }
+}
+
+function subscribeSelectedSidebarDevice(listener: () => void): () => void {
+  selectedDeviceListeners.add(listener);
+  return () => {
+    selectedDeviceListeners.delete(listener);
+  };
+}
+
+export function useSelectedSidebarDeviceId(): EnvironmentId | null {
+  return useSyncExternalStore(
+    subscribeSelectedSidebarDevice,
+    getSelectedSidebarDeviceId,
+    () => null,
+  );
+}
+
+export function resolveActiveSidebarDevice(
+  split: SidebarDeviceSplitModel,
+  selectedId: EnvironmentId | null,
+): SidebarSplitDevice | null {
+  if (selectedId !== null) {
+    const matched = split.allDevices.find((device) => device.environmentId === selectedId);
+    if (matched) return matched;
+  }
+  return split.primaryDevice ?? split.allDevices[0] ?? null;
+}
+
+export function useActiveSidebarDevice() {
+  const split = useSidebarDeviceSplit();
+  const selectedId = useSelectedSidebarDeviceId();
+  const activeDevice = resolveActiveSidebarDevice(split, selectedId);
+  return {
+    split,
+    activeDevice,
+    activeEnvironmentId: activeDevice?.environmentId ?? null,
+    selectDevice: setSelectedSidebarDeviceId,
+  } as const;
 }

@@ -23,7 +23,6 @@ import {
   CircleDotDashedIcon,
   FolderIcon,
   FolderPlusIcon,
-  LaptopIcon,
   MessageCircleQuestionIcon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
@@ -96,10 +95,8 @@ import { useCompactComposerChat } from "../../../../apps/web/src/composerFooter/
 import { useSidebarCompact } from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
 import { openCommandPalette } from "../../../../apps/web/src/commandPaletteBus.ts";
 import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
-import {
-  useComputerName,
-  useComputerNames,
-} from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
+import { useComputerNames } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
+import { useSelectedSidebarDeviceId } from "../../../../apps/web/src/weft/sidebarDeviceSplit.ts";
 import { BotAvatar, resetBotAvatarProximityForTests } from "./avatar/BotAvatar.tsx";
 import {
   botStatusToAvatarState,
@@ -499,111 +496,6 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
   );
 }
 
-const BOT_DEVICE_OPEN_STORAGE_KEY = "evie:sidebar:bot-devices-open";
-
-function readBotDevicesOpen(): Record<string, boolean> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(BOT_DEVICE_OPEN_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed as Record<string, boolean>;
-  } catch {
-    return {};
-  }
-}
-
-function writeBotDeviceOpen(environmentId: EnvironmentId, open: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    const next = { ...readBotDevicesOpen(), [environmentId]: open };
-    window.localStorage.setItem(BOT_DEVICE_OPEN_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function BotDeviceTag({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const name = useComputerName(environmentId);
-  if (!name) return null;
-  return (
-    <span
-      data-testid="sidebar-bots-device-tag"
-      className="min-w-0 truncate text-[11px] font-normal text-sidebar-muted-foreground/75"
-    >
-      {name}
-    </span>
-  );
-}
-
-function BotsDeviceSubSection(props: {
-  readonly environmentId: EnvironmentId;
-  readonly isFirst: boolean;
-  readonly canCreate?: boolean | undefined;
-  readonly onCreateBot?: (() => void) | undefined;
-  readonly children: ReactNode;
-}) {
-  const isZh = useIsZhLocale();
-  const name = useComputerName(props.environmentId) ?? String(props.environmentId);
-  const [expanded, setExpanded] = useState<boolean>(
-    () => readBotDevicesOpen()[props.environmentId] ?? true,
-  );
-
-  const toggle = () => {
-    const next = !expanded;
-    writeBotDeviceOpen(props.environmentId, next);
-    setExpanded(next);
-  };
-
-  return (
-    <div
-      data-testid={`sidebar-bots-device-section-${props.environmentId}`}
-      className={cn("flex flex-col gap-0.5", !props.isFirst && "mt-1.5")}
-    >
-      <div className="group/bot-device flex h-6 items-center gap-1 rounded-md px-1 hover:bg-sidebar-row-hover/65">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          data-testid={`sidebar-bots-device-toggle-${props.environmentId}`}
-          onClick={toggle}
-          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 px-1 text-left text-[11px] font-medium text-sidebar-muted-foreground outline-none transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-3 shrink-0 opacity-70 transition-transform duration-150",
-              expanded && "rotate-90",
-            )}
-          />
-          <span className="truncate">{name}</span>
-        </button>
-        {props.canCreate && props.onCreateBot ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  data-testid={`sidebar-bots-device-new-bot-${props.environmentId}`}
-                  aria-label={zhEn(isZh, `在 ${name} 新建 Bot`, `New bot on ${name}`)}
-                  onClick={props.onCreateBot}
-                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-sidebar-muted-foreground opacity-0 outline-none transition-opacity hover:text-sidebar-foreground group-hover/bot-device:opacity-100 focus-visible:opacity-100"
-                />
-              }
-            >
-              <PlusIcon aria-hidden className="size-3" strokeWidth={2} />
-            </TooltipTrigger>
-            <TooltipPopup side="right">
-              {zhEn(isZh, `在 ${name} 新建 Bot`, `New bot on ${name}`)}
-            </TooltipPopup>
-          </Tooltip>
-        ) : null}
-      </div>
-      {expanded ? props.children : null}
-    </div>
-  );
-}
-
 interface PlacedBotEntry {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
@@ -641,6 +533,29 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   const gt = useGT();
   const isZh = useIsZhLocale();
   const computerNames = useComputerNames();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const selectedSidebarDeviceId = useSelectedSidebarDeviceId();
+  const activeSidebarEnvId = useMemo(() => {
+    if (lists.length <= 1) return lists[0]!.environmentId;
+    if (
+      selectedSidebarDeviceId !== null &&
+      lists.some((list) => list.environmentId === selectedSidebarDeviceId)
+    ) {
+      return selectedSidebarDeviceId;
+    }
+    if (
+      primaryEnvironmentId !== null &&
+      lists.some((list) => list.environmentId === primaryEnvironmentId)
+    ) {
+      return primaryEnvironmentId;
+    }
+    return lists[0]!.environmentId;
+  }, [lists, primaryEnvironmentId, selectedSidebarDeviceId]);
+  const scopedLists = useMemo(
+    () =>
+      lists.length > 1 ? lists.filter((list) => list.environmentId === activeSidebarEnvId) : lists,
+    [activeSidebarEnvId, lists],
+  );
   const [order, setOrder] = useBotOrder();
   const [roomOrder, setRoomOrder] = useLocalStorage(
     BOT_ROOMS_ORDER_STORAGE_KEY,
@@ -654,20 +569,12 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   );
   const organization = useBotOrganization();
   const compact = useSidebarCompact();
-  const shown = orderBots(useShownBots(lists), order);
-  const createOn = lists[0]!.environmentId;
-  const preferredRoomEnvId = useMemo(() => {
-    const withMultiple = lists.find((list) => list.bots.length >= 2);
-    if (withMultiple) return withMultiple.environmentId;
-    const withAny = lists.find((list) => list.bots.length > 0);
-    return withAny?.environmentId ?? createOn;
-  }, [createOn, lists]);
+  const shown = orderBots(useShownBots(scopedLists), order);
+  const createOn = activeSidebarEnvId;
+  const preferredRoomEnvId = activeSidebarEnvId;
   const canWrite = useExperimentalFeatureRpcPermission(createOn, BOTS_RPC_METHODS.save);
-  const canWriteRoom = useExperimentalFeatureRpcPermission(
-    preferredRoomEnvId,
-    BOTS_RPC_METHODS.save,
-  );
-  const canWriteAny = canWrite || canWriteRoom;
+  const canWriteRoom = canWrite;
+  const canWriteAny = canWrite;
   const navigate = useNavigate();
   const isActive = useIsBotActive();
   const activeRoomLocation = useLocation({
@@ -680,7 +587,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       };
     },
   });
-  const envIds = useMemo(() => lists.map((list) => list.environmentId), [lists]);
+  const envIds = useMemo(() => scopedLists.map((list) => list.environmentId), [scopedLists]);
   const rawSidebarRooms = useSidebarBotRooms(envIds);
   const sidebarRooms = useMemo(() => {
     if (roomOrder.length === 0) return rawSidebarRooms;
@@ -923,18 +830,8 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     setCreatingGroup({ pendingBotKey });
   };
 
-  const nonEmptyDeviceEnvs = useMemo(() => {
-    const out: EnvironmentId[] = [];
-    for (const { environmentId } of lists) {
-      const hasBots = shown.some((entry) => entry.environmentId === environmentId);
-      const hasRooms = sidebarRooms.some((entry) => entry.environmentId === environmentId);
-      if (hasBots || hasRooms) out.push(environmentId);
-    }
-    return out;
-  }, [lists, shown, sidebarRooms]);
-
   const handleReorderUngrouped = (activeKey: string, overKey: string) => {
-    setOrder((prev) => moveBotInOrder({ order: prev, lists, activeKey, overKey }));
+    setOrder((prev) => moveBotInOrder({ order: prev, lists: scopedLists, activeKey, overKey }));
   };
 
   if (compact) {
@@ -966,37 +863,10 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     );
   }
 
-  const visibleDeviceEnvs = useMemo(() => {
-    if (showAllUngrouped) return nonEmptyDeviceEnvs;
-    return nonEmptyDeviceEnvs.filter((environmentId) => {
-      if (sidebarRooms.some((entry) => entry.environmentId === environmentId)) return true;
-      const deviceEntries = shown.filter((entry) => entry.environmentId === environmentId);
-      const devicePartitioned = partitionBots(
-        deviceEntries,
-        (entry) => botOrderKey(entry.environmentId, entry.bot),
-        organization,
-      );
-      if (devicePartitioned.pinned.length > 0 || devicePartitioned.groups.length > 0) return true;
-      return devicePartitioned.ungrouped.some((entry) =>
-        visibleUngroupedKeys.has(botOrderKey(entry.environmentId, entry.bot)),
-      );
-    });
-  }, [
-    nonEmptyDeviceEnvs,
-    organization,
-    shown,
-    showAllUngrouped,
-    sidebarRooms,
-    visibleUngroupedKeys,
-  ]);
-
-  const multiActiveDevices = nonEmptyDeviceEnvs.length >= 2;
-  const soleActiveDeviceEnvId =
-    lists.length > 1 && nonEmptyDeviceEnvs.length === 1 ? nonEmptyDeviceEnvs[0]! : null;
-
   const hasAnyBots = shown.length > 0;
   const hasKnownBots =
-    hasAnyBots || sidebarRooms.length > 0 || lists.some((list) => list.bots.length > 0);
+    hasAnyBots || sidebarRooms.length > 0 || scopedLists.some((list) => list.bots.length > 0);
+  const activeComputerName = computerNames.get(activeSidebarEnvId) ?? null;
 
   const renderDeviceContent = (
     deviceEntries: ReadonlyArray<PlacedBotEntry>,
@@ -1125,7 +995,6 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           <span data-sidebar-section-label="" className="shrink-0 truncate">
             {gt`Bots`}
           </span>
-          {soleActiveDeviceEnvId ? <BotDeviceTag environmentId={soleActiveDeviceEnvId} /> : null}
           {hasKnownBots ? (
             <ChevronDownIcon
               aria-hidden
@@ -1133,7 +1002,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
               className={cn(
                 "size-3 shrink-0 text-sidebar-muted-foreground transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none",
                 open
-                  ? "opacity-0 group-hover/sidebar-section:opacity-75 group-focus-within/sidebar-section:opacity-75 pointer-coarse:opacity-65"
+                  ? "opacity-0 group-hover/sidebar-section:opacity-75 group-has-[:focus-visible]/sidebar-section:opacity-75 pointer-coarse:opacity-65"
                   : "-rotate-90 opacity-55 group-hover/sidebar-section:opacity-85",
               )}
             />
@@ -1168,92 +1037,22 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
                 </TooltipPopup>
               </Tooltip>
               <MenuPopup align="end" sideOffset={4}>
-                {lists.length > 1 ? (
-                  <>
-                    {lists.map((list, index) => {
-                      const label =
-                        computerNames.get(list.environmentId) ?? String(list.environmentId);
-                      return (
-                        <MenuItem
-                          key={list.environmentId}
-                          data-testid={
-                            index === 0
-                              ? "sidebar-bots-menu-new-bot"
-                              : `sidebar-bots-menu-new-bot-${list.environmentId}`
-                          }
-                          onClick={() => createOnEnv(list.environmentId)}
-                        >
-                          <LaptopIcon />
-                          <span>{zhEn(isZh, `在 ${label} 新建 Bot`, `New bot on ${label}`)}</span>
-                          {list.bots.length === 0 ? (
-                            <span className="ml-auto text-[10.5px] text-muted-foreground">
-                              {zhEn(isZh, "暂无", "Empty")}
-                            </span>
-                          ) : null}
-                        </MenuItem>
-                      );
-                    })}
-                    <MenuSeparator />
-                    {lists.filter((list) => list.bots.length > 0).length > 1 ? (
-                      <MenuSub>
-                        <MenuSubTrigger data-testid="sidebar-bots-menu-new-room">
-                          <MessageSquarePlusIcon />
-                          {zhEn(isZh, "新建群聊", "New Bot Room")}
-                        </MenuSubTrigger>
-                        <MenuSubPopup>
-                          {lists
-                            .filter((list) => list.bots.length > 0)
-                            .map((list) => {
-                              const label =
-                                computerNames.get(list.environmentId) ?? String(list.environmentId);
-                              return (
-                                <MenuItem
-                                  key={list.environmentId}
-                                  data-testid={`sidebar-bots-menu-new-room-${list.environmentId}`}
-                                  onClick={() => createRoom(list.environmentId)}
-                                >
-                                  <LaptopIcon />
-                                  {label}
-                                </MenuItem>
-                              );
-                            })}
-                        </MenuSubPopup>
-                      </MenuSub>
-                    ) : (
-                      <MenuItem
-                        data-testid="sidebar-bots-menu-new-room"
-                        disabled={!canWriteRoom}
-                        onClick={() => createRoom(preferredRoomEnvId)}
-                      >
-                        <MessageSquarePlusIcon />
-                        {zhEn(
-                          isZh,
-                          `在 ${computerNames.get(preferredRoomEnvId) ?? String(preferredRoomEnvId)} 新建群聊`,
-                          `New room on ${computerNames.get(preferredRoomEnvId) ?? String(preferredRoomEnvId)}`,
-                        )}
-                      </MenuItem>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <MenuItem
-                      data-testid="sidebar-bots-menu-new-room"
-                      disabled={!canWriteRoom}
-                      onClick={() => createRoom(preferredRoomEnvId)}
-                    >
-                      <MessageSquarePlusIcon />
-                      {zhEn(isZh, "新建群聊", "New Bot Room")}
-                    </MenuItem>
-                    <MenuItem
-                      data-testid="sidebar-bots-menu-new-bot"
-                      disabled={!canWrite}
-                      onClick={create}
-                    >
-                      <BotIcon />
-                      {gt`New bot`}
-                    </MenuItem>
-                  </>
-                )}
+                <MenuItem
+                  data-testid="sidebar-bots-menu-new-room"
+                  disabled={!canWriteRoom}
+                  onClick={() => createRoom(preferredRoomEnvId)}
+                >
+                  <MessageSquarePlusIcon />
+                  {zhEn(isZh, "新建群聊", "New Bot Room")}
+                </MenuItem>
+                <MenuItem
+                  data-testid="sidebar-bots-menu-new-bot"
+                  disabled={!canWrite}
+                  onClick={create}
+                >
+                  <BotIcon />
+                  {gt`New bot`}
+                </MenuItem>
                 {open && hasAnyBots ? (
                   <>
                     <MenuSeparator />
@@ -1317,26 +1116,11 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
               </div>
             ) : null}
 
-            {multiActiveDevices
-              ? visibleDeviceEnvs.map((envId, idx) => (
-                  <BotsDeviceSubSection
-                    key={envId}
-                    environmentId={envId}
-                    isFirst={idx === 0}
-                    canCreate={canWriteAny}
-                    onCreateBot={() => createOnEnv(envId)}
-                  >
-                    {renderDeviceContent(
-                      shown.filter((entry) => entry.environmentId === envId),
-                      sidebarRooms.filter((entry) => entry.environmentId === envId),
-                    )}
-                  </BotsDeviceSubSection>
-                ))
-              : renderDeviceContent(shown, sidebarRooms)}
+            {renderDeviceContent(shown, sidebarRooms)}
 
             {shown.length === 0 &&
             sidebarRooms.length === 0 &&
-            lists.some((list) => list.bots.length > 0) ? (
+            scopedLists.some((list) => list.bots.length > 0) ? (
               <div className="px-3 py-1.5 text-xs text-sidebar-muted-foreground">
                 {gt`No bots in this project`}
               </div>
@@ -1366,6 +1150,20 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             </button>
           ) : null}
         </BotsDisclosureBody>
+      ) : canWrite ? (
+        <button
+          type="button"
+          data-testid="sidebar-bots-empty-create"
+          onClick={create}
+          className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-left text-xs text-sidebar-muted-foreground/85 outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <PlusIcon aria-hidden className="size-3 shrink-0" strokeWidth={1.8} />
+          <span className="truncate">
+            {activeComputerName && lists.length > 1
+              ? zhEn(isZh, `新建 ${activeComputerName} Bot`, `New ${activeComputerName} bot`)
+              : gt`New bot`}
+          </span>
+        </button>
       ) : null}
 
       {showResizer ? (

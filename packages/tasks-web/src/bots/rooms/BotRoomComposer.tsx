@@ -87,7 +87,7 @@ export function BotRoomComposer({
   onDraftChange,
   onClearReply,
   onToggleTargetBot,
-  onSelectAllTargets,
+  onSelectAllTargets: _onSelectAllTargets,
   onAddContextRef,
   onRemoveContextRef,
   onSend,
@@ -218,18 +218,6 @@ export function BotRoomComposer({
   };
 
   const selectedSet = useMemo(() => new Set<string>(selectedTargetBotIds), [selectedTargetBotIds]);
-  const hasInlineMention = useMemo(() => {
-    const lower = draft.toLowerCase();
-    return room.members.some(
-      (m) =>
-        lower.includes(`@${m.name.toLowerCase()}`) ||
-        lower.includes(`＠${m.name.toLowerCase()}`) ||
-        lower.includes(`@${m.slug.toLowerCase()}`),
-    );
-  }, [draft, room.members]);
-
-  const isBroadcastingAll =
-    selectedTargetBotIds.length === 0 && replyTarget?.botId == null && !hasInlineMention;
 
   const selectedNamesSummary = useMemo(() => {
     const names: string[] = [];
@@ -508,8 +496,8 @@ export function BotRoomComposer({
                         )
                       : zhEn(
                           isZh,
-                          "给群里发消息（默认唤醒全员），点下方 Bot 胶囊或输入 @ 点名…",
-                          "Message all Bots, click a Bot pill below, or type @…",
+                          "给群里发消息，输入 @ 可点名指定 Bot…",
+                          "Message the room, or type @ to mention a Bot…",
                         )
               }
               className="block max-h-40 w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
@@ -685,78 +673,39 @@ export function BotRoomComposer({
                 ) : null}
               </div>
 
-              <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/65" />
-
-              {/* Real Clickable Default Routing Reset Toggle Button ("Lead first" vs "All") */}
-              <button
-                type="button"
-                data-testid="bot-room-target-all"
-                aria-pressed={isBroadcastingAll}
-                onClick={() => {
-                  onSelectAllTargets();
-                  window.requestAnimationFrame(() => textareaRef.current?.focus());
-                }}
-                className={cn(
-                  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                  isBroadcastingAll
-                    ? "border-primary/40 bg-primary/12 text-foreground"
-                    : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
-                )}
-              >
-                {room.leadFirst === true && room.leadBotId ? (
-                  <>
-                    <CrownIcon className="size-3" aria-hidden />
-                    <span>{zhEn(isZh, "主持人先接", "Lead first")}</span>
-                  </>
-                ) : (
-                  <>
-                    <UsersIcon className="size-3" aria-hidden />
-                    <span>{zhEn(isZh, "全员", "All")}</span>
-                  </>
-                )}
-              </button>
-
-              {/* Real Toggleable Per-Bot Target Pills */}
-              {room.members.map((member) => {
-                const bot = botById.get(member.botId);
-                const lowerDraft = draft.toLowerCase();
-                const isInlineMentioned =
-                  lowerDraft.includes(`@${member.name.toLowerCase()}`) ||
-                  lowerDraft.includes(`＠${member.name.toLowerCase()}`) ||
-                  lowerDraft.includes(`@${member.slug.toLowerCase()}`);
-                const isSelected =
-                  selectedSet.has(member.botId) ||
-                  replyTarget?.botId === member.botId ||
-                  isInlineMentioned;
-                const isThinking = rt.active && rt.thinkingBotIds.includes(member.botId);
-                return (
-                  <button
-                    key={member.botId}
-                    type="button"
-                    data-testid={`bot-room-quick-mention-${member.botId}`}
-                    aria-pressed={isSelected}
-                    onClick={() => {
-                      onToggleTargetBot(member.botId);
-                      window.requestAnimationFrame(() => textareaRef.current?.focus());
-                    }}
-                    className={cn(
-                      "inline-flex h-7 max-w-40 cursor-pointer items-center gap-1.5 rounded-full border pr-2.5 pl-1.5 text-[11px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                      isSelected
-                        ? "border-primary/45 bg-primary/12 font-medium text-foreground"
-                        : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
-                    )}
-                  >
-                    <BotAvatar
-                      botId={member.botId}
-                      appearance={bot?.appearance}
-                      size={16}
-                      state={isThinking ? "thinking" : "idle"}
-                      live={isThinking}
-                    />
-                    <span className="truncate">{member.name}</span>
-                  </button>
-                );
-              })}
+              {/* Show removable target chips ONLY when specific Bots were picked (e.g. from stream/roster) */}
+              {selectedTargetBotIds.length > 0 ? (
+                <>
+                  <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/65" />
+                  {selectedTargetBotIds.map((botId) => {
+                    const member = room.members.find((m) => m.botId === botId);
+                    if (!member) return null;
+                    const bot = botById.get(member.botId);
+                    return (
+                      <button
+                        key={member.botId}
+                        type="button"
+                        data-testid={`bot-room-quick-mention-${member.botId}`}
+                        aria-pressed
+                        onClick={() => {
+                          onToggleTargetBot(member.botId);
+                          window.requestAnimationFrame(() => textareaRef.current?.focus());
+                        }}
+                        className="inline-flex h-7 max-w-40 cursor-pointer items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 pr-2 pl-1.5 text-[11px] font-medium text-foreground outline-none transition-colors hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <BotAvatar
+                          botId={member.botId}
+                          appearance={bot?.appearance}
+                          size={15}
+                          state="idle"
+                        />
+                        <span className="truncate">@{member.name}</span>
+                        <XIcon className="size-3 shrink-0 opacity-65" aria-hidden />
+                      </button>
+                    );
+                  })}
+                </>
+              ) : null}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">

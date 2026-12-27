@@ -156,13 +156,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           <FolderIcon
             aria-hidden
             strokeWidth={1.65}
-            className="size-4 shrink-0 text-sidebar-muted-foreground transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-90 group-hover/project-folder:opacity-0 group-focus-within/project-folder:scale-90 group-focus-within/project-folder:opacity-0 motion-reduce:transition-none"
+            className="size-4 shrink-0 text-sidebar-muted-foreground transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-90 group-hover/project-folder:opacity-0 group-has-[:focus-visible]/project-folder:scale-90 group-has-[:focus-visible]/project-folder:opacity-0 motion-reduce:transition-none"
           />
           <ChevronDownIcon
             aria-hidden
             strokeWidth={2}
             className={cn(
-              "absolute size-3.5 shrink-0 scale-90 text-sidebar-muted-foreground opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-100 group-hover/project-folder:opacity-100 group-focus-within/project-folder:scale-100 group-focus-within/project-folder:opacity-100 motion-reduce:transition-none",
+              "absolute size-3.5 shrink-0 scale-90 text-sidebar-muted-foreground opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-100 group-hover/project-folder:opacity-100 group-has-[:focus-visible]/project-folder:scale-100 group-has-[:focus-visible]/project-folder:opacity-100 motion-reduce:transition-none",
               collapsed && "-rotate-90",
             )}
           />

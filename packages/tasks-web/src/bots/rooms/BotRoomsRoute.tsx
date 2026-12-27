@@ -21,11 +21,22 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   ExternalLinkIcon,
+  Maximize2Icon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
+  Minimize2Icon,
   PinIcon,
+  XIcon,
 } from "lucide-react";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import { useOpenInSystemBrowser } from "../../../../../apps/web/src/browser/useOpenInSystemBrowser.ts";
 import {
@@ -286,6 +297,16 @@ export function BotRoomsWorkspace({
     readonly url: string;
     readonly filePath: string;
   } | null>(null);
+  const [previewExpanded, setPreviewExpanded] = useState(false);
+  const [previewPaneWidth, setPreviewPaneWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return 520;
+    try {
+      const saved = Number(window.localStorage.getItem("evie:bot-room-preview-width:v1"));
+      return Number.isFinite(saved) && saved >= 360 && saved <= 960 ? Math.round(saved) : 520;
+    } catch {
+      return 520;
+    }
+  });
   const previewRevealCounterRef = useRef(0);
   const openInSystemBrowser = useOpenInSystemBrowser(primaryEnvId);
 
@@ -697,7 +718,9 @@ export function BotRoomsWorkspace({
   const handleOpenRoomFile = useCallback(
     (threadRef: ScopedThreadRef, relativePath: string, line: number | undefined) => {
       previewRevealCounterRef.current += 1;
+      setRosterOpen(false);
       setPreviewBrowser(null);
+      setPreviewExpanded(false);
       setPreviewFile({
         threadRef,
         relativePath,
@@ -709,9 +732,57 @@ export function BotRoomsWorkspace({
   );
 
   const handleOpenRoomBrowserPreview = useCallback<BrowserPreviewOpener>(({ url, filePath }) => {
+    setRosterOpen(false);
     setPreviewFile(null);
+    setPreviewExpanded(false);
     setPreviewBrowser({ url, filePath });
   }, []);
+
+  const closeRoomPreview = useCallback(() => {
+    setPreviewFile(null);
+    setPreviewBrowser(null);
+    setPreviewExpanded(false);
+  }, []);
+
+  const handlePreviewResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const handle = event.currentTarget;
+      handle.setPointerCapture(event.pointerId);
+      const startX = event.clientX;
+      const startWidth = previewPaneWidth;
+      let latestWidth = startWidth;
+      const maxWidth = Math.max(480, Math.min(960, Math.round(window.innerWidth * 0.68)));
+      const onMove = (moveEvent: PointerEvent) => {
+        latestWidth = Math.max(
+          360,
+          Math.min(maxWidth, Math.round(startWidth + (startX - moveEvent.clientX))),
+        );
+        setPreviewPaneWidth(latestWidth);
+      };
+      const onEnd = () => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onEnd);
+        handle.removeEventListener("pointercancel", onEnd);
+        try {
+          window.localStorage.setItem("evie:bot-room-preview-width:v1", String(latestWidth));
+        } catch {}
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onEnd);
+      handle.addEventListener("pointercancel", onEnd);
+    },
+    [previewPaneWidth],
+  );
+
+  const hasRoomPreview = previewFile !== null || previewBrowser !== null;
+  const dockedPreviewOpen = hasRoomPreview && !previewExpanded;
+  const activePreviewTitle = previewFile
+    ? fileBasename(previewFile.relativePath)
+    : previewBrowser
+      ? fileBasename(previewBrowser.filePath)
+      : "";
 
   const defaultRoomCwd = projects.find((p) => p.cwd)?.cwd ?? "/";
   const previewFileCwd = previewFile
@@ -765,7 +836,16 @@ export function BotRoomsWorkspace({
                       data-testid="bot-room-header-pill"
                       aria-label={zhEn(isZh, "群聊成员与设置", "Room members & settings")}
                       aria-pressed={rosterOpen}
-                      onClick={() => setRosterOpen((v) => !v)}
+                      onClick={() => {
+                        setRosterOpen((prev) => {
+                          const next = !prev;
+                          if (next && !previewExpanded) {
+                            setPreviewFile(null);
+                            setPreviewBrowser(null);
+                          }
+                          return next;
+                        });
+                      }}
                       className={cn(
                         "inline-flex h-8 max-w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-full border py-1 pr-3.5 pl-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                         rosterOpen
@@ -985,7 +1065,115 @@ export function BotRoomsWorkspace({
                 />
               </div>
 
-              {rosterOpen ? (
+              {dockedPreviewOpen ? (
+                <aside
+                  data-testid="bot-room-preview-pane"
+                  style={{ width: `${previewPaneWidth}px` }}
+                  className="relative flex h-full max-w-[68%] min-w-[340px] shrink-0 flex-col border-l border-border/65 bg-background"
+                >
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={zhEn(isZh, "调整预览栏宽度", "Resize preview pane")}
+                    onPointerDown={handlePreviewResizePointerDown}
+                    className="group absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize"
+                  >
+                    <div className="mx-auto h-full w-px bg-transparent transition-colors group-hover:bg-primary/50" />
+                  </div>
+                  <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/55 px-3">
+                    <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                      {activePreviewTitle}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {previewBrowser ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            void openInSystemBrowser(previewBrowser.url).catch(() => {
+                              window.open(previewBrowser.url, "_blank", "noopener,noreferrer");
+                            });
+                          }}
+                        >
+                          <ExternalLinkIcon className="mr-1 size-3" aria-hidden />
+                          {zhEn(isZh, "浏览器打开", "Browser")}
+                        </Button>
+                      ) : null}
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              data-testid="bot-room-preview-expand"
+                              aria-label={zhEn(isZh, "放大弹窗预览", "Expand preview")}
+                              onClick={() => setPreviewExpanded(true)}
+                            />
+                          }
+                        >
+                          <Maximize2Icon className="size-3.5" aria-hidden />
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom">
+                          {zhEn(isZh, "放大查看", "Expand preview")}
+                        </TooltipPopup>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              data-testid="bot-room-preview-close"
+                              aria-label={zhEn(isZh, "关闭预览栏", "Close preview")}
+                              onClick={closeRoomPreview}
+                            />
+                          }
+                        >
+                          <XIcon className="size-3.5" aria-hidden />
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom">
+                          {zhEn(isZh, "关闭预览", "Close preview")}
+                        </TooltipPopup>
+                      </Tooltip>
+                    </div>
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    {previewFile ? (
+                      <Suspense fallback={null}>
+                        <LazyFilePreviewPanel
+                          environmentId={previewFile.threadRef.environmentId}
+                          cwd={previewFileCwd}
+                          projectName={detail.room.title}
+                          projectId={projects[0]?.id}
+                          threadRef={previewFile.threadRef}
+                          composerDraftTarget={previewFile.threadRef}
+                          keybindings={EMPTY_KEYBINDINGS}
+                          availableEditors={EMPTY_EDITORS}
+                          openInShortcutEnabled={false}
+                          relativePath={previewFile.relativePath}
+                          revealLine={previewFile.line ?? null}
+                          revealRequestId={previewFile.revealRequestId}
+                          onOpenFile={(path) =>
+                            handleOpenRoomFile(previewFile.threadRef, path, undefined)
+                          }
+                          onNavigateFolder={() => {}}
+                          folderTrail={undefined}
+                          onPendingChange={() => {}}
+                          selectedFilePending={false}
+                          workspaceMutationId={null}
+                        />
+                      </Suspense>
+                    ) : previewBrowser ? (
+                      <iframe
+                        src={previewBrowser.url}
+                        title={fileBasename(previewBrowser.filePath)}
+                        sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+                        className="min-h-0 w-full flex-1 border-0 bg-white"
+                      />
+                    ) : null}
+                  </div>
+                </aside>
+              ) : rosterOpen ? (
                 <BotRoomRosterPanel
                   key={detail.room.id}
                   environmentId={primaryEnvId}
@@ -1031,11 +1219,11 @@ export function BotRoomsWorkspace({
         />
       ) : null}
 
-      {/* In-Room File Preview Dialog (works seamlessly for both remote Mac mini & local MacBook files) */}
+      {/* Optional Expanded Full-Width Preview Modal (triggered via top-right Maximize button in split pane) */}
       <Dialog
-        open={previewFile !== null}
+        open={previewExpanded && previewFile !== null}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setPreviewFile(null);
+          if (!nextOpen) setPreviewExpanded(false);
         }}
       >
         <DialogPopup
@@ -1045,9 +1233,18 @@ export function BotRoomsWorkspace({
         >
           {previewFile ? (
             <>
-              <DialogTitle className="sr-only" dir="ltr">
-                {previewFile.relativePath}
-              </DialogTitle>
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/55 px-4 py-2 pe-11">
+                <DialogTitle
+                  className="min-w-0 truncate text-xs font-medium text-foreground"
+                  dir="ltr"
+                >
+                  {previewFile.relativePath}
+                </DialogTitle>
+                <Button size="xs" variant="ghost" onClick={() => setPreviewExpanded(false)}>
+                  <Minimize2Icon className="mr-1 size-3" aria-hidden />
+                  {zhEn(isZh, "停靠右侧栏", "Dock to side")}
+                </Button>
+              </div>
               <FileLinkOpenerContext value={handleOpenRoomFile}>
                 <BrowserPreviewOpenerContext value={handleOpenRoomBrowserPreview}>
                   <Suspense fallback={null}>
@@ -1082,11 +1279,11 @@ export function BotRoomsWorkspace({
         </DialogPopup>
       </Dialog>
 
-      {/* In-Room Interactive HTML / Browser Preview Dialog (never hijacks a Bot's 1:1 main chat side panel) */}
+      {/* Optional Expanded Full-Width Interactive HTML Preview Modal */}
       <Dialog
-        open={previewBrowser !== null}
+        open={previewExpanded && previewBrowser !== null}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setPreviewBrowser(null);
+          if (!nextOpen) setPreviewExpanded(false);
         }}
       >
         <DialogPopup
@@ -1100,18 +1297,24 @@ export function BotRoomsWorkspace({
                 <DialogTitle className="min-w-0 truncate text-sm font-medium text-foreground">
                   {fileBasename(previewBrowser.filePath)}
                 </DialogTitle>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    void openInSystemBrowser(previewBrowser.url).catch(() => {
-                      window.open(previewBrowser.url, "_blank", "noopener,noreferrer");
-                    });
-                  }}
-                >
-                  <ExternalLinkIcon className="mr-1 size-3.5" aria-hidden />
-                  {zhEn(isZh, "在外部浏览器打开", "Open in browser")}
-                </Button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button size="xs" variant="ghost" onClick={() => setPreviewExpanded(false)}>
+                    <Minimize2Icon className="mr-1 size-3" aria-hidden />
+                    {zhEn(isZh, "停靠右侧栏", "Dock to side")}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      void openInSystemBrowser(previewBrowser.url).catch(() => {
+                        window.open(previewBrowser.url, "_blank", "noopener,noreferrer");
+                      });
+                    }}
+                  >
+                    <ExternalLinkIcon className="mr-1 size-3.5" aria-hidden />
+                    {zhEn(isZh, "在外部浏览器打开", "Open in browser")}
+                  </Button>
+                </div>
               </div>
               <iframe
                 src={previewBrowser.url}

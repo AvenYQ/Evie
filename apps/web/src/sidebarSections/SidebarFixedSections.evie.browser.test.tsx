@@ -36,6 +36,11 @@ import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
 import { useUiStateStore } from "../uiStateStore";
 import { resetThreadRecapStoreForTests, saveCachedThreadRecap } from "../weft/threadRecapStore";
+import {
+  resetSelectedSidebarDeviceIdForTests,
+  setSelectedSidebarDeviceId,
+} from "../weft/sidebarDeviceSplit";
+import { SidebarDeviceSwitcher } from "../weft/SidebarDeviceSplitPane";
 import WorkspaceDonePage from "../weft/WorkspaceDonePage";
 import WorkspaceOverviewPage from "../weft/WorkspaceOverviewPage";
 
@@ -590,46 +595,32 @@ describe("Evie sidebar sections", () => {
       routeThreadRef: null,
     });
 
+    resetSelectedSidebarDeviceIdForTests();
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <SidebarDeviceSwitcher />
       </SidebarProvider>,
     );
 
-    const miniHeader = screen.getByTestId(`sidebar-device-header-${mini}`);
-    const mbpHeader = screen.getByTestId(`sidebar-device-header-${mbp}`);
-    await expect.element(miniHeader).toBeVisible();
-    await expect.element(mbpHeader).toBeVisible();
+    // Multi-device sidebar stays pure and suffix-free: renders one "Projects" header scoped to active device (mini first).
+    const projectsHeader = screen.getByTestId("sidebar-projects-group-header");
+    await expect.element(projectsHeader).toBeVisible();
+    await expect.element(screen.getByText("Mini shader pass").first()).toBeVisible();
+    await expect.element(screen.getByText("Laptop UI tweak")).not.toBeInTheDocument();
 
-    // Clicking `+` on a device header opens a new no-project (scratch) chat locked to that device.
-    await userEvent.click(screen.getByTestId(`sidebar-device-new-chat-${mini}`));
-    await userEvent.click(screen.getByTestId(`sidebar-device-new-chat-${mbp}`));
-    expect(startScratchThread).toHaveBeenNthCalledWith(1, mini);
-    expect(startScratchThread).toHaveBeenNthCalledWith(2, mbp);
-    expect(miniHeader.element().parentElement).toBe(mbpHeader.element().parentElement);
-    expect(miniHeader.element().parentElement?.dataset.sidebarDeviceMode).toBe("multi");
-    // No middle "Projects" heading and no obsolete bottom dock/resizer.
-    expect(
-      screen.container.querySelector('[data-testid="sidebar-projects-group-header"]'),
-    ).toBeNull();
+    // Footer machine switcher exposes an activity dot for the inactive machine (MacBook Pro) and switches cleanly.
+    const switcher = screen.getByTestId("sidebar-footer-device-switcher");
+    await expect.element(switcher).toBeVisible();
+    await expect.element(screen.getByTestId("sidebar-footer-other-device-dot")).toBeInTheDocument();
+    await userEvent.click(switcher);
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mbp}`));
+
+    await expect.element(screen.getByText("Laptop UI tweak").first()).toBeVisible();
+    await expect.element(screen.getByText("Mini shader pass")).not.toBeInTheDocument();
     expect(screen.container.querySelector('[data-testid="sidebar-remote-dock"]')).toBeNull();
     expect(screen.container.querySelector('[data-testid="sidebar-device-resizer"]')).toBeNull();
-
-    // Folding Mac mini's Pane leaves MacBook Pro's Pane expanded.
-    const folderButtons = Array.from(
-      screen.container.querySelectorAll<HTMLButtonElement>(
-        '[data-testid="sidebar-project-folder"] > button',
-      ),
-    );
-    expect(folderButtons).toHaveLength(2);
-    await userEvent.click(folderButtons[0]!);
-    await expect.element(screen.getByText("Mini shader pass")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Laptop UI tweak").first()).toBeVisible();
-
-    // Collapsing MacBook Pro hides its subtree and bubbles the warning dot to its device header.
-    await userEvent.click(screen.getByTestId(`sidebar-device-toggle-${mbp}`));
-    await expect.element(screen.getByText("Laptop UI tweak")).not.toBeInTheDocument();
-    await expect.element(screen.getByTestId(`sidebar-device-dot-${mbp}`)).toBeInTheDocument();
+    resetSelectedSidebarDeviceIdForTests();
 
     // WorkspaceOverviewPage spotlights pending approval in Split Inbox and separates devices cleanly in All Projects.
     window.localStorage.removeItem("evie:overview-layout:v2");
@@ -795,6 +786,7 @@ describe("Evie sidebar sections", () => {
       routeThreadRef: null,
     });
 
+    resetSelectedSidebarDeviceIdForTests();
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -802,15 +794,21 @@ describe("Evie sidebar sections", () => {
       { router: "/overview" },
     );
 
-    const folderHeaders = Array.from(
-      screen.container.querySelectorAll<HTMLElement>(
-        '[data-testid="sidebar-project-folder"] [data-project-name]',
-      ),
-    ).map((el) => el.textContent?.trim());
-    // Unpinned non-archived projects stay visible across devices with zero settled threads listed under them;
+    const readFolderNames = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>(
+          '[data-testid="sidebar-project-folder"] [data-project-name]',
+        ),
+      ).map((el) => el.textContent?.trim());
+    // Unpinned non-archived projects stay visible for the active machine with zero settled threads listed;
     // explicitly archived projects with no active threads stay hidden.
-    expect(folderHeaders).toEqual(["Pane", "DeepSeek Harness"]);
+    expect(readFolderNames()).toEqual(["Pane"]);
     await expect.element(screen.getByText("Already finished thread")).not.toBeInTheDocument();
+
+    setSelectedSidebarDeviceId(mbp);
+    await expect.element(screen.getByText("DeepSeek Harness").first()).toBeVisible();
+    expect(readFolderNames()).toEqual(["DeepSeek Harness"]);
+    resetSelectedSidebarDeviceIdForTests();
   });
 
   it("keeps pinned threads strictly inside their owning machine in multi-device mode without leaking above device headers", async () => {
@@ -929,6 +927,7 @@ describe("Evie sidebar sections", () => {
       routeThreadRef: null,
     });
 
+    resetSelectedSidebarDeviceIdForTests();
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -936,34 +935,30 @@ describe("Evie sidebar sections", () => {
       { router: "/overview" },
     );
 
-    await expect.element(screen.getByTestId(`sidebar-device-header-${mbp}`)).toBeVisible();
-    await expect.element(screen.getByTestId(`sidebar-device-header-${mini}`)).toBeVisible();
+    // Viewing MacBook Pro: Mac mini's pinned & regular threads stay strictly isolated out of the list.
+    await expect.element(screen.getByTestId("sidebar-projects-group-header")).toBeVisible();
+    await expect.element(screen.getByText("MacBook regular task").first()).toBeVisible();
+    await expect.element(screen.getByText("Pinned benchmark automation")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Regular mini task")).not.toBeInTheDocument();
+    expect(screen.container.querySelector('[data-testid="sidebar-pinned-header"]')).toBeNull();
+
+    // Switching sidebar to Mac mini shows ONLY Mac mini's pinned threads directly beneath Projects (without redundant "Mac mini" subtitle).
+    setSelectedSidebarDeviceId(mini);
+    await expect.element(screen.getByText("Pinned benchmark automation").first()).toBeVisible();
+    await expect.element(screen.getByText("Pinned anime prompt").first()).toBeVisible();
+    await expect.element(screen.getByText("Regular mini task").first()).toBeVisible();
+    await expect.element(screen.getByText("MacBook regular task")).not.toBeInTheDocument();
 
     const list = screen.container.querySelector<HTMLUListElement>(
       'ul[data-sidebar-device-mode="multi"]',
     )!;
-    // Exclude decorative Weft motion/indicator overlays (`aria-hidden="true"`) injected into the `<ul>`.
     const semanticRows = () =>
       Array.from(list.children).filter(
         (el): el is HTMLElement =>
           el instanceof HTMLElement && el.getAttribute("aria-hidden") !== "true",
       );
     const directChildren = semanticRows();
-
-    // Nothing from Mac mini (or any device) may float above the first device header.
-    expect(directChildren[0]?.dataset.testid).toBe(`sidebar-device-header-${mbp}`);
-    expect(screen.container.querySelector('[data-testid="sidebar-pinned-header"]')).toBeNull();
-    expect(screen.container.querySelector('[data-testid="sidebar-pinned-divider"]')).toBeNull();
-
-    const mbpHeaderIndex = directChildren.findIndex(
-      (el) => el.dataset.testid === `sidebar-device-header-${mbp}`,
-    );
-    const mbpThreadIndex = directChildren.findIndex(
-      (el) => el.dataset.threadItem === `${mbp}:${mbpThread.id}`,
-    );
-    const miniHeaderIndex = directChildren.findIndex(
-      (el) => el.dataset.testid === `sidebar-device-header-${mini}`,
-    );
+    expect(directChildren[0]?.dataset.testid).toBe("sidebar-projects-group-header");
     const miniPinned1Index = directChildren.findIndex(
       (el) => el.dataset.threadItem === `${mini}:${miniPinnedPrimary.id}`,
     );
@@ -971,43 +966,13 @@ describe("Evie sidebar sections", () => {
       (el) => el.dataset.threadItem === `${mini}:${miniPinnedSecondary.id}`,
     );
     const miniFirstFolderIndex = directChildren.findIndex(
-      (el, idx) => idx > miniHeaderIndex && el.dataset.testid === "sidebar-project-folder",
+      (el) => el.dataset.testid === "sidebar-project-folder",
     );
-
-    // Order is strictly: MacBook header -> MacBook rows -> Mac mini header -> Mac mini pinned -> Mac mini folders.
-    expect(mbpHeaderIndex).toBe(0);
-    expect(mbpThreadIndex).toBeGreaterThan(mbpHeaderIndex);
-    expect(miniHeaderIndex).toBeGreaterThan(mbpThreadIndex);
-    expect(miniPinned1Index).toBe(miniHeaderIndex + 1);
-    expect(miniPinned2Index).toBe(miniPinned1Index + 1);
+    expect(miniPinned1Index).toBe(1);
+    expect(miniPinned2Index).toBe(2);
     expect(miniFirstFolderIndex).toBeGreaterThan(miniPinned2Index);
-
-    // Pinned rows inside Mac mini omit the redundant "Mac mini" environment subtitle.
     expect(directChildren[miniPinned1Index]?.textContent).not.toContain("Mac mini");
     expect(directChildren[miniPinned2Index]?.textContent).not.toContain("Mac mini");
-
-    // Collapsing Mac mini hides its pinned threads too and bubbles the attention dot to Mac mini's header.
-    await userEvent.click(screen.getByTestId(`sidebar-device-toggle-${mini}`));
-    await expect.element(screen.getByText("Pinned benchmark automation")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Pinned anime prompt")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Regular mini task")).not.toBeInTheDocument();
-    const miniDot = screen.getByTestId(`sidebar-device-dot-${mini}`);
-    await expect.element(miniDot).toBeInTheDocument();
-    expect(miniDot.element().className).toContain("bg-warning");
-    // MacBook's thread stays unaffected.
-    await expect.element(screen.getByText("MacBook regular task").first()).toBeVisible();
-
-    // Re-expanding Mac mini restores its pinned threads directly beneath Mac mini's header.
-    await userEvent.click(screen.getByTestId(`sidebar-device-toggle-${mini}`));
-    await expect.element(screen.getByText("Pinned benchmark automation").first()).toBeVisible();
-    const reopenedChildren = semanticRows();
-    expect(reopenedChildren[0]?.dataset.testid).toBe(`sidebar-device-header-${mbp}`);
-    const reopenedMiniHeaderIndex = reopenedChildren.findIndex(
-      (el) => el.dataset.testid === `sidebar-device-header-${mini}`,
-    );
-    const reopenedMiniPinned1Index = reopenedChildren.findIndex(
-      (el) => el.dataset.threadItem === `${mini}:${miniPinnedPrimary.id}`,
-    );
-    expect(reopenedMiniPinned1Index).toBe(reopenedMiniHeaderIndex + 1);
+    resetSelectedSidebarDeviceIdForTests();
   });
 });

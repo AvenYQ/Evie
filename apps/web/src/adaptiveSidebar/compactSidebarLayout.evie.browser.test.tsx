@@ -336,13 +336,19 @@ describe("Evie compact collapsed sidebar rail layout", () => {
     await page.viewport(1280, 800);
     setSidebarCompactForTests(false);
 
+    let headerNewThreadClicks = 0;
     function ChromeHarness() {
       const compact = useSidebarCompact();
       return (
         <TooltipProvider>
           <SidebarProvider defaultOpen data-sidebar-compact={String(compact)}>
             <div data-app-sidebar="" style={{ width: 266 }}>
-              <SidebarChromeHeader isElectron />
+              <SidebarChromeHeader
+                isElectron
+                onNewThread={() => {
+                  headerNewThreadClicks += 1;
+                }}
+              />
               <SidebarChromeFooter isElectron />
             </div>
           </SidebarProvider>
@@ -351,17 +357,26 @@ describe("Evie compact collapsed sidebar rail layout", () => {
     }
 
     await using screen = await render(<ChromeHarness />);
-    // Header has no brand wordmark link and no back/forward navigation arrows.
+    // Header has no brand wordmark link and no back/forward navigation arrows, and exposes Search + New Thread.
     expect(screen.container.querySelector('a[aria-label$="home"]')).toBeNull();
     expect(screen.container.querySelector('button[aria-label="Go back"]')).toBeNull();
     expect(screen.container.querySelector('button[aria-label="Go forward"]')).toBeNull();
+    await userEvent.click(screen.getByTestId("sidebar-header-new-thread-button"));
+    expect(headerNewThreadClicks).toBe(1);
 
-    // Collapse button lives on the bottom-left inside the footer utility icon group, before Settings.
+    // Footer utility icon row keeps clean Settings -> Usage -> Collapse order with PR/Issues/Wrapped omitted.
     const collapseBtn = screen.getByTestId("sidebar-footer-collapse-button").element();
     const settingsBtn = screen.getByRole("button", { name: "Settings" }).element();
-    expect(collapseBtn.getBoundingClientRect().left).toBeLessThan(
-      settingsBtn.getBoundingClientRect().left,
+    const usageBtn = screen.getByRole("button", { name: "Usage" }).element();
+    expect(settingsBtn.getBoundingClientRect().left).toBeLessThan(
+      usageBtn.getBoundingClientRect().left,
     );
+    expect(usageBtn.getBoundingClientRect().left).toBeLessThan(
+      collapseBtn.getBoundingClientRect().left,
+    );
+    expect(screen.container.querySelector('button[aria-label="Pull requests"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Issues"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Wrapped 2026"]')).toBeNull();
     expect(collapseBtn.getAttribute("aria-pressed")).toBe("true");
 
     // Clicking toggles compact rail and back cleanly, switching label to Expand sidebar in compact mode.

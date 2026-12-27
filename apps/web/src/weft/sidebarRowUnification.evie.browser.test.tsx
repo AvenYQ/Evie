@@ -289,19 +289,23 @@ describe("Evie sidebar row unification", () => {
     // 6. Boring mode suppresses the bottom Settled shelf.
     expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
 
-    // 7. Footer utility icon group puts sidebar collapse button on the bottom-left next to Settings (never far-right).
+    // 7. Footer utility row keeps clean Settings -> Usage -> Collapse order without PR/Issues/Wrapped clutter.
     const collapseButton = screen
       .getByTestId("sidebar-footer-collapse-button")
       .element() as HTMLElement;
     const settingsButton = screen
       .getByRole("button", { name: "Settings" })
       .element() as HTMLElement;
+    const usageButton = screen.getByRole("button", { name: "Usage" }).element() as HTMLElement;
     expect(collapseButton.getBoundingClientRect().height).toBeCloseTo(32, 0);
     expect(getComputedStyle(collapseButton).borderRadius).toBe("8px");
     expect(settingsButton.getBoundingClientRect().height).toBeCloseTo(32, 0);
     expect(getComputedStyle(settingsButton).borderRadius).toBe("8px");
-    expect(collapseButton.getBoundingClientRect().left).toBeLessThan(
-      settingsButton.getBoundingClientRect().left,
+    expect(settingsButton.getBoundingClientRect().left).toBeLessThan(
+      usageButton.getBoundingClientRect().left,
+    );
+    expect(usageButton.getBoundingClientRect().left).toBeLessThan(
+      collapseButton.getBoundingClientRect().left,
     );
 
     // 8. Unified airy optical vertical axes: icon center at x29 (±1px) and text start at x54 (±1px)

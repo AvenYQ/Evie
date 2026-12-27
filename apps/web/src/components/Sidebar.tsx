@@ -267,7 +267,10 @@ import { SidebarPointerSensor } from "./Sidebar.pointer";
 import type { createSidebarListMotion } from "./Sidebar.motion";
 import { createWeftSidebarIndicators } from "../weft/sidebarIndicators";
 import { createWeftSidebarListMotion } from "../weft/sidebarListMotion";
-import { useDeviceSeparatedProjectGroups, useSidebarDeviceSplit } from "../weft/sidebarDeviceSplit";
+import {
+  useActiveSidebarDevice,
+  useDeviceSeparatedProjectGroups,
+} from "../weft/sidebarDeviceSplit";
 import { SidebarDeviceGroupHeader } from "../weft/SidebarDeviceSplitPane";
 import { SidebarRowTrail } from "../weft/SidebarRowTrail";
 import { useWeftMessages } from "../weft/i18n";
@@ -1241,7 +1244,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const weftMessages = useWeftMessages();
-  const deviceSplit = useSidebarDeviceSplit();
+  const { split: deviceSplit, activeDevice: activeSidebarDevice } = useActiveSidebarDevice();
   const deviceSeparatedProjectGroups = useDeviceSeparatedProjectGroups();
   const isScratchGroup = useIsScratchProjectGroup();
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
@@ -4379,9 +4382,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       </SidebarGroup>
     );
 
+  const handleHeaderNewThread = useStableCallback(() => {
+    const targetEnvId = activeSidebarDevice?.environmentId ?? primaryEnvironmentId;
+    if (targetEnvId) {
+      startNewChatOnDevice(targetEnvId);
+      return;
+    }
+    openAddProjectCommandPalette();
+  });
+
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarChromeHeader isElectron={isElectron} onNewThread={handleHeaderNewThread} />
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(
@@ -4807,147 +4819,125 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
-                        if (isMultiDevice) {
-                          for (const [deviceIndex, device] of deviceSplit.allDevices.entries()) {
-                            const envId = device.environmentId;
-                            const deviceKey = `device:${envId}` as const;
-                            const isOffline = device.status === "offline";
-                            const deviceOpen = sectionOpenById[deviceKey] ?? !isOffline;
-                            const devicePinnedThreads = pinnedThreads.filter(
-                              (thread) => thread.environmentId === envId,
-                            );
-                            const deviceFolders = projectFolders.filter(
-                              (folder) => folder.group.environmentId === envId,
-                            );
-                            const deviceScratch = scratchActiveThreads.filter(
-                              (thread) => thread.environmentId === envId,
-                            );
-                            const deviceAllThreads = [
-                              ...devicePinnedThreads,
-                              ...deviceFolders.flatMap((folder) => [
-                                ...folder.threads,
-                                ...folder.hiddenThreads,
-                              ]),
-                              ...deviceScratch,
-                            ];
-                            items.push(
-                              <SidebarDeviceGroupHeader
-                                key={`device-group:${envId}`}
-                                mode="multi"
-                                device={device}
-                                isFirst={deviceIndex === 0}
-                                expanded={deviceOpen}
-                                onToggle={() => toggleSectionOpen(deviceKey, !deviceOpen)}
-                                onNewChat={() => startNewChatOnDevice(envId)}
-                                hiddenThreads={deviceAllThreads}
-                              />,
-                            );
-                            if (deviceOpen) {
-                              const devicePinnedNodes: ReactNode[] = [];
-                              const deviceScopedOutlines = new Map<
-                                string,
-                                Parameters<typeof SidebarThreadGroup>[0]["outline"]
-                              >();
-                              for (const pinnedItem of sidebarListItems) {
-                                if (
-                                  pinnedItem.kind === "marker" ||
-                                  pinnedItem.section !== "pinned"
-                                ) {
-                                  continue;
-                                }
-                                if (pinnedItem.kind === "group") {
-                                  const outline = groupOutlines.get(pinnedItem.key);
-                                  if (!outline) continue;
-                                  const deviceMembers = outline.members.filter(
-                                    (member) => member.environmentId === envId,
-                                  );
-                                  if (deviceMembers.length === 0) continue;
-                                  const scopedOutline =
-                                    deviceMembers.length === outline.members.length
-                                      ? outline
-                                      : {
-                                          ...outline,
-                                          id: `${outline.id}:${envId}`,
-                                          members: deviceMembers,
-                                          active:
-                                            routeRowThreadKey !== null &&
-                                            deviceMembers.some(
-                                              (member) =>
-                                                threadShellKey(member) === routeRowThreadKey,
-                                            ),
-                                        };
-                                  for (const member of deviceMembers) {
-                                    deviceScopedOutlines.set(threadShellKey(member), scopedOutline);
-                                  }
-                                  devicePinnedNodes.push(
-                                    renderThreadGroupRow(scopedOutline, outline.id),
-                                  );
-                                  continue;
-                                }
-                                if (!pinnedItem.hidden) {
-                                  const thread = threadByKey.get(pinnedItem.key);
-                                  if (thread && thread.environmentId === envId) {
-                                    const outlineOverride = deviceScopedOutlines.get(
-                                      pinnedItem.key,
-                                    );
-                                    devicePinnedNodes.push(
-                                      renderThreadRow(thread, "pinned", undefined, {
-                                        hideEnvironmentLabel: true,
-                                        ...(outlineOverride ? { outlineOverride } : {}),
-                                      }),
-                                    );
-                                  }
-                                }
+                        if (isMultiDevice && activeSidebarDevice) {
+                          const envId = activeSidebarDevice.environmentId;
+                          const isOffline = activeSidebarDevice.status === "offline";
+                          const deviceFolders = projectFolders.filter(
+                            (folder) => folder.group.environmentId === envId,
+                          );
+                          const deviceScratch = scratchActiveThreads.filter(
+                            (thread) => thread.environmentId === envId,
+                          );
+                          items.push(
+                            <SidebarDeviceGroupHeader
+                              key={`section-projects-group:${envId}`}
+                              mode="single"
+                              device={activeSidebarDevice}
+                              isFirst
+                              expanded
+                              {...(isOffline
+                                ? {}
+                                : { onAddProject: () => openAddProjectForDevice(envId) })}
+                              hiddenThreads={EMPTY_THREADS}
+                            />,
+                          );
+                          const devicePinnedNodes: ReactNode[] = [];
+                          const deviceScopedOutlines = new Map<
+                            string,
+                            Parameters<typeof SidebarThreadGroup>[0]["outline"]
+                          >();
+                          for (const pinnedItem of sidebarListItems) {
+                            if (pinnedItem.kind === "marker" || pinnedItem.section !== "pinned") {
+                              continue;
+                            }
+                            if (pinnedItem.kind === "group") {
+                              const outline = groupOutlines.get(pinnedItem.key);
+                              if (!outline) continue;
+                              const deviceMembers = outline.members.filter(
+                                (member) => member.environmentId === envId,
+                              );
+                              if (deviceMembers.length === 0) continue;
+                              const scopedOutline =
+                                deviceMembers.length === outline.members.length
+                                  ? outline
+                                  : {
+                                      ...outline,
+                                      id: `${outline.id}:${envId}`,
+                                      members: deviceMembers,
+                                      active:
+                                        routeRowThreadKey !== null &&
+                                        deviceMembers.some(
+                                          (member) => threadShellKey(member) === routeRowThreadKey,
+                                        ),
+                                    };
+                              for (const member of deviceMembers) {
+                                deviceScopedOutlines.set(threadShellKey(member), scopedOutline);
                               }
-                              if (
-                                devicePinnedNodes.length === 0 &&
-                                deviceFolders.length === 0 &&
-                                deviceScratch.length === 0
-                              ) {
-                                items.push(
-                                  isOffline ? (
-                                    <li
-                                      key={`device-empty:${envId}`}
-                                      className="list-none px-4 py-1.5 text-xs text-sidebar-muted-foreground/75"
-                                    >
-                                      {weftMessages.noProjectsOnDevice}
-                                    </li>
-                                  ) : (
-                                    <li key={`device-empty:${envId}`} className="list-none">
-                                      <button
-                                        type="button"
-                                        onClick={() => openAddProjectForDevice(envId)}
-                                        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-4 text-left text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                                      >
-                                        <PlusIcon aria-hidden className="size-3 shrink-0" />
-                                        <span>{weftMessages.sidebarAddProject}</span>
-                                      </button>
-                                    </li>
-                                  ),
-                                );
-                              } else {
-                                items.push(...devicePinnedNodes);
-                                items.push(
-                                  ...renderProjectFolderNodes(deviceFolders, {
-                                    showComputerName: false,
-                                    dimmed: isOffline,
+                              devicePinnedNodes.push(
+                                renderThreadGroupRow(scopedOutline, outline.id),
+                              );
+                              continue;
+                            }
+                            if (!pinnedItem.hidden) {
+                              const thread = threadByKey.get(pinnedItem.key);
+                              if (thread && thread.environmentId === envId) {
+                                const outlineOverride = deviceScopedOutlines.get(pinnedItem.key);
+                                devicePinnedNodes.push(
+                                  renderThreadRow(thread, "pinned", undefined, {
+                                    hideEnvironmentLabel: true,
+                                    ...(outlineOverride ? { outlineOverride } : {}),
                                   }),
-                                );
-                                const scratchKey = `device:${envId}:chats` as const;
-                                const scratchOpen = sectionOpenById[scratchKey] ?? true;
-                                items.push(
-                                  ...buildScratchFolderNodes(
-                                    deviceScratch,
-                                    String(envId),
-                                    scratchOpen,
-                                    () => toggleSectionOpen(scratchKey, !scratchOpen),
-                                    `${CHATS_FOLDER_ROW_ID}:${envId}`,
-                                    isOffline,
-                                    () => startNewChatOnDevice(envId),
-                                  ),
                                 );
                               }
                             }
+                          }
+                          if (
+                            devicePinnedNodes.length === 0 &&
+                            deviceFolders.length === 0 &&
+                            deviceScratch.length === 0
+                          ) {
+                            items.push(
+                              isOffline ? (
+                                <li
+                                  key={`device-empty:${envId}`}
+                                  className="list-none px-4 py-1.5 text-xs text-sidebar-muted-foreground/75"
+                                >
+                                  {weftMessages.noProjectsOnDevice}
+                                </li>
+                              ) : (
+                                <li key={`device-empty:${envId}`} className="list-none">
+                                  <button
+                                    type="button"
+                                    onClick={() => openAddProjectForDevice(envId)}
+                                    className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-4 text-left text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                                  >
+                                    <PlusIcon aria-hidden className="size-3 shrink-0" />
+                                    <span>{weftMessages.sidebarAddProject}</span>
+                                  </button>
+                                </li>
+                              ),
+                            );
+                          } else {
+                            items.push(...devicePinnedNodes);
+                            items.push(
+                              ...renderProjectFolderNodes(deviceFolders, {
+                                showComputerName: false,
+                                dimmed: isOffline,
+                              }),
+                            );
+                            const scratchKey = `device:${envId}:chats` as const;
+                            const scratchOpen = sectionOpenById[scratchKey] ?? true;
+                            items.push(
+                              ...buildScratchFolderNodes(
+                                deviceScratch,
+                                String(envId),
+                                scratchOpen,
+                                () => toggleSectionOpen(scratchKey, !scratchOpen),
+                                `${CHATS_FOLDER_ROW_ID}:${envId}`,
+                                isOffline,
+                                () => startNewChatOnDevice(envId),
+                              ),
+                            );
                           }
                         } else {
                           items.push(

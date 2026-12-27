@@ -921,22 +921,22 @@ describe("Evie Grok-Bot sidebar section", () => {
 
     const localEnv = EnvironmentId.make("local");
     const miniEnv = EnvironmentId.make("mac-mini");
-    const localBots = Array.from({ length: 4 }, (_, index) =>
+    const localBots = Array.from({ length: 8 }, (_, index) =>
       makeBot({
         id: `bot:local-${index}`,
         name: `本机助手 ${index + 1}`,
         threadId: `thread-local-${index}`,
         projectId: "proj-alpha",
+        // Put a running bot at the tail of the active machine to verify priority visibility under the 4-bot cap!
+        ...(index === 7 ? { latestTaskRunStatus: "running" as const } : {}),
       }),
     );
-    const miniBots = Array.from({ length: 4 }, (_, index) =>
+    const miniBots = Array.from({ length: 2 }, (_, index) =>
       makeBot({
         id: `bot:mini-${index}`,
         name: `Mini 助手 ${index + 1}`,
         threadId: `thread-mini-${index}`,
         projectId: "proj-beta",
-        // Put a running bot at the tail of the second machine to verify priority visibility!
-        ...(index === 3 ? { latestTaskRunStatus: "running" as const } : {}),
       }),
     );
 
@@ -962,12 +962,14 @@ describe("Evie Grok-Bot sidebar section", () => {
       { router: "/" },
     );
 
-    // 1. Default smart cap shows 4 bots (including the running bot from the 2nd machine) + show-more button.
+    // 1. Default smart cap shows 4 bots from the active machine (prioritizing the running bot) + show-more button,
+    //    while keeping the other machine's bots strictly isolated out of the list.
     const initialRows = Array.from(
       screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-bot-row"]'),
     );
     expect(initialRows).toHaveLength(4);
-    expect(initialRows.some((el) => el.dataset.botId === "bot:mini-3")).toBe(true);
+    expect(initialRows.some((el) => el.dataset.botId === "bot:local-7")).toBe(true);
+    expect(initialRows.some((el) => el.dataset.botId?.startsWith("bot:mini-"))).toBe(false);
 
     const showMoreBtn = screen.getByTestId("sidebar-bots-show-more");
     await expect.element(showMoreBtn).toBeVisible();

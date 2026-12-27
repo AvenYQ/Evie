@@ -1644,7 +1644,7 @@ html.dark [data-slot="composer-context-strip"] [data-composer-context-control][d
   transition: background-color 150ms ease;
 }
 
-[data-draft-project-chip]:is(:hover, :focus-within) {
+[data-draft-project-chip]:is(:hover, :has(:focus-visible)) {
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
@@ -1652,7 +1652,7 @@ html.dark [data-slot="composer-context-strip"] [data-composer-context-control][d
   background: color-mix(in srgb, var(--foreground) 8.5%, transparent);
 }
 
-html.dark [data-draft-project-chip]:is(:hover, :focus-within) {
+html.dark [data-draft-project-chip]:is(:hover, :has(:focus-visible)) {
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
 }
 
@@ -1664,7 +1664,7 @@ html.dark [data-draft-project-chip][data-open="true"] {
   background: transparent !important;
 }
 
-[data-draft-project-chip]:is(:hover, :focus-within, [data-open="true"])
+[data-draft-project-chip]:is(:hover, :has(:focus-visible), [data-open="true"])
   [data-draft-project-trigger] {
   color: var(--foreground);
 }
@@ -1675,7 +1675,10 @@ html.dark [data-draft-project-chip][data-open="true"] {
     transform 140ms ease;
 }
 
-[data-draft-project-chip][data-clearable="true"]:not([data-open="true"]):is(:hover, :focus-within)
+[data-draft-project-chip][data-clearable="true"]:not([data-open="true"]):is(
+    :hover,
+    :has(:focus-visible)
+  )
   [data-draft-project-icon] {
   opacity: 0;
   transform: scale(0.84);
@@ -1704,7 +1707,10 @@ html.dark [data-draft-project-chip][data-open="true"] {
     background-color 140ms ease;
 }
 
-[data-draft-project-chip][data-clearable="true"]:not([data-open="true"]):is(:hover, :focus-within)
+[data-draft-project-chip][data-clearable="true"]:not([data-open="true"]):is(
+    :hover,
+    :has(:focus-visible)
+  )
   [data-draft-project-clear] {
   opacity: 1;
   pointer-events: auto;

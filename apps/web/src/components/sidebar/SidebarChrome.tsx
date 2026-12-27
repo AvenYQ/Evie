@@ -6,6 +6,7 @@ import {
   PanelLeftIcon,
   SearchIcon,
   SettingsIcon,
+  SquarePenIcon,
   GiftIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -63,17 +64,24 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { useActiveSidebarDevice } from "~/weft/sidebarDeviceSplit";
+import { SidebarDeviceSwitcher } from "~/weft/SidebarDeviceSplitPane";
+import { useWeftMessages } from "~/weft/i18n";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  onNewThread,
 }: {
   isElectron: boolean;
+  onNewThread?: (() => void) | undefined;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const gt = useGT();
+  const weftMessages = useWeftMessages();
+  const { activeDevice, split } = useActiveSidebarDevice();
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,
     environmentIdentificationMode,
@@ -84,6 +92,10 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       : null;
   const isEvieSidebar = productSurface("sidebarLayout") === "evie";
   const searchShortcutLabel = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
+  const newThreadLabel =
+    split.isSplit && activeDevice
+      ? weftMessages.sidebarNewChatOnDevice(activeDevice.label)
+      : gt`New thread`;
 
   return (
     <div
@@ -124,7 +136,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         ) : null}
       </div>
       {isEvieSidebar ? (
-        <div className="relative z-10 hidden shrink-0 items-center md:flex">
+        <div className="relative z-10 hidden shrink-0 items-center gap-0.5 md:flex">
           <SharedTooltipTrigger
             render={
               backdropVariant ? (
@@ -156,6 +168,34 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           >
             <SearchIcon aria-hidden className="size-4" strokeWidth={1.75} />
           </SharedTooltipTrigger>
+          {onNewThread ? (
+            <SharedTooltipTrigger
+              render={
+                backdropVariant ? (
+                  <Button
+                    aria-label={newThreadLabel}
+                    data-testid="sidebar-header-new-thread-button"
+                    className="relative top-auto translate-y-0 [-webkit-app-region:no-drag]"
+                    onClick={onNewThread}
+                    size="icon-sm"
+                    variant="media-navigation"
+                  />
+                ) : (
+                  <SidebarMenuButton
+                    aria-label={newThreadLabel}
+                    data-testid="sidebar-header-new-thread-button"
+                    className="[-webkit-app-region:no-drag]"
+                    onClick={onNewThread}
+                    size="icon"
+                  />
+                )
+              }
+              label={newThreadLabel}
+              side="bottom"
+            >
+              <SquarePenIcon aria-hidden className="size-4" strokeWidth={1.75} />
+            </SharedTooltipTrigger>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -358,30 +398,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   return (
     // Keep room for undo and updates at the minimum sidebar width.
     <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
-      {!isMobile && isEvieSidebar ? (
-        <SidebarMenuItem className="min-w-0 *:max-w-full">
-          <SharedTooltipTrigger
-            render={
-              <SidebarMenuButton
-                aria-label={toggleLabel}
-                aria-pressed={!compact}
-                className="[-webkit-app-region:no-drag]"
-                data-sidebar="trigger"
-                data-slot="sidebar-trigger"
-                data-testid="sidebar-footer-collapse-button"
-                onClick={toggleSidebarCompact}
-                size="icon"
-              >
-                {compact ? (
-                  <PanelLeftIcon className="size-4" strokeWidth={1.75} />
-                ) : (
-                  <PanelLeftCloseIcon className="size-4" strokeWidth={1.75} />
-                )}
-              </SidebarMenuButton>
-            }
-            label={toggleTooltip}
-            side={footerTooltipSide}
-          />
+      {!isMobile && isEvieSidebar && !compact ? (
+        <SidebarMenuItem className="min-w-0 shrink empty:hidden">
+          <SidebarDeviceSwitcher tooltipSide={footerTooltipSide} />
         </SidebarMenuItem>
       ) : null}
       {isOnUtilityPage ? (
@@ -410,14 +429,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
+          {!isEvieSidebar && pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={gt`Pull requests`}
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          {issuesSupported && !hiddenEntries.includes("issues") ? (
+          {!isEvieSidebar && issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
@@ -431,23 +450,51 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={
-              <>
-                <GiftIcon className="size-4" strokeWidth={1.75} />
-                {isWrappedUnopened ? (
-                  <span
-                    aria-hidden
-                    className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
-                  />
-                ) : null}
-              </>
-            }
-            label={gt`Wrapped 2026`}
-            onClick={handleWrappedClick}
-          />
+          {!isEvieSidebar ? (
+            <SidebarUtilityItem
+              icon={
+                <>
+                  <GiftIcon className="size-4" strokeWidth={1.75} />
+                  {isWrappedUnopened ? (
+                    <span
+                      aria-hidden
+                      className="absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar"
+                    />
+                  ) : null}
+                </>
+              }
+              label={gt`Wrapped 2026`}
+              onClick={handleWrappedClick}
+            />
+          ) : null}
         </>
       )}
+      {!isMobile && isEvieSidebar ? (
+        <SidebarMenuItem className="min-w-0 *:max-w-full">
+          <SharedTooltipTrigger
+            render={
+              <SidebarMenuButton
+                aria-label={toggleLabel}
+                aria-pressed={!compact}
+                className="[-webkit-app-region:no-drag]"
+                data-sidebar="trigger"
+                data-slot="sidebar-trigger"
+                data-testid="sidebar-footer-collapse-button"
+                onClick={toggleSidebarCompact}
+                size="icon"
+              >
+                {compact ? (
+                  <PanelLeftIcon className="size-4" strokeWidth={1.75} />
+                ) : (
+                  <PanelLeftCloseIcon className="size-4" strokeWidth={1.75} />
+                )}
+              </SidebarMenuButton>
+            }
+            label={toggleTooltip}
+            side={footerTooltipSide}
+          />
+        </SidebarMenuItem>
+      ) : null}
       <SidebarThreadUndoNotice />
       <SidebarHostPressureWarning />
       <SidebarUpdatePill />

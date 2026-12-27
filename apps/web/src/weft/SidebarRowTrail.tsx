@@ -19,24 +19,24 @@ export function SidebarRowTrail(props: {
 
   const hoverShowClass =
     groupName === "device-header"
-      ? "group-hover/device-header:opacity-100 group-focus-within/device-header:opacity-100"
+      ? "group-hover/device-header:opacity-100 group-has-[:focus-visible]/device-header:opacity-100"
       : groupName === "project-folder"
-        ? "group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100"
-        : "group-hover/sidebar-section:opacity-100 group-focus-within/sidebar-section:opacity-100";
+        ? "group-hover/project-folder:opacity-100 group-has-[:focus-visible]/project-folder:opacity-100"
+        : "group-hover/sidebar-section:opacity-100 group-has-[:focus-visible]/sidebar-section:opacity-100";
 
   const hoverInteractiveClass =
     groupName === "device-header"
-      ? "group-hover/device-header:pointer-events-auto group-focus-within/device-header:pointer-events-auto"
+      ? "group-hover/device-header:pointer-events-auto group-has-[:focus-visible]/device-header:pointer-events-auto"
       : groupName === "project-folder"
-        ? "group-hover/project-folder:pointer-events-auto group-focus-within/project-folder:pointer-events-auto"
-        : "group-hover/sidebar-section:pointer-events-auto group-focus-within/sidebar-section:pointer-events-auto";
+        ? "group-hover/project-folder:pointer-events-auto group-has-[:focus-visible]/project-folder:pointer-events-auto"
+        : "group-hover/sidebar-section:pointer-events-auto group-has-[:focus-visible]/sidebar-section:pointer-events-auto";
 
   const hoverHideClass =
     groupName === "device-header"
-      ? "group-hover/device-header:opacity-0 group-focus-within/device-header:opacity-0"
+      ? "group-hover/device-header:opacity-0 group-has-[:focus-visible]/device-header:opacity-0"
       : groupName === "project-folder"
-        ? "group-hover/project-folder:opacity-0 group-focus-within/project-folder:opacity-0"
-        : "group-hover/sidebar-section:opacity-0 group-focus-within/sidebar-section:opacity-0";
+        ? "group-hover/project-folder:opacity-0 group-has-[:focus-visible]/project-folder:opacity-0"
+        : "group-hover/sidebar-section:opacity-0 group-has-[:focus-visible]/sidebar-section:opacity-0";
 
   return (
     <div

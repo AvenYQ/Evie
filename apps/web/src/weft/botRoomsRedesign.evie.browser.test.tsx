@@ -36,6 +36,10 @@ import {
 } from "@t3tools/tasks-web/bots";
 import { act, render } from "../../test/render";
 import { setSidebarCompactForTests } from "../adaptiveSidebar/adaptiveSidebar";
+import {
+  resetSelectedSidebarDeviceIdForTests,
+  setSelectedSidebarDeviceId,
+} from "./sidebarDeviceSplit";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TooltipProvider } from "../components/ui/tooltip";
 
@@ -198,27 +202,24 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     expect(document.body.textContent).not.toContain("$0.120");
     expect(updateSpy).toHaveBeenCalledWith(ENV_ID, { roomId: legacyRoom.id, budgetUsd: null });
 
-    // Real toggleable recipient buttons: All starts pressed; clicking a Bot on stage selects that Bot cleanly
-    const allBtn = screen.getByTestId("bot-room-target-all");
-    const penguinBtn = screen.getByTestId(`bot-room-quick-mention-${BOT_PENGUIN.agent.id}`);
-    await expect.element(allBtn).toHaveAttribute("aria-pressed", "true");
+    // Composer omits permanent All/per-Bot pills at rest; clicking a Bot on stage adds a removable target chip.
+    expect(screen.container.querySelector('[data-testid="bot-room-target-all"]')).toBeNull();
+    expect(
+      screen.container.querySelector(
+        `[data-testid="bot-room-quick-mention-${BOT_PENGUIN.agent.id}"]`,
+      ),
+    ).toBeNull();
 
     await userEvent.click(screen.getByTestId(`bot-room-stage-member-${BOT_PENGUIN.agent.id}`));
-    await expect.element(penguinBtn).toHaveAttribute("aria-pressed", "true");
-    await expect.element(allBtn).toHaveAttribute("aria-pressed", "false");
-
-    // Clicking All resets target back to broadcast
-    await userEvent.click(allBtn);
-    await expect.element(allBtn).toHaveAttribute("aria-pressed", "true");
-    await expect.element(penguinBtn).toHaveAttribute("aria-pressed", "false");
+    const penguinChip = screen.getByTestId(`bot-room-quick-mention-${BOT_PENGUIN.agent.id}`);
+    await expect.element(penguinChip).toBeVisible();
 
     // Clicking composer context button opens inline popover WITHOUT opening the right roster drawer
     await userEvent.click(screen.getByTestId("bot-room-context-trigger"));
     await expect.element(screen.getByTestId("bot-room-context-popover")).toBeVisible();
     await expect.element(screen.getByTestId("bot-room-roster-panel")).not.toBeInTheDocument();
 
-    // Selecting a Bot pill + sending routes via mentionedBotIds cleanly
-    await userEvent.click(penguinBtn);
+    // Sending while target chip is active routes via mentionedBotIds cleanly
     await userEvent.type(screen.getByTestId("bot-room-composer"), "请帮我核对数据口径");
     await userEvent.click(screen.getByTestId("bot-room-send-btn"));
     expect(sendSpy).toHaveBeenCalledTimes(1);
@@ -411,12 +412,13 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     stack.defer(() => {
       resetBotRoomsStoreForTests();
       resetBotOrganizationCacheForTests();
-      window.localStorage.removeItem("evie:sidebar:bot-devices-open");
+      resetSelectedSidebarDeviceIdForTests();
       window.localStorage.removeItem("evie:sidebar:sections-open");
       setSidebarCompactForTests(false);
     });
     setSidebarCompactForTests(false);
     resetBotRoomsStoreForTests();
+    resetSelectedSidebarDeviceIdForTests();
 
     const macBookId = EnvironmentId.make("env-macbook-sidebar");
     const macMiniId = EnvironmentId.make("env-macmini-sidebar");
@@ -455,14 +457,15 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     replaceBotRoomsInStore(macBookId, []);
     replaceBotRoomsInStore(macMiniId, [threeMemberRoom]);
 
-    // Case 1: MacBook has 0 Bots, Mac mini has 3 Bots + 1 Room — renders cleanly without jumping or empty sub-headers.
+    // Select Mac mini in sidebar machine switcher: displays Mac mini's 3 Bots + 1 Room with zero device suffix/sub-headers.
+    setSelectedSidebarDeviceId(macMiniId);
     await using screen = await render(
       <div style={{ width: 248 }}>
         <SidebarProvider>
           <TooltipProvider>
             <BotsSection
               lists={[
-                { environmentId: macBookId, bots: [], loaded: true },
+                { environmentId: macBookId, bots: [localCat], loaded: true },
                 {
                   environmentId: macMiniId,
                   bots: [BOT_PENGUIN, BOT_PANDA, BOT_WHALE],
@@ -484,58 +487,23 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     const tileRect = tile.getBoundingClientRect();
     expect(Math.round(tileRect.width)).toBe(26);
     expect(Math.round(tileRect.height)).toBe(26);
-    // Zero `+1` text badge and zero bare idle `3` member count
     expect(roomRow.textContent?.trim()).toBe("文档交付组");
 
-    // Room title left-edge aligns pixel-for-pixel with single Bot title left-edge
     const roomTitleEl = roomRow.querySelector<HTMLElement>("span.truncate")!;
     const botTitleEl = firstBotRow.querySelector<HTMLElement>("span.truncate")!;
     expect(
       Math.abs(roomTitleEl.getBoundingClientRect().left - botTitleEl.getBoundingClientRect().left),
     ).toBeLessThanOrEqual(1);
-    expect(
-      screen.container.querySelector(`[data-testid="sidebar-bots-device-section-${macBookId}"]`),
-    ).toBeNull();
+    expect(screen.container.querySelector('[data-testid="sidebar-bots-device-tag"]')).toBeNull();
+    expect(screen.container.textContent).not.toContain("本地助手·小猫咪");
 
-    // Case 2: Both MacBook and Mac mini have Bots — persistent collapsible per-device sub-headers appear.
-    await screen.rerender(
-      <div style={{ width: 248 }}>
-        <SidebarProvider>
-          <TooltipProvider>
-            <BotsSection
-              lists={[
-                { environmentId: macBookId, bots: [localCat], loaded: true },
-                {
-                  environmentId: macMiniId,
-                  bots: [BOT_PENGUIN, BOT_PANDA, BOT_WHALE],
-                  loaded: true,
-                },
-              ]}
-            />
-          </TooltipProvider>
-        </SidebarProvider>
-      </div>,
-    );
-
-    const mbSection = screen.getByTestId(`sidebar-bots-device-section-${macBookId}`);
-    const miniSection = screen.getByTestId(`sidebar-bots-device-section-${macMiniId}`);
-    await expect.element(mbSection).toBeVisible();
-    await expect.element(miniSection).toBeVisible();
-
-    const mbToggle = screen.getByTestId(`sidebar-bots-device-toggle-${macBookId}`);
-    await expect.element(mbToggle).toHaveAttribute("aria-expanded", "true");
+    // Switching sidebar machine to MacBook isolates strictly to MacBook's Bots with zero Mac mini rows leaking.
     await act(() => {
-      (mbToggle.element() as HTMLButtonElement).click();
+      setSelectedSidebarDeviceId(macBookId);
     });
-    await expect.element(mbToggle).toHaveAttribute("aria-expanded", "false");
-    expect(mbSection.element().querySelector('[data-testid="sidebar-bot-row"]')).toBeNull();
-    // Mac mini stays expanded independently
-    expect(
-      miniSection.element().querySelector('[data-testid="sidebar-bot-room-row"]'),
-    ).not.toBeNull();
-    expect(
-      JSON.parse(window.localStorage.getItem("evie:sidebar:bot-devices-open") ?? "{}"),
-    ).toEqual({ [macBookId]: false });
+    await expect.element(screen.getByText("本地助手·小猫咪")).toBeVisible();
+    expect(screen.container.querySelector('[data-testid="sidebar-bot-room-row"]')).toBeNull();
+    expect(screen.container.textContent).not.toContain("项目经理·小鲸鱼");
   });
 
   it("retries botRoomsStore on focus after a transient RPC failure and reactively renders recovered rooms", async () => {
