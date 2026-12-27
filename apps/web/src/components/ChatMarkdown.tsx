@@ -161,7 +161,7 @@ import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primar
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
-import { FileLinkOpenerContext } from "./files/fileLinkOpener";
+import { BrowserPreviewOpenerContext, FileLinkOpenerContext } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -298,7 +298,6 @@ interface ChatMarkdownProps {
       })
     | undefined;
   threadRef?: ScopedThreadRef | undefined;
-  disablePanelOpen?: boolean;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   projectId?: ProjectId | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -765,7 +764,6 @@ function useChatMarkdownState(
     cwd,
     agentDirectories,
     threadRef,
-    disablePanelOpen = false,
     pullRequestPanelRef,
     projectId,
     environmentId: explicitEnvironmentId,
@@ -838,6 +836,7 @@ function useChatMarkdownState(
     reportFailure: false,
   });
   const openFileLink = use(FileLinkOpenerContext);
+  const customBrowserOpener = use(BrowserPreviewOpenerContext);
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -931,8 +930,8 @@ function useChatMarkdownState(
   } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
   const canPreviewFiles =
     threadRef !== undefined &&
-    canOperatePreview &&
-    (isPreviewSupportedInRuntime() || serverBrowser);
+    (customBrowserOpener !== null ||
+      (canOperatePreview && (isPreviewSupportedInRuntime() || serverBrowser)));
   const revealInFileManagerLabel =
     revealInFileManager === undefined
       ? undefined
@@ -1087,7 +1086,7 @@ function useChatMarkdownState(
   };
   const openMarkdownFileInPreview = (path: string) => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
-    if (!threadRef || !canOperatePreview || preparedConnection === null) {
+    if (!threadRef || (!customBrowserOpener && !canOperatePreview) || preparedConnection === null) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
@@ -1105,6 +1104,9 @@ function useChatMarkdownState(
       httpBaseUrl: preparedConnection.httpBaseUrl,
       createAssetUrl,
       openPreview,
+      ...(customBrowserOpener
+        ? { onOpenUrl: (url: string) => customBrowserOpener({ threadRef, url, filePath: path }) }
+        : {}),
     });
   };
   const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
@@ -1297,7 +1299,7 @@ function useChatMarkdownState(
         }
         isAppBundle={isAppBundle}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
-        panelPath={isAppBundle || disablePanelOpen ? null : panelPath}
+        panelPath={isAppBundle ? null : panelPath}
         label={fileLinkLabel(
           {
             path: fileLinkMeta.filePath,

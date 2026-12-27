@@ -644,6 +644,8 @@ it.effect(
         expect(assignedCalls[0]?.autoContinue).toBe(true);
 
         const afterDispatch = (yield* rooms.get({ roomId: created.room.id }))!;
+        const humanMsg = afterDispatch.messages.find((m) => m.kind === "human");
+        expect(humanMsg?.mentionedBotIds).toEqual([lead.agent.id]);
         expect(afterDispatch.room.runtime.activeWorkCount).toBe(1);
         const queuedCard = afterDispatch.messages.find((m) => m.kind === "work_card");
         expect(queuedCard?.workStatus).toBe("Queued");

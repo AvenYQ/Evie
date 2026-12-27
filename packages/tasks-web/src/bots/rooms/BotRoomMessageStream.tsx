@@ -40,6 +40,15 @@ import {
   type BotRoomReplyTarget,
 } from "./botRoomUtils.ts";
 
+function shortBotMentionLabel(name: string): string {
+  const trimmed = name.trim();
+  const dotIdx = Math.max(trimmed.lastIndexOf("·"), trimmed.lastIndexOf("・"));
+  if (dotIdx > 0 && dotIdx < trimmed.length - 1) {
+    return trimmed.slice(dotIdx + 1).trim();
+  }
+  return trimmed;
+}
+
 function parseIsoMs(iso: string | null | undefined): number | null {
   if (!iso) return null;
   const parsed = Date.parse(iso);
@@ -633,6 +642,24 @@ export function BotRoomMessageStream({
 
               if (msg.kind === "human") {
                 const parsedHuman = parseHumanReplyEnvelope(msg.text);
+                const explicitIds = msg.mentionedBotIds ?? [];
+                const calledTargets =
+                  explicitIds.length > 0
+                    ? explicitIds.map((botId) => {
+                        const bot = botById.get(botId);
+                        const member = room.members.find((m) => m.botId === botId);
+                        return {
+                          botId,
+                          name: bot?.agent.name ?? member?.name ?? botId,
+                          bot,
+                        };
+                      })
+                    : extractHandoffMentions(parsedHuman.body, room.members, null).map((m) => ({
+                        botId: m.botId,
+                        name: m.name,
+                        bot: botById.get(m.botId),
+                      }));
+
                 return (
                   <Fragment key={msg.id}>
                     {timeDivider}
@@ -641,6 +668,34 @@ export function BotRoomMessageStream({
                         data-user-message-bubble=""
                         className="relative min-w-0 max-w-[80%] rounded-2xl bg-message p-3 text-message-foreground"
                       >
+                        {calledTargets.length > 0 ? (
+                          <div
+                            data-testid="bot-room-human-mentions"
+                            className="mb-1.5 flex flex-wrap items-center gap-1.5"
+                          >
+                            {calledTargets.map((target) => (
+                              <button
+                                key={target.botId}
+                                type="button"
+                                aria-label={target.name}
+                                data-testid={`bot-room-human-mention-${target.botId}`}
+                                onClick={() => onSelectTargetBot(target.botId)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-background/65 py-0.5 pr-2 pl-1 text-xs font-medium text-foreground/85 transition-colors hover:bg-background/90"
+                              >
+                                <span className="pl-0.5 text-[11px] text-muted-foreground/85">
+                                  @
+                                </span>
+                                <BotAvatar
+                                  botId={target.botId}
+                                  appearance={target.bot?.appearance}
+                                  size={16}
+                                  state="idle"
+                                />
+                                <span>{shortBotMentionLabel(target.name)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
                         {parsedHuman.replyAuthor ? (
                           <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-background/55 px-2.5 py-1 text-xs text-muted-foreground">
                             <CornerUpLeftIcon className="size-3 shrink-0" aria-hidden />
@@ -804,7 +859,6 @@ export function BotRoomMessageStream({
                           text={msg.text}
                           cwd={msgCwd}
                           threadRef={msgThreadRef}
-                          disablePanelOpen
                           isStreaming={false}
                           renderInsights
                           previewMarkdownFences

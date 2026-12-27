@@ -71,6 +71,7 @@ import {
   type RefObject,
 } from "react";
 
+import { BrowserPreviewOpenerContext } from "./fileLinkOpener";
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
@@ -1983,8 +1984,17 @@ function FilePreviewPanelContent({
     });
   };
 
+  const customBrowserOpener = useContext(BrowserPreviewOpenerContext);
+
   const handleOpenInBrowser = () => {
-    if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
+    if (
+      !canReadFiles ||
+      (!customBrowserOpener && !canOperatePreview) ||
+      !absolutePath ||
+      !environmentHttpBaseUrl
+    ) {
+      return;
+    }
     void (async () => {
       const result = await openFileInPreview({
         threadRef,
@@ -1993,6 +2003,12 @@ function FilePreviewPanelContent({
         httpBaseUrl: environmentHttpBaseUrl,
         createAssetUrl,
         openPreview,
+        ...(customBrowserOpener
+          ? {
+              onOpenUrl: (url: string) =>
+                customBrowserOpener({ threadRef, url, filePath: absolutePath }),
+            }
+          : {}),
       });
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         return;

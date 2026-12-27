@@ -124,13 +124,14 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     readonly input: { readonly resource: AssetResource };
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, AssetError>>;
   readonly openPreview: OpenPreviewMutation<PreviewError>;
+  readonly onOpenUrl?: ((url: string) => void) | undefined;
 }): Promise<
   AtomCommandResult<
     void,
     AssetError | PreviewError | BrowserPreviewUnavailableError | BrowserSettingsReadError
   >
 > {
-  if (!isPreviewAvailableFor(input.threadRef.environmentId)) {
+  if (!input.onOpenUrl && !isPreviewAvailableFor(input.threadRef.environmentId)) {
     return AsyncResult.failure(
       Cause.fail(
         new BrowserPreviewUnavailableError({
@@ -142,7 +143,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   const hostRef = rightPanelHostRef(input.threadRef);
-  const openPanel = startPanelOpen();
+  const openPanel = input.onOpenUrl ? null : startPanelOpen();
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({
@@ -164,10 +165,14 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
+  if (input.onOpenUrl) {
+    input.onOpenUrl(assetUrl);
+    return AsyncResult.success(undefined);
+  }
   return openUrlInPreview({
     threadRef: hostRef,
     url: assetUrl,
     openPreview: input.openPreview,
-    openPanel,
+    openPanel: openPanel!,
   });
 }

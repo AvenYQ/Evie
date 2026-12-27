@@ -104,6 +104,7 @@ export const BotRoomMessage = Schema.Struct({
   authorName: Schema.String,
   authorSlug: Schema.NullOr(Schema.String),
   text: Schema.String,
+  mentionedBotIds: Schema.optional(Schema.Array(TaskAgentId)),
   proposal: Schema.optional(Schema.NullOr(BotRoomActionProposal)),
   workThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   workTaskId: Schema.optional(Schema.NullOr(TaskId)),

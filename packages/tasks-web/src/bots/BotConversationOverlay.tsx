@@ -293,7 +293,6 @@ function CollapsibleInitiatorBody({
           text={text}
           cwd={undefined}
           threadRef={threadRef}
-          disablePanelOpen
           isStreaming={streaming}
           streamingId={id}
           renderInsights
@@ -462,7 +461,6 @@ export function BotDialogueStream({
                     text={message.text}
                     cwd={undefined}
                     threadRef={threadRef}
-                    disablePanelOpen
                     isStreaming={message.streaming}
                     streamingId={message.id}
                     renderInsights

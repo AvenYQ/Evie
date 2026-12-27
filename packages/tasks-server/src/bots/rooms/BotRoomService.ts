@@ -229,6 +229,7 @@ function parseContextRefs(raw: string): BotRoomContextRef[] {
 }
 
 interface RoomMessageMetadata {
+  mentionedBotIds?: ReadonlyArray<TaskAgentId> | null;
   proposal?: BotRoomActionProposal | null;
   workThreadId?: ThreadId | null;
   workTaskId?: TaskId | null;
@@ -261,6 +262,9 @@ function toMessage(row: MessageRow): BotRoomMessage {
     authorName: row.authorName,
     authorSlug: row.authorSlug,
     text: row.text,
+    ...(Array.isArray(meta.mentionedBotIds) && meta.mentionedBotIds.length > 0
+      ? { mentionedBotIds: meta.mentionedBotIds.map((id) => TaskAgentId.make(id)) }
+      : {}),
     ...(meta.proposal !== undefined ? { proposal: meta.proposal } : {}),
     ...(meta.workThreadId !== undefined ? { workThreadId: meta.workThreadId } : {}),
     ...(meta.workTaskId !== undefined ? { workTaskId: meta.workTaskId } : {}),
@@ -1524,6 +1528,28 @@ const make = Effect.gen(function* () {
             ? false
             : existing.autoContinue === 1;
 
+      const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
+      const botMap = new Map(allBots.map((b) => [b.agent.id as string, b]));
+      const roomMembers = yield* loadMembers(input.roomId, botMap);
+      const memberCandidates: MentionCandidate[] = roomMembers.map((m) => ({
+        id: m.botId,
+        slug: m.slug,
+        name: m.name,
+        enabled: m.enabled,
+      }));
+      const persistedMentionSet = new Set<TaskAgentId>();
+      for (const explicitId of input.mentionedBotIds ?? []) {
+        persistedMentionSet.add(explicitId);
+      }
+      if (!mentionsAllBots(input.text, memberCandidates)) {
+        for (const inlineMention of extractMentionedBots(input.text, memberCandidates, {
+          maxCount: memberCandidates.length,
+        })) {
+          persistedMentionSet.add(TaskAgentId.make(inlineMention.id));
+        }
+      }
+      const persistedMentionIds = [...persistedMentionSet];
+
       yield* appendMessage({
         roomId: input.roomId,
         kind: "human",
@@ -1531,6 +1557,9 @@ const make = Effect.gen(function* () {
         authorName: "Owner",
         authorSlug: null,
         text: input.text,
+        ...(persistedMentionIds.length > 0
+          ? { metadata: { mentionedBotIds: persistedMentionIds } }
+          : {}),
       });
 
       if (existing.paused === 0) {

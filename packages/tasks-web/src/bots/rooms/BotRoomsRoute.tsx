@@ -4,6 +4,9 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import {
   BotRoomId,
   type Bot,
@@ -17,13 +20,25 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
   ChevronUpIcon,
+  ExternalLinkIcon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
   PinIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useOpenInSystemBrowser } from "../../../../../apps/web/src/browser/useOpenInSystemBrowser.ts";
+import {
+  BrowserPreviewOpenerContext,
+  FileLinkOpenerContext,
+  type BrowserPreviewOpener,
+} from "../../../../../apps/web/src/components/files/fileLinkOpener.ts";
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
+import {
+  Dialog,
+  DialogPopup,
+  DialogTitle,
+} from "../../../../../apps/web/src/components/ui/dialog.tsx";
 import { SidebarInset } from "../../../../../apps/web/src/components/ui/sidebar.tsx";
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";
 import {
@@ -33,6 +48,7 @@ import {
 } from "../../../../../apps/web/src/components/ui/tooltip.tsx";
 import { WorkspacePageHeader } from "../../../../../apps/web/src/components/WorkspacePageHeader.tsx";
 import { isElectron } from "../../../../../apps/web/src/env.ts";
+import { lazyPanel } from "../../../../../apps/web/src/lib/lazyPanel.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { useProjects, useQuietThreadShells } from "../../../../../apps/web/src/state/entities.ts";
 import type { SidebarComputer } from "../../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
@@ -57,6 +73,27 @@ import { BotRoomsZeroState } from "./BotRoomStage.tsx";
 import { buildHumanReplyPayload, type BotRoomReplyTarget } from "./botRoomUtils.ts";
 
 export type BotRoomsRpcClient = typeof evieBotRoomsRpc;
+
+const LazyFilePreviewPanel = lazyPanel(
+  () => import("../../../../../apps/web/src/components/files/FilePreviewPanel.tsx"),
+);
+const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
+const EMPTY_EDITORS: ReadonlyArray<EditorId> = [];
+
+function resolveRoomFilePreviewCwd(filePath: string, fallbackCwd: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  if (normalized.startsWith("/")) {
+    const slash = normalized.lastIndexOf("/");
+    return slash > 0 ? normalized.slice(0, slash) : "/";
+  }
+  return fallbackCwd;
+}
+
+function fileBasename(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  const slash = normalized.lastIndexOf("/");
+  return slash >= 0 ? normalized.slice(slash + 1) || filePath : filePath;
+}
 
 function readRoomSearchParams(search: Record<string, unknown> | undefined): {
   readonly roomId: BotRoomId | null;
@@ -239,6 +276,18 @@ export function BotRoomsWorkspace({
     readonly body: string;
     readonly quote: string;
   } | null>(null);
+  const [previewFile, setPreviewFile] = useState<{
+    readonly threadRef: ScopedThreadRef;
+    readonly relativePath: string;
+    readonly line: number | undefined;
+    readonly revealRequestId: number;
+  } | null>(null);
+  const [previewBrowser, setPreviewBrowser] = useState<{
+    readonly url: string;
+    readonly filePath: string;
+  } | null>(null);
+  const previewRevealCounterRef = useRef(0);
+  const openInSystemBrowser = useOpenInSystemBrowser(primaryEnvId);
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const clearedLegacyBudgetIdsRef = useRef<Set<string>>(new Set());
@@ -640,6 +689,30 @@ export function BotRoomsWorkspace({
     });
   };
 
+  const handleOpenRoomFile = useCallback(
+    (threadRef: ScopedThreadRef, relativePath: string, line: number | undefined) => {
+      previewRevealCounterRef.current += 1;
+      setPreviewBrowser(null);
+      setPreviewFile({
+        threadRef,
+        relativePath,
+        line,
+        revealRequestId: previewRevealCounterRef.current,
+      });
+    },
+    [],
+  );
+
+  const handleOpenRoomBrowserPreview = useCallback<BrowserPreviewOpener>(({ url, filePath }) => {
+    setPreviewFile(null);
+    setPreviewBrowser({ url, filePath });
+  }, []);
+
+  const defaultRoomCwd = projects.find((p) => p.cwd)?.cwd ?? "/";
+  const previewFileCwd = previewFile
+    ? resolveRoomFilePreviewCwd(previewFile.relativePath, defaultRoomCwd)
+    : defaultRoomCwd;
+
   const showingActiveRoom = !creating && detail !== null;
   const inspectedConversation: ActiveBotConversation | null = useMemo(() => {
     if (!inspectedWorkCard || !detail || !inspectedWorkCard.workThreadId) return null;
@@ -833,102 +906,104 @@ export function BotRoomsWorkspace({
             )}
           </div>
         ) : detail ? (
-          <>
-            <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-              {inspectedConversation ? (
-                <BotConversationOverlay
-                  conversation={inspectedConversation}
-                  onClose={() => setInspectedWorkCard(null)}
+          <FileLinkOpenerContext value={handleOpenRoomFile}>
+            <BrowserPreviewOpenerContext value={handleOpenRoomBrowserPreview}>
+              <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+                {inspectedConversation ? (
+                  <BotConversationOverlay
+                    conversation={inspectedConversation}
+                    onClose={() => setInspectedWorkCard(null)}
+                  />
+                ) : null}
+                <BotRoomMessageStream
+                  environmentId={primaryEnvId}
+                  detail={detail}
+                  botById={botById}
+                  projectCwdById={projectCwdById}
+                  onSelectTargetBot={handleSelectTargetBot}
+                  onPickStarter={handlePickStarter}
+                  onReplyMessage={(target) => {
+                    setReplyTarget(target);
+                    focusComposer();
+                  }}
+                  onPinDecision={(msg) => void handlePinDecision(msg)}
+                  onCrystallizeMessage={(msg) =>
+                    setCrystallizeSeed({
+                      title: `${detail.room.title} · ${msg.authorName}`,
+                      body: msg.text,
+                      quote: msg.text.slice(0, 220),
+                    })
+                  }
+                  onDispatchProposal={(messageId) => {
+                    void rpc
+                      .dispatchProposal(primaryEnvId, { roomId: detail.room.id, messageId })
+                      .then(() => refreshDetail());
+                  }}
+                  onDismissProposal={(messageId) => {
+                    void rpc
+                      .dismissProposal(primaryEnvId, { roomId: detail.room.id, messageId })
+                      .then(() => refreshDetail());
+                  }}
+                  onInspectWorkCard={(card) => {
+                    if (card.workThreadId) setInspectedWorkCard(card);
+                  }}
+                  onOpenThread={onOpenThread}
+                />
+
+                <BotRoomComposer
+                  room={detail.room}
+                  botById={botById}
+                  projects={projects}
+                  threads={threads}
+                  draft={draft}
+                  sending={sending}
+                  replyTarget={replyTarget}
+                  selectedTargetBotIds={selectedTargetBotIds}
+                  textareaRef={composerRef}
+                  onDraftChange={setDraft}
+                  onClearReply={() => setReplyTarget(null)}
+                  onToggleTargetBot={handleToggleTargetBot}
+                  onSelectAllTargets={handleSelectAllTargets}
+                  onAddContextRef={handleAddContextRef}
+                  onRemoveContextRef={handleRemoveContextRef}
+                  onSend={() => void handleSend()}
+                  onStop={() => {
+                    void rpc.stop(primaryEnvId, detail.room.id).then(() => refreshDetail());
+                  }}
+                  onResume={() => void handleTogglePause()}
+                  onToggleAutoContinue={() =>
+                    void handleUpdateRoom({ autoContinue: detail.room.autoContinue !== true })
+                  }
+                />
+              </div>
+
+              {rosterOpen ? (
+                <BotRoomRosterPanel
+                  key={detail.room.id}
+                  detail={detail}
+                  allBots={bots}
+                  botById={botById}
+                  projects={projects}
+                  threads={threads}
+                  onClose={() => setRosterOpen(false)}
+                  onMentionBot={(botName) => {
+                    const matched = detail.room.members.find((m) => m.name === botName);
+                    if (matched) handleSelectTargetBot(matched.botId);
+                  }}
+                  onUpdateRoom={handleUpdateRoom}
+                  onInspectWorkCard={(card) => {
+                    if (card.workThreadId) setInspectedWorkCard(card);
+                  }}
+                  onAddMember={handleAddMember}
+                  onRemoveMember={handleRemoveMember}
+                  onAddContextRef={handleAddContextRef}
+                  onRemoveContextRef={handleRemoveContextRef}
+                  onTogglePause={handleTogglePause}
+                  onArchiveRoom={handleArchiveRoom}
                 />
               ) : null}
-              <BotRoomMessageStream
-                environmentId={primaryEnvId}
-                detail={detail}
-                botById={botById}
-                projectCwdById={projectCwdById}
-                onSelectTargetBot={handleSelectTargetBot}
-                onPickStarter={handlePickStarter}
-                onReplyMessage={(target) => {
-                  setReplyTarget(target);
-                  focusComposer();
-                }}
-                onPinDecision={(msg) => void handlePinDecision(msg)}
-                onCrystallizeMessage={(msg) =>
-                  setCrystallizeSeed({
-                    title: `${detail.room.title} · ${msg.authorName}`,
-                    body: msg.text,
-                    quote: msg.text.slice(0, 220),
-                  })
-                }
-                onDispatchProposal={(messageId) => {
-                  void rpc
-                    .dispatchProposal(primaryEnvId, { roomId: detail.room.id, messageId })
-                    .then(() => refreshDetail());
-                }}
-                onDismissProposal={(messageId) => {
-                  void rpc
-                    .dismissProposal(primaryEnvId, { roomId: detail.room.id, messageId })
-                    .then(() => refreshDetail());
-                }}
-                onInspectWorkCard={(card) => {
-                  if (card.workThreadId) setInspectedWorkCard(card);
-                }}
-                onOpenThread={onOpenThread}
-              />
-
-              <BotRoomComposer
-                room={detail.room}
-                botById={botById}
-                projects={projects}
-                threads={threads}
-                draft={draft}
-                sending={sending}
-                replyTarget={replyTarget}
-                selectedTargetBotIds={selectedTargetBotIds}
-                textareaRef={composerRef}
-                onDraftChange={setDraft}
-                onClearReply={() => setReplyTarget(null)}
-                onToggleTargetBot={handleToggleTargetBot}
-                onSelectAllTargets={handleSelectAllTargets}
-                onAddContextRef={handleAddContextRef}
-                onRemoveContextRef={handleRemoveContextRef}
-                onSend={() => void handleSend()}
-                onStop={() => {
-                  void rpc.stop(primaryEnvId, detail.room.id).then(() => refreshDetail());
-                }}
-                onResume={() => void handleTogglePause()}
-                onToggleAutoContinue={() =>
-                  void handleUpdateRoom({ autoContinue: detail.room.autoContinue !== true })
-                }
-              />
-            </div>
-
-            {rosterOpen ? (
-              <BotRoomRosterPanel
-                key={detail.room.id}
-                detail={detail}
-                allBots={bots}
-                botById={botById}
-                projects={projects}
-                threads={threads}
-                onClose={() => setRosterOpen(false)}
-                onMentionBot={(botName) => {
-                  const matched = detail.room.members.find((m) => m.name === botName);
-                  if (matched) handleSelectTargetBot(matched.botId);
-                }}
-                onUpdateRoom={handleUpdateRoom}
-                onInspectWorkCard={(card) => {
-                  if (card.workThreadId) setInspectedWorkCard(card);
-                }}
-                onAddMember={handleAddMember}
-                onRemoveMember={handleRemoveMember}
-                onAddContextRef={handleAddContextRef}
-                onRemoveContextRef={handleRemoveContextRef}
-                onTogglePause={handleTogglePause}
-                onArchiveRoom={handleArchiveRoom}
-              />
-            ) : null}
-          </>
+            </BrowserPreviewOpenerContext>
+          </FileLinkOpenerContext>
         ) : (
           <div className="flex h-full flex-1 items-center justify-center text-xs text-muted-foreground">
             {zhEn(isZh, "加载群聊中…", "Loading room…")}
@@ -946,6 +1021,99 @@ export function BotRoomsWorkspace({
           onClose={() => setCrystallizeSeed(null)}
         />
       ) : null}
+
+      {/* In-Room File Preview Dialog (works seamlessly for both remote Mac mini & local MacBook files) */}
+      <Dialog
+        open={previewFile !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setPreviewFile(null);
+        }}
+      >
+        <DialogPopup
+          data-testid="bot-room-file-preview-dialog"
+          className="flex h-[min(86dvh,56rem)] max-w-5xl flex-col overflow-hidden"
+          closeButtonSize="icon-xs"
+        >
+          {previewFile ? (
+            <>
+              <DialogTitle className="sr-only" dir="ltr">
+                {previewFile.relativePath}
+              </DialogTitle>
+              <FileLinkOpenerContext value={handleOpenRoomFile}>
+                <BrowserPreviewOpenerContext value={handleOpenRoomBrowserPreview}>
+                  <Suspense fallback={null}>
+                    <LazyFilePreviewPanel
+                      dialog
+                      environmentId={previewFile.threadRef.environmentId}
+                      cwd={previewFileCwd}
+                      projectName={detail?.room.title ?? "Evie"}
+                      projectId={projects[0]?.id}
+                      threadRef={previewFile.threadRef}
+                      composerDraftTarget={previewFile.threadRef}
+                      keybindings={EMPTY_KEYBINDINGS}
+                      availableEditors={EMPTY_EDITORS}
+                      openInShortcutEnabled={false}
+                      relativePath={previewFile.relativePath}
+                      revealLine={previewFile.line ?? null}
+                      revealRequestId={previewFile.revealRequestId}
+                      onOpenFile={(path) =>
+                        handleOpenRoomFile(previewFile.threadRef, path, undefined)
+                      }
+                      onNavigateFolder={() => {}}
+                      folderTrail={undefined}
+                      onPendingChange={() => {}}
+                      selectedFilePending={false}
+                      workspaceMutationId={null}
+                    />
+                  </Suspense>
+                </BrowserPreviewOpenerContext>
+              </FileLinkOpenerContext>
+            </>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
+
+      {/* In-Room Interactive HTML / Browser Preview Dialog (never hijacks a Bot's 1:1 main chat side panel) */}
+      <Dialog
+        open={previewBrowser !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setPreviewBrowser(null);
+        }}
+      >
+        <DialogPopup
+          data-testid="bot-room-browser-preview-dialog"
+          className="flex h-[min(88dvh,60rem)] max-w-6xl flex-col overflow-hidden"
+          closeButtonSize="icon-xs"
+        >
+          {previewBrowser ? (
+            <>
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 py-2.5 pe-11">
+                <DialogTitle className="min-w-0 truncate text-sm font-medium text-foreground">
+                  {fileBasename(previewBrowser.filePath)}
+                </DialogTitle>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    void openInSystemBrowser(previewBrowser.url).catch(() => {
+                      window.open(previewBrowser.url, "_blank", "noopener,noreferrer");
+                    });
+                  }}
+                >
+                  <ExternalLinkIcon className="mr-1 size-3.5" aria-hidden />
+                  {zhEn(isZh, "在外部浏览器打开", "Open in browser")}
+                </Button>
+              </div>
+              <iframe
+                src={previewBrowser.url}
+                title={fileBasename(previewBrowser.filePath)}
+                sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+                className="min-h-0 w-full flex-1 border-0 bg-white"
+              />
+            </>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

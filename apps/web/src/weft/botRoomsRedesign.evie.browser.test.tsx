@@ -609,6 +609,7 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
           authorBotId: null,
           authorName: "You",
           authorSlug: null,
+          mentionedBotIds: [BOT_WHALE.agent.id],
           text: "最新版开关年度规划的 ppt 按照流程重新精细打磨一番。",
           createdAt: "2026-12-27T01:51:00.000Z",
         },
@@ -647,6 +648,13 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       const userBubble = stream.querySelector<HTMLElement>("[data-user-message-bubble]")!;
       expect(userBubble).not.toBeNull();
       expect(getComputedStyle(userBubble).borderTopWidth).toBe("0px");
+
+      // Targeted human message displays concise @ + Bot avatar + short name pill for history traceback.
+      const mentionChip = screen.getByTestId(`bot-room-human-mention-${BOT_WHALE.agent.id}`);
+      await expect.element(mentionChip).toBeVisible();
+      expect(mentionChip.element().textContent).toContain("@");
+      expect(mentionChip.element().textContent).toContain("小鲸鱼");
+      expect(mentionChip.element().querySelector("[data-evie-bot-avatar]")).not.toBeNull();
 
       const userProse = userBubble.querySelector<HTMLElement>(
         ".chat-markdown.user-message-markdown[data-chat-prose]",
