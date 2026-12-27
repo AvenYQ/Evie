@@ -1,11 +1,10 @@
 /* Evie Composer Atmosphere — Indoor Window Pane (室内一扇窗):
  * 1) Concentric double-bezel soft-halo shell for default & Evie themes (inner 22px + 4px bezel = 26px outer)
  *    while preserving Evie 工艺 (evie-craft) matte paper sheet & third-party skins untouched.
- * 2) Three physical optical planes (all pointer-events: none, zero gimmicks):
- *    - Plane 1: Exterior sky (.weft-atmo-sky-canvas) extending above/around top bezel.
+ * 2) Two physical weather optical planes (all pointer-events: none):
+ *    - Plane 1: Exterior weather sky (.weft-atmo-sky-canvas) extending above/around top bezel.
  *    - Plane 2: Solid window frame bezel ring (.weft-atmo-inner-canvas, clipped strictly with evenodd)
- *      + transparent glass surface (.weft-atmo-glass-canvas + .weft-atmo-glass-mid-canvas, z-0 below text/toolbar).
- *    - Plane 3: Indoor floor/desk projection (.weft-atmo-floor-canvas, z--1 behind composer bezel). */
+ *      + transparent glass surface (.weft-atmo-glass-canvas + .weft-atmo-glass-mid-canvas, z-0 below text/toolbar). */
 
 :root {
   --weft-bezel-inner-bg: #ffffff;
@@ -44,7 +43,7 @@ html[data-weft][data-theme-id="evie"].dark {
   --weft-bezel-drop: rgb(0 0 0 / 66%);
 }
 
-/* Ensure composer shell establishes an isolated stacking context for the behind-bezel floor projection. */
+/* Ensure composer shell establishes an isolated stacking context for the weather overlays. */
 [data-slot="composer-shell"] {
   position: relative;
   isolation: isolate;
@@ -213,45 +212,6 @@ html[data-weft][data-theme-id="evie-craft"]
   border-radius: var(--cf-r-cradle, 18px);
 }
 
-/* ===== Plane 3: Indoor Floor / Desk Projection (behind composer bezel) ===== */
-
-.weft-atmo-floor-canvas {
-  position: absolute;
-  pointer-events: none;
-  z-index: -1;
-}
-
-/* Strip rectangular .surface-glass slab from the context strip while the window floor projection is active
-   so cast frame shadows & sunlit pools flow uninterrupted behind the controls. */
-[data-slot="composer-shell"][data-weft-floor-active="true"] [data-slot="composer-context-strip"] {
-  background: transparent !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-
-/* Docked active-chat edgeless bottom fade: sits at z-0 inside the composer overlay (above scrolled
-   messages, below the z-10 composer stack and behind .weft-atmo-floor-canvas) using the exact chat
-   surface background across light, dark, evie, and evie-craft themes. Centered New Thread overlays
-   carry .inset-0 and keep a pure clean background with no fade layer. */
-[data-chat-composer-overlay="true"]:not(.inset-0):has([data-weft-floor-active="true"])::before {
-  --weft-floor-fade-bg: var(--chat-canvas-bg, var(--background));
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  height: min(100%, 132px);
-  z-index: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    to top,
-    var(--weft-floor-fade-bg) 0%,
-    color-mix(in srgb, var(--weft-floor-fade-bg) 96%, transparent) 36%,
-    color-mix(in srgb, var(--weft-floor-fade-bg) 72%, transparent) 58%,
-    color-mix(in srgb, var(--weft-floor-fade-bg) 22%, transparent) 80%,
-    transparent 100%
-  );
-}
-
 /* Hide atmosphere overlays when mobile composer is collapsed into a single pill row. */
 [data-chat-composer-main-surface="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
@@ -268,8 +228,6 @@ html[data-weft][data-theme-id="evie-craft"]
 [data-chat-composer-main-surface="true"]:has(
     > [data-chat-composer-surface="true"][data-chat-composer-mobile-collapsed="true"]
   )
-  .weft-atmo-inner-canvas,
-[data-slot="composer-shell"]:has([data-chat-composer-mobile-collapsed="true"])
-  > .weft-atmo-floor-canvas {
+  .weft-atmo-inner-canvas {
   display: none;
 }

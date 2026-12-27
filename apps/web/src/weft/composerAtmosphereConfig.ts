@@ -20,6 +20,8 @@ export type SidebarRadarStyle = "hairline" | "mist" | "left-bar";
 
 export type SidebarRadarTint = "monochrome" | "follow";
 
+export type ReadingFontStyle = "workbench" | "editorial";
+
 export interface ResolvedWeatherCity {
   readonly name: string;
   readonly latitude: number;
@@ -41,6 +43,7 @@ export interface ComposerAtmosphereConfig {
   readonly sidebarRadarEnabled: boolean;
   readonly sidebarRadarStyle: SidebarRadarStyle;
   readonly sidebarRadarTint: SidebarRadarTint;
+  readonly readingFontStyle: ReadingFontStyle;
 }
 
 export const MIN_COMPOSER_GLOW_SPEED = 0.15;
@@ -62,6 +65,7 @@ export const DEFAULT_COMPOSER_ATMOSPHERE_CONFIG: ComposerAtmosphereConfig = {
   sidebarRadarEnabled: true,
   sidebarRadarStyle: "hairline",
   sidebarRadarTint: "monochrome",
+  readingFontStyle: "workbench",
 };
 
 const STORAGE_KEY = "weft:composer-atmosphere:v1";
@@ -108,6 +112,22 @@ const VALID_RADAR_STYLES: ReadonlySet<string> = new Set<SidebarRadarStyle>([
 ]);
 
 const VALID_RADAR_TINTS: ReadonlySet<string> = new Set<SidebarRadarTint>(["monochrome", "follow"]);
+
+const VALID_READING_FONT_STYLES: ReadonlySet<string> = new Set<ReadingFontStyle>([
+  "workbench",
+  "editorial",
+]);
+
+export function normalizeReadingFontStyle(value: unknown): ReadingFontStyle {
+  return typeof value === "string" && VALID_READING_FONT_STYLES.has(value)
+    ? (value as ReadingFontStyle)
+    : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.readingFontStyle;
+}
+
+export function syncReadingFontAttribute(style: ReadingFontStyle): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.evieReadingFont = style;
+}
 
 export function normalizeWeatherMode(value: unknown): ComposerWeatherMode {
   if (typeof value !== "string") {
@@ -213,6 +233,7 @@ export function parseStoredComposerAtmosphereConfig(raw: string | null): Compose
         VALID_RADAR_TINTS.has(parsed.sidebarRadarTint)
           ? (parsed.sidebarRadarTint as SidebarRadarTint)
           : DEFAULT_COMPOSER_ATMOSPHERE_CONFIG.sidebarRadarTint,
+      readingFontStyle: normalizeReadingFontStyle(parsed.readingFontStyle),
     };
   } catch {
     return DEFAULT_COMPOSER_ATMOSPHERE_CONFIG;
@@ -274,8 +295,13 @@ export function updateComposerAtmosphereConfig(
       patch.glowThickness !== undefined
         ? clampThickness(patch.glowThickness)
         : current.glowThickness,
+    readingFontStyle:
+      patch.readingFontStyle !== undefined
+        ? normalizeReadingFontStyle(patch.readingFontStyle)
+        : current.readingFontStyle,
   };
   cachedConfig = next;
+  syncReadingFontAttribute(next.readingFontStyle);
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

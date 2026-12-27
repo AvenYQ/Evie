@@ -622,6 +622,7 @@ const make = Effect.gen(function* () {
 
   const handleBotProposals = Effect.fn("BotRoomService.handleBotProposals")(function* (input: {
     readonly roomId: BotRoomId;
+    readonly roomTitle: string;
     readonly speakerBot: Bot;
     readonly speakerSlug: string;
     readonly membersBySlug: ReadonlyMap<string, Bot>;
@@ -655,6 +656,8 @@ const make = Effect.gen(function* () {
               requestId: proposalId,
               title: `[Read-Only Research] ${spec.title}`,
               description: `${spec.task}\n\n[Room ${input.roomId}: read-only research request]`,
+              sourceRoomId: input.roomId,
+              sourceRoomTitle: input.roomTitle,
             })
             .pipe(Effect.orElseSucceed(() => null));
 
@@ -921,6 +924,7 @@ const make = Effect.gen(function* () {
       if (parsed.proposals.length > 0 && slot.generation === input.generation) {
         yield* handleBotProposals({
           roomId: input.roomId,
+          roomTitle: input.roomRow.title,
           speakerBot: input.bot,
           speakerSlug: slug,
           membersBySlug: input.membersBySlug,
@@ -1574,11 +1578,18 @@ const make = Effect.gen(function* () {
       return toMessage(row);
     }
 
+    const roomTitleRows = yield* sql<{ readonly title: string }>`
+      SELECT title FROM bot_rooms WHERE id = ${input.roomId} LIMIT 1
+    `;
+    const roomTitle = roomTitleRows[0]?.title?.trim() || undefined;
+
     const assigned = yield* bots.assign({
       agentId: proposal.targetBotId,
       requestId: proposal.proposalId,
       title: proposal.title,
       description: `${proposal.task}\n\n[Dispatched from Bot Room ${input.roomId}]`,
+      sourceRoomId: input.roomId,
+      sourceRoomTitle: roomTitle,
     });
 
     const updatedProposal: BotRoomActionProposal = {

@@ -25,7 +25,6 @@ import {
   MessageCircleQuestionIcon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
-  PanelLeftIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -89,10 +88,7 @@ import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/ex
 import { claimSidebarThreads } from "../../../../apps/web/src/product/sidebarThreadClaims.ts";
 import { useTimelineMinimapByDay } from "../../../../apps/web/src/timelineMinimapDays/timelineMinimapDays.ts";
 import { useCompactComposerChat } from "../../../../apps/web/src/composerFooter/compactComposer.ts";
-import {
-  toggleSidebarCompact,
-  useSidebarCompact,
-} from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
+import { useSidebarCompact } from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
 import { openCommandPalette } from "../../../../apps/web/src/commandPaletteBus.ts";
 import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
 import { useComputerName } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
@@ -580,12 +576,16 @@ interface PlacedBotEntry {
 export const BOTS_MAX_HEIGHT_STORAGE_KEY = "evie:sidebar:bots-max-height";
 const DEFAULT_BOTS_MAX_HEIGHT_PX = 224;
 const MIN_BOTS_MAX_HEIGHT_PX = 104;
-const MAX_BOTS_MAX_HEIGHT_PX = 460;
+const MAX_BOTS_MAX_HEIGHT_PX = 960;
 const DEFAULT_VISIBLE_UNGROUPED_BOTS = 4;
 
-function clampBotsMaxHeight(height: number): number {
+function clampBotsMaxHeight(height: number, maxPx = MAX_BOTS_MAX_HEIGHT_PX): number {
   if (!Number.isFinite(height)) return DEFAULT_BOTS_MAX_HEIGHT_PX;
-  return Math.max(MIN_BOTS_MAX_HEIGHT_PX, Math.min(MAX_BOTS_MAX_HEIGHT_PX, Math.round(height)));
+  const bound = Math.max(
+    MIN_BOTS_MAX_HEIGHT_PX,
+    Math.min(MAX_BOTS_MAX_HEIGHT_PX, Math.round(maxPx)),
+  );
+  return Math.max(MIN_BOTS_MAX_HEIGHT_PX, Math.min(bound, Math.round(height)));
 }
 
 function isBotPriorityVisible(bot: Bot, active: boolean): boolean {
@@ -751,11 +751,21 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     event.preventDefault();
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
+    const pane = scrollPaneRef.current;
+    const contentBound =
+      pane && pane.scrollHeight > 0
+        ? Math.max(DEFAULT_BOTS_MAX_HEIGHT_PX, pane.scrollHeight + 8)
+        : MAX_BOTS_MAX_HEIGHT_PX;
     const startY = event.clientY;
-    const startHeight = effectiveMaxHeight;
+    const renderedHeight =
+      pane && pane.clientHeight > 0 ? Math.ceil(pane.clientHeight) : effectiveMaxHeight;
+    const startHeight = Math.min(
+      effectiveMaxHeight,
+      Math.max(MIN_BOTS_MAX_HEIGHT_PX, renderedHeight),
+    );
     let latestHeight = startHeight;
     const onMove = (moveEvent: PointerEvent) => {
-      latestHeight = clampBotsMaxHeight(startHeight + (moveEvent.clientY - startY));
+      latestHeight = clampBotsMaxHeight(startHeight + (moveEvent.clientY - startY), contentBound);
       setDragMaxHeight(latestHeight);
     };
     const onEnd = () => {
@@ -1014,7 +1024,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             }
             toggle();
           }}
-          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg ps-2 pe-1 text-left text-[13px] font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg ps-2 pe-9 text-left text-[13px] font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <span className="flex w-[26px] shrink-0 items-center justify-center">
             <BotIcon
@@ -1041,58 +1051,66 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           ) : null}
         </button>
 
-        {/* Always-visible `+` menu so New Room & New Bot are immediately discoverable without hovering */}
-        <Menu>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <MenuTrigger
+        <SidebarRowTrail
+          groupName="sidebar-section"
+          action={
+            <Menu>
+              <Tooltip>
+                <TooltipTrigger
                   render={
-                    <button
-                      type="button"
-                      data-testid="sidebar-bots-new-button"
-                      data-track="bots.create"
-                      aria-label={zhEn(isZh, "新建群聊或 Bot", "New Room or Bot")}
-                      disabled={!canWriteAny}
-                      className="mr-1.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                    <MenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-testid="sidebar-bots-new-button"
+                          data-track="bots.create"
+                          aria-label={zhEn(isZh, "新建群聊或 Bot", "New Room or Bot")}
+                          disabled={!canWriteAny}
+                          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 data-[popup-open]:bg-sidebar-row-hover data-[popup-open]:text-sidebar-foreground"
+                        />
+                      }
                     />
                   }
-                />
-              }
-            >
-              <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.9} />
-            </TooltipTrigger>
-            <TooltipPopup side="right">
-              {zhEn(isZh, "新建群聊或 Bot", "New Room or Bot")}
-            </TooltipPopup>
-          </Tooltip>
-          <MenuPopup align="end" sideOffset={4}>
-            <MenuItem
-              data-testid="sidebar-bots-menu-new-room"
-              disabled={!canWriteRoom}
-              onClick={() => createRoom(preferredRoomEnvId)}
-            >
-              <MessageSquarePlusIcon />
-              {zhEn(isZh, "新建群聊", "New Bot Room")}
-            </MenuItem>
-            <MenuItem data-testid="sidebar-bots-menu-new-bot" disabled={!canWrite} onClick={create}>
-              <BotIcon />
-              {gt`New bot`}
-            </MenuItem>
-            {open && hasAnyBots ? (
-              <>
-                <MenuSeparator />
-                <MenuItem
-                  data-testid="sidebar-bots-menu-new-group"
-                  onClick={() => startCreateGroup(null)}
                 >
-                  <FolderPlusIcon />
-                  {gt`New group`}
+                  <PlusIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
+                </TooltipTrigger>
+                <TooltipPopup side="right">
+                  {zhEn(isZh, "新建群聊或 Bot", "New Room or Bot")}
+                </TooltipPopup>
+              </Tooltip>
+              <MenuPopup align="end" sideOffset={4}>
+                <MenuItem
+                  data-testid="sidebar-bots-menu-new-room"
+                  disabled={!canWriteRoom}
+                  onClick={() => createRoom(preferredRoomEnvId)}
+                >
+                  <MessageSquarePlusIcon />
+                  {zhEn(isZh, "新建群聊", "New Bot Room")}
                 </MenuItem>
-              </>
-            ) : null}
-          </MenuPopup>
-        </Menu>
+                <MenuItem
+                  data-testid="sidebar-bots-menu-new-bot"
+                  disabled={!canWrite}
+                  onClick={create}
+                >
+                  <BotIcon />
+                  {gt`New bot`}
+                </MenuItem>
+                {open && hasAnyBots ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem
+                      data-testid="sidebar-bots-menu-new-group"
+                      onClick={() => startCreateGroup(null)}
+                    >
+                      <FolderPlusIcon />
+                      {gt`New group`}
+                    </MenuItem>
+                  </>
+                ) : null}
+              </MenuPopup>
+            </Menu>
+          }
+        />
       </div>
 
       {hasKnownBots ? (
@@ -1151,29 +1169,6 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
                 ))
               : renderDeviceContent(shown, sidebarRooms)}
 
-            {hiddenUngroupedCount > 0 || canCollapseUngrouped ? (
-              <button
-                type="button"
-                data-testid="sidebar-bots-show-more"
-                onClick={() => setShowAllUngrouped((current) => !current)}
-                className="flex h-7 w-full shrink-0 cursor-pointer items-center justify-between rounded-(--control-radius) px-(--sidebar-row-content-inset) text-[12px] text-sidebar-muted-foreground outline-none transition-colors duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span className="truncate tabular-nums">
-                  {hiddenUngroupedCount > 0
-                    ? gt`Show ${{ count: hiddenUngroupedCount }} more bots`
-                    : gt`Show fewer bots`}
-                </span>
-                <ChevronDownIcon
-                  aria-hidden
-                  strokeWidth={2}
-                  className={cn(
-                    "size-3 shrink-0 opacity-70 transition-transform duration-150 ease-out motion-reduce:transition-none",
-                    canCollapseUngrouped && "rotate-180",
-                  )}
-                />
-              </button>
-            ) : null}
-
             {shown.length === 0 &&
             sidebarRooms.length === 0 &&
             lists.some((list) => list.bots.length > 0) ? (
@@ -1182,6 +1177,29 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
               </div>
             ) : null}
           </div>
+
+          {hiddenUngroupedCount > 0 || canCollapseUngrouped ? (
+            <button
+              type="button"
+              data-testid="sidebar-bots-show-more"
+              onClick={() => setShowAllUngrouped((current) => !current)}
+              className="mt-0.5 flex h-7 w-full shrink-0 cursor-pointer items-center justify-between rounded-(--control-radius) px-(--sidebar-row-content-inset) text-[12px] text-sidebar-muted-foreground outline-none transition-colors duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <span className="truncate tabular-nums">
+                {hiddenUngroupedCount > 0
+                  ? gt`Show ${{ count: hiddenUngroupedCount }} more bots`
+                  : gt`Show fewer bots`}
+              </span>
+              <ChevronDownIcon
+                aria-hidden
+                strokeWidth={2}
+                className={cn(
+                  "size-3 shrink-0 opacity-70 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                  canCollapseUngrouped && "rotate-180",
+                )}
+              />
+            </button>
+          ) : null}
         </BotsDisclosureBody>
       ) : null}
 
@@ -1791,23 +1809,6 @@ function CompactBotsRail(props: {
           render={
             <button
               type="button"
-              aria-label={gt`Expand sidebar`}
-              data-testid="compact-rail-expand"
-              onClick={toggleSidebarCompact}
-              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-xl text-sidebar-muted-foreground outline-none transition-[transform,color,background-color] duration-150 ease-drawer [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          }
-        >
-          <PanelLeftIcon aria-hidden className="size-4" />
-        </TooltipTrigger>
-        <TooltipPopup side="right">{gt`Expand sidebar`}</TooltipPopup>
-      </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
               aria-label={gt`Search`}
               data-testid="compact-rail-search"
               onClick={() => openCommandPalette()}
@@ -1815,7 +1816,7 @@ function CompactBotsRail(props: {
             />
           }
         >
-          <SearchIcon aria-hidden className="size-4" />
+          <SearchIcon aria-hidden className="size-4" strokeWidth={1.75} />
         </TooltipTrigger>
         <TooltipPopup side="right">{gt`Search`}</TooltipPopup>
       </Tooltip>

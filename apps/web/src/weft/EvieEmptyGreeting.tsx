@@ -60,13 +60,19 @@ function Greeting({
     setPlaying(false);
   }
 
+  const greetingText = m(greeting.line);
+  const hasTrailingCjkPunctuation = /[。！？]$/.test(greetingText.trim());
+
   return (
     <div
       data-evie-greeting=""
       data-typing={typing || undefined}
       className="flex min-w-0 max-w-full flex-col items-center gap-2 px-4"
     >
-      <div className="flex max-w-full items-center justify-center gap-3">
+      <div
+        className="flex max-w-full items-center justify-center gap-3"
+        style={hasTrailingCjkPunctuation ? { paddingInlineStart: "0.45em" } : undefined}
+      >
         <span
           data-evie-mascot=""
           data-evie-scene={scene.id}
@@ -85,8 +91,11 @@ function Greeting({
             />
           </span>
         </span>
-        <h1 className="min-w-0 text-left leading-snug font-semibold tracking-tight text-balance">
-          {m(greeting.line)}
+        <h1
+          data-evie-greeting-headline="true"
+          className="min-w-0 text-left leading-snug font-semibold tracking-tight text-balance"
+        >
+          {greetingText}
         </h1>
       </div>
       {children}

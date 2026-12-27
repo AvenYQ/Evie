@@ -537,6 +537,7 @@ export function AppSidebarLayout({
                 adaptive
                   ? {
                       collapseOnResize: false,
+                      dragWidth: adaptive.resizable.dragWidth,
                       maxWidth: adaptive.resizable.maxWidth,
                       minWidth: adaptive.resizable.minWidth,
                       shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>

@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIcon,
   PanelLeftCloseIcon,
   PanelLeftIcon,
+  SearchIcon,
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
@@ -15,6 +16,7 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { openCommandPalette } from "../../commandPaletteBus";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -70,6 +72,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const gt = useGT();
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,
@@ -80,11 +83,12 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
       : null;
   const isEvieSidebar = productSurface("sidebarLayout") === "evie";
+  const searchShortcutLabel = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
 
   return (
     <div
       className={cn(
-        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-2.5",
         isElectron && "drag-region",
       )}
     >
@@ -111,7 +115,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
             ) : null}
           </div>
         ) : null}
-        {pillLabel ? (
+        {!isEvieSidebar && pillLabel ? (
           <div className="ml-1 flex h-7 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pillLabel}
@@ -119,6 +123,41 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
       </div>
+      {isEvieSidebar ? (
+        <div className="relative z-10 hidden shrink-0 items-center md:flex">
+          <SharedTooltipTrigger
+            render={
+              backdropVariant ? (
+                <Button
+                  aria-label={gt`Search`}
+                  data-testid="sidebar-header-search-button"
+                  className="relative top-auto translate-y-0 [-webkit-app-region:no-drag]"
+                  onClick={() => openCommandPalette()}
+                  size="icon-sm"
+                  variant="media-navigation"
+                />
+              ) : (
+                <SidebarMenuButton
+                  aria-label={gt`Search`}
+                  data-testid="sidebar-header-search-button"
+                  className="[-webkit-app-region:no-drag]"
+                  onClick={() => openCommandPalette()}
+                  size="icon"
+                />
+              )
+            }
+            label={
+              <>
+                {gt`Search`}
+                {searchShortcutLabel ? ` (${searchShortcutLabel})` : ""}
+              </>
+            }
+            side="bottom"
+          >
+            <SearchIcon aria-hidden className="size-4" strokeWidth={1.75} />
+          </SharedTooltipTrigger>
+        </div>
+      ) : null}
     </div>
   );
 });
@@ -272,10 +311,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const footerTooltipSide = useSidebarFooterTooltipSide();
   const isEvieSidebar = productSurface("sidebarLayout") === "evie";
   const toggleShortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle");
-  const toggleLabel = gt`Toggle main sidebar`;
-  const toggleTooltip = toggleShortcutLabel
-    ? gt`Toggle main sidebar (${{ shortcut: toggleShortcutLabel }})`
-    : toggleLabel;
+  const toggleLabel = compact ? gt`Expand sidebar` : gt`Toggle main sidebar`;
+  const toggleTooltip = compact
+    ? toggleLabel
+    : toggleShortcutLabel
+      ? gt`Toggle main sidebar (${{ shortcut: toggleShortcutLabel }})`
+      : toggleLabel;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -331,7 +372,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 onClick={toggleSidebarCompact}
                 size="icon"
               >
-                {compact ? <PanelLeftIcon /> : <PanelLeftCloseIcon />}
+                {compact ? (
+                  <PanelLeftIcon className="size-4" strokeWidth={1.75} />
+                ) : (
+                  <PanelLeftCloseIcon className="size-4" strokeWidth={1.75} />
+                )}
               </SidebarMenuButton>
             }
             label={toggleTooltip}
@@ -353,7 +398,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarUtilityItem
             icon={
               <>
-                <SettingsIcon />
+                <SettingsIcon className="size-4" strokeWidth={1.75} />
                 {hasMcpFailures ? (
                   <span
                     aria-hidden
@@ -381,7 +426,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
+              icon={<ChartNoAxesColumnIcon className="size-4" strokeWidth={1.75} />}
               label={gt`Usage`}
               onClick={handleUsageClick}
             />
@@ -389,7 +434,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <SidebarUtilityItem
             icon={
               <>
-                <GiftIcon />
+                <GiftIcon className="size-4" strokeWidth={1.75} />
                 {isWrappedUnopened ? (
                   <span
                     aria-hidden

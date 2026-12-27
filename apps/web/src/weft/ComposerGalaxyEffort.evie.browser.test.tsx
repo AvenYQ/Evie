@@ -11,10 +11,18 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import "./weft.css";
 
-import { describeComposerEffort } from "../components/chat/ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  describeComposerEffort,
+} from "../components/chat/ComposerModelEffort";
 import type { TraitsSelectionInput } from "../components/chat/TraitsPicker";
 import { render } from "../../test/render";
-import { ComposerGalaxyEffortButton, hasComposerGalaxyEffort } from "./ComposerGalaxyEffort";
+import {
+  ComposerGalaxyEffortBadge,
+  ComposerGalaxyEffortButton,
+  ComposerGalaxyEffortInline,
+  hasComposerGalaxyEffort,
+} from "./ComposerGalaxyEffort";
 import { ComposerUsageQuotaButton } from "./ComposerUsageQuotaButton";
 
 const FIXED_NOW_MINUTE = "2026-12-05T13:50";
@@ -210,6 +218,45 @@ describe("ComposerGalaxyEffortButton", () => {
     await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
     await expect.element(card).toHaveAttribute("data-galaxy-peak", "false");
     await expect.element(trigger).toHaveAttribute("data-galaxy-peak", "false");
+  });
+
+  it("embeds the Galaxy Brain slider inside ComposerEffortColumn and syncs with ComposerGalaxyEffortBadge in a single unified control", async () => {
+    function UnifiedModelEffortHarness() {
+      const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+      const traits = makeTraitsInput(options, (next) => setOptions(next ?? []));
+      return (
+        <div className="flex flex-col gap-4 p-8">
+          <div data-testid="unified-trigger">
+            <ComposerGalaxyEffortBadge traits={traits} />
+          </div>
+          <ComposerEffortColumn
+            traits={traits}
+            effortSlot={<ComposerGalaxyEffortInline traits={traits} />}
+          />
+        </div>
+      );
+    }
+
+    await using screen = await render(<UnifiedModelEffortHarness />, { router: false });
+
+    const badge = screen.getByTestId("composer-galaxy-effort-trigger");
+    await expect.element(badge).toHaveTextContent("Medium");
+    await expect.element(badge).toHaveAttribute("data-galaxy-peak", "false");
+
+    // Plain-text radio items are replaced by the embedded Galaxy Brain slider inside ComposerEffortColumn.
+    expect(screen.container.querySelector('[role="menuitemradio"]')).toBeNull();
+    const inlineCard = screen.getByTestId("composer-galaxy-effort-card");
+    await expect.element(inlineCard).toBeVisible();
+    await expect.element(inlineCard).toHaveAttribute("data-galaxy-embedded", "true");
+    expect(inlineCard.element().closest('[data-evie-galaxy-inline="true"]')).not.toBeNull();
+
+    const slider = screen.getByTestId("composer-galaxy-effort-slider");
+    (slider.element() as HTMLElement).focus();
+    await userEvent.keyboard("{End}");
+
+    await expect.element(badge).toHaveTextContent("Max");
+    await expect.element(badge).toHaveAttribute("data-galaxy-peak", "true");
+    await expect.element(inlineCard).toHaveAttribute("data-galaxy-peak", "true");
   });
 });
 

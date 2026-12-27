@@ -250,9 +250,13 @@ export function BotRoomMessageStream({
                         lineBreaks
                         className="text-xs leading-relaxed text-muted-foreground"
                       />
-                      {prop.readOnlyFallbackReason ? (
-                        <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-                          {prop.readOnlyFallbackReason}
+                      {prop.status === "pending" && prop.readOnlyFallbackReason ? (
+                        <p className="rounded-lg border border-border/60 bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                          {zhEn(
+                            isZh,
+                            "当前模型暂不支持免确认自动只读运行，请点击下方「一键派发执行」手动启动。",
+                            "This model does not support unattended read-only auto-run. Click Dispatch Task below to start it manually.",
+                          )}
                         </p>
                       ) : null}
                       {prop.status === "pending" ? (

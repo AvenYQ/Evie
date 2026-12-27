@@ -696,6 +696,22 @@ const make = Effect.gen(function* () {
       originBot = yield* findBotByThreadOrRun(task.rootThreadId);
     }
 
+    const taskMeta = task.metadata as Record<string, unknown> | null | undefined;
+    const rawSourceRoomTitle = taskMeta?.sourceRoomTitle;
+    const sourceRoomTitle =
+      typeof rawSourceRoomTitle === "string" && rawSourceRoomTitle.trim().length > 0
+        ? rawSourceRoomTitle.trim()
+        : null;
+    if (sourceRoomTitle !== null) {
+      return {
+        originBot: null,
+        sourceIsRunThread: false,
+        isSelfTask: false,
+        originThreadId: null,
+        originTitle: sourceRoomTitle,
+      };
+    }
+
     const isSelfTask = originBot !== null && originBot.agentId === receiverAgentId;
     if (isSelfTask) {
       return {
@@ -741,7 +757,6 @@ const make = Effect.gen(function* () {
       if (Option.isNone(sql)) return;
       const receiverBot = yield* findBotByAgentId(input.agent.id);
       const origin = yield* resolveTaskOriginPeer(input.task, input.agent.id);
-      if (origin.isSelfTask) return;
 
       const taskSnapshot = [
         {
@@ -757,6 +772,7 @@ const make = Effect.gen(function* () {
         origin.originBot?.threadId ?? (origin.sourceIsRunThread ? null : input.task.sourceThreadId);
       const hasAnyBotParty = receiverBot !== null || origin.originBot !== null;
       if (
+        !origin.isSelfTask &&
         hasAnyBotParty &&
         outgoingTargetThreadId !== null &&
         outgoingTargetThreadId !== input.runThreadId &&
@@ -786,7 +802,11 @@ const make = Effect.gen(function* () {
       }
 
       // 2. Incoming timeline notice on the receiving Bot's permanent main chat.
-      if (receiverBot !== null && receiverBot.threadId !== input.runThreadId) {
+      if (
+        !origin.isSelfTask &&
+        receiverBot !== null &&
+        receiverBot.threadId !== input.runThreadId
+      ) {
         const peerName = origin.originBot?.name ?? origin.originTitle ?? undefined;
         const peerThreadId = origin.originBot?.threadId ?? origin.originThreadId ?? undefined;
         yield* threads
@@ -849,7 +869,6 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => Option.none<TaskAgent>()));
       const receiverName = receiverBot?.name ?? Option.getOrNull(agentOption)?.name ?? "Bot";
       const origin = yield* resolveTaskOriginPeer(task, run.agentId);
-      if (origin.isSelfTask) return;
 
       const outcome: "completed" | "failed" | "cancelled" =
         input.status === "completed"
@@ -867,7 +886,11 @@ const make = Effect.gen(function* () {
       ];
 
       // 1. Incoming completion notice on the receiving Bot's main chat.
-      if (receiverBot !== null && receiverBot.threadId !== input.runThreadId) {
+      if (
+        !origin.isSelfTask &&
+        receiverBot !== null &&
+        receiverBot.threadId !== input.runThreadId
+      ) {
         const peerName = origin.originBot?.name ?? origin.originTitle ?? undefined;
         const peerThreadId = origin.originBot?.threadId ?? origin.originThreadId ?? undefined;
         yield* threads
@@ -905,6 +928,7 @@ const make = Effect.gen(function* () {
       // 2. Outgoing completion notice on the originating Bot's main chat when the source was a
       //    background run or ephemeral subagent thread (which TaskSourceWake doesn't route here).
       if (
+        !origin.isSelfTask &&
         (origin.sourceIsRunThread || origin.originBot?.viaRunThread === true) &&
         origin.originBot !== null &&
         origin.originBot.threadId !== input.runThreadId &&

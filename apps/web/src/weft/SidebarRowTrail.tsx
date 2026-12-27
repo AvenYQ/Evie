@@ -75,7 +75,7 @@ export function SidebarRowTrail(props: {
           <span
             data-sidebar-trail-action=""
             className={cn(
-              "pointer-events-auto absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-120 ease-out motion-reduce:transition-none pointer-coarse:opacity-100",
+              "pointer-events-auto absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-120 ease-out motion-reduce:transition-none pointer-coarse:opacity-100 has-[[data-popup-open]]:opacity-100",
               hoverShowClass,
             )}
           >

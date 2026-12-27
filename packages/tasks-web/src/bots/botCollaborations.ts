@@ -306,19 +306,20 @@ export function buildBotCollaborations(
       continue;
     }
 
-    // Incoming delegation: another Bot or chat dispatched this task to `currentBot`
-    // (or a live standalone run with no source thread so the receiver Bot never looks empty).
+    // Incoming delegation: another Bot, Bot Room, or chat dispatched this task to `currentBot`,
+    // OR ANY live background run executing on a separate run thread so the Bot chat is never a black box.
     const originThreadId = task.sourceThreadId ?? null;
     const isAssignedToCurrentBot =
       assignedBots.some((entry) => entry.agentId === input.currentBot.agent.id) ||
       task.latestRun?.agentId === input.currentBot.agent.id;
     const fromAnotherOrigin =
-      originThreadId !== null && originThreadId !== input.currentBot.threadId;
-    const isLiveStandaloneRun =
-      originThreadId === null &&
+      (originThreadId !== null && originThreadId !== input.currentBot.threadId) ||
+      Boolean(task.sourceRoomTitle);
+    const isLiveBackgroundRun =
       task.latestRun !== undefined &&
-      task.latestRun.completedAt === null;
-    if (isAssignedToCurrentBot && (fromAnotherOrigin || isLiveStandaloneRun)) {
+      task.latestRun.completedAt === null &&
+      task.latestRun.threadId !== input.currentBot.threadId;
+    if (isAssignedToCurrentBot && (fromAnotherOrigin || isLiveBackgroundRun)) {
       const directOriginBot =
         originThreadId !== null
           ? (botsByThreadId.get(originThreadId) ?? runThreadToBot.get(originThreadId) ?? null)
@@ -355,7 +356,7 @@ export function buildBotCollaborations(
         direction: "incoming",
         status: blockedReason ? "failed" : status,
         peerBot: originBot,
-        peerName: originBot?.agent.name ?? resolve(msg("Background task")),
+        peerName: originBot?.agent.name ?? task.sourceRoomTitle ?? resolve(msg("Background task")),
         title: task.title,
         sentPreview: trimSnippet(task.description),
         replyPreview: trimSnippet(task.output),

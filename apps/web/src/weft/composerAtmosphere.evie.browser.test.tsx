@@ -140,9 +140,9 @@ describe("composerAtmosphere", () => {
     expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).not.toBe("22px");
   });
 
-  it("mounts all 3 optical planes (sky, glass back/mid, bezel, floor) across weathers and cleans up on dispose", async () => {
+  it("mounts exterior sky, glass back/mid, and bezel planes across weather scenes without floor reflection or solar clock state, and cleans up on dispose", async () => {
     using fixture = createAtmosphereFixture();
-    updateComposerAtmosphereConfig({ weatherMode: "snow", timeOverrideHour: 15.4 });
+    updateComposerAtmosphereConfig({ weatherMode: "snow" });
 
     const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]");
     const glass = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]");
@@ -150,39 +150,39 @@ describe("composerAtmosphere", () => {
       "[data-weft-atmo-glass-mid]",
     );
     const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
-    const floor = fixture.shell.querySelector<HTMLCanvasElement>("[data-weft-atmo-floor]");
     expect(sky).not.toBeNull();
     expect(glass).not.toBeNull();
     expect(glassMid).not.toBeNull();
     expect(inner).not.toBeNull();
-    expect(floor).not.toBeNull();
+    expect(fixture.shell.querySelector("[data-weft-atmo-floor]")).toBeNull();
+    expect(fixture.shell.dataset.weftFloorActive).toBeUndefined();
     expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("snow");
-    expect(fixture.mainSurface.dataset.weftAtmosphereHour).toBe("15.40");
+    expect(fixture.mainSurface.dataset.weftAtmosphereHour).toBeUndefined();
 
     await vi.waitFor(() => {
       expect(hasNonTransparentPixels(sky!)).toBe(true);
       expect(hasNonTransparentPixels(glass!)).toBe(true);
-      expect(hasNonTransparentPixels(inner!)).toBe(true);
-      expect(hasNonTransparentPixels(floor!)).toBe(true);
     });
 
-    // Switch to clear sunset and verify clear glass reflection + sky + bezel + floor render cleanly.
-    updateComposerAtmosphereConfig({ weatherMode: "clear", timeOverrideHour: 17.8 });
+    // Clear weather stays optically clean (no time-of-day solar glare, stars, or floor projection).
+    updateComposerAtmosphereConfig({ weatherMode: "clear" });
     await vi.waitFor(() => {
       expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("clear");
-      expect(hasNonTransparentPixels(sky!)).toBe(true);
-      expect(hasNonTransparentPixels(glassMid!)).toBe(true);
-      expect(hasNonTransparentPixels(floor!)).toBe(true);
+      expect(hasNonTransparentPixels(sky!)).toBe(false);
+      expect(hasNonTransparentPixels(glass!)).toBe(false);
+      expect(hasNonTransparentPixels(glassMid!)).toBe(false);
     });
 
-    // Switch to rain and fog to verify dynamic mist/drop planes render without error.
-    updateComposerAtmosphereConfig({ weatherMode: "rain", timeOverrideHour: 19.3 });
+    // Switch to rain and fog to verify dynamic water-droplet, wet bezel sill, and mist glass planes render cleanly.
+    updateComposerAtmosphereConfig({ weatherMode: "rain" });
     await vi.waitFor(() => {
+      expect(hasNonTransparentPixels(sky!)).toBe(true);
       expect(hasNonTransparentPixels(glass!)).toBe(true);
       expect(hasNonTransparentPixels(glassMid!)).toBe(true);
+      expect(hasNonTransparentPixels(inner!)).toBe(true);
     });
 
-    updateComposerAtmosphereConfig({ weatherMode: "fog", timeOverrideHour: 7.0 });
+    updateComposerAtmosphereConfig({ weatherMode: "fog" });
     await vi.waitFor(() => {
       expect(hasNonTransparentPixels(glass!)).toBe(true);
       expect(hasNonTransparentPixels(glassMid!)).toBe(true);
@@ -193,54 +193,22 @@ describe("composerAtmosphere", () => {
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-glass]")).toBeNull();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-glass-mid]")).toBeNull();
     expect(fixture.mainSurface.querySelector("[data-weft-atmo-inner]")).toBeNull();
-    expect(fixture.shell.querySelector("[data-weft-atmo-floor]")).toBeNull();
-    expect(fixture.shell.dataset.weftFloorActive).toBeUndefined();
     expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBeUndefined();
-    expect(fixture.mainSurface.dataset.weftAtmosphereHour).toBeUndefined();
   });
 
-  it("toggles data-weft-floor-active, strips .surface-glass on composer-context-strip when active, and applies edgeless bottom fade only in docked mode", () => {
+  it("keeps composer-context-strip untouched without mounting any floor projection or overlay fade", () => {
     using fixture = createAtmosphereFixture();
 
-    updateComposerAtmosphereConfig({ weatherMode: "off" });
-    const offHeight = fixture.overlay.getBoundingClientRect().height;
+    updateComposerAtmosphereConfig({ weatherMode: "rain" });
+    expect(fixture.shell.querySelector("[data-weft-atmo-floor]")).toBeNull();
     expect(fixture.shell.dataset.weftFloorActive).toBeUndefined();
-    const offStripStyle = window.getComputedStyle(fixture.contextStrip);
-    expect(offStripStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-    expect(offStripStyle.backdropFilter).toContain("blur(");
-    expect(window.getComputedStyle(fixture.overlay, "::before").content).toBe("none");
-
-    // Enabling a weather scene activates data-weft-floor-active, clears .surface-glass on the strip,
-    // and enables the docked overlay ::before gradient fade without shifting layout height.
-    updateComposerAtmosphereConfig({ weatherMode: "clear", timeOverrideHour: 12.25 });
-    expect(fixture.shell.dataset.weftFloorActive).toBe("true");
-    const activeStripStyle = window.getComputedStyle(fixture.contextStrip);
-    expect(activeStripStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
-    expect(activeStripStyle.backdropFilter).toBe("none");
-
-    const dockedFade = window.getComputedStyle(fixture.overlay, "::before");
-    expect(dockedFade.content).not.toBe("none");
-    expect(dockedFade.backgroundImage).toContain("linear-gradient");
-    expect(dockedFade.zIndex).toBe("0");
-    expect(dockedFade.pointerEvents).toBe("none");
-    expect(fixture.overlay.getBoundingClientRect().height).toBeCloseTo(offHeight, 2);
-
-    // Centered New Thread overlays (.inset-0) keep a pure clean background with no fade pseudo-element.
-    fixture.overlay.classList.add("inset-0");
-    expect(window.getComputedStyle(fixture.overlay, "::before").content).toBe("none");
-    fixture.overlay.classList.remove("inset-0");
-    expect(window.getComputedStyle(fixture.overlay, "::before").content).not.toBe("none");
-
-    // Turning atmosphere back off restores original .surface-glass and removes the fade layer.
-    updateComposerAtmosphereConfig({ weatherMode: "off" });
-    expect(fixture.shell.dataset.weftFloorActive).toBeUndefined();
-    const restoredStripStyle = window.getComputedStyle(fixture.contextStrip);
-    expect(restoredStripStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-    expect(restoredStripStyle.backdropFilter).toContain("blur(");
+    const stripStyle = window.getComputedStyle(fixture.contextStrip);
+    expect(stripStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(stripStyle.backdropFilter).toContain("blur(");
     expect(window.getComputedStyle(fixture.overlay, "::before").content).toBe("none");
   });
 
-  it("elevates sky, glass, and bezel canvases onto the fused form when an attached full-width banner appears while keeping floor in composer-shell", async () => {
+  it("elevates sky, glass, and bezel canvases onto the fused form when an attached full-width banner appears", async () => {
     using fixture = createAtmosphereFixture();
     updateComposerAtmosphereConfig({ weatherMode: "snow" });
 
@@ -248,12 +216,11 @@ describe("composerAtmosphere", () => {
     const glass = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]");
     const glassMid = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass-mid]");
     const inner = fixture.form.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]");
-    const floor = fixture.shell.querySelector<HTMLCanvasElement>("[data-weft-atmo-floor]");
     expect(sky?.parentElement).toBe(fixture.mainSurface);
     expect(glass?.parentElement).toBe(fixture.mainSurface);
     expect(glassMid?.parentElement).toBe(fixture.mainSurface);
     expect(inner?.parentElement).toBe(fixture.mainSurface);
-    expect(floor?.parentElement).toBe(fixture.shell);
+    expect(fixture.shell.querySelector("[data-weft-atmo-floor]")).toBeNull();
 
     const attachment = document.createElement("div");
     attachment.dataset.slot = "composer-banner-attachment";
@@ -268,7 +235,6 @@ describe("composerAtmosphere", () => {
       expect(glass?.parentElement).toBe(fixture.form);
       expect(glassMid?.parentElement).toBe(fixture.form);
       expect(inner?.parentElement).toBe(fixture.form);
-      expect(floor?.parentElement).toBe(fixture.shell);
     });
 
     attachment.remove();
@@ -521,9 +487,8 @@ describe("composerAtmosphere", () => {
     });
   });
 
-  it("clamps the docked floor canvas inside the chat canvas so it never overflows into a second scrollbar", async () => {
+  it("never creates overflow scrollbars when weather is active inside a docked chat canvas", async () => {
     using fixture = createAtmosphereFixture();
-    // Simulate a docked composer inside [data-chat-column] with 20px bottom clearance (no context strip).
     fixture.contextStrip.remove();
     fixture.overlay.style.position = "absolute";
     fixture.overlay.style.insetInline = "0";
@@ -546,13 +511,11 @@ describe("composerAtmosphere", () => {
     document.body.appendChild(column);
 
     try {
-      updateComposerAtmosphereConfig({ weatherMode: "clear", timeOverrideHour: 12.5 });
-      const floor = fixture.shell.querySelector<HTMLCanvasElement>("[data-weft-atmo-floor]")!;
+      updateComposerAtmosphereConfig({ weatherMode: "rain" });
+      const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]")!;
       await vi.waitFor(() => {
-        expect(hasNonTransparentPixels(floor)).toBe(true);
-        const floorRect = floor.getBoundingClientRect();
-        const canvasRect = canvas.getBoundingClientRect();
-        expect(floorRect.bottom).toBeLessThanOrEqual(canvasRect.bottom + 0.5);
+        expect(hasNonTransparentPixels(sky)).toBe(true);
+        expect(fixture.shell.querySelector("[data-weft-atmo-floor]")).toBeNull();
         expect(column.scrollHeight).toBeLessThanOrEqual(column.clientHeight);
       });
     } finally {

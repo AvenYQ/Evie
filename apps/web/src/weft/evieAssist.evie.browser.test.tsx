@@ -8,6 +8,7 @@ import "~/index.css";
 import "./evie-assist.css";
 
 import { render } from "../../test/render";
+import { EvieReadingFontRow } from "./EvieReadingFontRow";
 import { ComposerAtmosphereSettings } from "../product/ComposerAtmosphereSettings";
 import { EvieAssistSettings } from "../product/EvieAssistSettings";
 import { TEXT_GENERATOR_PRESETS, textGeneratorBrand } from "../textGenerators";
@@ -527,18 +528,28 @@ describe("Evie assist browser suite", () => {
     }
   });
 
-  it("supports switching window sunlight time presets and returning to Auto clock", async () => {
+  it("omits sunlight time-of-day presets in ComposerAtmosphereSettings and toggles reading font preset in EvieReadingFontRow", async () => {
     resetComposerAtmosphereConfigForTests();
     try {
-      await using _screen = await render(<ComposerAtmosphereSettings />);
-      const sunsetBtn = page.getByRole("button", { name: "Sunset" });
-      await expect.element(sunsetBtn).toBeVisible();
-      await userEvent.click(sunsetBtn);
-      expect(getComposerAtmosphereConfig().timeOverrideHour).toBe(17.8);
+      await using screen = await render(
+        <div>
+          <ComposerAtmosphereSettings />
+          <EvieReadingFontRow />
+        </div>,
+      );
+      expect(screen.container.textContent).not.toContain("Window sunlight time");
+      expect(screen.container.querySelector('[aria-label="Preview time of day"]')).toBeNull();
 
-      const autoBtn = page.getByRole("button", { name: "Auto" });
-      await userEvent.click(autoBtn);
-      expect(getComposerAtmosphereConfig().timeOverrideHour).toBeNull();
+      const editorialBtn = page.getByTestId("evie-reading-font-editorial");
+      const workbenchBtn = page.getByTestId("evie-reading-font-workbench");
+      await expect.element(workbenchBtn).toHaveAttribute("aria-checked", "true");
+      await userEvent.click(editorialBtn);
+      await expect.element(editorialBtn).toHaveAttribute("aria-checked", "true");
+      expect(getComposerAtmosphereConfig().readingFontStyle).toBe("editorial");
+
+      await userEvent.click(workbenchBtn);
+      await expect.element(workbenchBtn).toHaveAttribute("aria-checked", "true");
+      expect(getComposerAtmosphereConfig().readingFontStyle).toBe("workbench");
     } finally {
       resetComposerAtmosphereConfigForTests();
     }

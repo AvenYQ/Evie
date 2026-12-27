@@ -57,6 +57,7 @@ function logStorageError(error: unknown) {
 const compactStore = (() => {
   const listeners = new Set<() => void>();
   let snapshot: boolean | null = null;
+  let livePreview: boolean | null = null;
   let detach: (() => void) | null = null;
   const notify = () => {
     snapshot = null;
@@ -83,11 +84,17 @@ const compactStore = (() => {
     };
   };
   const set = (compact: boolean) => {
+    livePreview = null;
     try {
       setLocalStorageItem(SIDEBAR_COMPACT_STORAGE_KEY, compact, Schema.Boolean);
     } catch (error) {
       logStorageError(error);
     }
+    notify();
+  };
+  const setLivePreview = (compact: boolean | null) => {
+    if (livePreview === compact) return;
+    livePreview = compact;
     notify();
   };
   return {
@@ -102,10 +109,11 @@ const compactStore = (() => {
       };
     },
     get: () => {
-      snapshot ??= readPreference() && !window.matchMedia(MOBILE_QUERY).matches;
+      snapshot ??= (livePreview ?? readPreference()) && !window.matchMedia(MOBILE_QUERY).matches;
       return snapshot;
     },
     set,
+    setLivePreview,
     toggle: () => set(!readPreference()),
   };
 })();
@@ -223,6 +231,7 @@ export function useAdaptiveSidebar(viewportWidth: number) {
             drag = moveSidebarWidthDrag(drag, pointerWidth);
             if (drag.compact !== previous.compact) {
               setCompactAttribute(wrapper, drag.compact);
+              compactStore.setLivePreview(drag.compact);
               markSidebarSwitching(wrapper, drag.compact ? "collapsing" : "expanding");
               setSnapTransition(wrapper, true);
             } else if (previous.holding && !drag.holding) {
@@ -232,7 +241,10 @@ export function useAdaptiveSidebar(viewportWidth: number) {
           },
           end: (committed: boolean) => {
             clearSnapTransition(wrapper);
-            if (!committed) setCompactAttribute(wrapper, compact);
+            if (!committed) {
+              compactStore.setLivePreview(null);
+              setCompactAttribute(wrapper, compact);
+            }
           },
         };
       },

@@ -580,4 +580,76 @@ describe("Evie Bot-to-Bot collaborations aggregator", () => {
     expect(standalone?.peerName).toBe("Background task");
     expect(standalone?.peerName).not.toBe("材料把关·小企鹅");
   });
+
+  it("surfaces live room-dispatched and self-assigned background task runs in the Bot's main chat footer instead of hiding them", () => {
+    const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "bot-chat:whale", "项目经理");
+    const roomRunThreadId = ThreadId.make("run-thread-whale-room-1");
+    const selfRunThreadId = ThreadId.make("run-thread-whale-self-1");
+
+    const roomRun = {
+      id: TaskAgentRunId.make("run-whale-room-1"),
+      taskId: TaskId.make("task-whale-room-1"),
+      agentId: whale.agent.id,
+      threadId: roomRunThreadId,
+      status: "running",
+      startedAt: IsoDateTime.make("2026-12-27T01:55:00.000Z"),
+      completedAt: null,
+    } as unknown as TaskAgentRun;
+
+    const selfRun = {
+      id: TaskAgentRunId.make("run-whale-self-1"),
+      taskId: TaskId.make("task-whale-self-1"),
+      agentId: whale.agent.id,
+      threadId: selfRunThreadId,
+      status: "running",
+      startedAt: IsoDateTime.make("2026-12-27T01:56:00.000Z"),
+      completedAt: null,
+    } as unknown as TaskAgentRun;
+
+    const items = buildBotCollaborations({
+      currentBot: whale,
+      bots: [whale],
+      tasks: [
+        {
+          id: TaskId.make("task-whale-room-1"),
+          title: "盘点最新版开关年度规划PPT并出图示化改版蓝图",
+          description: "从群聊派发的只读盘点任务。",
+          output: null,
+          status: "In Progress",
+          tags: [`bot:${whale.agent.id}`],
+          audience: "agent",
+          sourceThreadId: whale.threadId,
+          sourceRoomTitle: "文档交付组",
+          updatedAt: "2026-12-27T01:55:00.000Z",
+          latestRun: roomRun,
+        },
+        {
+          id: TaskId.make("task-whale-self-1"),
+          title: "整理季度总结",
+          description: "后台自执行。",
+          output: null,
+          status: "In Progress",
+          tags: [`bot:${whale.agent.id}`],
+          audience: "agent",
+          sourceThreadId: whale.threadId,
+          updatedAt: "2026-12-27T01:56:00.000Z",
+          latestRun: selfRun,
+        },
+      ],
+      runs: [roomRun, selfRun],
+      projection: null,
+    });
+
+    const roomItem = items.find((item) => item.targetThreadId === roomRunThreadId);
+    expect(roomItem).toBeDefined();
+    expect(roomItem?.direction).toBe("incoming");
+    expect(roomItem?.status).toBe("live");
+    expect(roomItem?.peerName).toBe("文档交付组");
+
+    const selfItem = items.find((item) => item.targetThreadId === selfRunThreadId);
+    expect(selfItem).toBeDefined();
+    expect(selfItem?.direction).toBe("incoming");
+    expect(selfItem?.status).toBe("live");
+    expect(selfItem?.peerName).toBe("Background task");
+  });
 });

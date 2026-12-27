@@ -5,18 +5,12 @@
 
 import {
   clamp,
-  computeFloorOuterUv,
-  computeFloorProjectionMetrics,
-  FLOOR_INNER_UV,
   getSkyRgb,
   lerp,
   mixRgb,
-  projectFloorUV,
   rgba,
   smoothstep,
   type AtmosphereScene,
-  type FloorProjectionMetrics,
-  type FloorUvRect,
   type RgbTuple,
   type SkyEvaluation,
 } from "./solarSky";
@@ -248,125 +242,6 @@ export function traceSessileDropPath(
   ctx.closePath();
 }
 
-function traceProjectedRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  rect: FloorUvRect,
-  metrics: FloorProjectionMetrics,
-  reverse = false,
-): void {
-  const segs = 7;
-  const pts: Array<readonly [number, number]> = [];
-  const pushUV = (u: number, v: number) => {
-    pts.push(projectFloorUV(metrics, u, v));
-  };
-
-  // Top-left corner: PI -> 1.5*PI
-  for (let i = 0; i <= segs; i += 1) {
-    const a = Math.PI + (i / segs) * (Math.PI * 0.5);
-    pushUV(rect.u0 + rect.ru + Math.cos(a) * rect.ru, rect.v0 + rect.rv + Math.sin(a) * rect.rv);
-  }
-  // Top-right corner: -0.5*PI -> 0
-  for (let i = 0; i <= segs; i += 1) {
-    const a = -Math.PI * 0.5 + (i / segs) * (Math.PI * 0.5);
-    pushUV(rect.u1 - rect.ru + Math.cos(a) * rect.ru, rect.v0 + rect.rv + Math.sin(a) * rect.rv);
-  }
-  // Bottom-right corner: 0 -> 0.5*PI
-  for (let i = 0; i <= segs; i += 1) {
-    const a = (i / segs) * (Math.PI * 0.5);
-    pushUV(rect.u1 - rect.ru + Math.cos(a) * rect.ru, rect.v1 - rect.rv + Math.sin(a) * rect.rv);
-  }
-  // Bottom-left corner: 0.5*PI -> PI
-  for (let i = 0; i <= segs; i += 1) {
-    const a = Math.PI * 0.5 + (i / segs) * (Math.PI * 0.5);
-    pushUV(rect.u0 + rect.ru + Math.cos(a) * rect.ru, rect.v1 - rect.rv + Math.sin(a) * rect.rv);
-  }
-
-  if (reverse) pts.reverse();
-  for (let i = 0; i < pts.length; i += 1) {
-    const [px, py] = pts[i]!;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-}
-
-function evalQuadUV(
-  u0: number,
-  v0: number,
-  uc: number,
-  vc: number,
-  u1: number,
-  v1: number,
-  t: number,
-): readonly [number, number] {
-  const inv = 1 - t;
-  return [
-    inv * inv * u0 + 2 * inv * t * uc + t * t * u1,
-    inv * inv * v0 + 2 * inv * t * vc + t * t * v1,
-  ];
-}
-
-function evalQuadTangentUV(
-  u0: number,
-  v0: number,
-  uc: number,
-  vc: number,
-  u1: number,
-  v1: number,
-  t: number,
-): readonly [number, number] {
-  const inv = 1 - t;
-  return [2 * inv * (uc - u0) + 2 * t * (u1 - uc), 2 * inv * (vc - v0) + 2 * t * (v1 - vc)];
-}
-
-function drawSlenderLeaf(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  angle: number,
-  length: number,
-  width: number,
-): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.bezierCurveTo(length * 0.28, -width * 0.58, length * 0.72, -width * 0.44, length, 0);
-  ctx.bezierCurveTo(length * 0.72, width * 0.44, length * 0.28, width * 0.58, 0, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawTaperedProjectedCurve(
-  ctx: CanvasRenderingContext2D,
-  metrics: FloorProjectionMetrics,
-  u0: number,
-  v0: number,
-  uc: number,
-  vc: number,
-  u1: number,
-  v1: number,
-  baseThick: number,
-): void {
-  const steps = 14;
-  ctx.lineCap = "round";
-  for (let i = 0; i < steps; i += 1) {
-    const t0 = i / steps;
-    const t1 = (i + 1) / steps;
-    const [au, av] = evalQuadUV(u0, v0, uc, vc, u1, v1, t0);
-    const [bu, bv] = evalQuadUV(u0, v0, uc, vc, u1, v1, t1);
-    const [x0, y0] = projectFloorUV(metrics, au, av);
-    const [x1, y1] = projectFloorUV(metrics, bu, bv);
-    ctx.lineWidth = Math.max(0.55, baseThick * (1 - t0 * 0.62));
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x1, y1);
-    ctx.stroke();
-  }
-}
-
 function drawHexFrostNeedle(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -564,12 +439,6 @@ export class WindowPaneRenderer {
   private readonly holidayPlateCtx: CanvasRenderingContext2D | null;
   private readonly mistImgCanvas: HTMLCanvasElement;
   private readonly mistImgCtx: CanvasRenderingContext2D | null;
-  private readonly floorShadowBuf: HTMLCanvasElement;
-  private readonly floorShadowCtx: CanvasRenderingContext2D | null;
-  private readonly floorLightBuf: HTMLCanvasElement;
-  private readonly floorLightCtx: CanvasRenderingContext2D | null;
-  private readonly sprigBuf: HTMLCanvasElement;
-  private readonly sprigCtx: CanvasRenderingContext2D | null;
 
   private plateKey = "";
   private activeScene: AtmosphereScene = "none";
@@ -627,15 +496,6 @@ export class WindowPaneRenderer {
     this.mistImgCanvas.width = MIST_COLS;
     this.mistImgCanvas.height = MIST_ROWS;
     this.mistImgCtx = this.mistImgCanvas.getContext("2d");
-
-    this.floorShadowBuf = document.createElement("canvas");
-    this.floorShadowCtx = this.floorShadowBuf.getContext("2d");
-
-    this.floorLightBuf = document.createElement("canvas");
-    this.floorLightCtx = this.floorLightBuf.getContext("2d");
-
-    this.sprigBuf = document.createElement("canvas");
-    this.sprigCtx = this.sprigBuf.getContext("2d");
 
     // 28 deterministic sparse crisp sub-pixel breathing stars
     const starRnd = mulberry32(20261211);
@@ -1301,126 +1161,8 @@ export class WindowPaneRenderer {
     };
 
     if (scene === "clear") {
-      // 1. Daytime feathered solar air glow above sun-side shoulder (strictly inside canvas bounds)
-      if (sky.sunUp > 0.04) {
-        const gx = outerLeft + winW * sky.lightX;
-        const gy = baseY - (26 + sky.sunElev * 34);
-        const maxRx = Math.max(30, Math.min(gx - 2, outerW - gx - 2, 138));
-        const maxRy = Math.max(24, Math.min(gy - 2, 68));
-        const peak =
-          (isDark ? 0.14 + sky.goldenAmt * 0.09 : 0.26 + sky.goldenAmt * 0.14) * sky.sunUp;
-        const glowRgb =
-          !isDark && sky.noonAmt > 0.5 ? mixRgb(skyRgb, [238, 188, 102], 0.36) : skyRgb;
-
-        ctx.save();
-        ctx.translate(gx, gy);
-        ctx.scale(1, maxRy / maxRx);
-        const sunAir = ctx.createRadialGradient(0, 0, 2, 0, 0, maxRx);
-        sunAir.addColorStop(0, rgba(glowRgb, peak));
-        sunAir.addColorStop(0.45, rgba(glowRgb, peak * 0.42));
-        sunAir.addColorStop(0.78, rgba(glowRgb, peak * 0.1));
-        sunAir.addColorStop(1, rgba(glowRgb, 0));
-        ctx.fillStyle = sunAir;
-        ctx.beginPath();
-        ctx.arc(0, 0, maxRx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        // 10 ultra-slow Tyndall dust motes along sun ray (most visible at golden angles)
-        const moteVis = sky.sunUp * (0.34 + sky.goldenAmt * 0.86);
-        const moteRgb = isDark ? skyRgb : mixRgb(glowRgb, [206, 148, 52], 0.48);
-        for (const m of this.tyndallMotes) {
-          const edgeEnv =
-            smoothstep(outerLeft, outerLeft + 40, m.x) *
-            (1 - smoothstep(outerRight - 40, outerRight, m.x)) *
-            smoothstep(12, 34, m.y) *
-            (1 - smoothstep(baseY - 22, baseY - 4, m.y));
-          const pulse = reducedMotion ? 0.72 : 0.48 + 0.52 * Math.sin(nowSec * 0.9 + m.phase);
-          const alpha = moteVis * edgeEnv * pulse * (isDark ? 0.34 : 0.46);
-          if (alpha <= 0.01) continue;
-          const mg = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.r * 2.4);
-          mg.addColorStop(0, rgba(moteRgb, alpha));
-          mg.addColorStop(1, rgba(moteRgb, 0));
-          ctx.fillStyle = mg;
-          ctx.beginPath();
-          ctx.arc(m.x, m.y, m.r * 2.4, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      // 2. Blue Hour & Night: 28 sparse crisp sub-pixel breathing stars + silent shooting star
-      if (sky.starVis > 0.03) {
-        const starRgb: RgbTuple = isDark ? [220, 232, 255] : [92, 114, 182];
-        for (const st of this.stars) {
-          const emerge = st.early
-            ? smoothstep(0.03, 0.42, sky.starVis)
-            : smoothstep(0.28, 0.82, sky.starVis);
-          if (emerge <= 0.01) continue;
-          const sx = outerLeft + st.xFrac * winW;
-          const breath = reducedMotion
-            ? 0.58
-            : 0.32 + 0.68 * (0.5 + 0.5 * Math.sin(nowSec * st.speed + st.phase));
-          const a = emerge * breath * (isDark ? 0.72 : 0.56);
-          if (st.glint) {
-            drawMicroStarGlint(ctx, sx, st.y, st.r, starRgb, a);
-          } else {
-            ctx.fillStyle = rgba(starRgb, a);
-            ctx.beginPath();
-            ctx.arc(sx, st.y, st.r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Occasional razor-thin silent shooting star
-        if (this.meteor && !reducedMotion) {
-          const t = clamp(this.meteor.life / this.meteor.maxLife, 0, 1);
-          const alpha = Math.sin(t * Math.PI) * (isDark ? 0.86 : 0.68);
-          const speed = Math.hypot(this.meteor.vx, this.meteor.vy) || 1;
-          const tailLen = 46;
-          const tx = this.meteor.x - (this.meteor.vx / speed) * tailLen;
-          const ty = this.meteor.y - (this.meteor.vy / speed) * tailLen;
-          const mg = ctx.createLinearGradient(this.meteor.x, this.meteor.y, tx, ty);
-          mg.addColorStop(0, rgba(isDark ? [242, 248, 255] : [96, 118, 204], alpha));
-          mg.addColorStop(1, rgba(starRgb, 0));
-          ctx.strokeStyle = mg;
-          ctx.lineWidth = 1.1;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(this.meteor.x, this.meteor.y);
-          ctx.lineTo(tx, ty);
-          ctx.stroke();
-        }
-      }
-
-      // 3. Directional razor-thin top-bezel outer highlight (1.3px) tracking lightX
-      const rimX = outerLeft + winW * sky.lightX;
-      const halfSpan = winW * (0.28 + 0.14 * sky.noonAmt);
-      const x0 = Math.max(outerLeft + 2, rimX - halfSpan);
-      const x1 = Math.min(outerRight - 2, rimX + halfSpan);
-      const rimGrad = ctx.createLinearGradient(x0, baseY, x1, baseY);
-      const rimPeak = isDark
-        ? 0.44 * clamp(sky.sunUp + sky.nightAmt * 0.72 + sky.blueHour * 0.55, 0.25, 1)
-        : 0.62 * clamp(sky.sunUp + sky.nightAmt * 0.55 + sky.blueHour * 0.45, 0.25, 1);
-      const rimRgb = !isDark && sky.noonAmt > 0.5 ? mixRgb(skyRgb, [228, 166, 68], 0.38) : skyRgb;
-      rimGrad.addColorStop(0, rgba(rimRgb, 0));
-      rimGrad.addColorStop(
-        0.5,
-        rgba(mixRgb(rimRgb, [255, 255, 255], isDark ? 0.28 : 0.08), rimPeak),
-      );
-      rimGrad.addColorStop(1, rgba(rimRgb, 0));
-      strokeTopLip(rimGrad, isDark ? 1.3 : 1.55, x0, x1, 0);
-
-      // Brief meteorFlash kiss on the top bezel
-      if (this.meteorFlash > 0.02) {
-        const fx = outerLeft + winW * this.meteorFlashX;
-        const fw = Math.min(110, winW * 0.22);
-        const fg = ctx.createLinearGradient(fx - fw, baseY, fx + fw, baseY);
-        const flashRgb: RgbTuple = isDark ? [232, 244, 255] : [116, 146, 224];
-        fg.addColorStop(0, rgba(flashRgb, 0));
-        fg.addColorStop(0.5, rgba(flashRgb, this.meteorFlash * (isDark ? 0.65 : 0.5)));
-        fg.addColorStop(1, rgba(flashRgb, 0));
-        strokeTopLip(fg, 1.5, fx - fw, fx + fw, 0);
-      }
+      // Clear weather stays calm and unobstructed without time-of-day solar/lunar glow or stars.
+      return;
     } else if (scene === "fog") {
       // 4 slow volumetric exterior mist wisps strictly feathered inside canvas bounds
       const sc = this.outerScratchCtx;
@@ -1794,7 +1536,7 @@ export class WindowPaneRenderer {
   renderBezelRing(ctx: CanvasRenderingContext2D, input: WindowPaneFrameInput): void {
     const { scene, sky, geom } = input;
     const { cardW, cardH, cardRadius, bezelOut, isDark } = geom;
-    if (scene === "none" || cardW <= 8 || cardH <= 8) return;
+    if ((scene !== "rain" && scene !== "storm") || cardW <= 8 || cardH <= 8) return;
 
     const totalW = cardW + bezelOut * 2;
     const totalH = cardH + bezelOut * 2;
@@ -1802,19 +1544,6 @@ export class WindowPaneRenderer {
     const ringW = bezelOut > 0 ? bezelOut + 1.2 : 2.6;
     const innerR = Math.max(1, outerR - ringW);
     const skyRgb = getSkyRgb(sky, isDark);
-
-    const att =
-      scene === "clear"
-        ? 1.0
-        : scene === "snow"
-          ? 0.58
-          : scene === "fog"
-            ? 0.42
-            : scene === "rain"
-              ? 0.46
-              : scene === "storm"
-                ? 0.38
-                : 0.65;
 
     ctx.save();
     // Clip strictly to the solid bezel ring using evenodd winding rule!
@@ -1830,98 +1559,34 @@ export class WindowPaneRenderer {
     );
     ctx.clip("evenodd");
 
-    // 1. Directional solar/lunar bevel highlight tracking lightX
-    // Low sun grazes lower down side wall; high noon illuminates top center.
-    const sideBias = Math.abs(sky.activeAz);
-    const hlX = sky.lightX * totalW;
-    const hlY = (1 - Math.min(1, sky.activeElev * 1.35)) * totalH * 0.44 * sideBias;
-    const hlRadius = Math.max(totalW * 0.38, 170);
-    const hlAlpha =
-      att *
-      (isDark ? 0.38 : 0.34) *
-      clamp(sky.sunUp + sky.nightAmt * 0.68 + sky.blueHour * 0.52, 0.3, 1);
+    // Rain & Storm: wet pooled bottom-sill sheen + expanding shimmer ripples + full-bezel lightning flash
+    const wetRgb = mixRgb(isDark ? [174, 212, 248] : [118, 168, 224], skyRgb, 0.36);
+    const sillY = totalH - ringW * 0.48;
+    const pool = ctx.createLinearGradient(0, sillY, totalW, sillY);
+    pool.addColorStop(0, rgba(wetRgb, 0));
+    pool.addColorStop(0.18, rgba(wetRgb, isDark ? 0.22 : 0.24));
+    pool.addColorStop(0.75, rgba(wetRgb, isDark ? 0.3 : 0.32));
+    pool.addColorStop(1, rgba(wetRgb, 0));
+    ctx.fillStyle = pool;
+    ctx.fillRect(0, totalH - ringW - 1, totalW, ringW + 2);
 
-    const hlGrad = ctx.createRadialGradient(hlX, hlY, 2, hlX, hlY, hlRadius);
-    hlGrad.addColorStop(0, rgba(mixRgb(skyRgb, [255, 255, 255], isDark ? 0.32 : 0.14), hlAlpha));
-    hlGrad.addColorStop(0.5, rgba(skyRgb, hlAlpha * 0.36));
-    hlGrad.addColorStop(1, rgba(skyRgb, 0));
-    ctx.fillStyle = hlGrad;
-    ctx.fillRect(0, 0, totalW, totalH);
-
-    // Crisp outer-edge directional bevel specular stroke
-    ctx.strokeStyle = hlGrad;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    traceRoundedRect(ctx, 0.75, 0.75, totalW - 1.5, totalH - 1.5, Math.max(1, outerR - 0.75));
-    ctx.stroke();
-
-    // 2. Bottom interior windowsill catches warm bounce light in clear
-    if (scene === "clear") {
-      const bounceX = totalW * clamp(0.5 - sky.activeAz * 0.28, 0.16, 0.84);
-      const bounceAlpha = (isDark ? 0.24 : 0.18) * clamp(sky.sunUp + sky.nightAmt * 0.45, 0.15, 1);
-      const bg = ctx.createRadialGradient(bounceX, totalH, 2, bounceX, totalH, totalW * 0.36);
-      bg.addColorStop(0, rgba(skyRgb, bounceAlpha));
-      bg.addColorStop(0.58, rgba(skyRgb, bounceAlpha * 0.32));
-      bg.addColorStop(1, rgba(skyRgb, 0));
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, totalH - ringW - 6, totalW, ringW + 8);
+    // Expanding shimmer ripples where sliding drops reached the bottom sill
+    for (const rp of this.sillRipples) {
+      const t = clamp(rp.life / rp.maxLife, 0, 1);
+      const rad = 4 + t * rp.maxR;
+      const a = (1 - t) * (1 - t) * (isDark ? 0.56 : 0.48);
+      const rg = ctx.createRadialGradient(rp.x, sillY, Math.max(0.5, rad * 0.55), rp.x, sillY, rad);
+      rg.addColorStop(0, rgba(wetRgb, 0));
+      rg.addColorStop(0.7, rgba([232, 246, 255], a));
+      rg.addColorStop(1, rgba(wetRgb, 0));
+      ctx.fillStyle = rg;
+      ctx.fillRect(rp.x - rad, totalH - ringW - 2, rad * 2, ringW + 4);
     }
 
-    // 3. Blue Hour lingering faint coral ember along far-right edge
-    if (sky.blueHour > 0.04) {
-      const coralAlpha = sky.blueHour * att * (isDark ? 0.34 : 0.26);
-      const cg = ctx.createRadialGradient(
-        totalW,
-        totalH * 0.44,
-        2,
-        totalW,
-        totalH * 0.44,
-        totalH * 0.82,
-      );
-      cg.addColorStop(0, `rgba(244, 136, 98, ${coralAlpha.toFixed(4)})`);
-      cg.addColorStop(0.55, `rgba(244, 136, 98, ${(coralAlpha * 0.32).toFixed(4)})`);
-      cg.addColorStop(1, "rgba(244, 136, 98, 0)");
-      ctx.fillStyle = cg;
-      ctx.fillRect(totalW - ringW - 14, 0, ringW + 16, totalH);
-    }
-
-    // 4. Rain & Storm: wet pooled bottom-sill sheen + expanding shimmer ripples + full-bezel lightning flash
-    if (scene === "rain" || scene === "storm") {
-      const wetRgb = mixRgb(isDark ? [174, 212, 248] : [118, 168, 224], skyRgb, 0.36);
-      const sillY = totalH - ringW * 0.48;
-      const pool = ctx.createLinearGradient(0, sillY, totalW, sillY);
-      pool.addColorStop(0, rgba(wetRgb, 0));
-      pool.addColorStop(0.18, rgba(wetRgb, isDark ? 0.22 : 0.24));
-      pool.addColorStop(0.75, rgba(wetRgb, isDark ? 0.3 : 0.32));
-      pool.addColorStop(1, rgba(wetRgb, 0));
-      ctx.fillStyle = pool;
-      ctx.fillRect(0, totalH - ringW - 1, totalW, ringW + 2);
-
-      // Expanding shimmer ripples where sliding drops reached the bottom sill
-      for (const rp of this.sillRipples) {
-        const t = clamp(rp.life / rp.maxLife, 0, 1);
-        const rad = 4 + t * rp.maxR;
-        const a = (1 - t) * (1 - t) * (isDark ? 0.56 : 0.48);
-        const rg = ctx.createRadialGradient(
-          rp.x,
-          sillY,
-          Math.max(0.5, rad * 0.55),
-          rp.x,
-          sillY,
-          rad,
-        );
-        rg.addColorStop(0, rgba(wetRgb, 0));
-        rg.addColorStop(0.7, rgba([232, 246, 255], a));
-        rg.addColorStop(1, rgba(wetRgb, 0));
-        ctx.fillStyle = rg;
-        ctx.fillRect(rp.x - rad, totalH - ringW - 2, rad * 2, ringW + 4);
-      }
-
-      // Full-bezel electric flash during storm lightning
-      if (scene === "storm" && this.lightning > 0.02) {
-        ctx.fillStyle = `rgba(220, 238, 255, ${(this.lightning * (isDark ? 0.52 : 0.44)).toFixed(3)})`;
-        ctx.fillRect(0, 0, totalW, totalH);
-      }
+    // Full-bezel electric flash during storm lightning
+    if (scene === "storm" && this.lightning > 0.02) {
+      ctx.fillStyle = `rgba(220, 238, 255, ${(this.lightning * (isDark ? 0.52 : 0.44)).toFixed(3)})`;
+      ctx.fillRect(0, 0, totalW, totalH);
     }
 
     ctx.restore();
@@ -1957,7 +1622,6 @@ export class WindowPaneRenderer {
         backCtx.clearRect(0, 0, w, h);
         this.plateKey = nextPlateKey;
       }
-      this.renderClearGlassMid(midCtx, sky, skyRgb, w, h, topSafe, isDark, reducedMotion, nowSec);
     } else if (scene === "fog") {
       if (plateDirty) {
         this.rebuildFogPlate(w, h, dpr, topSafe, isCraft);
@@ -1984,110 +1648,6 @@ export class WindowPaneRenderer {
         backCtx.clearRect(0, 0, w, h);
         backCtx.drawImage(this.holidayPlateCanvas, 0, 0, w, h);
         this.plateKey = nextPlateKey;
-      }
-      this.renderClearGlassMid(
-        midCtx,
-        sky,
-        skyRgb,
-        w,
-        h,
-        topSafe,
-        isDark,
-        reducedMotion,
-        nowSec,
-        0.5,
-      );
-    }
-  }
-
-  private renderClearGlassMid(
-    ctx: CanvasRenderingContext2D,
-    sky: SkyEvaluation,
-    skyRgb: RgbTuple,
-    w: number,
-    h: number,
-    topSafe: number,
-    isDark: boolean,
-    reducedMotion: boolean,
-    nowSec: number,
-    strength = 1,
-  ): void {
-    // 100% CRYSTAL CLEAR GLASS — ZERO tree shadows printed on glass!
-    // (1) Silky low-iron specular diagonal glass reflection (5-stop bell curve 0 -> 0.45 -> 1.0 -> 0.42 -> 0)
-    const maxSpecAlpha = (isDark ? 0.036 : 0.082) * (0.72 + 0.28 * sky.sunUp) * strength;
-    const bandCenterX = w * (0.28 + sky.lightX * 0.44);
-    const bandW = Math.min(138, Math.max(82, w * 0.2));
-    const specRgb: RgbTuple = isDark
-      ? [238, 246, 255]
-      : mixRgb(skyRgb, [242, 198, 128], sky.sunUp * 0.35);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, topSafe, w, Math.max(1, h - topSafe));
-    ctx.clip();
-    ctx.translate(bandCenterX, topSafe);
-    ctx.transform(1, 0, -0.42, 1, 0, 0);
-    const sg = ctx.createLinearGradient(-bandW * 0.5, 0, bandW * 0.5, 0);
-    sg.addColorStop(0, rgba(specRgb, 0));
-    sg.addColorStop(0.26, rgba(specRgb, maxSpecAlpha * 0.45));
-    sg.addColorStop(0.5, rgba(specRgb, maxSpecAlpha));
-    sg.addColorStop(0.74, rgba(specRgb, maxSpecAlpha * 0.42));
-    sg.addColorStop(1, rgba(specRgb, 0));
-    ctx.fillStyle = sg;
-    ctx.fillRect(-bandW * 0.5, 0, bandW, (h - topSafe) * 0.88);
-    ctx.restore();
-
-    // (2) Whisper-light corner glaze right at rimX = w * sky.lightX (upper 65% only)
-    const rimX = w * sky.lightX;
-    const glazeR = Math.min(w * 0.34, 210);
-    const glazeMax =
-      (isDark ? 0.095 : 0.165) *
-      clamp(sky.sunUp + sky.nightAmt * 0.62 + sky.blueHour * 0.55, 0.35, 1) *
-      strength;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, topSafe, w, Math.max(1, (h - topSafe) * 0.65));
-    ctx.clip();
-    const glaze = ctx.createRadialGradient(rimX, topSafe - 4, 2, rimX, topSafe + 4, glazeR);
-    glaze.addColorStop(0, rgba(skyRgb, glazeMax));
-    glaze.addColorStop(0.48, rgba(skyRgb, glazeMax * 0.34));
-    glaze.addColorStop(1, rgba(skyRgb, 0));
-    ctx.fillStyle = glaze;
-    ctx.fillRect(0, topSafe, w, (h - topSafe) * 0.65);
-    ctx.restore();
-
-    // (3) Crisp 1.15px inner top-glass bevel glint centered on rimX
-    const glintSpan = Math.min(w * 0.28, 175);
-    const gx0 = Math.max(4, rimX - glintSpan);
-    const gx1 = Math.min(w - 4, rimX + glintSpan);
-    if (gx1 > gx0 + 4) {
-      const bevelRgb = mixRgb(skyRgb, [255, 255, 255], isDark ? 0.45 : 0.25);
-      const bg = ctx.createLinearGradient(gx0, topSafe + 0.8, gx1, topSafe + 0.8);
-      bg.addColorStop(0, rgba(bevelRgb, 0));
-      bg.addColorStop(0.5, rgba(bevelRgb, (isDark ? 0.28 : 0.32) * strength));
-      bg.addColorStop(1, rgba(bevelRgb, 0));
-      ctx.strokeStyle = bg;
-      ctx.lineWidth = 1.15;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(gx0, topSafe + 0.8);
-      ctx.lineTo(gx1, topSafe + 0.8);
-      ctx.stroke();
-    }
-
-    // (4) At night (starVis > 0.35), 2 tiny subtle starlight glints near upper-right glass corner
-    if (sky.starVis > 0.35 && strength > 0.6) {
-      const nightVis = smoothstep(0.35, 0.85, sky.starVis);
-      const starRgb: RgbTuple = isDark ? [226, 238, 255] : [114, 138, 206];
-      const spots = [
-        { x: w - 22, y: topSafe + 16, r: 0.95, ph: 0.4 },
-        { x: w - 42, y: topSafe + 28, r: 0.75, ph: 2.3 },
-      ];
-      for (const s of spots) {
-        if (s.y > h - 10) continue;
-        const tw = reducedMotion ? 0.65 : 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(nowSec * 0.9 + s.ph));
-        drawMicroStarGlint(ctx, s.x, s.y, s.r, starRgb, nightVis * tw * (isDark ? 0.22 : 0.18));
       }
     }
   }
@@ -2562,7 +2122,7 @@ export class WindowPaneRenderer {
 
   private renderSnowGlassMid(
     ctx: CanvasRenderingContext2D,
-    sky: SkyEvaluation,
+    _sky: SkyEvaluation,
     skyRgb: RgbTuple,
     w: number,
     h: number,
@@ -2570,18 +2130,7 @@ export class WindowPaneRenderer {
     isDark: boolean,
     reducedMotion: boolean,
   ): void {
-    // Subtle time-of-day grazing sheen at lightX
-    const rimX = w * sky.lightX;
-    const sheenR = Math.min(w * 0.3, 180);
-    const sheen = ctx.createRadialGradient(rimX, topSafe + 2, 2, rimX, topSafe + 6, sheenR);
-    const sheenA = (isDark ? 0.07 : 0.09) * clamp(sky.sunUp + sky.nightAmt * 0.55, 0.3, 1);
-    sheen.addColorStop(0, rgba(skyRgb, sheenA));
-    sheen.addColorStop(0.55, rgba(skyRgb, sheenA * 0.32));
-    sheen.addColorStop(1, rgba(skyRgb, 0));
-    ctx.fillStyle = sheen;
-    ctx.fillRect(0, topSafe, w, Math.max(1, (h - topSafe) * 0.65));
-
-    // 1-3 brief melting thaw glints on upper-right glass
+    // 1-3 brief melting thaw glints on upper-right frost glass
     const glintRgb = mixRgb([238, 248, 255], skyRgb, 0.32);
     const activeH = Math.max(12, h - topSafe);
     if (reducedMotion) {
@@ -2679,552 +2228,9 @@ export class WindowPaneRenderer {
    * Plane 3 — Indoor Floor / Desk Projection (behind composer bezel, extending below composer).
    */
   renderFloor(ctx: CanvasRenderingContext2D, input: WindowPaneFrameInput): void {
-    const { scene, sky, geom, isFocused, reducedMotion, nowSec } = input;
-    const { dpr, floorW, floorH, floorWinL, floorWinW, floorWinBot, floorContainerBottom, isDark } =
-      geom;
+    const { dpr, floorW, floorH } = input.geom;
     if (floorW <= 8 || floorH <= 8) return;
-
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, floorW, floorH);
-    if (scene === "none") return;
-
-    const metrics = computeFloorProjectionMetrics({
-      winL: floorWinL,
-      winW: floorWinW,
-      winBot: floorWinBot,
-      containerBottom: floorContainerBottom,
-      sky,
-    });
-    const skyRgb = getSkyRgb(sky, isDark);
-    const featherEnd = Math.min(floorH - 1, metrics.floorTop + metrics.availH);
-    const featherStart = Math.max(
-      metrics.floorTop + 8,
-      featherEnd - Math.max(18, metrics.availH * 0.28),
-    );
-
-    // Helper: vertically feather an offscreen buffer strictly before container bottom (zero hard clip!)
-    const featherBufferBottom = (bufCtx: CanvasRenderingContext2D) => {
-      bufCtx.save();
-      bufCtx.globalCompositeOperation = "destination-in";
-      const vg = bufCtx.createLinearGradient(0, metrics.floorTop, 0, featherEnd);
-      const stopStart = clamp(
-        (featherStart - metrics.floorTop) / Math.max(1, featherEnd - metrics.floorTop),
-        0.2,
-        0.85,
-      );
-      vg.addColorStop(0, "rgba(0,0,0,1)");
-      vg.addColorStop(stopStart, "rgba(0,0,0,1)");
-      vg.addColorStop(1, "rgba(0,0,0,0)");
-      bufCtx.fillStyle = vg;
-      bufCtx.fillRect(0, 0, floorW, floorH);
-      bufCtx.restore();
-    };
-
-    // 1. Dark-mode figure-ground grounding: soft vertically feathered radial ellipse around projectUV(0.5, 0.54)
-    //    NO fillRect(0, floorTop, ...) clipping -> ZERO horizontal seam!
-    if (isDark) {
-      const [ambX, ambY] = projectFloorUV(metrics, 0.5, 0.54);
-      const ambRx = metrics.winW * 0.62;
-      const ambRy = Math.max(46, metrics.projH * 0.68);
-      const ambPeak =
-        scene === "snow"
-          ? 0.085
-          : scene === "clear"
-            ? 0.062 * clamp(sky.sunUp + sky.nightAmt * 0.55 + sky.blueHour * 0.5, 0.35, 1)
-            : 0.048;
-      ctx.save();
-      ctx.translate(ambX, ambY);
-      ctx.scale(1, ambRy / ambRx);
-      const ag = ctx.createRadialGradient(0, 0, 4, 0, 0, ambRx);
-      ag.addColorStop(0, rgba(mixRgb(skyRgb, [226, 234, 246], 0.35), ambPeak));
-      ag.addColorStop(0.55, rgba(skyRgb, ambPeak * 0.36));
-      ag.addColorStop(1, rgba(skyRgb, 0));
-      ctx.fillStyle = ag;
-      ctx.beginPath();
-      ctx.arc(0, 0, ambRx, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 2. Hollow 3D Rounded Window-Frame Cast Shadow (OUTER \ INNER via evenodd)
-    const isLightningSnap = scene === "storm" && this.lightning > 0.05;
-    const isClearOrHoliday =
-      scene === "clear" ||
-      scene === "sakura" ||
-      scene === "autumn" ||
-      scene === "lunar" ||
-      scene === "midautumn";
-
-    const floorOuterUv = computeFloorOuterUv(metrics.winW, geom.cardRadius + geom.bezelOut);
-
-    const sCtx = this.floorShadowCtx;
-    if (sCtx) {
-      ensureBufferSize(this.floorShadowBuf, floorW * dpr, floorH * dpr);
-      sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      sCtx.globalCompositeOperation = "source-over";
-      sCtx.clearRect(0, 0, floorW, floorH);
-
-      const blurBase = isLightningSnap
-        ? 2.2
-        : scene === "fog"
-          ? 9.0
-          : scene === "snow"
-            ? 8.0
-            : scene === "rain" || scene === "storm"
-              ? 7.5
-              : 2.6 + (1 - sky.noonAmt) * 2.1 + sky.goldenAmt * 1.6 + sky.nightAmt * 1.7;
-
-      const darkShadowAlpha = isLightningSnap
-        ? 0.62
-        : isClearOrHoliday
-          ? lerp(0.36, 0.54, clamp(sky.sunUp + sky.nightAmt * 0.45, 0, 1))
-          : scene === "fog"
-            ? 0.28
-            : 0.34;
-      const lightShadowAlpha = isLightningSnap
-        ? 0.26
-        : isClearOrHoliday
-          ? lerp(0.14, 0.2, sky.sunUp)
-          : scene === "fog"
-            ? 0.1
-            : 0.12;
-      const frameColor: RgbTuple = isDark
-        ? [2, 3, 6]
-        : isLightningSnap
-          ? [34, 48, 86]
-          : [32, 40, 64];
-      const baseAlpha = isDark ? darkShadowAlpha : lightShadowAlpha;
-
-      // Pass 1: Soft far penumbra fading gently with distance
-      sCtx.save();
-      sCtx.filter = `blur(${(blurBase * (isClearOrHoliday ? 1.45 : 1.0)).toFixed(2)}px)`;
-      const farGrad = sCtx.createLinearGradient(
-        0,
-        metrics.floorTop,
-        0,
-        metrics.floorTop + metrics.projH,
-      );
-      farGrad.addColorStop(0, rgba(frameColor, baseAlpha * 0.92));
-      farGrad.addColorStop(0.62, rgba(frameColor, baseAlpha * 0.56));
-      farGrad.addColorStop(1, rgba(frameColor, baseAlpha * 0.14));
-      sCtx.fillStyle = farGrad;
-      sCtx.beginPath();
-      traceProjectedRoundedRect(sCtx, floorOuterUv, metrics, false);
-      traceProjectedRoundedRect(sCtx, FLOOR_INNER_UV, metrics, true);
-      sCtx.fill("evenodd");
-      sCtx.restore();
-
-      // Pass 2: Crisper near-sill contact shadow strictly over top 36% of projH
-      const nearEnd = metrics.floorTop + metrics.projH * 0.36;
-      sCtx.save();
-      sCtx.filter = `blur(${Math.max(1.8, blurBase * 0.58).toFixed(2)}px)`;
-      const nearGrad = sCtx.createLinearGradient(0, metrics.floorTop, 0, nearEnd);
-      nearGrad.addColorStop(0, rgba(frameColor, baseAlpha * 0.96));
-      nearGrad.addColorStop(0.68, rgba(frameColor, baseAlpha * 0.42));
-      nearGrad.addColorStop(1, rgba(frameColor, 0));
-      sCtx.fillStyle = nearGrad;
-      sCtx.beginPath();
-      traceProjectedRoundedRect(sCtx, floorOuterUv, metrics, false);
-      traceProjectedRoundedRect(sCtx, FLOOR_INNER_UV, metrics, true);
-      sCtx.fill("evenodd");
-      sCtx.restore();
-
-      featherBufferBottom(sCtx);
-      ctx.drawImage(this.floorShadowBuf, 0, 0, floorW, floorH);
-    }
-
-    // 3. Transmitted Glass Light Pool & Weather Floor Optics
-    const lCtx = this.floorLightCtx;
-    if (lCtx) {
-      ensureBufferSize(this.floorLightBuf, floorW * dpr, floorH * dpr);
-      lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      lCtx.globalCompositeOperation = "source-over";
-      lCtx.clearRect(0, 0, floorW, floorH);
-
-      if (
-        scene === "clear" ||
-        scene === "sakura" ||
-        scene === "autumn" ||
-        scene === "midautumn" ||
-        scene === "lunar"
-      ) {
-        const poolRgb =
-          scene === "lunar"
-            ? mixRgb(skyRgb, [248, 184, 96], 0.45)
-            : scene === "midautumn"
-              ? mixRgb(skyRgb, [252, 224, 156], 0.42)
-              : skyRgb;
-
-        // Bright warm sunlit (day) or cool silver-indigo moonlit (night) pool strictly inside INNER
-        lCtx.save();
-        lCtx.beginPath();
-        traceProjectedRoundedRect(lCtx, FLOOR_INNER_UV, metrics, false);
-        lCtx.clip();
-
-        const [litX, litY] = projectFloorUV(metrics, clamp(sky.lightX, 0.14, 0.86), 0.18);
-        const [farX, farY] = projectFloorUV(metrics, 1 - clamp(sky.lightX, 0.14, 0.86), 0.96);
-        const dayPeak = isDark ? 0.24 + sky.goldenAmt * 0.08 : 0.35 + sky.goldenAmt * 0.09;
-        const nightPeak = isDark ? 0.15 : 0.14;
-        const peakAlpha = lerp(nightPeak, dayPeak, clamp(sky.sunUp + sky.blueHour * 0.32, 0, 1));
-
-        const lg = lCtx.createLinearGradient(litX, litY, farX, farY);
-        lg.addColorStop(0, rgba(mixRgb(poolRgb, [255, 255, 255], isDark ? 0.18 : 0.22), peakAlpha));
-        lg.addColorStop(0.58, rgba(poolRgb, peakAlpha * 0.62));
-        lg.addColorStop(1, rgba(poolRgb, peakAlpha * 0.18));
-        lCtx.fillStyle = lg;
-        lCtx.fillRect(0, 0, floorW, floorH);
-        lCtx.restore();
-
-        // Whisper-delicate corner sprig shadow (~78-82% of pool stays pure serene unbroken light!)
-        if (scene === "clear" || scene === "sakura" || scene === "autumn") {
-          const spCtx = this.sprigCtx;
-          if (spCtx) {
-            ensureBufferSize(this.sprigBuf, floorW * dpr, floorH * dpr);
-            spCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            spCtx.globalCompositeOperation = "source-over";
-            spCtx.clearRect(0, 0, floorW, floorH);
-
-            const sprigBlur = 1.15 + (1 - sky.noonAmt) * 0.55 + sky.goldenAmt * 0.85;
-            const sway = reducedMotion ? 0 : Math.sin(nowSec * 0.62) * 0.024;
-            const leftWeight = 1 - smoothstep(0.34, 0.52, sky.lightX);
-            const rightWeight = smoothstep(0.36, 0.54, sky.lightX);
-
-            spCtx.save();
-            spCtx.beginPath();
-            traceProjectedRoundedRect(spCtx, FLOOR_INNER_UV, metrics, false);
-            spCtx.clip();
-            spCtx.filter = `blur(${sprigBlur.toFixed(2)}px)`;
-
-            if (rightWeight > 0.02) {
-              this.drawRightCornerSprig(spCtx, metrics, rightWeight, sway);
-            }
-            if (leftWeight > 0.02) {
-              this.drawLeftCornerSprig(spCtx, metrics, leftWeight, sway);
-            }
-            spCtx.restore();
-
-            // Cut sprig from floorLightBuf using destination-out
-            const shadowCut = lerp(0.38, 0.54 + sky.noonAmt * 0.06, clamp(sky.sunUp * 1.35, 0, 1));
-            lCtx.save();
-            lCtx.globalCompositeOperation = "destination-out";
-            lCtx.globalAlpha = shadowCut;
-            lCtx.drawImage(this.sprigBuf, 0, 0, floorW, floorH);
-            lCtx.restore();
-
-            featherBufferBottom(lCtx);
-            ctx.drawImage(this.floorLightBuf, 0, 0, floorW, floorH);
-
-            // In Light Mode, also render subtle matching cool-slate sprig shadow clipped to INNER
-            if (!isDark) {
-              spCtx.save();
-              spCtx.globalCompositeOperation = "source-in";
-              spCtx.fillStyle = `rgba(36, 44, 70, ${lerp(0.105, 0.165, sky.sunUp).toFixed(4)})`;
-              spCtx.fillRect(0, 0, floorW, floorH);
-              spCtx.restore();
-              featherBufferBottom(spCtx);
-              ctx.drawImage(this.sprigBuf, 0, 0, floorW, floorH);
-            }
-          }
-        } else {
-          featherBufferBottom(lCtx);
-          ctx.drawImage(this.floorLightBuf, 0, 0, floorW, floorH);
-        }
-      } else if (scene === "fog") {
-        // Feathered elliptical diffused milky spill tinted by 24h sky
-        const [cx, cy] = projectFloorUV(metrics, 0.5, 0.44);
-        const rx = metrics.winW * 0.52;
-        const ry = Math.max(26, metrics.projH * 0.54);
-        const fogRgb = mixRgb(
-          isDark ? [204, 218, 236] : [162, 182, 208],
-          skyRgb,
-          isDark ? 0.36 : 0.22,
-        );
-        const peak = isDark ? 0.13 : 0.25;
-
-        lCtx.save();
-        lCtx.translate(cx, cy);
-        lCtx.scale(1, ry / rx);
-        const fg = lCtx.createRadialGradient(0, 0, 4, 0, 0, rx);
-        fg.addColorStop(0, rgba(fogRgb, peak));
-        fg.addColorStop(0.58, rgba(fogRgb, peak * 0.4));
-        fg.addColorStop(1, rgba(fogRgb, 0));
-        lCtx.fillStyle = fg;
-        lCtx.beginPath();
-        lCtx.arc(0, 0, rx, 0, Math.PI * 2);
-        lCtx.fill();
-        lCtx.restore();
-
-        featherBufferBottom(lCtx);
-        ctx.drawImage(this.floorLightBuf, 0, 0, floorW, floorH);
-      } else if (scene === "rain" || scene === "storm") {
-        const isStorm = scene === "storm";
-        const flash = isStorm ? this.lightning : 0;
-        const wetPoolRgb =
-          flash > 0.05
-            ? mixRgb(skyRgb, [218, 236, 255], clamp(flash * 0.9, 0, 1))
-            : mixRgb(isDark ? [154, 188, 228] : [126, 162, 208], skyRgb, isDark ? 0.35 : 0.24);
-        const peak = (isDark ? 0.12 : 0.2) + flash * (isDark ? 0.28 : 0.26);
-
-        lCtx.save();
-        lCtx.beginPath();
-        traceProjectedRoundedRect(lCtx, FLOOR_INNER_UV, metrics, false);
-        lCtx.clip();
-
-        const [cx, cy] = projectFloorUV(metrics, 0.5, 0.36);
-        const rg = lCtx.createRadialGradient(cx, cy, 4, cx, cy, metrics.winW * 0.54);
-        rg.addColorStop(0, rgba(wetPoolRgb, peak));
-        rg.addColorStop(0.65, rgba(wetPoolRgb, peak * 0.42));
-        rg.addColorStop(1, rgba(wetPoolRgb, 0));
-        lCtx.fillStyle = rg;
-        lCtx.fillRect(0, 0, floorW, floorH);
-
-        // Refracted raindrop caustic shadow beads projected onto floor for sliding/large drops
-        const cardW = Math.max(1, geom.cardW);
-        const cardH = Math.max(1, geom.cardH);
-        for (const d of this.drops) {
-          if (d.dead || (!d.sliding && d.r < 2.0)) continue;
-          const u = lerp(
-            FLOOR_INNER_UV.u0 + 0.02,
-            FLOOR_INNER_UV.u1 - 0.02,
-            clamp(d.x / cardW, 0, 1),
-          );
-          const v = lerp(
-            FLOOR_INNER_UV.v0 + 0.05,
-            FLOOR_INNER_UV.v1 - 0.05,
-            clamp(d.y / cardH, 0, 1),
-          );
-          const [px, py] = projectFloorUV(metrics, u, v);
-          const pr = clamp(d.r * 1.15, 1.4, 4.6);
-          // Subtle meniscus dark ring + bright refracted caustic core
-          lCtx.fillStyle = isDark ? "rgba(4, 8, 16, 0.24)" : "rgba(38, 56, 86, 0.13)";
-          lCtx.beginPath();
-          lCtx.ellipse(px, py, pr * 1.25, pr * 0.72, 0, 0, Math.PI * 2);
-          lCtx.fill();
-
-          lCtx.fillStyle = rgba(
-            mixRgb(wetPoolRgb, [255, 255, 255], 0.55),
-            (isDark ? 0.28 : 0.32) + flash * 0.32,
-          );
-          lCtx.beginPath();
-          lCtx.ellipse(px, py, pr * 0.62, pr * 0.38, 0, 0, Math.PI * 2);
-          lCtx.fill();
-        }
-        lCtx.restore();
-
-        featherBufferBottom(lCtx);
-        ctx.drawImage(this.floorLightBuf, 0, 0, floorW, floorH);
-      } else if (scene === "snow") {
-        // Feathered elliptical diffused "雪光" (snow-bounce light, kissed faintly dawn-peach/sunset-gold on sun side)
-        const [cx, cy] = projectFloorUV(metrics, 0.5, 0.44);
-        const rx = metrics.winW * 0.54;
-        const ry = Math.max(28, metrics.projH * 0.56);
-        const snowBase: RgbTuple = isDark ? [214, 232, 252] : [156, 192, 234];
-        const sunKiss =
-          sky.goldenAmt > 0.12
-            ? mixRgb(snowBase, skyRgb, clamp(sky.goldenAmt * 0.42, 0, 0.38))
-            : snowBase;
-        const peak = isDark ? 0.18 : 0.26;
-
-        lCtx.save();
-        lCtx.translate(cx, cy);
-        lCtx.scale(1, ry / rx);
-        const sg = lCtx.createRadialGradient(
-          (sky.lightX - 0.5) * rx * 0.45,
-          -ry * 0.1,
-          4,
-          0,
-          0,
-          rx,
-        );
-        sg.addColorStop(0, rgba(sunKiss, peak));
-        sg.addColorStop(0.55, rgba(snowBase, peak * 0.46));
-        sg.addColorStop(1, rgba(snowBase, 0));
-        lCtx.fillStyle = sg;
-        lCtx.beginPath();
-        lCtx.arc(0, 0, rx, 0, Math.PI * 2);
-        lCtx.fill();
-        lCtx.restore();
-
-        featherBufferBottom(lCtx);
-        ctx.drawImage(this.floorLightBuf, 0, 0, floorW, floorH);
-      }
-    }
-
-    // 4. Subtle warm indoor desk-lamp ambience near bottom-left corner awakening at Blue Hour & Night
-    if (sky.lampBase > 0.02) {
-      const focusBoost = isFocused ? 1.28 : 1.0;
-      const lampA = sky.lampBase * focusBoost * (isDark ? 0.13 : 0.095);
-      const lx = metrics.winL + metrics.winW * 0.16;
-      const ly = metrics.floorTop + Math.min(metrics.availH * 0.48, metrics.projH * 0.42);
-      const maxRx = Math.max(40, Math.min(lx - 2, floorW - lx - 2, metrics.winW * 0.32));
-      const maxRy = Math.max(20, Math.min(featherEnd - ly - 2, 54));
-      if (maxRy > 12) {
-        ctx.save();
-        ctx.translate(lx, ly);
-        ctx.scale(1, maxRy / maxRx);
-        const lampGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, maxRx);
-        lampGrad.addColorStop(0, `rgba(255, 198, 132, ${lampA.toFixed(4)})`);
-        lampGrad.addColorStop(0.52, `rgba(255, 178, 102, ${(lampA * 0.36).toFixed(4)})`);
-        lampGrad.addColorStop(1, "rgba(255, 178, 102, 0)");
-        ctx.fillStyle = lampGrad;
-        ctx.beginPath();
-        ctx.arc(0, 0, maxRx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-  }
-
-  private drawRightCornerSprig(
-    ctx: CanvasRenderingContext2D,
-    metrics: FloorProjectionMetrics,
-    weight: number,
-    sway: number,
-  ): void {
-    // Exact spec geometry:
-    // Primary: u0: 0.97, v0: 0.12, uc: 0.87, vc: 0.44, u1: 0.73, v1: 0.78, thick: 1.85
-    const u0 = 0.97;
-    const v0 = 0.12;
-    const uc = 0.87 + sway * 0.12;
-    const vc = 0.44;
-    const u1 = 0.73 + sway * 0.26;
-    const v1 = 0.78;
-
-    ctx.save();
-    ctx.globalAlpha = weight;
-    ctx.strokeStyle = "#000";
-    ctx.fillStyle = "#000";
-
-    drawTaperedProjectedCurve(ctx, metrics, u0, v0, uc, vc, u1, v1, 1.85);
-
-    // 1 secondary fork at t = 0.38 (duC: -0.075, dvC: 0.04, du1: -0.145, dv1: 0.16, thick: 1.2)
-    const [fu0, fv0] = evalQuadUV(u0, v0, uc, vc, u1, v1, 0.38);
-    const fuc = fu0 - 0.075 + sway * 0.1;
-    const fvc = fv0 + 0.04;
-    const fu1 = fu0 - 0.145 + sway * 0.22;
-    const fv1 = fv0 + 0.16;
-    drawTaperedProjectedCurve(ctx, metrics, fu0, fv0, fuc, fvc, fu1, fv1, 1.2);
-
-    // 6 sparse slender leaves (len: 13.5-19.5, w: 3.0-4.1)
-    const mainLeaves: ReadonlyArray<{
-      readonly curve: "main" | "fork";
-      readonly t: number;
-      readonly side: number;
-      readonly len: number;
-      readonly w: number;
-    }> = [
-      { curve: "main", t: 0.24, side: -0.58, len: 16.5, w: 3.5 },
-      { curve: "main", t: 0.54, side: 0.54, len: 19.2, w: 4.0 },
-      { curve: "main", t: 0.76, side: -0.46, len: 15.8, w: 3.3 },
-      { curve: "main", t: 0.96, side: 0.12, len: 14.2, w: 3.1 },
-      { curve: "fork", t: 0.52, side: -0.52, len: 16.8, w: 3.6 },
-      { curve: "fork", t: 0.94, side: 0.18, len: 13.8, w: 3.0 },
-    ];
-
-    for (const lf of mainLeaves) {
-      const [pu, pv] =
-        lf.curve === "main"
-          ? evalQuadUV(u0, v0, uc, vc, u1, v1, lf.t)
-          : evalQuadUV(fu0, fv0, fuc, fvc, fu1, fv1, lf.t);
-      const [tu, tv] =
-        lf.curve === "main"
-          ? evalQuadTangentUV(u0, v0, uc, vc, u1, v1, lf.t)
-          : evalQuadTangentUV(fu0, fv0, fuc, fvc, fu1, fv1, lf.t);
-      const [px, py] = projectFloorUV(metrics, pu, pv);
-      const [px2, py2] = projectFloorUV(metrics, pu + tu * 0.02, pv + tv * 0.02);
-      const baseAngle = Math.atan2(py2 - py, px2 - px);
-      drawSlenderLeaf(ctx, px, py, baseAngle + lf.side + sway, lf.len, lf.w);
-    }
-
-    // Faint distant twig tip: u0: 0.97, v0: 0.54 -> u1: 0.85, v1: 0.84, op: 0.54
-    ctx.globalAlpha = weight * 0.54;
-    const tu0 = 0.97;
-    const tv0 = 0.54;
-    const tuc = 0.92 + sway * 0.08;
-    const tvc = 0.69;
-    const tu1 = 0.85 + sway * 0.16;
-    const tv1 = 0.84;
-    drawTaperedProjectedCurve(ctx, metrics, tu0, tv0, tuc, tvc, tu1, tv1, 1.05);
-
-    for (const tipLeaf of [
-      { t: 0.55, side: -0.5, len: 13.5, w: 3.0 },
-      { t: 0.94, side: 0.16, len: 12.2, w: 2.8 },
-    ]) {
-      const [pu, pv] = evalQuadUV(tu0, tv0, tuc, tvc, tu1, tv1, tipLeaf.t);
-      const [du, dv] = evalQuadTangentUV(tu0, tv0, tuc, tvc, tu1, tv1, tipLeaf.t);
-      const [px, py] = projectFloorUV(metrics, pu, pv);
-      const [px2, py2] = projectFloorUV(metrics, pu + du * 0.02, pv + dv * 0.02);
-      drawSlenderLeaf(
-        ctx,
-        px,
-        py,
-        Math.atan2(py2 - py, px2 - px) + tipLeaf.side + sway * 0.7,
-        tipLeaf.len,
-        tipLeaf.w,
-      );
-    }
-    ctx.restore();
-  }
-
-  private drawLeftCornerSprig(
-    ctx: CanvasRenderingContext2D,
-    metrics: FloorProjectionMetrics,
-    weight: number,
-    sway: number,
-  ): void {
-    // Exact spec geometry:
-    // Primary: u0: 0.03, v0: 0.14, uc: 0.13, vc: 0.45, u1: 0.26, v1: 0.78, thick: 1.75
-    const u0 = 0.03;
-    const v0 = 0.14;
-    const uc = 0.13 + sway * 0.12;
-    const vc = 0.45;
-    const u1 = 0.26 + sway * 0.24;
-    const v1 = 0.78;
-
-    ctx.save();
-    ctx.globalAlpha = weight;
-    ctx.strokeStyle = "#000";
-    ctx.fillStyle = "#000";
-
-    drawTaperedProjectedCurve(ctx, metrics, u0, v0, uc, vc, u1, v1, 1.75);
-
-    // 1 fork at t = 0.40
-    const [fu0, fv0] = evalQuadUV(u0, v0, uc, vc, u1, v1, 0.4);
-    const fuc = fu0 + 0.072 + sway * 0.1;
-    const fvc = fv0 + 0.04;
-    const fu1 = fu0 + 0.14 + sway * 0.2;
-    const fv1 = fv0 + 0.155;
-    drawTaperedProjectedCurve(ctx, metrics, fu0, fv0, fuc, fvc, fu1, fv1, 1.15);
-
-    // 4 sparse slender leaves
-    const leaves: ReadonlyArray<{
-      readonly curve: "main" | "fork";
-      readonly t: number;
-      readonly side: number;
-      readonly len: number;
-      readonly w: number;
-    }> = [
-      { curve: "main", t: 0.28, side: 0.56, len: 16.4, w: 3.5 },
-      { curve: "main", t: 0.64, side: -0.5, len: 18.2, w: 3.8 },
-      { curve: "main", t: 0.96, side: -0.14, len: 14.0, w: 3.1 },
-      { curve: "fork", t: 0.88, side: 0.24, len: 14.8, w: 3.2 },
-    ];
-
-    for (const lf of leaves) {
-      const [pu, pv] =
-        lf.curve === "main"
-          ? evalQuadUV(u0, v0, uc, vc, u1, v1, lf.t)
-          : evalQuadUV(fu0, fv0, fuc, fvc, fu1, fv1, lf.t);
-      const [tu, tv] =
-        lf.curve === "main"
-          ? evalQuadTangentUV(u0, v0, uc, vc, u1, v1, lf.t)
-          : evalQuadTangentUV(fu0, fv0, fuc, fvc, fu1, fv1, lf.t);
-      const [px, py] = projectFloorUV(metrics, pu, pv);
-      const [px2, py2] = projectFloorUV(metrics, pu + tu * 0.02, pv + tv * 0.02);
-      const baseAngle = Math.atan2(py2 - py, px2 - px);
-      drawSlenderLeaf(ctx, px, py, baseAngle + lf.side + sway, lf.len, lf.w);
-    }
-
-    ctx.restore();
   }
 }

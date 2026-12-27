@@ -7,6 +7,11 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { startWeftBootScene } from "./bootScene";
 import { setCometCaretEnabled, startCometCaret } from "./cometCaret";
 import { startComposerAtmosphere } from "./composerAtmosphere";
+import {
+  getComposerAtmosphereConfig,
+  subscribeComposerAtmosphereConfig,
+  syncReadingFontAttribute,
+} from "./composerAtmosphereConfig";
 import { startPromptSuggestionMotion } from "./promptSuggestionMotion";
 import { startSidebarRadar } from "./sidebarRadar";
 
@@ -15,6 +20,7 @@ const pageRoot = typeof document === "undefined" ? null : document.documentEleme
 
 if (pageRoot) {
   pageRoot.dataset.weft = "";
+  syncReadingFontAttribute(getComposerAtmosphereConfig().readingFontStyle);
   const stopBootScene = startWeftBootScene();
   const stopCometCaret = startCometCaret({
     enabled: getClientSettings().animatedCaretEnabled,
@@ -25,8 +31,12 @@ if (pageRoot) {
   const unsubscribeCaretSettings = subscribeClientSettings(() => {
     setCometCaretEnabled(getClientSettings().animatedCaretEnabled);
   });
+  const unsubscribeReadingFont = subscribeComposerAtmosphereConfig(() => {
+    syncReadingFontAttribute(getComposerAtmosphereConfig().readingFontStyle);
+  });
   import.meta.hot?.dispose(() => {
     unsubscribeCaretSettings();
+    unsubscribeReadingFont();
     stopBootScene();
     stopCometCaret();
     stopComposerAtmosphere();

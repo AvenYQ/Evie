@@ -29,7 +29,8 @@ import {
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 import {
-  ComposerGalaxyEffortButton,
+  ComposerGalaxyEffortBadge,
+  ComposerGalaxyEffortInline,
   hasComposerGalaxyEffort,
 } from "../../weft/ComposerGalaxyEffort";
 
@@ -225,12 +226,24 @@ export function ComposerControlsBar(props: {
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
       )}
-      triggerSuffix={effort.suffix}
+      triggerSuffix={
+        showGalaxyEffort || effort.suffix ? (
+          <>
+            {showGalaxyEffort ? <ComposerGalaxyEffortBadge traits={traitsInput} /> : null}
+            {effort.suffix}
+          </>
+        ) : null
+      }
       triggerDetail={effort.detail}
       triggerShortcuts={
         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
-      effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      effortColumn={
+        <ComposerEffortColumn
+          traits={traitsInput}
+          effortSlot={showGalaxyEffort ? <ComposerGalaxyEffortInline traits={traitsInput} /> : null}
+        />
+      }
       footer={
         <ComposerPickerFooter
           traits={traitsInput}
@@ -273,13 +286,6 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
-      {showGalaxyEffort ? (
-        <ComposerGalaxyEffortButton
-          traits={traitsInput}
-          size={controlSize}
-          disabled={providerCatalogPending || isSendBusy}
-        />
-      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {

@@ -51,8 +51,14 @@ type SidebarContextProps = {
   onCollapse: (listener: () => void) => () => void;
 };
 
+type SidebarDragWidthSession = {
+  resolve: (pointerWidth: number) => number;
+  end: (committed: boolean) => void;
+};
+
 type SidebarResizableOptions = {
   collapseOnResize?: boolean;
+  dragWidth?: (wrapper: HTMLElement) => SidebarDragWidthSession;
   maxWidth?: number;
   minWidth?: number;
   onResize?: (width: number) => void;
@@ -69,6 +75,7 @@ type SidebarResizableOptions = {
 
 type SidebarResolvedResizableOptions = {
   collapseOnResize: boolean;
+  dragWidth?: (wrapper: HTMLElement) => SidebarDragWidthSession;
   maxWidth: number;
   minWidth: number;
   onResize?: (width: number) => void;
@@ -296,6 +303,7 @@ function resolveSidebarResizable({
     maxWidth: options.maxWidth ?? Number.POSITIVE_INFINITY,
     minWidth: options.minWidth ?? SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH,
     storageKey: options.storageKey ?? null,
+    ...(options.dragWidth ? { dragWidth: options.dragWidth } : {}),
     ...(options.onResize ? { onResize: options.onResize } : {}),
     ...(options.shouldAcceptWidth ? { shouldAcceptWidth: options.shouldAcceptWidth } : {}),
   };
@@ -618,6 +626,8 @@ function SidebarRail({
 
     const side = sidebarInstance?.side ?? "left";
     const canCollapse = open && side === "left" && options.collapseOnResize;
+    const customDrag = options.dragWidth?.(wrapper) ?? null;
+    let customDragEnded = false;
     let collapsePending = false;
     if (canCollapse) wrapper.dataset.sidebarDragState = "expanded";
     let width = clampSidebarWidth(sidebarContainer.getBoundingClientRect().width, options);
@@ -654,27 +664,38 @@ function SidebarRail({
           collapsePending = shouldCollapse;
           wrapper.dataset.sidebarDragState = collapsePending ? "collapsed" : "expanded";
         }
+        const resolvedNextWidth = customDrag
+          ? clampSidebarWidth(customDrag.resolve(rawWidth), options)
+          : nextWidth;
         const accepted =
           options.shouldAcceptWidth?.({
             currentWidth: width,
-            nextWidth,
+            nextWidth: resolvedNextWidth,
             rail,
             side,
             sidebarRoot,
             wrapper,
           }) ?? true;
         if (accepted) {
-          width = nextWidth;
+          width = resolvedNextWidth;
         }
         setTargetWidth(width);
         return width;
       },
       finish(finalWidth, moved) {
         suppressClickRef.current = moved;
-        commitSidebarWidth(wrapper, options, finalWidth);
+        if (customDrag && !customDragEnded) {
+          customDragEnded = true;
+          customDrag.end(moved);
+        }
+        commitSidebarWidth(wrapper, options, customDrag ? width : finalWidth);
         if (moved && collapsePending) setOpen(false);
       },
       cleanup() {
+        if (customDrag && !customDragEnded) {
+          customDragEnded = true;
+          customDrag.end(false);
+        }
         if (canCollapse) {
           delete wrapper.dataset.sidebarDragState;
           sidebarContainer.style.removeProperty("left");

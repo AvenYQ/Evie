@@ -1162,15 +1162,29 @@ html.dark [data-testid="composer-galaxy-effort-trigger"][data-galaxy-peak="true"
   overflow: visible !important;
 }
 
-[data-testid="composer-galaxy-effort-card"] {
+[data-testid="composer-galaxy-effort-card"]:not([data-galaxy-embedded="true"]) {
   border-radius: 9px;
   box-shadow: 0 18px 44px -16px rgb(0 0 0 / 58%);
 }
 
-html.dark [data-testid="composer-galaxy-effort-card"] {
+html.dark [data-testid="composer-galaxy-effort-card"]:not([data-galaxy-embedded="true"]) {
   border-color: #262626;
   background-color: #171717;
   box-shadow: 0 22px 48px -12px rgb(0 0 0 / 82%);
+}
+
+[data-model-picker-effort]:has([data-evie-galaxy-inline="true"]) {
+  width: 15.75rem;
+  overflow: visible;
+}
+
+[data-model-picker-effort]:has([data-evie-galaxy-inline="true"]) > div:last-child {
+  overflow: visible;
+}
+
+[data-slot="popover-popup"]:has([data-evie-galaxy-inline="true"]),
+[data-slot="popover-popup"]:has([data-evie-galaxy-inline="true"]) [data-slot="popover-viewport"] {
+  overflow: visible;
 }
 
 [data-evie-galaxy-title] {
@@ -1310,4 +1324,40 @@ html.dark [data-weft-composer-quota="true"] {
 /* Hide the footer divider when inline resting controls take over (footer slot is empty). */
 [data-chat-composer-footer-controls="true"]:empty + [data-composer-footer-divider="true"] {
   display: none;
+}
+
+/* ==========================================================================
+   Evie Reading Typography Presets (Scheme A Workbench & Scheme B Editorial)
+   ========================================================================== */
+
+html[data-weft] {
+  font-feature-settings:
+    "cv02" 1,
+    "cv03" 1,
+    "cv04" 1,
+    "cv11" 1;
+}
+
+html[data-weft] :is(code, pre, kbd, .font-mono) {
+  font-feature-settings: normal;
+}
+
+html[data-weft][data-evie-reading-font="editorial"] .chat-markdown[data-chat-prose] {
+  font-family: "New York", ui-serif, Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  font-size: 0.96875rem;
+  line-height: 1.74;
+  letter-spacing: 0;
+  font-weight: 400;
+  font-feature-settings: normal;
+}
+
+html[data-weft][data-evie-reading-font="editorial"]
+  .chat-markdown[data-chat-prose]
+  :is(code, pre, kbd) {
+  font-family: var(--font-mono);
+}
+
+html[data-weft][data-evie-reading-font="editorial"] [data-evie-greeting-headline="true"] {
+  font-family: "New York", ui-serif, Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  letter-spacing: -0.01em;
 }

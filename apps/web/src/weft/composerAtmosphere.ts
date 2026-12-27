@@ -14,7 +14,7 @@ import {
   type EffectiveAtmosphereState,
 } from "./composerWeatherService";
 import { appliedThemeId, EVIE_CRAFT_THEME_ID } from "./evieThemes";
-import { evaluateSky, getLocalClockHour } from "./solarSky";
+import type { SkyEvaluation } from "./solarSky";
 import {
   observeWeftThemeChanges,
   resolveThemeColorRgb,
@@ -31,12 +31,33 @@ import {
   type WindowPaneGeometry,
 } from "./windowPaneRenderer";
 
+const NEUTRAL_WEATHER_SKY: SkyEvaluation = {
+  hour: 12,
+  uDay: 0.5,
+  uMoon: 0,
+  sunElev: 0,
+  sunUp: 0,
+  blueHour: 0,
+  nightAmt: 0,
+  starVis: 0,
+  sunX: 0.5,
+  moonX: 0.5,
+  moonElev: 0,
+  lightX: 0.5,
+  activeAz: 0,
+  activeElev: 1,
+  floorShear: 0,
+  floorReach: 0,
+  goldenAmt: 0,
+  noonAmt: 1,
+  lampBase: 0,
+  rgbLight: [168, 194, 224],
+  rgbDark: [188, 212, 240],
+};
+
 const SURFACE_SELECTOR = '[data-chat-composer-main-surface="true"]';
 const STACK_SELECTOR = '[data-chat-composer-stack="true"]';
-const SHELL_SELECTOR = '[data-slot="composer-shell"]';
 const HOST_SELECTOR = '[data-slot="composer-host"]';
-const OVERLAY_SELECTOR = '[data-chat-composer-overlay="true"]';
-const CANVAS_SELECTOR = "[data-chat-canvas]";
 const RUNNING_ACTION_SELECTOR =
   'button[data-composer-action="stop"], button[data-composer-action="steer"], button[data-composer-action="queue"]';
 const APPROVAL_SELECTOR =
@@ -48,7 +69,6 @@ const AMBIENT_FRAME_MS = 1000 / 30;
 const ACTIVE_FRAME_MS = 1000 / 60;
 const COMPLETION_BLOOM_DURATION_S = 1.38;
 const WEATHER_REFRESH_INTERVAL_MS = 35 * 60 * 1000;
-const CLOCK_REFRESH_INTERVAL_MS = 30 * 1000;
 
 const PALETTE_STOPS: Readonly<Record<Exclude<ComposerGlowPalette, "theme">, readonly Rgb[]>> = {
   gemini: [
@@ -166,13 +186,11 @@ class ComposerAtmosphereInstance {
   private readonly glassBackCanvas: HTMLCanvasElement;
   private readonly glassMidCanvas: HTMLCanvasElement;
   private readonly bezelCanvas: HTMLCanvasElement;
-  private readonly floorCanvas: HTMLCanvasElement;
 
   private readonly oCtx: CanvasRenderingContext2D | null;
   private readonly gbCtx: CanvasRenderingContext2D | null;
   private readonly gmCtx: CanvasRenderingContext2D | null;
   private readonly bCtx: CanvasRenderingContext2D | null;
-  private readonly fCtx: CanvasRenderingContext2D | null;
 
   private readonly renderer = new WindowPaneRenderer();
   private readonly unobserveSurface: () => void;
@@ -180,10 +198,8 @@ class ComposerAtmosphereInstance {
 
   private roofHost: HTMLElement;
   private innerHost: HTMLElement;
-  private floorHost: HTMLElement | null = null;
   private form: HTMLFormElement | null = null;
   private unobserveRoof: (() => void) | null = null;
-  private unobserveFloorHost: (() => void) | null = null;
 
   private geom: WindowPaneGeometry = {
     dpr: 1,
@@ -254,17 +270,10 @@ class ComposerAtmosphereInstance {
     this.bezelCanvas.dataset.weftAtmoInner = "true";
     this.bezelCanvas.setAttribute("aria-hidden", "true");
 
-    // Plane 3: Indoor floor / desk projection behind composer bezel
-    this.floorCanvas = document.createElement("canvas");
-    this.floorCanvas.className = "weft-atmo-floor-canvas";
-    this.floorCanvas.dataset.weftAtmoFloor = "true";
-    this.floorCanvas.setAttribute("aria-hidden", "true");
-
     this.oCtx = this.outerCanvas.getContext("2d");
     this.gbCtx = this.glassBackCanvas.getContext("2d");
     this.gmCtx = this.glassMidCanvas.getContext("2d");
     this.bCtx = this.bezelCanvas.getContext("2d");
-    this.fCtx = this.floorCanvas.getContext("2d");
 
     this.syncThemeAndState();
     this.syncHosts();
@@ -293,26 +302,21 @@ class ComposerAtmosphereInstance {
       node === this.glassBackCanvas ||
       node === this.glassMidCanvas ||
       node === this.bezelCanvas ||
-      node === this.floorCanvas ||
       this.outerCanvas.contains(node) ||
       this.glassBackCanvas.contains(node) ||
       this.glassMidCanvas.contains(node) ||
-      this.bezelCanvas.contains(node) ||
-      this.floorCanvas.contains(node)
+      this.bezelCanvas.contains(node)
     );
   }
 
   syncExternalState(config: ComposerAtmosphereConfig, atmosphere: EffectiveAtmosphereState): void {
     const prevScene = this.atmosphere.scene;
-    const prevTime = this.config.timeOverrideHour;
     this.config = config;
     this.atmosphere = atmosphere;
     this.syncThemeAndState();
     this.syncDimensions();
     if (prevScene !== atmosphere.scene) {
       this.renderer.resetForScene(atmosphere.scene, this.geom, atmosphere.windSpeedKmh);
-    } else if (prevTime !== config.timeOverrideHour) {
-      this.renderer.invalidatePlates();
     }
     this.syncLoopAndRepaint();
   }
@@ -329,18 +333,6 @@ class ComposerAtmosphereInstance {
     this.renderer.invalidatePlates();
     this.syncDimensions();
     this.syncLoopAndRepaint();
-  }
-
-  syncClock(): void {
-    if (this.disposed || document.hidden) return;
-    if (this.config.timeOverrideHour !== null) return;
-    this.paintOnce();
-  }
-
-  private resolveActiveHour(): number {
-    return this.config.timeOverrideHour !== null
-      ? this.config.timeOverrideHour
-      : getLocalClockHour(new Date());
   }
 
   private syncThemeAndState(): void {
@@ -400,21 +392,10 @@ class ComposerAtmosphereInstance {
     };
 
     this.surface.dataset.weftAtmosphereScene = this.atmosphere.scene;
-    this.surface.dataset.weftAtmosphereHour = this.resolveActiveHour().toFixed(2);
     const glowActive = this.isGlowTargetActive();
     this.surface.dataset.weftGlowActive = glowActive ? "true" : "false";
     this.surface.dataset.weftGlowState = this.resolveGlowStateLabel();
     this.surface.dataset.weftGlowPalette = this.config.glowPalette;
-    this.syncFloorActiveAttribute();
-  }
-
-  private syncFloorActiveAttribute(): void {
-    if (!this.floorHost) return;
-    if (this.atmosphere.scene !== "none") {
-      this.floorHost.dataset.weftFloorActive = "true";
-    } else {
-      delete this.floorHost.dataset.weftFloorActive;
-    }
   }
 
   private resolveGlowStateLabel(): "working" | "approval" | "completing" | "idle" {
@@ -489,30 +470,6 @@ class ComposerAtmosphereInstance {
             })
           : null;
     }
-
-    const nextFloorHost =
-      this.surface.closest<HTMLElement>(SHELL_SELECTOR) ?? nextHost.parentElement ?? nextHost;
-
-    if (nextFloorHost !== this.floorHost || this.floorCanvas.parentElement !== nextFloorHost) {
-      if (this.floorHost && this.floorHost !== nextFloorHost) {
-        delete this.floorHost.dataset.weftFloorActive;
-      }
-      this.unobserveFloorHost?.();
-      this.floorHost = nextFloorHost;
-      if (window.getComputedStyle(nextFloorHost).position === "static") {
-        nextFloorHost.style.position = "relative";
-      }
-      // Insert as first child at z-index: -1 inside composer-shell's isolated stacking context
-      nextFloorHost.insertBefore(this.floorCanvas, nextFloorHost.firstChild);
-      this.unobserveFloorHost =
-        nextFloorHost !== this.surface && nextFloorHost !== nextHost
-          ? observeResize(nextFloorHost, () => {
-              this.syncDimensions();
-              this.paintOnce();
-            })
-          : null;
-    }
-    this.syncFloorActiveAttribute();
   }
 
   private resolveBezelOut(): { readonly bezelOut: number; readonly host: HTMLElement | null } {
@@ -608,69 +565,6 @@ class ComposerAtmosphereInstance {
       this.bezelCanvas.height = targetBezelPxH;
     }
 
-    // Measure Plane 3 floor projection canvas relative to floorHost & visible viewport bounds
-    let floorW = Math.max(0, cardW + bezelOut * 2);
-    let floorH = 140;
-    let floorWinL = 0;
-    let floorWinW = Math.max(0, cardW + bezelOut * 2);
-    const floorWinBot = 24;
-    let floorContainerBottom = 132;
-
-    if (this.floorHost && cardW > 0 && cardH > 0) {
-      const roofRect = this.roofHost.getBoundingClientRect();
-      const hostRect = this.floorHost.getBoundingClientRect();
-      const overlayRect = this.surface
-        .closest<HTMLElement>(OVERLAY_SELECTOR)
-        ?.getBoundingClientRect();
-      const canvasRect = this.surface
-        .closest<HTMLElement>(CANVAS_SELECTOR)
-        ?.getBoundingClientRect();
-
-      let containerLeft = 0;
-      let containerRight = window.innerWidth || 1280;
-      let containerBottom = window.innerHeight || 800;
-
-      if (overlayRect && overlayRect.width > 0 && overlayRect.height > 0) {
-        containerLeft = Math.max(containerLeft, overlayRect.left);
-        containerRight = Math.min(containerRight, overlayRect.right);
-        containerBottom = Math.min(containerBottom, overlayRect.bottom);
-      }
-      if (canvasRect && canvasRect.width > 0 && canvasRect.height > 0) {
-        containerLeft = Math.max(containerLeft, canvasRect.left);
-        containerRight = Math.min(containerRight, canvasRect.right);
-        containerBottom = Math.min(containerBottom, canvasRect.bottom);
-      }
-
-      const winLeftAbs = roofRect.left - bezelOut;
-      const winRightAbs = roofRect.right + bezelOut;
-      const winBottomAbs = roofRect.bottom + bezelOut;
-      const relLeft = winLeftAbs - hostRect.left;
-      const relBot = winBottomAbs - hostRect.top;
-
-      const padLeft = Math.max(0, Math.min(168, Math.floor(winLeftAbs - containerLeft)));
-      const padRight = Math.max(0, Math.min(168, Math.floor(containerRight - winRightAbs)));
-      // Clamp strictly inside containerBottom so the floor canvas never pushes an ancestor into vertical overflow.
-      const spaceBelowWindow = Math.max(0, Math.floor(containerBottom - winBottomAbs));
-
-      floorWinW = Math.max(0, Math.round(roofRect.width + bezelOut * 2));
-      floorWinL = padLeft;
-      floorW = Math.max(1, Math.round(floorWinW + padLeft + padRight));
-      floorH = Math.max(floorWinBot, Math.min(180, floorWinBot + spaceBelowWindow));
-      floorContainerBottom = floorH;
-
-      this.floorCanvas.style.left = `${Math.round(relLeft - padLeft)}px`;
-      this.floorCanvas.style.top = `${Math.round(relBot - floorWinBot)}px`;
-      this.floorCanvas.style.width = `${floorW}px`;
-      this.floorCanvas.style.height = `${floorH}px`;
-    }
-
-    const targetFloorPxW = Math.max(1, Math.round(floorW * dpr));
-    const targetFloorPxH = Math.max(1, Math.round(floorH * dpr));
-    if (this.floorCanvas.width !== targetFloorPxW || this.floorCanvas.height !== targetFloorPxH) {
-      this.floorCanvas.width = targetFloorPxW;
-      this.floorCanvas.height = targetFloorPxH;
-    }
-
     const topSafe = 0;
     this.geom = {
       ...this.geom,
@@ -682,12 +576,12 @@ class ComposerAtmosphereInstance {
       cardRadius,
       bezelOut,
       topSafe,
-      floorW,
-      floorH,
-      floorWinL,
-      floorWinW,
-      floorWinBot,
-      floorContainerBottom,
+      floorW: 0,
+      floorH: 0,
+      floorWinL: 0,
+      floorWinW: 0,
+      floorWinBot: 0,
+      floorContainerBottom: 0,
     };
   }
 
@@ -700,7 +594,7 @@ class ComposerAtmosphereInstance {
       return this.glowOpacity !== targetWorking || this.approvalOpacity !== targetApproval;
     }
     if (glowRunning) return true;
-    return this.atmosphere.scene !== "none";
+    return this.atmosphere.scene !== "none" && this.atmosphere.scene !== "clear";
   }
 
   private syncLoopAndRepaint(): void {
@@ -740,13 +634,9 @@ class ComposerAtmosphereInstance {
   };
 
   private renderAllPlanes(nowSec: number, dt: number): void {
-    const activeHour = this.resolveActiveHour();
-    const sky = evaluateSky(activeHour);
-    this.surface.dataset.weftAtmosphereHour = activeHour.toFixed(2);
-
     const frame: WindowPaneFrameInput = {
       scene: this.atmosphere.scene,
-      sky,
+      sky: NEUTRAL_WEATHER_SKY,
       geom: this.geom,
       windSpeedKmh: this.atmosphere.windSpeedKmh,
       isFocused: this.isFocused,
@@ -755,26 +645,21 @@ class ComposerAtmosphereInstance {
       dt,
     };
 
-    // Advance unified 3-plane simulation
+    // Advance unified weather simulation
     this.renderer.stepSimulation(frame);
 
-    // Plane 1: Exterior Sky
+    // Plane 1: Exterior Weather
     if (this.oCtx) {
       this.renderer.renderOuterSky(this.oCtx, frame);
     }
 
-    // Plane 2B: Transparent Glass Surface (back plate + live mid optics)
+    // Plane 2B: Transparent Glass Surface (droplets, frost, mist — strictly below editor/toolbar)
     if (this.gbCtx && this.gmCtx) {
       this.renderer.renderGlassLayers(this.gbCtx, this.gmCtx, frame);
     }
 
     // Plane 2A: Solid Window Frame Bezel Ring + Evie Working/Approval/Bloom/Horizon Glow
     this.renderBezelAndGlow(frame);
-
-    // Plane 3: Indoor Floor / Desk Projection
-    if (this.fCtx) {
-      this.renderer.renderFloor(this.fCtx, frame);
-    }
   }
 
   private renderBezelAndGlow(frame: WindowPaneFrameInput): void {
@@ -1170,22 +1055,14 @@ class ComposerAtmosphereInstance {
 
     this.unobserveSurface();
     this.unobserveRoof?.();
-    this.unobserveFloorHost?.();
     this.unwatchReduced();
 
     this.outerCanvas.remove();
     this.glassBackCanvas.remove();
     this.glassMidCanvas.remove();
     this.bezelCanvas.remove();
-    this.floorCanvas.remove();
-
-    if (this.floorHost) {
-      delete this.floorHost.dataset.weftFloorActive;
-      this.floorHost = null;
-    }
 
     delete this.surface.dataset.weftAtmosphereScene;
-    delete this.surface.dataset.weftAtmosphereHour;
     delete this.surface.dataset.weftGlowActive;
     delete this.surface.dataset.weftGlowState;
     delete this.surface.dataset.weftGlowPalette;
@@ -1314,18 +1191,10 @@ export function startComposerAtmosphere(root: ParentNode = document): () => void
     }
   }, WEATHER_REFRESH_INTERVAL_MS);
 
-  const clockTimer = window.setInterval(() => {
-    if (disposed || document.hidden) return;
-    for (const instance of instances.values()) {
-      instance.syncClock();
-    }
-  }, CLOCK_REFRESH_INTERVAL_MS);
-
   return () => {
     disposed = true;
     if (reconcileRaf !== null) window.cancelAnimationFrame(reconcileRaf);
     window.clearInterval(weatherTimer);
-    window.clearInterval(clockTimer);
     domObserver?.disconnect();
     unobserveTheme();
     unsubscribeConfig();

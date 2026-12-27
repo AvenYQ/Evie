@@ -198,7 +198,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
     display: none;
   }
 
-  & > button,
+  & > button:first-child,
   & > div:first-child,
   & > [data-sidebar-section-label] {
     height: 32px;
@@ -217,7 +217,7 @@ html.dark[data-theme-id] [data-app-sidebar] {
     align-items: center;
   }
 
-  & > button:hover {
+  & > button:first-child:hover {
     background: var(--sidebar-row-hover);
   }
 }

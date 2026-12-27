@@ -343,7 +343,8 @@ describe("Evie Grok-Bot sidebar section", () => {
     );
 
     await expect.element(screen.getByTestId("sidebar-bots-compact-rail")).toBeVisible();
-    await expect.element(screen.getByTestId("compact-rail-expand")).toBeVisible();
+    // Sidebar expand/collapse lives exclusively in the bottom footer (no duplicate top expand button).
+    expect(screen.container.querySelector('[data-testid="compact-rail-expand"]')).toBeNull();
     await expect.element(screen.getByTestId("compact-bot-pinned-item")).toBeVisible();
     await expect.element(screen.getByTestId("compact-bot-item")).toBeVisible();
 
@@ -971,7 +972,8 @@ describe("Evie Grok-Bot sidebar section", () => {
     const showMoreBtn = screen.getByTestId("sidebar-bots-show-more");
     await expect.element(showMoreBtn).toBeVisible();
 
-    // 2. Expanding reveals all 8 vertical bots inside the bounded scroll pane without unbounded growth.
+    // 2. Expanding reveals all 8 vertical bots inside the bounded scroll pane while keeping
+    // the collapse/show-more toggle outside the scroll pane so it is never clipped.
     await act(() => {
       (showMoreBtn.element() as HTMLButtonElement).click();
     });
@@ -981,8 +983,16 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(expandedRows).toHaveLength(8);
 
     const scrollPane = screen.getByTestId("sidebar-bots-scroll-pane").element() as HTMLElement;
+    expect(scrollPane.contains(showMoreBtn.element())).toBe(false);
     expect(scrollPane.style.maxHeight).toBe("224px");
     expect(scrollPane.getBoundingClientRect().height).toBeLessThanOrEqual(226);
+
+    // Header `+` button sits inside SidebarRowTrail (matching device group headers) with an uncrushed 24x24 box.
+    const plusBtn = screen.getByTestId("sidebar-bots-new-button").element() as HTMLElement;
+    expect(plusBtn.closest("[data-sidebar-row-trail]")).not.toBeNull();
+    const plusRect = plusBtn.getBoundingClientRect();
+    expect(plusRect.width).toBeGreaterThanOrEqual(20);
+    expect(plusRect.height).toBeGreaterThanOrEqual(20);
 
     // 3. Resizer handle adjusts maxHeight via keyboard and double-click resets back to default 224px.
     const resizer = screen.getByTestId("sidebar-bots-resizer").element() as HTMLElement;

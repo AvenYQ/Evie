@@ -340,6 +340,7 @@ function GalaxyBrainEffortCard({
   recommendedIndex,
   locked,
   lockedNote,
+  embedded = false,
   onSelectIndex,
 }: {
   readonly descriptorLabel: string;
@@ -348,6 +349,7 @@ function GalaxyBrainEffortCard({
   readonly recommendedIndex: number;
   readonly locked: boolean;
   readonly lockedNote: string | null;
+  readonly embedded?: boolean;
   readonly onSelectIndex: (index: number) => void;
 }) {
   const gt = useGT();
@@ -747,15 +749,27 @@ function GalaxyBrainEffortCard({
       : buildLabelGlyphs(labelTransition.currentLabel, labelTransition.seq);
 
   return (
-    <div ref={cardWrapRef} className="will-change-transform">
+    <div
+      ref={cardWrapRef}
+      data-evie-galaxy-inline={embedded ? "true" : undefined}
+      className="will-change-transform"
+    >
       <div
         data-testid="composer-galaxy-effort-card"
         data-galaxy-peak={isPeak ? "true" : "false"}
-        className="relative flex h-[134px] w-[236px] select-none flex-col border border-border bg-popover px-3.25 py-2.75 text-popover-foreground"
+        data-galaxy-embedded={embedded ? "true" : undefined}
+        className={cn(
+          "relative flex select-none flex-col text-popover-foreground",
+          embedded
+            ? "w-full px-1.5 pt-1 pb-2"
+            : "h-[134px] w-[236px] border border-border bg-popover px-3.25 py-2.75",
+        )}
       >
         <div className="flex h-5 items-center justify-between">
           <div data-evie-galaxy-title="" className="flex items-center gap-1.5 leading-4">
-            <span className="font-normal text-muted-foreground">{descriptorLabel}</span>
+            {!embedded ? (
+              <span className="font-normal text-muted-foreground">{descriptorLabel}</span>
+            ) : null}
             <span className="relative inline-flex h-4 min-w-[72px] items-center">
               {labelTransition.prevLabel !== null ? (
                 <span
@@ -834,6 +848,7 @@ function GalaxyBrainEffortCard({
           aria-valuenow={activeIndex}
           aria-valuetext={currentChoice.label}
           aria-disabled={locked || undefined}
+          data-effort-row={embedded ? true : undefined}
           data-testid="composer-galaxy-effort-slider"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
@@ -873,8 +888,134 @@ function GalaxyBrainEffortCard({
             {gt`Recommended`}
           </span>
         </div>
+        {embedded && (lockedNote ?? currentChoice.description) ? (
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground/85">
+            {lockedNote ?? currentChoice.description}
+          </p>
+        ) : null}
       </div>
     </div>
+  );
+}
+
+function useGalaxyEffortState(traitsInput: TraitsSelectionInput) {
+  const traits = useTraitsSelection(traitsInput);
+  const descriptor = traits.modelIsUnavailable
+    ? null
+    : findReasoningSelect(traits.selectDescriptors);
+
+  if (!descriptor) return null;
+
+  const choices = selectableProviderOptionChoices(descriptor);
+  if (choices.length < 2) return null;
+
+  const currentValue = traits.selectValue(descriptor);
+  const rawIndex = choices.findIndex((option) => option.id === currentValue);
+  const defaultIndex = choices.findIndex((option) => option.isDefault);
+  const activeIndex = rawIndex >= 0 ? rawIndex : defaultIndex >= 0 ? defaultIndex : 0;
+  const recommendedIndex = defaultIndex >= 0 ? defaultIndex : Math.min(1, choices.length - 1);
+  const currentChoice = choices[activeIndex] ?? choices[0]!;
+  const isPeak = activeIndex === choices.length - 1;
+  const locked =
+    descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+
+  return {
+    traits,
+    descriptor,
+    choices,
+    currentValue,
+    activeIndex,
+    recommendedIndex,
+    currentChoice,
+    isPeak,
+    locked,
+  };
+}
+
+/**
+ * Inline brain + level indicator rendered inside the unified model picker trigger,
+ * so model selection and reasoning effort share one seamless entry point.
+ */
+export function ComposerGalaxyEffortBadge({
+  traits: traitsInput,
+}: {
+  readonly traits: TraitsSelectionInput | null;
+}) {
+  if (!traitsInput) return null;
+  return <ComposerGalaxyEffortBadgeInner traits={traitsInput} />;
+}
+
+function ComposerGalaxyEffortBadgeInner({
+  traits: traitsInput,
+}: {
+  readonly traits: TraitsSelectionInput;
+}) {
+  const state = useGalaxyEffortState(traitsInput);
+  if (!state) return null;
+
+  return (
+    <span
+      data-testid="composer-galaxy-effort-trigger"
+      data-galaxy-peak={state.isPeak ? "true" : "false"}
+      className={cn(
+        "ms-1 inline-flex shrink-0 items-center gap-1 border-s border-border/65 ps-2 transition-colors",
+        !state.isPeak &&
+          "text-muted-foreground group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
+      )}
+    >
+      <TriggerBrainIcon isPeak={state.isPeak} />
+      <span data-composer-control-label className="max-w-20 truncate">
+        {state.locked ? ULTRATHINK_PROMPT_LABEL : state.currentChoice.label}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Embedded Galaxy Brain draggable effort slider rendered directly inside the unified
+ * model picker popover's right column in place of the plain-text level list.
+ */
+export function ComposerGalaxyEffortInline({
+  traits: traitsInput,
+}: {
+  readonly traits: TraitsSelectionInput | null;
+}) {
+  const messages = useMessages();
+  if (!traitsInput) return null;
+  return (
+    <ComposerGalaxyEffortInlineInner
+      traits={traitsInput}
+      lockedNote={messages(ULTRATHINK_IN_BODY_NOTE)}
+    />
+  );
+}
+
+function ComposerGalaxyEffortInlineInner({
+  traits: traitsInput,
+  lockedNote,
+}: {
+  readonly traits: TraitsSelectionInput;
+  readonly lockedNote: string;
+}) {
+  const state = useGalaxyEffortState(traitsInput);
+  if (!state) return null;
+
+  return (
+    <GalaxyBrainEffortCard
+      descriptorLabel={state.descriptor.label}
+      choices={state.choices}
+      activeIndex={state.activeIndex}
+      recommendedIndex={state.recommendedIndex}
+      locked={state.locked}
+      lockedNote={state.locked ? lockedNote : null}
+      embedded
+      onSelectIndex={(index) => {
+        const target = state.choices[index];
+        if (target && target.id !== state.currentValue) {
+          state.traits.changeSelect(state.descriptor, target.id);
+        }
+      }}
+    />
   );
 }
 

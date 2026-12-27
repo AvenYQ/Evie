@@ -8,8 +8,8 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon, ListTreeIcon, MessageSquareDashedIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import { FolderIcon, FolderPlusIcon, ListTreeIcon, MessageSquareDashedIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -55,9 +55,9 @@ import {
 } from "../ui/combobox";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { InlineButton } from "../ui/button";
+import { ComposerContextLabel } from "../ComposerContextLabel";
+import { ComposerControl } from "./ComposerControl";
 import { DraftProjectName } from "./DraftProjectName";
-import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
 import { EvieEmptyGreeting } from "~/weft/EvieEmptyGreeting";
@@ -148,7 +148,6 @@ export function DraftHeroHeadline({
           ),
         ) ?? null);
   const activeProjectKey = activeProjectGroup?.projectKey ?? "";
-  const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = pickableGroups.some((group) =>
     group.memberProjects.some(isPickableProjectMember),
   );
@@ -231,39 +230,18 @@ export function DraftHeroHeadline({
       onOpenAddProject={openAddProject}
     />
   ) : (
-    <button
-      type="button"
+    <ComposerControl
+      size="xs"
       onClick={openAddProject}
-      className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/35 border-b border-dotted text-muted-foreground/60 transition-colors hover:border-muted-foreground/60 hover:text-muted-foreground/80 focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      data-composer-context-control
+      className="pointer-events-auto min-w-0 max-w-full"
     >
-      <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
-    </button>
+      <FolderPlusIcon aria-hidden="true" className="size-3 shrink-0" />
+      <ComposerContextLabel>
+        <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
+      </ComposerContextLabel>
+    </ComposerControl>
   );
-
-  const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
-  const orStartWithoutProject =
-    scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <InlineButton
-              tone="muted"
-              className="pointer-events-auto"
-              onClick={() =>
-                void startScratch().then((started) => {
-                  if (started) {
-                    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
-                  }
-                })
-              }
-            />
-          }
-        >
-          <T>or start without a project</T>
-        </TooltipTrigger>
-        {noProjectShortcut ? <TooltipPopup side="bottom">{noProjectShortcut}</TooltipPopup> : null}
-      </Tooltip>
-    ) : null;
 
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(
@@ -277,52 +255,29 @@ export function DraftHeroHeadline({
     );
   }
 
+  const projectControl =
+    projectSlot === null ? (
+      <div className="mt-2 flex max-w-full flex-wrap items-center justify-center gap-x-2 text-xs">
+        {projectSelector}
+      </div>
+    ) : (
+      createPortal(projectSelector, projectSlot)
+    );
+
   if (isEvieTheme) {
     return (
       <EvieEmptyGreeting key={draftId} target={draftId}>
-        {projectSlot === null ? (
-          <div className="flex max-w-full flex-wrap items-baseline justify-center gap-x-2 text-sm">
-            {projectSelector}
-            {orStartWithoutProject}
-          </div>
-        ) : (
-          // Like Claude, the project sits under the composer beside the machine.
-          createPortal(
-            <>
-              {projectSelector}
-              {orStartWithoutProject}
-            </>,
-            projectSlot,
-          )
-        )}
+        {projectControl}
       </EvieEmptyGreeting>
     );
   }
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      {hasResolvedProject && !isScratchDraft ? (
-        <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
-          {projectSelector}
-        </DraftHeroProjectHeading>
-      ) : (
-        <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
-          {isScratchDraft ? (
-            <T>What should we work on?</T>
-          ) : canChooseProject ? (
-            <T>
-              <Var>{projectSelector}</Var> to start
-            </T>
-          ) : (
-            <T>Add a project to start</T>
-          )}
-        </h1>
-      )}
-      {scratchWorkspaceRoot === null ? null : (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
-        </p>
-      )}
+      <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
+        <T>What should we work on?</T>
+      </h1>
+      {projectControl}
       {groupName === null || !sendsToGroup ? null : (
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
           <ListTreeIcon aria-hidden className="size-4 shrink-0" />
@@ -499,15 +454,27 @@ export function DraftHeroProjectPicker({
         <TooltipTrigger
           render={
             <ComboboxTrigger
-              render={<InlineButton tone="picker" />}
+              render={
+                <ComposerControl
+                  size="xs"
+                  data-composer-context-control
+                  className="pointer-events-auto min-w-0 max-w-full"
+                />
+              }
               // A combobox is named only by attributes, never by the project name inside it.
               aria-label={triggerLabel}
               data-draft-project-trigger=""
-              className="pointer-events-auto min-w-0 max-w-full align-baseline"
             />
           }
         >
-          <DraftProjectName value={triggerLabel} singleLine />
+          {isScratchDraft ? (
+            <MessageSquareDashedIcon aria-hidden="true" className="size-3 shrink-0" />
+          ) : (
+            <FolderIcon aria-hidden="true" className="size-3 shrink-0" />
+          )}
+          <ComposerContextLabel>
+            <DraftProjectName value={triggerLabel} singleLine />
+          </ComposerContextLabel>
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>

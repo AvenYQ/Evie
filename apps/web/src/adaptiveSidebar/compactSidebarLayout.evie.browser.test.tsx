@@ -6,7 +6,6 @@ import {
   ChartNoAxesColumnIcon,
   CircleDotIcon,
   FolderIcon,
-  PanelLeftIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -81,14 +80,6 @@ describe("Evie compact collapsed sidebar rail layout", () => {
                           data-testid="sidebar-bots-compact-rail"
                           className="flex flex-col items-center gap-1.5 px-1 py-1"
                         >
-                          <button
-                            type="button"
-                            data-testid="compact-rail-expand"
-                            aria-label="Expand sidebar"
-                            className="inline-flex size-10 items-center justify-center rounded-xl text-sidebar-muted-foreground"
-                          >
-                            <PanelLeftIcon className="size-4" />
-                          </button>
                           <button
                             type="button"
                             data-testid="compact-rail-search"
@@ -373,14 +364,21 @@ describe("Evie compact collapsed sidebar rail layout", () => {
     );
     expect(collapseBtn.getAttribute("aria-pressed")).toBe("true");
 
-    // Clicking toggles compact rail and back cleanly.
+    // Clicking toggles compact rail and back cleanly, switching label to Expand sidebar in compact mode.
     const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
     await userEvent.click(collapseBtn);
     expect(wrapper.getAttribute("data-sidebar-compact")).toBe("true");
     expect(collapseBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(collapseBtn.getAttribute("aria-label")).toBe("Expand sidebar");
+    const visibleTriggers = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-slot="sidebar-trigger"]'),
+    ).filter((el) => el.getBoundingClientRect().width > 0);
+    expect(visibleTriggers).toHaveLength(1);
+    expect(visibleTriggers[0]).toBe(collapseBtn);
 
     await userEvent.click(collapseBtn);
     expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
     expect(collapseBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(collapseBtn.getAttribute("aria-label")).toBe("Toggle main sidebar");
   });
 });

@@ -411,6 +411,8 @@ export class BotService extends Context.Service<
       readonly requestId: string;
       readonly title: string;
       readonly description: string;
+      readonly sourceRoomId?: string | undefined;
+      readonly sourceRoomTitle?: string | undefined;
     }) => Effect.Effect<Task, TaskError>;
     readonly extract: (agentId: TaskAgentId, requestId: string) => Effect.Effect<void, TaskError>;
   }
@@ -1506,7 +1508,12 @@ const make = Effect.gen(function* () {
         assigneeAgentRunId: null,
         sourceThreadId: bot.threadId,
         sourceRunId: null,
-        metadata: { botId: bot.agent.id, targetAgentId: bot.agent.id },
+        metadata: {
+          botId: bot.agent.id,
+          targetAgentId: bot.agent.id,
+          ...(input.sourceRoomId ? { sourceRoomId: input.sourceRoomId } : {}),
+          ...(input.sourceRoomTitle ? { sourceRoomTitle: input.sourceRoomTitle } : {}),
+        },
         tags: [TaskTag.make(`bot:${bot.agent.id}`)],
         notBefore: null,
         createdAt: at,
