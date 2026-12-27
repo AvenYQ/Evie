@@ -520,14 +520,17 @@ export function useBotLongPressReorder(options: UseBotLongPressReorderOptions) {
       }
 
       if (drag.activeKey === key) {
-        const scale = drag.phase === "dragging" ? (axis === "grid" ? 1.05 : 1.028) : 1;
+        const scale = drag.phase === "dragging" ? (axis === "grid" ? 1.035 : 1) : 1;
         return {
           ref,
           onPointerDown,
           onKeyDown,
           visualState: drag.phase,
           style: {
-            transform: `translate3d(${drag.dx.toFixed(1)}px, ${drag.dy.toFixed(1)}px, 0) scale(${scale})`,
+            transform:
+              scale === 1
+                ? `translate3d(${drag.dx.toFixed(1)}px, ${drag.dy.toFixed(1)}px, 0)`
+                : `translate3d(${drag.dx.toFixed(1)}px, ${drag.dy.toFixed(1)}px, 0) scale(${scale})`,
             zIndex: 30,
           },
         };

@@ -44,16 +44,19 @@ describe("Evie craft tactile workstation & refined sidebar (zero-mock)", () => {
     await using screen = await render(
       <div data-app-sidebar="" style={{ width: 244 }}>
         <div data-weft-section="sidebar-bots-header" />
+        <div data-testid="sidebar-bots-nav-divider" />
         <div data-testid="sidebar-workspace-divider" />
         <div data-weft-guide="folder:demo" />
         <div data-weft-indicator="selected-tick" />
       </div>,
     );
 
-    const divider = screen.getByTestId("sidebar-workspace-divider").element() as HTMLElement;
-    const dividerStyle = window.getComputedStyle(divider);
-    expect(dividerStyle.height).toBe("2px");
-    expect(dividerStyle.boxShadow).not.toBe("none");
+    for (const testId of ["sidebar-bots-nav-divider", "sidebar-workspace-divider"]) {
+      const divider = screen.getByTestId(testId).element() as HTMLElement;
+      const dividerStyle = window.getComputedStyle(divider);
+      expect(dividerStyle.height).toBe("2px");
+      expect(dividerStyle.boxShadow).not.toBe("none");
+    }
 
     const sectionBefore = window.getComputedStyle(
       screen.container.querySelector('[data-weft-section="sidebar-bots-header"]')!,

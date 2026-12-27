@@ -400,17 +400,36 @@
   box-shadow: var(--cf-well-shadow) !important;
 }
 
-/* Never draw per-section grooves that split a device from its projects; instead, render the sole
-   permanent workspace boundary as evie-craft's authentic 2px milled horizontal groove. */
+/* Render both permanent sidebar band boundaries (Bots -> Nav -> Projects) as evie-craft's
+   authentic 2px milled horizontal recessed grooves. */
 [data-app-sidebar] [data-weft-section]::before {
   display: none !important;
 }
+[data-app-sidebar] [data-testid="sidebar-bots-nav-divider"],
 [data-app-sidebar] [data-testid="sidebar-workspace-divider"] {
   height: 2px !important;
   margin: 7px 8px !important;
   border-radius: 1px;
   background: var(--cf-groove) !important;
   box-shadow: var(--cf-groove-shadow) !important;
+}
+[data-app-sidebar] [data-testid="sidebar-bots-resizer"] > span {
+  background: var(--cf-groove) !important;
+  box-shadow: var(--cf-groove-shadow) !important;
+}
+[data-app-sidebar] [data-bot-reorder-item][data-bot-reorder-state="dragging"] {
+  background: var(--cf-card-bg) !important;
+  border-radius: var(--cf-r-md) !important;
+  box-shadow:
+    var(--cf-float-shadow),
+    inset 0 1px 0 rgb(255 255 255 / 9%),
+    inset 0 0 0 1px rgb(255 255 255 / 6%) !important;
+}
+:root:not(.dark) [data-app-sidebar] [data-bot-reorder-item][data-bot-reorder-state="dragging"] {
+  box-shadow:
+    var(--cf-float-shadow),
+    inset 0 1px 0 rgb(255 255 255 / 95%),
+    inset 0 0 0 1px rgb(var(--cf-ink) / 10%) !important;
 }
 [data-app-sidebar] [data-sidebar-device-header][data-stuck="true"] {
   box-shadow:

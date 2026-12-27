@@ -710,9 +710,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   const showResizer =
     open &&
     (shown.length > 0 || sidebarRooms.length > 0) &&
-    (scrollState.overflows ||
-      effectiveMaxHeight !== DEFAULT_BOTS_MAX_HEIGHT_PX ||
-      shown.length + sidebarRooms.length > DEFAULT_VISIBLE_UNGROUPED_BOTS);
+    (scrollState.overflows || shown.length + sidebarRooms.length > DEFAULT_VISIBLE_UNGROUPED_BOTS);
 
   const handleResizerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
