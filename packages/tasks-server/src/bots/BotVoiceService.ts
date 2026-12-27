@@ -7,7 +7,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { ServerSettingsService, TextGeneration } from "../../../../apps/server/src/extensionApi.ts";
+import {
+  ProviderRegistry,
+  ServerSettingsService,
+  TextGeneration,
+} from "../../../../apps/server/src/extensionApi.ts";
+import { overrideBotReasoningSelection } from "./botReasoningSelection.ts";
 
 export interface BotVoiceSpeakInput {
   readonly bot: Bot;
@@ -15,6 +20,8 @@ export interface BotVoiceSpeakInput {
   readonly userPrompt: string;
   readonly modelOverride?: ModelSelection | undefined;
   readonly timeoutMs?: number | undefined;
+  /** `"low"` lowers reasoning depth for fast group-chat coordination; `"preserve"` (default) keeps the Bot's full config. */
+  readonly reasoningMode?: "low" | "preserve" | undefined;
 }
 
 export interface BotVoiceSpeakResult {
@@ -63,6 +70,7 @@ function buildVoicePrompt(systemPrompt: string, userPrompt: string): string {
 const make = Effect.gen(function* () {
   const textGenOpt = yield* Effect.serviceOption(TextGeneration);
   const settingsOpt = yield* Effect.serviceOption(ServerSettingsService);
+  const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry);
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
 
   const speak: BotVoiceServiceShape["speak"] = Effect.fn("BotVoiceService.speak")(
@@ -77,18 +85,28 @@ const make = Effect.gen(function* () {
         ? yield* settingsOpt.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
 
-      // Always honor the Bot's exact configured model and reasoning options (never silently downgrade).
-      const selection =
+      const baseSelection =
         input.modelOverride ??
         input.bot.agent.config.modelSelection ??
         settings?.textGenerationModelSelection;
 
-      if (!selection) {
+      if (!baseSelection) {
         return yield* new TaskError({
           message: `No model configured for ${input.bot.agent.name}. Pick a model in Bot settings or Settings → Text Generation.`,
           code: "bot_voice_no_model",
         });
       }
+
+      const providers =
+        input.reasoningMode === "low" && Option.isSome(providerRegistryOpt)
+          ? yield* providerRegistryOpt.value.getProviders.pipe(
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
+      const selection =
+        input.reasoningMode === "low"
+          ? overrideBotReasoningSelection(baseSelection, providers, "low")
+          : baseSelection;
 
       const fullPrompt = buildVoicePrompt(input.systemPrompt, input.userPrompt);
       const isDirectHttpGenerator =

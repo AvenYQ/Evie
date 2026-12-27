@@ -22,6 +22,7 @@ import { BotRoomsMigration } from "./053_BotRooms.ts";
 import { BotRoomAutoContinueMigration } from "./054_BotRoomAutoContinue.ts";
 import { BotMemoryScopesMigration } from "./055_BotMemoryScopes.ts";
 import { BotRoomLeadFirstMigration } from "./056_BotRoomLeadFirst.ts";
+import { BotRoomFastChatAndRecoveryMigration } from "./057_BotRoomFastChatAndRecovery.ts";
 import { TasksNewestFirstMigration } from "./031_TasksNewestFirst.ts";
 import { BotsMigration } from "./033_Bots.ts";
 import { UpdateDefaultFeedOrderPromptsMigration } from "./030_UpdateDefaultFeedOrderPrompts.ts";
@@ -174,5 +175,10 @@ export const TASK_MIGRATION_CONTRIBUTION = {
     { version: 54, name: "BotRoomAutoContinue", run: BotRoomAutoContinueMigration },
     { version: 55, name: "BotMemoryScopes", run: BotMemoryScopesMigration },
     { version: 56, name: "BotRoomLeadFirst", run: BotRoomLeadFirstMigration },
+    {
+      version: 57,
+      name: "BotRoomFastChatAndRecovery",
+      run: BotRoomFastChatAndRecoveryMigration,
+    },
   ],
 } as const;

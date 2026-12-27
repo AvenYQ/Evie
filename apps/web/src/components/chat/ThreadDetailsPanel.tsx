@@ -226,6 +226,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           ...branchToolbarProps,
           // Workspace modes follow the composer's rule, not this folder's own status.
           showGitControls: props.offersWorkspaceModes,
+          showBranchControls: folderIsRepo,
         } satisfies ComponentProps<typeof BranchToolbar>;
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (

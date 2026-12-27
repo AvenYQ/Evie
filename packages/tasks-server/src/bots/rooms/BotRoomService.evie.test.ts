@@ -21,7 +21,12 @@ import {
   parseBotRoomReply,
   projectBotRoomHistory,
 } from "./BotPerspective.ts";
-import { extractMentionedBots, mentionsAllBots, type MentionCandidate } from "./BotRoomMentions.ts";
+import {
+  extractMentionedBots,
+  mentionsAllBots,
+  resolveProposalTargetCandidate,
+  type MentionCandidate,
+} from "./BotRoomMentions.ts";
 import { findRepeatedPeerMessageId, roomRestates } from "./BotRoomRestatement.ts";
 import {
   BotRoomService,
@@ -826,6 +831,332 @@ it.effect(
         expect(new Set(spokenBy)).toEqual(
           new Set([lead.agent.id, writer.agent.id, reviewer.agent.id]),
         );
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "relays @mentions after background task completion (PM -> @specialist), resolves cross-bot proposal names/short aliases without duplicate chat wake, and queues busy follow-ups",
+  () =>
+    Effect.gen(function* () {
+      // Short-name alias matching (`·` / `・`) + ambiguity protection + flexible proposal targets.
+      const squad: MentionCandidate[] = [
+        {
+          id: "bot:6bcf3cd8-9060-4980-a333-372be6a6de36",
+          slug: "6bcf3cd8-9060-4980-a333-372be6a6de36",
+          name: "项目经理·小鲸鱼",
+          enabled: true,
+        },
+        {
+          id: "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
+          slug: "f5507abb-b23b-4963-9528-31fde7ad446a",
+          name: "竞品对标·小柴犬",
+          enabled: true,
+        },
+        {
+          id: "bot:61ff1daf-6be9-43ce-a143-998a160abd4f",
+          slug: "61ff1daf-6be9-43ce-a143-998a160abd4f",
+          name: "材料把关·小企鹅",
+          enabled: true,
+        },
+      ];
+      expect(
+        extractMentionedBots("@小柴犬 请核实 8 项竞品疑点，＠小企鹅 待命", squad).map((b) => b.id),
+      ).toEqual([
+        "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
+        "bot:61ff1daf-6be9-43ce-a143-998a160abd4f",
+      ]);
+      expect(resolveProposalTargetCandidate("竞品对标·小柴犬", squad)?.id).toBe(
+        "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
+      );
+      expect(resolveProposalTargetCandidate("@小柴犬", squad)?.id).toBe(
+        "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
+      );
+      expect(
+        resolveProposalTargetCandidate("bot:f5507abb-b23b-4963-9528-31fde7ad446a", squad)?.id,
+      ).toBe("bot:f5507abb-b23b-4963-9528-31fde7ad446a");
+
+      // Ambiguous duplicate suffix is ignored instead of waking the wrong bot.
+      const ambiguous: MentionCandidate[] = [
+        { id: "a", slug: "a", name: "前端·小猫", enabled: true },
+        { id: "b", slug: "b", name: "后端·小猫", enabled: true },
+      ];
+      expect(extractMentionedBots("@小猫 来看看", ambiguous)).toEqual([]);
+      expect(resolveProposalTargetCandidate("小猫", ambiguous)).toBeNull();
+
+      const projectId = ProjectId.make("proj-room-relay-followup");
+      const pm = makeBot("bot:whale-uuid", "项目经理·小鲸鱼", "antigravity", projectId);
+      const reviewer = makeBot("bot:penguin-uuid", "材料把关·小企鹅", "antigravity", projectId);
+      const shiba = makeBot("bot:shiba-uuid", "竞品对标·小柴犬", "antigravity", projectId);
+
+      const spokenCalls: Array<{
+        readonly botId: string;
+        readonly reasoningMode: BotVoiceSpeakInput["reasoningMode"];
+      }> = [];
+      let followUpMode: "mention-only" | "direct-proposal" = "mention-only";
+
+      const { layer, assignedCalls, getObserver } = makeRoomHarness({
+        bots: [pm, reviewer, shiba],
+        speak: (input) => {
+          spokenCalls.push({ botId: input.bot.agent.id, reasoningMode: input.reasoningMode });
+          if (input.bot.agent.id === pm.agent.id) {
+            if (followUpMode === "mention-only") {
+              return Effect.succeed({
+                text: "收到终审 FAIL。@竞品对标·小柴犬 请立即发起只读双证核查。",
+                model: "antigravity:gemini-4-neon",
+                durationMs: 15,
+                estimatedCostUsd: 0.002,
+              });
+            }
+            return Effect.succeed({
+              text: [
+                "@小柴犬 立刻核查 8 项竞品疑点，我已直接建单派给你。",
+                "```evie_proposal",
+                JSON.stringify({
+                  kind: "research",
+                  title: "双证核查 8 项竞品疑点",
+                  task: "对照终审报告核实 8 项竞品疑点。",
+                  targetBotSlug: "竞品对标·小柴犬",
+                }),
+                "```",
+              ].join("\n"),
+              model: "antigravity:gemini-4-neon",
+              durationMs: 15,
+              estimatedCostUsd: 0.002,
+            });
+          }
+          if (input.bot.agent.id === shiba.agent.id) {
+            return Effect.succeed({
+              text: [
+                "收到，我立刻启动 8 项竞品双证核查！",
+                "```evie_proposal",
+                JSON.stringify({
+                  kind: "research",
+                  title: "小柴犬执行 8 项竞品双证核查",
+                  task: "结合 4K 实拍与手册逐条核实。",
+                }),
+                "```",
+              ].join("\n"),
+              model: "antigravity:gemini-4-neon",
+              durationMs: 15,
+              estimatedCostUsd: 0.002,
+            });
+          }
+          return Effect.succeed({
+            text: "(no output)",
+            model: "antigravity:gemini-4-neon",
+            durationMs: 5,
+            estimatedCostUsd: 0.001,
+          });
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const rooms = yield* BotRoomService;
+        const created = yield* rooms.create({
+          title: "文档交付组",
+          memberBotIds: [pm.agent.id, reviewer.agent.id, shiba.agent.id],
+          leadBotId: pm.agent.id,
+          autoContinue: true,
+        });
+        // Fast chat defaults to true (neon low in room chat)
+        expect(created.room.fastChat).toBe(true);
+
+        const observer = getObserver();
+        expect(observer).not.toBeNull();
+
+        // Scenario 1 (exact seq 45 -> 46 bug): Penguin finishes -> PM wakes and only @mentions Shiba -> Shiba MUST wake in relay and dispatch its work!
+        yield* observer!.onTaskCompleted({
+          roomId: created.room.id,
+          task: {
+            id: TaskId.make("task-penguin-review"),
+            title: "独立终审 31 页 PPTX",
+            status: "To Verify",
+            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
+          } as never,
+          agentId: reviewer.agent.id,
+          agentName: reviewer.agent.name,
+          runId: "run-penguin-1" as never,
+          runThreadId: ThreadId.make("thread:penguin-1"),
+          status: "completed",
+          summary: "终审 FAIL，8 项竞品疑点待核查",
+          fullOutput: "# 终审结论：FAIL\n所有竞品疑点待核实。",
+          completedAt: "2026-12-27T15:20:44.000Z",
+        });
+        yield* rooms.waitForIdle(created.room.id);
+
+        expect(spokenCalls.map((c) => c.botId)).toEqual([pm.agent.id, shiba.agent.id]);
+        expect(spokenCalls.every((c) => c.reasoningMode === "low")).toBe(true);
+        expect(assignedCalls).toHaveLength(1);
+        expect(assignedCalls[0]?.agentId).toBe(shiba.agent.id);
+        expect(assignedCalls[0]?.title).toBe("小柴犬执行 8 项竞品双证核查");
+
+        // Complete Shiba's task so activeWorkCount drops to 0, switch fastChat off, and verify Scenario 2:
+        // PM delegates directly via evie_proposal targetBotSlug="竞品对标·小柴犬" while also writing "@小柴犬".
+        const updated = yield* rooms.update({ roomId: created.room.id, fastChat: false });
+        expect(updated.fastChat).toBe(false);
+        spokenCalls.length = 0;
+        assignedCalls.length = 0;
+        followUpMode = "direct-proposal";
+
+        yield* observer!.onTaskCompleted({
+          roomId: created.room.id,
+          task: {
+            id: TaskId.make("task-1"),
+            title: "小柴犬执行 8 项竞品双证核查",
+            status: "To Verify",
+            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
+          } as never,
+          agentId: shiba.agent.id,
+          agentName: shiba.agent.name,
+          runId: "run-shiba-1" as never,
+          runThreadId: ThreadId.make("thread:shiba-1"),
+          status: "completed",
+          summary: "第一批核查完毕",
+          fullOutput: "第一批核查完毕。",
+          completedAt: "2026-12-27T15:25:00.000Z",
+        });
+        yield* rooms.waitForIdle(created.room.id);
+
+        // PM resolved targetBotSlug="竞品对标·小柴犬" -> dispatched straight to Shiba, and did NOT trigger a duplicate voice turn for Shiba!
+        expect(spokenCalls).toEqual([{ botId: pm.agent.id, reasoningMode: "preserve" }]);
+        expect(assignedCalls).toHaveLength(1);
+        expect(assignedCalls[0]?.agentId).toBe(shiba.agent.id);
+        expect(assignedCalls[0]?.title).toBe("双证核查 8 项竞品疑点");
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "BotRoomService.recover surfaces a visible system notice when server restart interrupted an in-flight room turn",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("proj-room-recover");
+      const pm = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
+      const { layer } = makeRoomHarness({
+        bots: [pm],
+        speak: () =>
+          Effect.succeed({
+            text: "收到。",
+            model: "antigravity:gemini-4-neon",
+            durationMs: 10,
+            estimatedCostUsd: 0.001,
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const rooms = yield* BotRoomService;
+        const sql = yield* SqlClient.SqlClient;
+
+        const created = yield* rooms.create({
+          title: "重启恢复测试群",
+          memberBotIds: [pm.agent.id],
+          leadBotId: pm.agent.id,
+        });
+
+        // Simulate an active turn left in-flight across a server restart
+        yield* sql`
+          UPDATE bot_rooms
+          SET in_flight_since = ${"2026-12-27T15:40:08.072Z"}
+          WHERE id = ${created.room.id}
+        `;
+
+        yield* rooms.recover;
+
+        const detail = yield* rooms.get({ roomId: created.room.id });
+        const sysMsgs = (detail?.messages ?? []).filter((m) => m.kind === "system");
+        expect(sysMsgs).toHaveLength(1);
+        expect(sysMsgs[0]?.text).toContain("Server restarted");
+
+        // Second recover is idempotent (in_flight_since was cleared)
+        yield* rooms.recover;
+        const afterSecond = yield* rooms.get({ roomId: created.room.id });
+        expect((afterSecond?.messages ?? []).filter((m) => m.kind === "system")).toHaveLength(1);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "queues task-completion follow-up when another room turn is still in-flight instead of dropping the baton",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("proj-room-busy-queue");
+      const pm = makeBot("bot:whale-q", "项目经理·小鲸鱼", "antigravity", projectId);
+      const reviewer = makeBot("bot:penguin-q", "材料把关·小企鹅", "antigravity", projectId);
+      const firstStarted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      const seenPrompts: string[] = [];
+
+      const { layer, getObserver } = makeRoomHarness({
+        bots: [pm, reviewer],
+        speak: (input) =>
+          Effect.gen(function* () {
+            seenPrompts.push(input.systemPrompt);
+            if (seenPrompts.length === 1) {
+              yield* Deferred.succeed(firstStarted, undefined);
+              yield* Deferred.await(releaseFirst);
+              return {
+                text: "好的，我先盯着进度。",
+                model: "antigravity:gemini-4-neon",
+                durationMs: 10,
+                estimatedCostUsd: 0.001,
+              };
+            }
+            return {
+              text: "收到终审结果，马上推进下一棒。",
+              model: "antigravity:gemini-4-neon",
+              durationMs: 10,
+              estimatedCostUsd: 0.001,
+            };
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const rooms = yield* BotRoomService;
+        const created = yield* rooms.create({
+          title: "并发交棒排队测试",
+          memberBotIds: [pm.agent.id, reviewer.agent.id],
+          leadBotId: pm.agent.id,
+          autoContinue: true,
+        });
+
+        yield* rooms.sendMessage({
+          roomId: created.room.id,
+          text: TrimmedNonEmptyString.make("先帮我盯着"),
+          mentionedBotIds: [pm.agent.id],
+        });
+        yield* Deferred.await(firstStarted);
+
+        // Task completes WHILE PM's previous room turn is still in-flight!
+        const observer = getObserver();
+        expect(observer).not.toBeNull();
+        yield* observer!.onTaskCompleted({
+          roomId: created.room.id,
+          task: {
+            id: TaskId.make("task-busy-1"),
+            title: "终审门禁",
+            status: "To Verify",
+            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
+          } as never,
+          agentId: reviewer.agent.id,
+          agentName: reviewer.agent.name,
+          runId: "run-busy-1" as never,
+          runThreadId: ThreadId.make("thread:busy-1"),
+          status: "completed",
+          summary: "终审完成",
+          fullOutput: "终审已完成，请经理收口。",
+          completedAt: "2026-12-27T16:00:00.000Z",
+        });
+
+        // Release the first turn; waitForIdle must drain the queued follow-up too!
+        yield* Deferred.succeed(releaseFirst, undefined);
+        yield* rooms.waitForIdle(created.room.id);
+
+        const detail = yield* rooms.get({ roomId: created.room.id });
+        const pmReplies = (detail?.messages ?? [])
+          .filter((m) => m.kind === "bot" && m.authorBotId === pm.agent.id)
+          .map((m) => m.text);
+        expect(pmReplies).toEqual(["好的，我先盯着进度。", "收到终审结果，马上推进下一棒。"]);
       }).pipe(Effect.provide(layer));
     }),
 );

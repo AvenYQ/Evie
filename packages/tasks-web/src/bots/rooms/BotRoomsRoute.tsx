@@ -598,6 +598,7 @@ export function BotRoomsWorkspace({
     readonly moderatorWrapUp?: boolean;
     readonly autoContinue?: boolean;
     readonly leadFirst?: boolean;
+    readonly fastChat?: boolean;
   }) => {
     if (!detail) return;
     const updated = await rpc.update(primaryEnvId, {
@@ -608,6 +609,7 @@ export function BotRoomsWorkspace({
       ...(patch.moderatorWrapUp !== undefined ? { moderatorWrapUp: patch.moderatorWrapUp } : {}),
       ...(patch.autoContinue !== undefined ? { autoContinue: patch.autoContinue } : {}),
       ...(patch.leadFirst !== undefined ? { leadFirst: patch.leadFirst } : {}),
+      ...(patch.fastChat !== undefined ? { fastChat: patch.fastChat } : {}),
     });
     syncRoomSummary(updated);
   };

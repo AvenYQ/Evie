@@ -67,6 +67,18 @@ export function plainMentionName(foldedName: string): string {
   return foldedName.replace(EMOJI_STRIP_RE, "").trim().replace(/\s+/gu, " ");
 }
 
+/**
+ * Extracts a nickname suffix after `·` / `・` (e.g. `竞品对标·小柴犬` -> `小柴犬`)
+ * when it has at least 2 characters, so short-name mentions work alongside full names.
+ */
+export function shortMentionAlias(foldedName: string): string | null {
+  const plain = plainMentionName(foldedName);
+  const dotIdx = Math.max(plain.lastIndexOf("·"), plain.lastIndexOf("・"));
+  if (dotIdx <= 0 || dotIdx >= plain.length - 1) return null;
+  const suffix = plain.slice(dotIdx + 1).trim();
+  return Array.from(suffix).length >= 2 ? suffix : null;
+}
+
 function mentionStarts(before: ReadonlyArray<string>): boolean {
   if (before.length === 0) return true;
   const prev = before[before.length - 1]!;
@@ -97,11 +109,22 @@ function runesEqualPrefix(rest: ReadonlyArray<string>, prefix: ReadonlyArray<str
 
 function buildLabels(candidates: ReadonlyArray<MentionCandidate>): MentionLabel[] {
   const labels: MentionLabel[] = [{ runes: ["a", "l", "l"], botIndex: -1 }];
-  candidates.forEach((candidate, botIndex) => {
+  const aliasCounts = new Map<string, number>();
+  const aliases = candidates.map((candidate) => {
     const foldedName = foldMention(candidate.name.trim()).join("");
+    const alias = shortMentionAlias(foldedName);
+    if (alias) aliasCounts.set(alias, (aliasCounts.get(alias) ?? 0) + 1);
+    return { foldedName, alias };
+  });
+
+  candidates.forEach((candidate, botIndex) => {
+    const { foldedName, alias } = aliases[botIndex]!;
     const foldedSlug = foldMention(candidate.slug.trim()).join("");
     const plain = plainMentionName(foldedName);
-    const unique = new Set([foldedSlug, foldedName, plain].filter((s) => s.length > 0));
+    const uniqueAlias = alias && aliasCounts.get(alias) === 1 ? alias : "";
+    const unique = new Set(
+      [foldedSlug, foldedName, plain, uniqueAlias].filter((s) => s.length > 0),
+    );
     for (const variant of unique) {
       labels.push({ runes: Array.from(variant), botIndex });
     }
@@ -246,4 +269,63 @@ export function mentionsAllBots(
   candidates: ReadonlyArray<MentionCandidate>,
 ): boolean {
   return findMentions(foldMention(text), candidates).some((span) => span.all);
+}
+
+/**
+ * Resolves a proposal's `targetBotSlug` flexibly against enabled room members:
+ * exact botId / slug (with or without `@` or `bot:` prefix), full display name,
+ * emoji-stripped name, or unique `·`/`・` nickname suffix.
+ */
+export function resolveProposalTargetCandidate<T extends MentionCandidate>(
+  rawTarget: string | undefined,
+  candidates: ReadonlyArray<T>,
+): T | null {
+  const cleaned = rawTarget
+    ?.trim()
+    .replace(/^[@＠]+/u, "")
+    .trim();
+  if (!cleaned) return null;
+
+  const enabled = candidates.filter((c) => c.enabled);
+  if (enabled.length === 0) return null;
+
+  const lower = cleaned.toLowerCase();
+  const strippedBotPrefix = cleaned
+    .replace(/^bot[:_-]?/i, "")
+    .trim()
+    .toLowerCase();
+
+  for (const c of enabled) {
+    if (c.id.toLowerCase() === lower) return c;
+  }
+  for (const c of enabled) {
+    const slugLower = c.slug.toLowerCase();
+    const idStripped = c.id
+      .replace(/^bot[:_-]?/i, "")
+      .trim()
+      .toLowerCase();
+    if (
+      slugLower === lower ||
+      slugLower === strippedBotPrefix ||
+      idStripped === strippedBotPrefix
+    ) {
+      return c;
+    }
+  }
+
+  const folded = foldMention(cleaned).join("");
+  const plainTarget = plainMentionName(folded);
+
+  for (const c of enabled) {
+    const foldedName = foldMention(c.name.trim()).join("");
+    if (foldedName === folded || plainMentionName(foldedName) === plainTarget) {
+      return c;
+    }
+  }
+
+  const aliasMatches = enabled.filter((c) => {
+    const alias = shortMentionAlias(foldMention(c.name.trim()).join(""));
+    return alias !== null && (alias === folded || alias === plainTarget);
+  });
+  return aliasMatches.length === 1 ? aliasMatches[0]! : null;
 }

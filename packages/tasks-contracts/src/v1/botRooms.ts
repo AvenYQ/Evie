@@ -140,6 +140,8 @@ export const BotRoomSummary = Schema.Struct({
   autoContinue: Schema.optional(Schema.Boolean),
   /** When true, messages without explicit @mentions route to the Lead Bot first (saving tokens). */
   leadFirst: Schema.optional(Schema.Boolean),
+  /** When true (default), room discussion uses shallow reasoning (`low`) for fast replies while dispatched work tasks run at full depth (`xhigh`). */
+  fastChat: Schema.optional(Schema.Boolean),
   contextRefs: Schema.Array(BotRoomContextRef),
   maxChainTurns: Schema.Number,
   budgetUsd: Schema.NullOr(Schema.Number),
@@ -169,6 +171,7 @@ export const BotRoomCreateInput = Schema.Struct({
   moderatorWrapUp: Schema.optional(Schema.Boolean),
   autoContinue: Schema.optional(Schema.Boolean),
   leadFirst: Schema.optional(Schema.Boolean),
+  fastChat: Schema.optional(Schema.Boolean),
   contextRefs: Schema.optional(Schema.Array(BotRoomContextRef)),
   maxChainTurns: Schema.optional(Schema.Number),
   budgetUsd: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -183,6 +186,7 @@ export const BotRoomUpdateInput = Schema.Struct({
   moderatorWrapUp: Schema.optional(Schema.Boolean),
   autoContinue: Schema.optional(Schema.Boolean),
   leadFirst: Schema.optional(Schema.Boolean),
+  fastChat: Schema.optional(Schema.Boolean),
   contextRefs: Schema.optional(Schema.Array(BotRoomContextRef)),
   maxChainTurns: Schema.optional(Schema.Number),
   budgetUsd: Schema.optional(Schema.NullOr(Schema.Number)),

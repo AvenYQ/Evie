@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { EvieComposerProjectSlot } from "~/weft/evieComposerProjectSlot";
+import { shouldShowComposerWorkspaceControls } from "~/weft/composerContextStrip";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   ClipboardApiUnavailableError,
@@ -89,7 +90,6 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "./ui/menu";
-import { Separator } from "./ui/separator";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { useComposerMenuProps } from "./chat/composerEventScope";
@@ -152,6 +152,8 @@ interface BranchToolbarProps {
   showGitControls: boolean;
   /** False when the project folder has no branch of its own to pick. Defaults to `showGitControls`. */
   showBranchControls?: boolean;
+  /** False when the right details panel hides its workspace row, so the composer keeps the picker reachable. */
+  detailsWorkspaceVisible?: boolean;
   draftId?: DraftId;
   onEnvModeChange: (mode: EnvMode) => void;
   envMode: EnvMode;
@@ -749,6 +751,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   isServerThread,
   showGitControls,
   showBranchControls = showGitControls,
+  detailsWorkspaceVisible = true,
   draftId,
   onEnvModeChange,
   envMode,
@@ -845,6 +848,12 @@ export const BranchToolbar = memo(function BranchToolbar({
     !isServerThread &&
     !envModeLocked &&
     (activeProject.trackedFolders?.length ?? 0) > 0;
+  const showComposerWorkspaceControls = shouldShowComposerWorkspaceControls({
+    showGitControls,
+    effectiveEnvMode,
+    activeWorktreePath,
+    detailsWorkspaceVisible,
+  });
 
   const runContextProps = {
     forceNewWorktree,
@@ -892,6 +901,14 @@ export const BranchToolbar = memo(function BranchToolbar({
           />
         ) : null}
         {showWorkspaceRow ? <RunContextSelector {...runContextProps} mode="workspace" /> : null}
+        {showWorkspaceRow && offersRepositoryChoice ? (
+          <WorktreeRepositoriesControl
+            displayMode="panel"
+            project={activeProject}
+            draftTarget={draftId ?? threadRef}
+            offersBaseBranch={!showBranchControls}
+          />
+        ) : null}
         {showBranchRow ? (
           <BranchToolbarBranchSelector
             displayMode="panel"
@@ -921,7 +938,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
-      {showGitControls ? (
+      {showComposerWorkspaceControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
         </div>
@@ -930,7 +947,7 @@ export const BranchToolbar = memo(function BranchToolbar({
         <div
           className={cn(
             "min-h-7 shrink-0 items-center gap-1 sm:min-h-6",
-            showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
+            showComposerWorkspaceControls ? "hidden @xl/composer-surface:flex" : "flex",
           )}
         >
           <BranchToolbarEnvironmentSelector
@@ -945,15 +962,8 @@ export const BranchToolbar = memo(function BranchToolbar({
         </div>
       ) : null}
       <EvieComposerProjectSlot />
-      {showGitControls ? (
+      {showComposerWorkspaceControls ? (
         <div className="hidden min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6 @xl/composer-surface:flex">
-          {showEnvironmentIndicator ? (
-            <Separator
-              orientation="vertical"
-              className="mx-0.5 h-3.5!"
-              data-composer-context-control
-            />
-          ) : null}
           <BranchToolbarEnvModeSelector
             forceNewWorktree={forceNewWorktree}
             envLocked={envModeLocked}

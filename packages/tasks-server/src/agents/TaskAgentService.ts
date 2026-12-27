@@ -48,6 +48,7 @@ import {
 import { validateReadOnlyAgentConfig } from "./readOnlyGate.ts";
 import { agentRunModes, broaderRunMode, type RunModes } from "./runModes.ts";
 import { TaskSourceWake, type WakeTaskBlockedInput } from "./TaskSourceWake.ts";
+import { overrideBotReasoningSelection } from "../bots/botReasoningSelection.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
 import {
   composeTaskPromptSettings,
@@ -1868,7 +1869,14 @@ const make = Effect.gen(function* () {
     const threadId = ThreadId.make(yield* randomId("task-agent"));
     const runId = TaskAgentRunId.make(yield* randomId("task-agent-run"));
     const { runtimeMode, interactionMode } = agentRunModes(agent.config);
-    const modelSelection = agent.config.modelSelection;
+    const providers =
+      extractSourceRoomId(task) !== null && Option.isSome(providerRegistry)
+        ? yield* providerRegistry.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    const modelSelection =
+      extractSourceRoomId(task) !== null
+        ? overrideBotReasoningSelection(agent.config.modelSelection, providers, "xhigh")
+        : agent.config.modelSelection;
     const title = `${agent.name}: ${task.title}`;
 
     // Eligibility is re-checked inside the insert, so a close, postponement,

@@ -55,13 +55,36 @@ describe("botRoomUtils", () => {
     expect(appendMentionToDraft(once, "材料主笔·小熊猫")).toBe("@材料主笔·小熊猫 ");
   });
 
-  it("extracts teammate handoffs excluding self and round-trips human reply envelopes", () => {
+  it("extracts teammate handoffs including unique short nicknames while excluding self and ambiguous suffixes", () => {
     const handoffs = extractHandoffMentions(
       "我先起草完毕，请 @材料把关·小企鹅 帮忙审一下，顺便 @panda 自己忽略。",
       MEMBERS,
       TaskAgentId.make("panda"),
     );
     expect(handoffs.map((m) => m.botId)).toEqual(["penguin"]);
+
+    const shortHandoffs = extractHandoffMentions(
+      "请 @小企鹅 看下，＠小熊猫 不用管自己。",
+      MEMBERS,
+      TaskAgentId.make("panda"),
+    );
+    expect(shortHandoffs.map((m) => m.botId)).toEqual(["penguin"]);
+
+    const ambiguousMembers: ReadonlyArray<BotRoomMemberView> = [
+      {
+        ...MEMBERS[0]!,
+        botId: TaskAgentId.make("a"),
+        name: TrimmedNonEmptyString.make("前端·小猫"),
+        slug: TrimmedNonEmptyString.make("a"),
+      },
+      {
+        ...MEMBERS[1]!,
+        botId: TaskAgentId.make("b"),
+        name: TrimmedNonEmptyString.make("后端·小猫"),
+        slug: TrimmedNonEmptyString.make("b"),
+      },
+    ];
+    expect(extractHandoffMentions("@小猫 看下", ambiguousMembers, null)).toEqual([]);
 
     const payload = buildHumanReplyPayload(
       "能展开讲下第二点风险吗？",

@@ -68,7 +68,12 @@ import {
   parseBotRoomReply,
   projectBotRoomHistory,
 } from "./BotPerspective.ts";
-import { extractMentionedBots, mentionsAllBots, type MentionCandidate } from "./BotRoomMentions.ts";
+import {
+  extractMentionedBots,
+  mentionsAllBots,
+  resolveProposalTargetCandidate,
+  type MentionCandidate,
+} from "./BotRoomMentions.ts";
 import { findRepeatedPeerMessageId } from "./BotRoomRestatement.ts";
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -157,6 +162,8 @@ interface RoomRow {
   readonly moderatorWrapUp: number;
   readonly autoContinue: number;
   readonly leadFirst: number;
+  readonly fastChat: number;
+  readonly inFlightSince: string | null;
   readonly contextRefsJson: string;
   readonly maxChainTurns: number;
   readonly budgetUsd: number | null;
@@ -190,6 +197,13 @@ interface MessageRow {
   readonly createdAt: string;
 }
 
+interface PendingRoomFollowUp {
+  readonly roomId: BotRoomId;
+  readonly targetBotId: TaskAgentId;
+  readonly wakeNote: string;
+  readonly autoContinue: boolean;
+}
+
 interface RoomRuntimeSlot {
   generation: number;
   phase: BotRoomRuntimeState["phase"];
@@ -198,7 +212,9 @@ interface RoomRuntimeSlot {
   fanoutCompleted: number;
   fanoutTotal: number;
   chainTurns: number;
+  autoStageCount: number;
   turnAutoContinue: boolean;
+  pendingFollowUp: PendingRoomFollowUp | null;
   activeFibers: Set<Fiber.Fiber<void, never>>;
   writeLock: Semaphore.Semaphore;
   idleWaiters: Array<Deferred.Deferred<void>>;
@@ -213,7 +229,9 @@ function createRuntimeSlot(generation = 0): RoomRuntimeSlot {
     fanoutCompleted: 0,
     fanoutTotal: 0,
     chainTurns: 0,
+    autoStageCount: 0,
     turnAutoContinue: false,
+    pendingFollowUp: null,
     activeFibers: new Set(),
     writeLock: Semaphore.makeUnsafe(1),
     idleWaiters: [],
@@ -407,6 +425,23 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const markRoomInFlight = Effect.fn("BotRoomService.markRoomInFlight")(function* (
+    roomId: BotRoomId,
+  ) {
+    const at = yield* nowIso;
+    yield* sql`UPDATE bot_rooms SET in_flight_since = ${at} WHERE id = ${roomId}`.pipe(
+      Effect.ignore,
+    );
+  });
+
+  const clearRoomInFlight = Effect.fn("BotRoomService.clearRoomInFlight")(function* (
+    roomId: BotRoomId,
+  ) {
+    yield* sql`UPDATE bot_rooms SET in_flight_since = NULL WHERE id = ${roomId}`.pipe(
+      Effect.ignore,
+    );
+  });
+
   /**
    * Immediately preempts any active discussion generation in `roomId`.
    * Interrupts fibers asynchronously so even a slow/disobedient LLM call never blocks
@@ -421,11 +456,12 @@ const make = Effect.gen(function* () {
     slot.fanoutCompleted = 0;
     slot.fanoutTotal = 0;
     slot.chainTurns = 0;
+    slot.pendingFollowUp = null;
 
     const fibers = [...slot.activeFibers];
     slot.activeFibers.clear();
 
-    yield* sql`UPDATE bot_rooms SET generation = ${slot.generation} WHERE id = ${roomId}`.pipe(
+    yield* sql`UPDATE bot_rooms SET generation = ${slot.generation}, in_flight_since = NULL WHERE id = ${roomId}`.pipe(
       Effect.ignore,
     );
 
@@ -443,6 +479,8 @@ const make = Effect.gen(function* () {
              moderator_wrap_up AS "moderatorWrapUp",
              auto_continue AS "autoContinue",
              lead_first AS "leadFirst",
+             fast_chat AS "fastChat",
+             in_flight_since AS "inFlightSince",
              context_refs_json AS "contextRefsJson",
              max_chain_turns AS "maxChainTurns",
              budget_usd AS "budgetUsd",
@@ -539,6 +577,7 @@ const make = Effect.gen(function* () {
       moderatorWrapUp: row.moderatorWrapUp === 1,
       autoContinue: row.autoContinue === 1,
       leadFirst: row.leadFirst === 1,
+      fastChat: row.fastChat !== 0,
       contextRefs: parseContextRefs(row.contextRefsJson),
       maxChainTurns: row.maxChainTurns,
       budgetUsd: row.budgetUsd,
@@ -743,7 +782,8 @@ const make = Effect.gen(function* () {
     readonly autoContinue: boolean;
     readonly speakerBot: Bot;
     readonly speakerSlug: string;
-    readonly membersBySlug: ReadonlyMap<string, Bot>;
+    readonly members: ReadonlyArray<BotRoomMemberView>;
+    readonly botMap: ReadonlyMap<string, Bot>;
     readonly proposals: ReadonlyArray<{
       readonly kind: "write" | "research";
       readonly title: string;
@@ -755,12 +795,18 @@ const make = Effect.gen(function* () {
       ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
     let activeWork = yield* countActiveRoomWork(input.roomId);
+    const autoDispatchedTargetIds = new Set<string>();
+    const memberCandidates: MentionCandidate[] = input.members.map((m) => ({
+      id: m.botId,
+      slug: m.slug,
+      name: m.name,
+      enabled: m.enabled,
+    }));
 
     for (const spec of input.proposals) {
+      const resolvedTarget = resolveProposalTargetCandidate(spec.targetBotSlug, memberCandidates);
       const targetBot =
-        (spec.targetBotSlug
-          ? input.membersBySlug.get(spec.targetBotSlug.toLowerCase())
-          : undefined) ?? input.speakerBot;
+        (resolvedTarget ? input.botMap.get(resolvedTarget.id) : undefined) ?? input.speakerBot;
       const proposalId = TrimmedNonEmptyString.make(`prop-${yield* crypto.uuidV4()}`);
 
       const instanceId = targetBot.agent.config.modelSelection.instanceId;
@@ -814,6 +860,7 @@ const make = Effect.gen(function* () {
 
         if (assigned) {
           activeWork += 1;
+          autoDispatchedTargetIds.add(targetBot.agent.id);
           const proposal: BotRoomActionProposal = {
             proposalId,
             kind: spec.kind,
@@ -904,6 +951,8 @@ const make = Effect.gen(function* () {
         metadata: { proposal },
       });
     }
+
+    return autoDispatchedTargetIds;
   });
 
   const runBotTurn = Effect.fn("BotRoomService.runBotTurn")(function* (input: {
@@ -912,7 +961,7 @@ const make = Effect.gen(function* () {
     readonly generation: number;
     readonly bot: Bot;
     readonly members: ReadonlyArray<BotRoomMemberView>;
-    readonly membersBySlug: ReadonlyMap<string, Bot>;
+    readonly botMap: ReadonlyMap<string, Bot>;
     readonly snapshotMessages: ReadonlyArray<BotRoomMessage>;
     readonly contextDigest: string;
     readonly phase: "fanout" | "relay" | "wrapup";
@@ -983,6 +1032,7 @@ const make = Effect.gen(function* () {
           systemPrompt,
           userPrompt,
           timeoutMs: BOT_ROOM_VOICE_TIMEOUT_MS,
+          reasoningMode: input.roomRow.fastChat !== 0 ? "low" : "preserve",
         })
         .pipe(Effect.result);
 
@@ -1088,14 +1138,16 @@ const make = Effect.gen(function* () {
         });
       }
 
+      let autoDispatchedTargetIds: ReadonlySet<string> = new Set();
       if (parsed.proposals.length > 0 && slot.generation === input.generation) {
-        yield* handleBotProposals({
+        autoDispatchedTargetIds = yield* handleBotProposals({
           roomId: input.roomId,
           roomTitle: input.roomRow.title,
           autoContinue: input.roomRow.autoContinue === 1 || slot.turnAutoContinue,
           speakerBot: input.bot,
           speakerSlug: slug,
-          membersBySlug: input.membersBySlug,
+          members: input.members,
+          botMap: input.botMap,
           proposals: parsed.proposals,
         });
       }
@@ -1111,7 +1163,10 @@ const make = Effect.gen(function* () {
             excludeBotId: input.bot.agent.id,
             maxCount: 3,
             matchBareName: false,
-          }).map((c) => TaskAgentId.make(c.id))
+          })
+            // Skip waking a teammate in chat if this turn already auto-dispatched a background task to them.
+            .filter((c) => !autoDispatchedTargetIds.has(c.id))
+            .map((c) => TaskAgentId.make(c.id))
         : [];
 
       return {
@@ -1133,6 +1188,114 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const runRelayQueue = Effect.fn("BotRoomService.runRelayQueue")(function* (input: {
+    readonly roomId: BotRoomId;
+    readonly roomRow: RoomRow;
+    readonly generation: number;
+    readonly botMap: ReadonlyMap<string, Bot>;
+    readonly members: ReadonlyArray<BotRoomMemberView>;
+    readonly contextDigest: string;
+    readonly initialQueue: ReadonlyArray<TaskAgentId>;
+    readonly distinctSpeakers: Set<string>;
+    readonly wakeNote: string;
+  }) {
+    const slot = getSlot(input.roomId);
+    const maxChain = Math.max(
+      1,
+      Math.min(input.roomRow.maxChainTurns || DEFAULT_MAX_CHAIN_TURNS, HARD_MAX_CHAIN_TURNS),
+    );
+    const relayQueue: TaskAgentId[] = [];
+    const relayQueuedSet = new Set<string>();
+    for (const botId of input.initialQueue) {
+      if (!relayQueuedSet.has(botId)) {
+        relayQueuedSet.add(botId);
+        relayQueue.push(botId);
+      }
+    }
+    slot.queuedBotIds = [...relayQueue];
+    if (relayQueue.length > 0) {
+      slot.phase = "relay";
+    }
+
+    let consecutivePasses = 0;
+
+    while (
+      relayQueue.length > 0 &&
+      slot.chainTurns < maxChain &&
+      consecutivePasses < 2 &&
+      slot.generation === input.generation
+    ) {
+      const nextBotId = relayQueue.shift()!;
+      relayQueuedSet.delete(nextBotId);
+      slot.queuedBotIds = [...relayQueue];
+      const nextBot = input.botMap.get(nextBotId);
+      if (!nextBot) continue;
+
+      const latestMessages = yield* loadMessages(input.roomId, ROOM_HISTORY_WINDOW);
+      if (slot.generation !== input.generation) return { budgetHit: false };
+
+      slot.chainTurns += 1;
+      const res = yield* runBotTurn({
+        roomId: input.roomId,
+        roomRow: input.roomRow,
+        generation: input.generation,
+        bot: nextBot,
+        members: input.members,
+        botMap: input.botMap,
+        snapshotMessages: latestMessages,
+        contextDigest: input.contextDigest,
+        phase: "relay",
+        wakeNote: input.wakeNote,
+      });
+
+      if (slot.generation !== input.generation) return { budgetHit: false };
+      if (res.budgetExceeded) {
+        yield* pauseForBudget(input.roomId, input.generation);
+        return { budgetHit: true };
+      }
+      if (res.spoke) {
+        input.distinctSpeakers.add(nextBot.agent.id);
+        consecutivePasses = 0;
+        for (const mentionedId of res.mentionedBotIds) {
+          if (!relayQueuedSet.has(mentionedId)) {
+            relayQueuedSet.add(mentionedId);
+            relayQueue.push(mentionedId);
+          }
+        }
+        slot.queuedBotIds = [...relayQueue];
+      } else {
+        if (res.errorMessage !== null) {
+          yield* appendMessage({
+            roomId: input.roomId,
+            kind: "system",
+            authorBotId: null,
+            authorName: "Room",
+            authorSlug: null,
+            text: `${res.botName} failed to reply to @mention (${res.errorMessage}).`,
+          });
+        }
+        consecutivePasses += 1;
+      }
+    }
+
+    if (
+      slot.generation === input.generation &&
+      relayQueue.length > 0 &&
+      slot.chainTurns >= maxChain
+    ) {
+      yield* appendMessage({
+        roomId: input.roomId,
+        kind: "system",
+        authorBotId: null,
+        authorName: "Room",
+        authorSlug: null,
+        text: `Auto-relay paused after reaching this round's ${maxChain}-turn limit. Send a message to continue.`,
+      });
+    }
+
+    return { budgetHit: false };
+  });
+
   const runHybridFloor = Effect.fn("BotRoomService.runHybridFloor")(function* (input: {
     readonly roomId: BotRoomId;
     readonly generation: number;
@@ -1148,12 +1311,6 @@ const make = Effect.gen(function* () {
     const members = yield* loadMembers(input.roomId, botMap);
     const enabledMembers = members.filter((m) => m.enabled);
     if (enabledMembers.length === 0) return;
-
-    const membersBySlug = new Map<string, Bot>();
-    for (const m of enabledMembers) {
-      const b = botMap.get(m.botId);
-      if (b) membersBySlug.set(m.slug.toLowerCase(), b);
-    }
 
     const candidates: MentionCandidate[] = enabledMembers.map((m) => ({
       id: m.botId,
@@ -1219,7 +1376,7 @@ const make = Effect.gen(function* () {
           generation: input.generation,
           bot,
           members,
-          membersBySlug,
+          botMap,
           snapshotMessages: snapshotBeforeFanout,
           contextDigest,
           phase: "fanout",
@@ -1269,71 +1426,18 @@ const make = Effect.gen(function* () {
     }
 
     // Round 2: Serial @mention relay queue (strict turn cap & 2-consecutive-pass stop).
-    const maxChain = Math.max(
-      1,
-      Math.min(roomRow.maxChainTurns || DEFAULT_MAX_CHAIN_TURNS, HARD_MAX_CHAIN_TURNS),
-    );
-    let consecutivePasses = 0;
-    slot.phase = relayQueue.length > 0 ? "relay" : slot.phase;
-
-    while (
-      relayQueue.length > 0 &&
-      slot.chainTurns < maxChain &&
-      consecutivePasses < 2 &&
-      slot.generation === input.generation
-    ) {
-      const nextBotId = relayQueue.shift()!;
-      relayQueuedSet.delete(nextBotId);
-      slot.queuedBotIds = [...relayQueue];
-      const nextBot = botMap.get(nextBotId);
-      if (!nextBot) continue;
-
-      const latestMessages = yield* loadMessages(input.roomId, ROOM_HISTORY_WINDOW);
-      if (slot.generation !== input.generation) return;
-
-      slot.chainTurns += 1;
-      const res = yield* runBotTurn({
-        roomId: input.roomId,
-        roomRow,
-        generation: input.generation,
-        bot: nextBot,
-        members,
-        membersBySlug,
-        snapshotMessages: latestMessages,
-        contextDigest,
-        phase: "relay",
-        wakeNote: "A teammate @mentioned you in the room.",
-      });
-
-      if (slot.generation !== input.generation) return;
-      if (res.budgetExceeded) {
-        yield* pauseForBudget(input.roomId, input.generation);
-        return;
-      }
-      if (res.spoke) {
-        distinctSpeakers.add(nextBot.agent.id);
-        consecutivePasses = 0;
-        for (const mentionedId of res.mentionedBotIds) {
-          if (!relayQueuedSet.has(mentionedId)) {
-            relayQueuedSet.add(mentionedId);
-            relayQueue.push(mentionedId);
-          }
-        }
-        slot.queuedBotIds = [...relayQueue];
-      } else {
-        if (res.errorMessage !== null) {
-          yield* appendMessage({
-            roomId: input.roomId,
-            kind: "system",
-            authorBotId: null,
-            authorName: "Room",
-            authorSlug: null,
-            text: `${res.botName} failed to reply to @mention (${res.errorMessage}).`,
-          });
-        }
-        consecutivePasses += 1;
-      }
-    }
+    const relayOutcome = yield* runRelayQueue({
+      roomId: input.roomId,
+      roomRow,
+      generation: input.generation,
+      botMap,
+      members,
+      contextDigest,
+      initialQueue: relayQueue,
+      distinctSpeakers,
+      wakeNote: "A teammate @mentioned you in the room.",
+    });
+    if (relayOutcome.budgetHit || slot.generation !== input.generation) return;
 
     // Optional Moderator wrap-up when enabled and >= 2 bots contributed.
     if (
@@ -1353,7 +1457,7 @@ const make = Effect.gen(function* () {
             generation: input.generation,
             bot: leadBot,
             members,
-            membersBySlug,
+            botMap,
             snapshotMessages: latestMessages,
             contextDigest,
             phase: "wrapup",
@@ -1401,6 +1505,8 @@ const make = Effect.gen(function* () {
              moderator_wrap_up AS "moderatorWrapUp",
              auto_continue AS "autoContinue",
              lead_first AS "leadFirst",
+             fast_chat AS "fastChat",
+             in_flight_since AS "inFlightSince",
              context_refs_json AS "contextRefsJson",
              max_chain_turns AS "maxChainTurns",
              budget_usd AS "budgetUsd",
@@ -1461,13 +1567,15 @@ const make = Effect.gen(function* () {
         yield* sql`
             INSERT INTO bot_rooms (
               id, title, description, lead_bot_id, moderator_wrap_up, auto_continue, lead_first,
-              context_refs_json, max_chain_turns, budget_usd, spent_usd,
+              fast_chat, in_flight_since, context_refs_json, max_chain_turns, budget_usd, spent_usd,
               paused, pause_reason, generation, created_at, updated_at, archived_at
             ) VALUES (
               ${roomId}, ${title}, ${input.description?.trim() ?? ""}, ${leadBotId},
               ${input.moderatorWrapUp ? 1 : 0},
               ${input.autoContinue ? 1 : 0},
               ${input.leadFirst ? 1 : 0},
+              ${input.fastChat === false ? 0 : 1},
+              NULL,
               ${JSON.stringify(input.contextRefs ?? [])},
               ${maxChainTurns}, ${budgetUsd}, 0,
               0, NULL, 0, ${at}, ${at}, NULL
@@ -1512,6 +1620,7 @@ const make = Effect.gen(function* () {
       input.autoContinue !== undefined ? (input.autoContinue ? 1 : 0) : existing.autoContinue;
     const leadFirst =
       input.leadFirst !== undefined ? (input.leadFirst ? 1 : 0) : existing.leadFirst;
+    const fastChat = input.fastChat !== undefined ? (input.fastChat ? 1 : 0) : existing.fastChat;
     const contextRefsJson =
       input.contextRefs !== undefined
         ? JSON.stringify(input.contextRefs)
@@ -1535,6 +1644,7 @@ const make = Effect.gen(function* () {
             moderator_wrap_up = ${moderatorWrapUp},
             auto_continue = ${autoContinue},
             lead_first = ${leadFirst},
+            fast_chat = ${fastChat},
             context_refs_json = ${contextRefsJson},
             max_chain_turns = ${maxChainTurns},
             budget_usd = ${budgetUsd},
@@ -1616,6 +1726,7 @@ const make = Effect.gen(function* () {
       yield* preemptRoom(input.roomId);
       const slot = getSlot(input.roomId, existing.generation);
       const generation = slot.generation;
+      slot.autoStageCount = 0;
       const detectedIntent = detectRoomAutonomousIntent(input.text);
       slot.turnAutoContinue =
         detectedIntent === "auto"
@@ -1664,6 +1775,7 @@ const make = Effect.gen(function* () {
         slot.fanoutCompleted = 0;
         slot.fanoutTotal = 0;
         slot.chainTurns = 0;
+        yield* markRoomInFlight(input.roomId);
 
         const runner = runHybridFloor({
           roomId: input.roomId,
@@ -1680,28 +1792,42 @@ const make = Effect.gen(function* () {
                   cause: String(cause),
                 }),
           ),
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (slot.generation === generation) {
-                slot.phase = "idle";
-                slot.thinkingBotIds.clear();
-                slot.queuedBotIds = [];
-              }
-            }),
-          ),
         );
 
+        let completed = false;
+        let spawnedFiber: Fiber.Fiber<void, never> | null = null;
         const fiber = yield* Effect.forkDetach(
           runner.pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                slot.activeFibers.delete(fiber);
+            Effect.onExit((exit) =>
+              Effect.gen(function* () {
+                completed = true;
+                if (spawnedFiber) slot.activeFibers.delete(spawnedFiber);
+                const interruptedByShutdown =
+                  Exit.isFailure(exit) &&
+                  Cause.hasInterruptsOnly(exit.cause) &&
+                  slot.generation === generation;
+                if (slot.generation === generation) {
+                  slot.phase = "idle";
+                  slot.thinkingBotIds.clear();
+                  slot.queuedBotIds = [];
+                }
+                if (!interruptedByShutdown && slot.generation === generation) {
+                  yield* clearRoomInFlight(input.roomId);
+                  const pending = slot.pendingFollowUp;
+                  if (pending !== null) {
+                    slot.pendingFollowUp = null;
+                    yield* scheduleRoomTaskFollowUp(pending);
+                  }
+                }
                 notifyIdleWaiters(slot);
               }),
             ),
           ),
         );
-        slot.activeFibers.add(fiber);
+        spawnedFiber = fiber;
+        if (!completed) {
+          slot.activeFibers.add(fiber);
+        }
       }
 
       const detail = yield* get({ roomId: input.roomId });
@@ -1750,6 +1876,8 @@ const make = Effect.gen(function* () {
         SET paused = 0, pause_reason = NULL, updated_at = ${at}
         WHERE id = ${roomId}
       `;
+    const slot = getSlot(roomId, existing.generation);
+    slot.autoStageCount = 0;
     const refreshed = yield* loadRoomRow(roomId);
     const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
     const botMap = new Map(allBots.map((b) => [b.agent.id as string, b]));
@@ -1970,26 +2098,37 @@ const make = Effect.gen(function* () {
     },
   );
 
+  let enqueueRoomTaskFollowUp: (input: PendingRoomFollowUp) => Effect.Effect<void, never> = () =>
+    Effect.void;
+
   const scheduleRoomTaskFollowUp = Effect.fn("BotRoomService.scheduleRoomTaskFollowUp")(
-    function* (input: {
-      readonly roomId: BotRoomId;
-      readonly targetBotId: TaskAgentId;
-      readonly wakeNote: string;
-      readonly autoContinue: boolean;
-    }) {
+    function* (input: PendingRoomFollowUp) {
       const roomRow = yield* loadRoomRow(input.roomId);
       if (!roomRow || roomRow.paused === 1) return;
       const slot = getSlot(input.roomId, roomRow.generation);
-      if (slot.activeFibers.size > 0 || slot.phase !== "idle") return;
-      const maxChain = Math.max(
-        1,
-        Math.min(roomRow.maxChainTurns || DEFAULT_MAX_CHAIN_TURNS, HARD_MAX_CHAIN_TURNS),
-      );
-      if (slot.chainTurns >= maxChain) return;
+      if (slot.activeFibers.size > 0 || slot.phase !== "idle") {
+        // Queue follow-up instead of silently dropping it when another room wave is wrapping up.
+        slot.pendingFollowUp = input;
+        return;
+      }
+      if (slot.autoStageCount >= HARD_MAX_CHAIN_TURNS) {
+        yield* appendMessage({
+          roomId: input.roomId,
+          kind: "system",
+          authorBotId: null,
+          authorName: "Room",
+          authorSlug: null,
+          text: `Autonomous task relay paused after ${HARD_MAX_CHAIN_TURNS} consecutive stages. Send a message to continue.`,
+        });
+        return;
+      }
 
       const generation = slot.generation;
+      slot.autoStageCount += 1;
+      slot.chainTurns = 0;
       slot.turnAutoContinue = input.autoContinue;
       slot.phase = "relay";
+      yield* markRoomInFlight(input.roomId);
 
       const runner = Effect.gen(function* () {
         const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
@@ -1998,11 +2137,6 @@ const make = Effect.gen(function* () {
         if (!latestRoom || latestRoom.paused === 1 || slot.generation !== generation) return;
         const members = yield* loadMembers(input.roomId, botMap);
         const enabledMembers = members.filter((m) => m.enabled);
-        const membersBySlug = new Map<string, Bot>();
-        for (const m of enabledMembers) {
-          const b = botMap.get(m.botId);
-          if (b) membersBySlug.set(m.slug.toLowerCase(), b);
-        }
         const targetBot = botMap.get(input.targetBotId);
         if (!targetBot || !enabledMembers.some((m) => m.botId === targetBot.agent.id)) return;
 
@@ -2012,18 +2146,50 @@ const make = Effect.gen(function* () {
         if (slot.generation !== generation) return;
 
         slot.chainTurns += 1;
-        yield* runBotTurn({
+        const firstRes = yield* runBotTurn({
           roomId: input.roomId,
           roomRow: latestRoom,
           generation,
           bot: targetBot,
           members,
-          membersBySlug,
+          botMap,
           snapshotMessages: latestMessages,
           contextDigest,
           phase: "relay",
           wakeNote: input.wakeNote,
         });
+
+        if (slot.generation !== generation) return;
+        if (firstRes.budgetExceeded) {
+          yield* pauseForBudget(input.roomId, generation);
+          return;
+        }
+        if (firstRes.errorMessage !== null) {
+          yield* appendMessage({
+            roomId: input.roomId,
+            kind: "system",
+            authorBotId: null,
+            authorName: "Room",
+            authorSlug: null,
+            text: `${firstRes.botName} failed to follow up after task completion (${firstRes.errorMessage}).`,
+          });
+          return;
+        }
+        if (firstRes.spoke && firstRes.mentionedBotIds.length > 0) {
+          const distinctSpeakers = new Set<string>([targetBot.agent.id]);
+          yield* runRelayQueue({
+            roomId: input.roomId,
+            roomRow: latestRoom,
+            generation,
+            botMap,
+            members,
+            contextDigest,
+            initialQueue: firstRes.mentionedBotIds,
+            distinctSpeakers,
+            wakeNote:
+              "A teammate @mentioned you after the previous stage completed. Take over the baton and emit an evie_proposal if hands-on work is needed.",
+          });
+        }
       }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
@@ -2033,30 +2199,56 @@ const make = Effect.gen(function* () {
                 cause: String(cause),
               }),
         ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (slot.generation === generation) {
-              slot.phase = "idle";
-              slot.thinkingBotIds.clear();
-              slot.queuedBotIds = [];
-            }
-          }),
-        ),
       );
 
+      let completed = false;
+      let spawnedFiber: Fiber.Fiber<void, never> | null = null;
       const fiber = yield* Effect.forkDetach(
         runner.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              slot.activeFibers.delete(fiber);
+          Effect.onExit((exit) =>
+            Effect.gen(function* () {
+              completed = true;
+              if (spawnedFiber) slot.activeFibers.delete(spawnedFiber);
+              const interruptedByShutdown =
+                Exit.isFailure(exit) &&
+                Cause.hasInterruptsOnly(exit.cause) &&
+                slot.generation === generation;
+              if (slot.generation === generation) {
+                slot.phase = "idle";
+                slot.thinkingBotIds.clear();
+                slot.queuedBotIds = [];
+              }
+              if (!interruptedByShutdown && slot.generation === generation) {
+                yield* clearRoomInFlight(input.roomId);
+                const pending = slot.pendingFollowUp;
+                if (pending !== null) {
+                  slot.pendingFollowUp = null;
+                  yield* enqueueRoomTaskFollowUp(pending);
+                }
+              }
               notifyIdleWaiters(slot);
             }),
           ),
         ),
       );
-      slot.activeFibers.add(fiber);
+      spawnedFiber = fiber;
+      if (!completed) {
+        slot.activeFibers.add(fiber);
+      }
     },
+    (effect, input) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logWarning("BotRoomService.scheduleRoomTaskFollowUp setup failed", {
+                roomId: input.roomId,
+                cause: String(cause),
+              }),
+        ),
+      ),
   );
+  enqueueRoomTaskFollowUp = scheduleRoomTaskFollowUp;
 
   const handleRoomTaskStarted = Effect.fn("BotRoomService.handleRoomTaskStarted")(function* (
     event: RoomTaskStartedEvent,
@@ -2189,7 +2381,7 @@ const make = Effect.gen(function* () {
         roomId,
         targetBotId: nextBotId,
         autoContinue: true,
-        wakeNote: `${handoffDigest}. Autonomous serial relay is active: emit at most ONE next-stage proposal if work remains, or deliver a concise final wrap-up if everything requested by the owner is done.`,
+        wakeNote: `${handoffDigest}. Autonomous serial relay is active: if work remains, either emit ONE next-stage evie_proposal (set "targetBotSlug" to the teammate's name or slug when delegating) or @mention the teammate to take the next baton; otherwise deliver a concise final wrap-up.`,
       });
     } else if (roomRow.leadBotId && roomRow.leadBotId !== event.agentId) {
       // Manual next-baton gating: let the Lead summarize progress and propose the next 1-click card, then stop.
@@ -2239,6 +2431,22 @@ const make = Effect.gen(function* () {
 
   const recover: BotRoomServiceShape["recover"] = Effect.gen(function* () {
     slots.clear();
+    const interruptedRooms = yield* sql<{ readonly id: string }>`
+      SELECT id FROM bot_rooms
+      WHERE archived_at IS NULL AND in_flight_since IS NOT NULL
+    `;
+    for (const room of interruptedRooms) {
+      const roomId = BotRoomId.make(room.id);
+      yield* sql`UPDATE bot_rooms SET in_flight_since = NULL WHERE id = ${roomId}`;
+      yield* appendMessage({
+        roomId,
+        kind: "system",
+        authorBotId: null,
+        authorName: "Room",
+        authorSlug: null,
+        text: "Server restarted before the previous room reply finished. Send a message again to continue.",
+      });
+    }
     const rows = yield* sql<MessageRow>`
       SELECT id, room_id AS "roomId", seq, kind,
              author_bot_id AS "authorBotId", author_name AS "authorName",

@@ -1622,7 +1622,7 @@ html:not(.dark) [data-bot-reorder-item][data-bot-reorder-state="dragging"] {
 }
 
 /* Unified Raycast pill controls across machine ("Run on") and project selectors. */
-[data-slot="composer-context-strip"] [data-composer-context-control] {
+[data-slot="composer-context-strip"] [data-composer-context-control]:not([data-slot="separator"]) {
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 18px;
@@ -1637,14 +1637,20 @@ html:not(.dark) [data-bot-reorder-item][data-bot-reorder-state="dragging"] {
     color 150ms ease;
 }
 
-[data-slot="composer-context-strip"] [data-composer-context-control]:hover,
-[data-slot="composer-context-strip"] [data-composer-context-control][data-popup-open] {
+[data-slot="composer-context-strip"]
+  [data-composer-context-control]:not([data-slot="separator"]):hover,
+[data-slot="composer-context-strip"]
+  [data-composer-context-control]:not([data-slot="separator"])[data-popup-open] {
   color: var(--foreground);
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
-html.dark [data-slot="composer-context-strip"] [data-composer-context-control]:hover,
-html.dark [data-slot="composer-context-strip"] [data-composer-context-control][data-popup-open] {
+html.dark
+  [data-slot="composer-context-strip"]
+  [data-composer-context-control]:not([data-slot="separator"]):hover,
+html.dark
+  [data-slot="composer-context-strip"]
+  [data-composer-context-control]:not([data-slot="separator"])[data-popup-open] {
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
 }
 

@@ -264,6 +264,11 @@ import {
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
+import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
+import {
+  openComposerWorkspaceControl,
+  shouldShowComposerWorkspaceControls,
+} from "~/weft/composerContextStrip";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
@@ -2188,15 +2193,6 @@ export default function ChatView(props: ChatViewProps) {
           providerSubagentModels,
           reportedModelSelection,
         );
-  const showComposerContextStrip =
-    !embedded &&
-    shouldShowComposerContextStrip({
-      isDraftHeroState,
-      persistInActiveThreads: settings.persistComposerContextStrip,
-      hasActiveProject: activeProject !== null && !showProviderSubagentBar,
-      isGitRepo,
-      showEnvironmentIndicator: showComposerEnvironmentIndicator,
-    });
   const terminalShortcutLabelOptions = {
     context: {
       terminalFocus: true,
@@ -2762,6 +2758,22 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
+  const detailsWorkspaceVisible =
+    !embedded && !isBotChat && resolveThreadDetailsVisibility(settings).workspace;
+  const showComposerContextStrip =
+    !embedded &&
+    shouldShowComposerContextStrip({
+      isDraftHeroState,
+      persistInActiveThreads: settings.persistComposerContextStrip,
+      hasActiveProject: activeProject !== null && !showProviderSubagentBar,
+      isGitRepo: shouldShowComposerWorkspaceControls({
+        showGitControls: workspaceModesOffered,
+        effectiveEnvMode: multipleModelSelections !== null ? "worktree" : envMode,
+        activeWorktreePath: multipleModelSelections !== null ? null : activeWorktreePath,
+        detailsWorkspaceVisible,
+      }),
+      showEnvironmentIndicator: showComposerEnvironmentIndicator,
+    });
   const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
   const sendEnvMode = resolveSendEnvMode({
     requestedEnvMode: envMode,
@@ -3442,6 +3454,28 @@ export default function ChatView(props: ChatViewProps) {
         );
         const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
         if (next) onEnvironmentChangeStable(next.environmentId);
+      },
+      "composer.workspace": ({ event }) => {
+        if (event.repeat) return;
+        const detailsRef = isBotChat ? null : detailsCardThread;
+        openComposerWorkspaceControl({
+          doc: view.document,
+          composerElement: composerOverlayElement,
+          composerRef,
+          detailsThreadRef: detailsRef,
+          canOpenDetailsWorkspace:
+            detailsRef !== null &&
+            detailsWorkspaceVisible &&
+            workspaceModesOffered &&
+            !workspaceLocked &&
+            !(isServerThread && activeWorktreePath !== null),
+          openDetailsPanel: () => {
+            if (!detailsRef) return;
+            useRightPanelStore
+              .getState()
+              .setThreadPanelOpen(detailsRef, threadPanelPresentation, true);
+          },
+        });
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
@@ -4763,6 +4797,7 @@ export default function ChatView(props: ChatViewProps) {
                                   isServerThread={isServerThread}
                                   showGitControls={workspaceModesOffered}
                                   showBranchControls={isGitRepo}
+                                  detailsWorkspaceVisible={detailsWorkspaceVisible}
                                   {...(routeKind === "draft" && draftId ? { draftId } : {})}
                                   onEnvModeChange={onEnvModeChangeStable}
                                   startFromOrigin={startFromOrigin}

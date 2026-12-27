@@ -54,6 +54,7 @@ export interface BotRoomRosterPanelProps {
     readonly moderatorWrapUp?: boolean;
     readonly autoContinue?: boolean;
     readonly leadFirst?: boolean;
+    readonly fastChat?: boolean;
   }) => Promise<void>;
   readonly onInspectWorkCard?: ((msg: BotRoomMessage) => void) | undefined;
   readonly onAddMember: (botId: TaskAgentId) => Promise<void>;
@@ -271,6 +272,30 @@ export function BotRoomRosterPanel({
               type="checkbox"
               checked={room.autoContinue === true}
               onChange={(e) => void onUpdateRoom({ autoContinue: e.target.checked })}
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
+            <span className="min-w-0">
+              <span className="block text-[11.5px] text-foreground/90">
+                {zhEn(
+                  isZh,
+                  "群聊快聊模式（交流浅推理，干活拉满）",
+                  "Fast room chat (low to talk, xhigh to work)",
+                )}
+              </span>
+              <span className="block text-[10.5px] text-muted-foreground">
+                {zhEn(
+                  isZh,
+                  "群里口头沟通使用 low 档快速响应，派发任务执行时自动拉满 xhigh",
+                  "Uses low reasoning for quick room replies; dispatched work runs at xhigh",
+                )}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              data-testid="bot-room-roster-fast-chat"
+              checked={room.fastChat !== false}
+              onChange={(e) => void onUpdateRoom({ fastChat: e.target.checked })}
             />
           </label>
         </section>

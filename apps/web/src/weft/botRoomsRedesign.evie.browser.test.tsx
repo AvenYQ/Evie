@@ -794,4 +794,62 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     expect(botMsg.querySelectorAll("li").length).toBe(2);
     expect(botMsg.textContent).not.toContain("###");
   });
+
+  it("places fast-chat shallow-reasoning toggle in Room Details settings (never in composer) and round-trips it cleanly", async () => {
+    resetBotRoomsStoreForTests();
+    let activeRoom = makeRoomSummary({ fastChat: true });
+    const updateSpy = vi.fn(
+      async (_env: EnvironmentId, input: { readonly fastChat?: boolean | undefined }) => {
+        activeRoom = {
+          ...activeRoom,
+          ...(input.fastChat !== undefined ? { fastChat: input.fastChat } : {}),
+        };
+        return activeRoom;
+      },
+    );
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [activeRoom]),
+      get: vi.fn(async () => ({ room: activeRoom, messages: [], decisions: [] })),
+      update: updateSpy,
+    });
+
+    await using screen = await render(
+      <BotRoomsWorkspace
+        primaryEnvId={ENV_ID}
+        activeComputerName="Mac mini"
+        computers={[]}
+        bots={[BOT_PENGUIN, BOT_PANDA, BOT_WHALE]}
+        projects={[{ id: PROJECT_ID, title: "Evie" }]}
+        threads={[]}
+        rpc={rpc}
+        onSelectEnvironment={() => {}}
+      />,
+    );
+
+    await expect.element(screen.getByTestId("bot-room-composer")).toBeVisible();
+    // Composer stays clean: fast-chat toggle is NOT rendered before opening Room Details.
+    expect(screen.container.querySelector('[data-testid="bot-room-roster-fast-chat"]')).toBeNull();
+
+    // Open Room Details drawer -> fast-chat toggle is visible and checked by default.
+    await userEvent.click(screen.getByTestId("bot-room-header-pill"));
+    const fastChatToggle = screen.getByTestId("bot-room-roster-fast-chat");
+    await expect.element(fastChatToggle).toBeVisible();
+    expect((fastChatToggle.element() as HTMLInputElement).checked).toBe(true);
+
+    // Toggle OFF -> persists fastChat: false
+    await userEvent.click(fastChatToggle);
+    expect(updateSpy).toHaveBeenCalledWith(ENV_ID, {
+      roomId: activeRoom.id,
+      fastChat: false,
+    });
+    await expect.element(fastChatToggle).not.toBeChecked();
+
+    // Reverse path: toggle ON -> persists fastChat: true
+    await userEvent.click(fastChatToggle);
+    expect(updateSpy).toHaveBeenCalledWith(ENV_ID, {
+      roomId: activeRoom.id,
+      fastChat: true,
+    });
+    await expect.element(fastChatToggle).toBeChecked();
+  });
 });

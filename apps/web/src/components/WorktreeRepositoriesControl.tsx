@@ -22,6 +22,8 @@ import { textDirection } from "../textDirection";
 import { cn } from "../lib/utils";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { ComposerControl } from "./chat/ComposerControl";
+import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
+import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   Menu,
@@ -52,11 +54,13 @@ function matchesFilter(choice: WorktreeRepositoryChoice, filter: string): boolea
  * draft thread; until the user makes one, the server's default applies.
  */
 export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesControl(props: {
+  displayMode?: "toolbar" | "panel";
   project: EnvironmentProject;
   draftTarget: ComposerThreadTarget;
   /** A plain project folder has no branch picker of its own, so the base branch is named here. */
   offersBaseBranch: boolean;
 }) {
+  const isPanel = props.displayMode === "panel";
   const baseBranch = useWorktreeBaseBranch(props.project);
   const composerFloatingLayerProps = useComposerMenuProps();
   const { choices, refresh } = useWorktreeRepositoryChoices(props.project);
@@ -94,21 +98,44 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   // Base UI focuses a Menu.List on click open; keep small menus without a filter as they were.
   const Items = filterable ? MenuPrimitive.List : Fragment;
 
+  const warningClassName = selection.needsChoice ? "text-warning-foreground" : undefined;
   const menu = (
     <Menu onOpenChange={(open) => (open ? refresh() : setFilter(""))}>
       <MenuTrigger
-        render={<ComposerControl size="xs" />}
-        className={cn(
-          "min-w-0 flex-initial justify-start",
-          selection.needsChoice && "text-warning-foreground dark:text-warning-foreground",
-        )}
+        render={
+          isPanel ? (
+            <ThreadDetailsControl part="select" />
+          ) : (
+            <ComposerControl size="xs" className="min-w-0 flex-initial justify-start" />
+          )
+        }
+        onMouseDownCapture={
+          isPanel
+            ? (event) => {
+                if (event.button !== 0 || event.ctrlKey) event.stopPropagation();
+              }
+            : undefined
+        }
         aria-label={gt`Repositories in the new worktree: ${{ selection: selection.label }}`}
         data-composer-context-control
       >
-        <FolderGitIcon className="size-3 shrink-0" aria-hidden />
-        <ComposerContextLabel>{selection.label}</ComposerContextLabel>
+        <FolderGitIcon
+          className={cn(
+            isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0",
+            warningClassName,
+          )}
+          aria-hidden
+        />
+        <ComposerContextLabel displayMode={isPanel ? "panel" : "toolbar"}>
+          <span className={warningClassName}>{selection.label}</span>
+        </ComposerContextLabel>
       </MenuTrigger>
-      <MenuPopup align="start" side="top" {...composerFloatingLayerProps}>
+      <MenuPopup
+        align="start"
+        side={isPanel ? "bottom" : "top"}
+        className={isPanel ? "min-w-(--anchor-width)" : undefined}
+        {...(!isPanel ? composerFloatingLayerProps : {})}
+      >
         {filterable ? (
           <MenuSearchInput
             autoFocus

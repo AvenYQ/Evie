@@ -190,6 +190,29 @@ export function formatRelativeRoomTime(iso: string, isZh: boolean, nowMs = Date.
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
+function uniqueShortMemberAlias(
+  name: string,
+  allMembers: ReadonlyArray<BotRoomMemberView>,
+): string | null {
+  const extractSuffix = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    const dotIdx = Math.max(trimmed.lastIndexOf("·"), trimmed.lastIndexOf("・"));
+    if (dotIdx <= 0 || dotIdx >= trimmed.length - 1) return null;
+    const suffix = trimmed
+      .slice(dotIdx + 1)
+      .trim()
+      .toLowerCase();
+    return Array.from(suffix).length >= 2 ? suffix : null;
+  };
+  const suffix = extractSuffix(name);
+  if (!suffix) return null;
+  let count = 0;
+  for (const member of allMembers) {
+    if (extractSuffix(member.name) === suffix) count += 1;
+  }
+  return count === 1 ? suffix : null;
+}
+
 /**
  * Extracts explicit teammate `@mentions` from a Bot message so the transcript can surface
  * clean GrokBot-style handoff pills (`→ @Teammate`).
@@ -208,7 +231,16 @@ export function extractHandoffMentions(
     const byName = `@${member.name.toLowerCase()}`;
     const byFullWidthName = `＠${member.name.toLowerCase()}`;
     const bySlug = `@${member.slug.toLowerCase()}`;
-    if (lower.includes(byName) || lower.includes(byFullWidthName) || lower.includes(bySlug)) {
+    const alias = uniqueShortMemberAlias(member.name, members);
+    const byAlias = alias ? `@${alias}` : null;
+    const byFullWidthAlias = alias ? `＠${alias}` : null;
+    if (
+      lower.includes(byName) ||
+      lower.includes(byFullWidthName) ||
+      lower.includes(bySlug) ||
+      (byAlias !== null && lower.includes(byAlias)) ||
+      (byFullWidthAlias !== null && lower.includes(byFullWidthAlias))
+    ) {
       seen.add(member.botId);
       matched.push(member);
     }

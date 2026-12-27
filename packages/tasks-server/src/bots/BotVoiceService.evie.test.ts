@@ -5,7 +5,12 @@ import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { ServerSettingsService, TextGeneration } from "../../../../apps/server/src/extensionApi.ts";
+import {
+  ProviderRegistry,
+  ServerSettingsService,
+  TextGeneration,
+} from "../../../../apps/server/src/extensionApi.ts";
+import { overrideBotReasoningSelection } from "./botReasoningSelection.ts";
 import { BotVoiceService, BotVoiceServiceLive } from "./BotVoiceService.ts";
 
 function makeTestBot(modelSelection?: Bot["agent"]["config"]["modelSelection"]): Bot {
@@ -106,4 +111,131 @@ it.effect("BotVoiceService.speak fails cleanly when TextGeneration service is ab
 
     expect(exit._tag).toBe("Failure");
   }),
+);
+
+it.effect(
+  "BotVoiceService.speak lowers Neon reasoning to low in fast-chat mode while overrideBotReasoningSelection boosts work tasks to xhigh",
+  () =>
+    Effect.gen(function* () {
+      const seenSelections: Array<unknown> = [];
+      const textGenLayer = Layer.succeed(TextGeneration, {
+        generateTranscriptionPostProcessing: (input: {
+          readonly prompt: string;
+          readonly modelSelection: unknown;
+        }) => {
+          seenSelections.push(input.modelSelection);
+          return Effect.succeed({ transcription: "快速收到，马上协调。" });
+        },
+      } as never);
+
+      const settingsLayer = Layer.succeed(ServerSettingsService, {
+        getSettings: Effect.succeed({ textGenerators: {} }),
+      } as never);
+
+      const providers = [
+        {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          driver: "antigravity",
+          models: [
+            {
+              slug: "gemini-4-neon",
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "thought_level",
+                    type: "select",
+                    role: "reasoning",
+                    options: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ] as const;
+
+      const providerLayer = Layer.succeed(ProviderRegistry, {
+        getProviders: Effect.succeed(providers),
+      } as never);
+
+      const layer = BotVoiceServiceLive.pipe(
+        Layer.provide(Layer.mergeAll(textGenLayer, settingsLayer, providerLayer)),
+      );
+
+      const xhighBot = makeTestBot({
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+        options: [
+          { id: "thought_level", value: "xhigh" },
+          { id: "fastMode", value: true },
+        ],
+      });
+
+      const defaultOptionBot = makeTestBot({
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+      });
+
+      yield* Effect.flatMap(BotVoiceService, (voice) =>
+        Effect.gen(function* () {
+          yield* voice.speak({
+            bot: xhighBot,
+            systemPrompt: "You are 小鲸鱼.",
+            userPrompt: "安排下分工",
+            reasoningMode: "low",
+          });
+          yield* voice.speak({
+            bot: defaultOptionBot,
+            systemPrompt: "You are 小柴犬.",
+            userPrompt: "核查下竞品",
+            reasoningMode: "low",
+          });
+        }),
+      ).pipe(Effect.provide(layer));
+
+      expect(seenSelections[0]).toEqual({
+        instanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: [
+          { id: "fastMode", value: true },
+          { id: "thought_level", value: "low" },
+        ],
+      });
+      expect(seenSelections[1]).toEqual({
+        instanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "low" }],
+      });
+
+      // Real work task execution boosts Neon to xhigh regardless of base option or unset default.
+      expect(
+        overrideBotReasoningSelection(
+          {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            model: "gemini-4-neon",
+            options: [{ id: "thought_level", value: "low" }],
+          },
+          providers as never,
+          "xhigh",
+        ),
+      ).toEqual({
+        instanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "xhigh" }],
+      });
+      expect(
+        overrideBotReasoningSelection(
+          {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            model: "gemini-4-neon",
+          },
+          undefined,
+          "xhigh",
+        ),
+      ).toEqual({
+        instanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "xhigh" }],
+      });
+    }),
 );
