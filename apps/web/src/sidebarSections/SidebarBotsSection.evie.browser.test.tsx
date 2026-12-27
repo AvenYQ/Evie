@@ -3,9 +3,21 @@
  * avatars, centered prominent Pinned Bots stage, custom collapsible groups, sectionOpenStore
  * persistence, and slim icon-rail compact visibility.
  */
-import { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { TaskAgentId, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
+import {
+  BotRoomId,
+  TaskAgentId,
+  TaskId,
+  type Bot,
+  type BotRoomSummary,
+} from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -17,11 +29,16 @@ import { useQuietThreadShell } from "../state/entities";
 import { makeThreadFixture } from "../test-fixtures";
 import {
   BOTS_MAX_HEIGHT_STORAGE_KEY,
+  BOTS_ORDER_STORAGE_KEY,
   BOTS_ORGANIZATION_STORAGE_KEY,
   BotsSection,
   resetBotAvatarProximityForTests,
   resetBotOrganizationCacheForTests,
 } from "@t3tools/tasks-web/bots";
+import {
+  replaceBotRoomsInStore,
+  resetBotRoomsStoreForTests,
+} from "../../../../packages/tasks-web/src/bots/rooms/botRoomsStore";
 
 vi.mock("../state/entities", { spy: true });
 
@@ -1008,5 +1025,123 @@ describe("Evie Grok-Bot sidebar section", () => {
       resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
     expect(scrollPane.style.maxHeight).toBe("224px");
+  });
+
+  it("reorders even a single Bot Room freely up and down among Bots in the unified sidebar list", async () => {
+    using stack = new DisposableStack();
+    const envId = EnvironmentId.make("local");
+    stack.defer(() => {
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem(BOTS_ORGANIZATION_STORAGE_KEY);
+      window.localStorage.removeItem(BOTS_ORDER_STORAGE_KEY);
+      resetBotOrganizationCacheForTests();
+      resetBotAvatarProximityForTests();
+      resetBotRoomsStoreForTests();
+    });
+
+    setSidebarCompactForTests(false);
+    window.localStorage.setItem(
+      BOTS_ORGANIZATION_STORAGE_KEY,
+      JSON.stringify({ pinnedKeys: [], groups: [] }),
+    );
+    window.localStorage.removeItem(BOTS_ORDER_STORAGE_KEY);
+    resetBotOrganizationCacheForTests();
+    resetBotRoomsStoreForTests();
+
+    const whale = makeBot({
+      id: "bot:whale",
+      name: "项目经理·小鲸鱼",
+      threadId: "thread-whale",
+      projectId: "proj-evie",
+    });
+    const fox = makeBot({
+      id: "bot:fox",
+      name: "超级人力·小狐狸",
+      threadId: "thread-fox",
+      projectId: "proj-evie",
+    });
+    const room: BotRoomSummary = {
+      id: BotRoomId.make("room-doc"),
+      title: TrimmedNonEmptyString.make("文档交付组"),
+      description: "协作交付高质量文档",
+      leadBotId: whale.agent.id,
+      moderatorWrapUp: false,
+      contextRefs: [],
+      maxChainTurns: 8,
+      budgetUsd: null,
+      spentUsd: 0,
+      paused: false,
+      pauseReason: null,
+      members: [
+        {
+          botId: whale.agent.id,
+          name: TrimmedNonEmptyString.make(whale.agent.name),
+          slug: TrimmedNonEmptyString.make("whale"),
+          role: "lead",
+          enabled: true,
+          joinedAt: "2026-12-27T00:00:00.000Z",
+        },
+        {
+          botId: fox.agent.id,
+          name: TrimmedNonEmptyString.make(fox.agent.name),
+          slug: TrimmedNonEmptyString.make("fox"),
+          role: "member",
+          enabled: true,
+          joinedAt: "2026-12-27T00:00:01.000Z",
+        },
+      ],
+      runtime: {
+        active: false,
+        phase: "idle",
+        thinkingBotIds: [],
+        queuedBotIds: [],
+        fanoutCompleted: 0,
+        fanoutTotal: 0,
+        chainTurns: 0,
+      },
+      lastMessagePreview: null,
+      createdAt: "2026-12-27T00:00:00.000Z",
+      updatedAt: "2026-12-27T00:00:00.000Z",
+    };
+    replaceBotRoomsInStore(envId, [room]);
+
+    await using screen = await render(
+      <div style={{ width: 256 }}>
+        <SidebarProvider>
+          <TooltipProvider>
+            <BotsSection lists={[{ environmentId: envId, bots: [whale, fox], loaded: true }]} />
+          </TooltipProvider>
+        </SidebarProvider>
+      </div>,
+      { router: "/" },
+    );
+
+    const readRowOrder = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>(
+          '[data-testid="sidebar-bot-rooms-and-list"] [data-testid="sidebar-bot-room-row"], [data-testid="sidebar-bot-rooms-and-list"] [data-testid="sidebar-bot-row"]',
+        ),
+      ).map((el) => el.dataset.roomId ?? el.dataset.botId ?? "");
+
+    // Room defaults at the top before Bots.
+    expect(readRowOrder()).toEqual(["room-doc", "bot:whale", "bot:fox"]);
+
+    // Move the single room DOWN below 小鲸鱼 using Alt+ArrowDown (same unified reorder controller as long-press drag).
+    const roomRow = screen.getByTestId("sidebar-bot-room-row").element() as HTMLElement;
+    await act(() => {
+      roomRow.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }),
+      );
+    });
+    expect(readRowOrder()).toEqual(["bot:whale", "room-doc", "bot:fox"]);
+
+    // Move it back UP above 小鲸鱼.
+    const movedRoomRow = screen.getByTestId("sidebar-bot-room-row").element() as HTMLElement;
+    await act(() => {
+      movedRoomRow.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }),
+      );
+    });
+    expect(readRowOrder()).toEqual(["room-doc", "bot:whale", "bot:fox"]);
   });
 });

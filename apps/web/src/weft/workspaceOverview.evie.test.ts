@@ -51,9 +51,13 @@ import {
   isSavedDeviceRouteStillValid,
   recordDeviceLastRoute,
   resetDeviceLastRoutesForTests,
+  resolveDeviceProjectSettingsTarget,
   resolveEnvironmentIdFromLocation,
   resolveSidebarDeviceSplit,
 } from "./sidebarDeviceSplit";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { DraftId } from "../composerDraftStore";
 import {
   ensureThreadRecap,
@@ -275,6 +279,54 @@ describe("sidebarDeviceSplit", () => {
       }),
     ).toBe(false);
     resetDeviceLastRoutesForTests();
+  });
+
+  it("maps device-separated sidebar project folders back to logical settings keys and scopes to the clicked machine", () => {
+    const mbp = EnvironmentId.make("env-mbp");
+    const mini = EnvironmentId.make("env-mini");
+    const mbpEvie = makeProject(mbp, "proj-mbp-evie", "Evie");
+    const miniEvie = makeProject(mini, "proj-mini-evie", "Evie");
+    const projects = [mbpEvie, miniEvie];
+    const userGroupingSettings = selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS);
+
+    const resolveMessage = ((value: unknown) => String(value)) as never;
+    const [separatedMbpGroup] = buildSidebarProjectSnapshots(
+      {
+        projects,
+        groupScratchProjects: false,
+        settings: {
+          ...userGroupingSettings,
+          sidebarProjectGroupingMode: "separate",
+          sidebarProjectGroupingOverrides: {},
+        },
+        primaryEnvironmentId: mbp,
+        resolveEnvironmentLabel: () => null,
+      },
+      resolveMessage,
+    ).filter((group) => group.environmentId === mbp);
+
+    const settingsGroups = buildSidebarProjectSnapshots(
+      {
+        projects,
+        settings: userGroupingSettings,
+        primaryEnvironmentId: mbp,
+        resolveEnvironmentLabel: () => null,
+      },
+      resolveMessage,
+    );
+
+    expect(separatedMbpGroup).toBeDefined();
+    expect(settingsGroups.map((g) => g.projectKey)).not.toContain(separatedMbpGroup!.projectKey);
+
+    const target = resolveDeviceProjectSettingsTarget({
+      group: separatedMbpGroup!,
+      settings: userGroupingSettings,
+      projects,
+      primaryEnvironmentId: mbp,
+      scopeToMachine: true,
+    });
+    expect(settingsGroups.map((g) => g.projectKey)).toContain(target.projectKey);
+    expect(target.machine).toBe(mbp);
   });
 });
 

@@ -103,7 +103,7 @@ import {
   resolveBotAvatarConfig,
   type BotAvatarState,
 } from "./avatar/avatarCatalog.ts";
-import { BOTS_ORDER_STORAGE_KEY, botOrderKey, moveBotInOrder, orderBots } from "./botOrder.ts";
+import { BOTS_ORDER_STORAGE_KEY, botOrderKey, orderBots } from "./botOrder.ts";
 import {
   BOTS_ORGANIZATION_STORAGE_KEY,
   assignBotToGroup,
@@ -113,12 +113,13 @@ import {
   createBotGroup,
   deleteBotGroup,
   mergePinnedStageEntries,
+  mergeSidebarBotAndRoomEntries,
   partitionBots,
   partitionRooms,
   renameBotGroup,
   reorderBotInGroup,
-  reorderOrderedKeys,
   reorderPinnedBots,
+  reorderSidebarBotsAndRooms,
   resetBotOrganizationCacheForTests,
   toggleBotGroupCollapsed,
   togglePinBot,
@@ -557,11 +558,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     [activeSidebarEnvId, lists],
   );
   const [order, setOrder] = useBotOrder();
-  const [roomOrder, setRoomOrder] = useLocalStorage(
-    BOT_ROOMS_ORDER_STORAGE_KEY,
-    NO_ORDER,
-    botOrderSchema,
-  );
+  const [roomOrder] = useLocalStorage(BOT_ROOMS_ORDER_STORAGE_KEY, NO_ORDER, botOrderSchema);
   const [storedMaxHeight, setStoredMaxHeight] = useLocalStorage(
     BOTS_MAX_HEIGHT_STORAGE_KEY,
     DEFAULT_BOTS_MAX_HEIGHT_PX,
@@ -764,13 +761,6 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     updateBotOrganization((current) => togglePinBot(current, key));
   };
 
-  const handleReorderRooms = (activeKey: string, overKey: string) => {
-    const allRoomKeys = sidebarRooms.map((entry) =>
-      botRoomOrderKey(entry.environmentId, entry.room.id),
-    );
-    setRoomOrder((prev) => reorderOrderedKeys(prev, allRoomKeys, activeKey, overKey));
-  };
-
   const openRoom = (environmentId: EnvironmentId, roomId: string) => {
     void navigate({
       to: "/$",
@@ -830,8 +820,26 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     setCreatingGroup({ pendingBotKey });
   };
 
-  const handleReorderUngrouped = (activeKey: string, overKey: string) => {
-    setOrder((prev) => moveBotInOrder({ order: prev, lists: scopedLists, activeKey, overKey }));
+  const handleReorderUnified = (activeKey: string, overKey: string) => {
+    const allUnpinnedBots = [
+      ...partitioned.groups.flatMap((entry) => entry.items),
+      ...partitioned.ungrouped,
+    ];
+    setOrder((prev) => {
+      const currentOrderedKeys = mergeSidebarBotAndRoomEntries(
+        partitionedRooms.unpinned,
+        allUnpinnedBots,
+        (entry) => botRoomOrderKey(entry.environmentId, entry.room.id),
+        ({ environmentId, bot }) => botOrderKey(environmentId, bot),
+        prev,
+      ).map((entry) => entry.key);
+      return reorderSidebarBotsAndRooms({
+        order: prev,
+        currentOrderedKeys,
+        activeKey,
+        overKey,
+      });
+    });
   };
 
   if (compact) {
@@ -841,6 +849,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
         pinnedRooms={partitionedRooms.pinned}
         others={[...partitioned.groups.flatMap((entry) => entry.items), ...partitioned.ungrouped]}
         rooms={partitionedRooms.unpinned}
+        order={order}
         botsByEnvAndId={botsByEnvAndId}
         organization={organization}
         isActive={isActive}
@@ -851,8 +860,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
         onTogglePinRoom={togglePinRoom}
         onToggleRoomPause={toggleRoomPause}
         onArchiveRoom={archiveRoom}
-        onReorderOther={handleReorderUngrouped}
-        onReorderRooms={handleReorderRooms}
+        onReorder={handleReorderUnified}
         onSettings={(environmentId, bot) => {
           void navigate(botPage(environmentId, { bot: bot.agent.id }));
         }}
@@ -941,6 +949,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           <SortableUngroupedBotsList
             deviceRooms={devicePartitionedRooms.unpinned}
             entries={deviceVisibleUngrouped}
+            order={order}
             botsByEnvAndId={botsByEnvAndId}
             organization={organization}
             scrollPaneRef={scrollPaneRef}
@@ -956,8 +965,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             onToggleRoomPause={toggleRoomPause}
             onArchiveRoom={archiveRoom}
             onStartCreateGroup={startCreateGroup}
-            onReorder={handleReorderUngrouped}
-            onReorderRooms={handleReorderRooms}
+            onReorder={handleReorderUnified}
           />
         ) : null}
       </div>
@@ -1383,6 +1391,7 @@ function startBotsCollapseCurtain(
 function SortableUngroupedBotsList(props: {
   readonly deviceRooms: ReadonlyArray<SidebarBotRoomEntry>;
   readonly entries: ReadonlyArray<PlacedBotEntry>;
+  readonly order: ReadonlyArray<string>;
   readonly botsByEnvAndId: ReadonlyMap<EnvironmentId, ReadonlyMap<string, Bot>>;
   readonly organization: BotOrganizationState;
   readonly scrollPaneRef: RefObject<HTMLDivElement | null>;
@@ -1397,70 +1406,62 @@ function SortableUngroupedBotsList(props: {
   readonly onArchiveRoom: (entry: SidebarBotRoomEntry) => void;
   readonly onStartCreateGroup: (botKey: string) => void;
   readonly onReorder: (activeKey: string, overKey: string) => void;
-  readonly onReorderRooms: (activeKey: string, overKey: string) => void;
 }) {
-  const keys = useMemo(
-    () => props.entries.map(({ environmentId, bot }) => botOrderKey(environmentId, bot)),
-    [props.entries],
+  const merged = useMemo(
+    () =>
+      mergeSidebarBotAndRoomEntries(
+        props.deviceRooms,
+        props.entries,
+        (entry) => botRoomOrderKey(entry.environmentId, entry.room.id),
+        ({ environmentId, bot }) => botOrderKey(environmentId, bot),
+        props.order,
+      ),
+    [props.deviceRooms, props.entries, props.order],
   );
-  const roomKeys = useMemo(
-    () => props.deviceRooms.map((entry) => botRoomOrderKey(entry.environmentId, entry.room.id)),
-    [props.deviceRooms],
-  );
+  const keys = useMemo(() => merged.map((entry) => entry.key), [merged]);
   const reorder = useBotLongPressReorder({
     keys,
     axis: "y",
     scrollContainerRef: props.scrollPaneRef,
     onReorder: props.onReorder,
   });
-  const roomReorder = useBotLongPressReorder({
-    keys: roomKeys,
-    axis: "y",
-    scrollContainerRef: props.scrollPaneRef,
-    onReorder: props.onReorderRooms,
-  });
 
   return (
     <ul
       data-testid="sidebar-bot-rooms-and-list"
-      data-bot-reordering={reorder.isReordering || roomReorder.isReordering ? "true" : undefined}
+      data-bot-reordering={reorder.isReordering ? "true" : undefined}
       className="flex flex-col gap-0.5"
     >
-      {props.deviceRooms.map((entry) => {
-        const roomKey = botRoomOrderKey(entry.environmentId, entry.room.id);
-        return (
+      {merged.map((entry) =>
+        entry.kind === "room" ? (
           <SidebarBotRoomRow
-            key={`${entry.environmentId}:${entry.room.id}`}
-            environmentId={entry.environmentId}
-            room={entry.room}
-            botById={props.botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
-            active={props.isRoomActive(entry)}
+            key={entry.key}
+            environmentId={entry.item.environmentId}
+            room={entry.item.room}
+            botById={props.botsByEnvAndId.get(entry.item.environmentId) ?? EMPTY_BOT_MAP}
+            active={props.isRoomActive(entry.item)}
             pinned={false}
-            reorder={roomReorder.bindItem(roomKey)}
-            onOpen={() => props.onOpenRoom(entry)}
-            onTogglePin={() => props.onTogglePinRoom(entry)}
-            onCreateRoom={() => props.onCreateRoom(entry.environmentId)}
-            onTogglePause={() => props.onToggleRoomPause(entry)}
-            onArchive={() => props.onArchiveRoom(entry)}
+            reorder={reorder.bindItem(entry.key)}
+            onOpen={() => props.onOpenRoom(entry.item)}
+            onTogglePin={() => props.onTogglePinRoom(entry.item)}
+            onCreateRoom={() => props.onCreateRoom(entry.item.environmentId)}
+            onTogglePause={() => props.onToggleRoomPause(entry.item)}
+            onArchive={() => props.onArchiveRoom(entry.item)}
           />
-        );
-      })}
-      {props.entries.map(({ environmentId, bot }) => {
-        const key = botOrderKey(environmentId, bot);
-        return (
+        ) : (
           <BotRow
-            key={key}
-            environmentId={environmentId}
-            bot={bot}
-            active={props.isActive(environmentId, bot)}
+            key={entry.key}
+            environmentId={entry.item.environmentId}
+            bot={entry.item.bot}
+            active={props.isActive(entry.item.environmentId, entry.item.bot)}
             organization={props.organization}
-            reorder={reorder.bindItem(key)}
-            onOpen={() => props.onOpen(environmentId, bot)}
-            onSettings={() => props.onSettings(environmentId, bot)}
+            reorder={reorder.bindItem(entry.key)}
+            onOpen={() => props.onOpen(entry.item.environmentId, entry.item.bot)}
+            onSettings={() => props.onSettings(entry.item.environmentId, entry.item.bot)}
             onStartCreateGroup={props.onStartCreateGroup}
           />
-        );
-      })}
+        ),
+      )}
     </ul>
   );
 }
@@ -2041,6 +2042,7 @@ function CompactBotsRail(props: {
   readonly pinnedRooms: ReadonlyArray<SidebarBotRoomEntry>;
   readonly others: ReadonlyArray<PlacedBotEntry>;
   readonly rooms: ReadonlyArray<SidebarBotRoomEntry>;
+  readonly order: ReadonlyArray<string>;
   readonly botsByEnvAndId: ReadonlyMap<EnvironmentId, ReadonlyMap<string, Bot>>;
   readonly organization: BotOrganizationState;
   readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
@@ -2051,8 +2053,7 @@ function CompactBotsRail(props: {
   readonly onTogglePinRoom: (entry: SidebarBotRoomEntry) => void;
   readonly onToggleRoomPause: (entry: SidebarBotRoomEntry) => void;
   readonly onArchiveRoom: (entry: SidebarBotRoomEntry) => void;
-  readonly onReorderOther: (activeKey: string, overKey: string) => void;
-  readonly onReorderRooms: (activeKey: string, overKey: string) => void;
+  readonly onReorder: (activeKey: string, overKey: string) => void;
   readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
   readonly onCreate: () => void;
   readonly onCreateRoom: () => void;
@@ -2072,14 +2073,18 @@ function CompactBotsRail(props: {
     [props.organization, props.pinned, props.pinnedRooms],
   );
   const pinnedKeys = useMemo(() => mergedPinned.map((entry) => entry.key), [mergedPinned]);
-  const unpinnedRoomKeys = useMemo(
-    () => props.rooms.map((entry) => botRoomOrderKey(entry.environmentId, entry.room.id)),
-    [props.rooms],
+  const mergedUnpinned = useMemo(
+    () =>
+      mergeSidebarBotAndRoomEntries(
+        props.rooms,
+        props.others,
+        (entry) => botRoomOrderKey(entry.environmentId, entry.room.id),
+        ({ environmentId, bot }) => botOrderKey(environmentId, bot),
+        props.order,
+      ),
+    [props.order, props.others, props.rooms],
   );
-  const otherKeys = useMemo(
-    () => props.others.map(({ environmentId, bot }) => botOrderKey(environmentId, bot)),
-    [props.others],
-  );
+  const unpinnedKeys = useMemo(() => mergedUnpinned.map((entry) => entry.key), [mergedUnpinned]);
   const pinnedReorder = useBotLongPressReorder({
     keys: pinnedKeys,
     axis: "y",
@@ -2087,15 +2092,10 @@ function CompactBotsRail(props: {
       updateBotOrganization((current) => reorderPinnedBots(current, activeKey, overKey));
     },
   });
-  const roomReorder = useBotLongPressReorder({
-    keys: unpinnedRoomKeys,
+  const unpinnedReorder = useBotLongPressReorder({
+    keys: unpinnedKeys,
     axis: "y",
-    onReorder: props.onReorderRooms,
-  });
-  const otherReorder = useBotLongPressReorder({
-    keys: otherKeys,
-    axis: "y",
-    onReorder: props.onReorderOther,
+    onReorder: props.onReorder,
   });
   return (
     <div
@@ -2158,42 +2158,36 @@ function CompactBotsRail(props: {
         <div aria-hidden className="h-px w-5 bg-sidebar-border/55" />
       ) : null}
 
-      {props.rooms.map((entry) => {
-        const roomKey = botRoomOrderKey(entry.environmentId, entry.room.id);
-        return (
+      {mergedUnpinned.map((entry) =>
+        entry.kind === "room" ? (
           <CompactBotRoomRailItem
-            key={`${entry.environmentId}:${entry.room.id}`}
-            room={entry.room}
-            botById={props.botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
-            active={props.isRoomActive(entry)}
+            key={entry.key}
+            room={entry.item.room}
+            botById={props.botsByEnvAndId.get(entry.item.environmentId) ?? EMPTY_BOT_MAP}
+            active={props.isRoomActive(entry.item)}
             pinned={false}
-            reorder={roomReorder.bindItem(roomKey)}
-            onOpen={() => props.onOpenRoom(entry)}
-            onTogglePin={() => props.onTogglePinRoom(entry)}
+            reorder={unpinnedReorder.bindItem(entry.key)}
+            onOpen={() => props.onOpenRoom(entry.item)}
+            onTogglePin={() => props.onTogglePinRoom(entry.item)}
             onCreateRoom={props.onCreateRoom}
-            onTogglePause={() => props.onToggleRoomPause(entry)}
-            onArchive={() => props.onArchiveRoom(entry)}
+            onTogglePause={() => props.onToggleRoomPause(entry.item)}
+            onArchive={() => props.onArchiveRoom(entry.item)}
           />
-        );
-      })}
-
-      {props.others.map(({ environmentId, bot }) => {
-        const key = botOrderKey(environmentId, bot);
-        return (
+        ) : (
           <CompactBotRailItem
-            key={key}
-            environmentId={environmentId}
-            bot={bot}
+            key={entry.key}
+            environmentId={entry.item.environmentId}
+            bot={entry.item.bot}
             pinned={false}
-            active={props.isActive(environmentId, bot)}
+            active={props.isActive(entry.item.environmentId, entry.item.bot)}
             organization={props.organization}
-            reorder={otherReorder.bindItem(key)}
-            onOpen={() => props.onOpen(environmentId, bot)}
-            onSettings={() => props.onSettings(environmentId, bot)}
+            reorder={unpinnedReorder.bindItem(entry.key)}
+            onOpen={() => props.onOpen(entry.item.environmentId, entry.item.bot)}
+            onSettings={() => props.onSettings(entry.item.environmentId, entry.item.bot)}
             onStartCreateGroup={props.onStartCreateGroup}
           />
-        );
-      })}
+        ),
+      )}
 
       {props.canWrite ? (
         <>

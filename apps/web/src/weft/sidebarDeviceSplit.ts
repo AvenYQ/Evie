@@ -3,10 +3,12 @@ import { useLocation } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DraftId } from "../composerDraftStore";
 import { useComposerDraftStore } from "../composerDraftStore";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
+  derivePhysicalProjectKey,
   getProjectOrderKey,
   selectProjectGroupingSettings,
+  type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useMessages } from "gt-react";
 
@@ -15,9 +17,12 @@ import { useClientSettings } from "../hooks/useSettings";
 import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
 import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
 import {
+  buildPhysicalToLogicalProjectKeyMap,
   buildSidebarProjectSnapshots,
+  getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
+import type { Project } from "../types";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import {
   useEnvironmentIdentities,
@@ -172,6 +177,47 @@ export function useDeviceSeparatedProjectGroups(): readonly SidebarProjectSnapsh
     resolve,
   );
   return sortLogicalProjectsByRanks(unsortedGroups, ranks);
+}
+
+/**
+ * Maps a device-separated sidebar project folder (`sidebarProjectGroupingMode: "separate"`) back
+ * to the logical project key used by `useSettingsProjectGroups()` so opening Project settings from
+ * the sidebar never lands on "Unavailable project", and scopes multi-device clicks to that machine.
+ */
+export function resolveDeviceProjectSettingsTarget(input: {
+  readonly group: SidebarProjectSnapshot;
+  readonly settings: ProjectGroupingSettings;
+  readonly projects: ReadonlyArray<Project>;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly projectRef?: ScopedProjectRef | undefined;
+  readonly scopeToMachine: boolean;
+}): {
+  readonly projectKey: string;
+  readonly machine: EnvironmentId | undefined;
+} {
+  const member =
+    input.group.memberProjects.find(
+      (candidate) =>
+        candidate.environmentId === input.projectRef?.environmentId &&
+        candidate.id === input.projectRef.projectId,
+    ) ??
+    input.group.memberProjects.find(
+      (candidate) => candidate.environmentId === input.projectRef?.environmentId,
+    ) ??
+    input.group.memberProjects[0] ??
+    input.group;
+  const logicalKeyByPhysicalKey = buildPhysicalToLogicalProjectKeyMap({
+    projects: input.projects,
+    settings: input.settings,
+    primaryEnvironmentId: input.primaryEnvironmentId,
+  });
+  const projectKey =
+    logicalKeyByPhysicalKey.get(derivePhysicalProjectKey(member)) ??
+    getSidebarProjectSettingsKey(input.group, input.settings, input.projects, input.projectRef);
+  return {
+    projectKey,
+    machine: input.scopeToMachine ? member.environmentId : undefined,
+  };
 }
 
 export function useSidebarDeviceSplit(): SidebarDeviceSplitModel {

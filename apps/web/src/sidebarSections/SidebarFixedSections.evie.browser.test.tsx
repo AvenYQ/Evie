@@ -1113,4 +1113,144 @@ describe("Evie sidebar sections", () => {
     expect(screen.router?.state.location.pathname).toBe("/overview");
     expect(getSelectedSidebarDeviceId()).toBe(mini);
   });
+
+  it("refreshes list-motion snapshot on machine switch so the very first project folder expand has zero stale ghost clones or folder fade-in flicker", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      resetSelectedSidebarDeviceIdForTests();
+      useUiStateStore.setState({ projectExpandedById: {} });
+    });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const mbp = EnvironmentId.make("env-mbp-motion");
+    const mini = EnvironmentId.make("env-mini-motion");
+    const mbpAlpha: Project = { ...makeProject("proj-mbp-a", "Evie"), environmentId: mbp };
+    const mbpBeta: Project = { ...makeProject("proj-mbp-b", "Notes"), environmentId: mbp };
+    const miniPane: Project = { ...makeProject("proj-mini-pane", "Pane"), environmentId: mini };
+    const miniDesktop: Project = {
+      ...makeProject("proj-mini-desktop", "Desktop"),
+      environmentId: mini,
+    };
+
+    const mbpThread = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("t-mbp-motion"),
+      projectId: mbpAlpha.id,
+      title: "MacBook task",
+    });
+    const miniPaneThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-mini-pane-1"),
+      projectId: miniPane.id,
+      title: "Pane shader pass",
+    });
+    const miniDesktopThread = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-mini-desktop-1"),
+      projectId: miniDesktop.id,
+      title: "Desktop build",
+    });
+
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mbp);
+    vi.mocked(useEnvironments).mockReturnValue({
+      environments: [
+        { environmentId: mbp, label: "MacBook", connection: { phase: "connected" } } as never,
+        { environmentId: mini, label: "Mac mini", connection: { phase: "connected" } } as never,
+      ],
+      hasEnvironments: true,
+    } as never);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: mbp, label: "MacBook" },
+      { environmentId: mini, label: "Mac mini" },
+    ] as never);
+    vi.mocked(useEnvironmentMachines).mockReturnValue(
+      new Map<EnvironmentId, EnvironmentMachineKind>([
+        [mbp, "laptop"],
+        [mini, "mac-mini"],
+      ]),
+    );
+    vi.mocked(useProjects).mockReturnValue([mbpAlpha, mbpBeta, miniPane, miniDesktop]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([mbpThread, miniPaneThread, miniDesktopThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: mbp, projectId: mbpAlpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    useUiStateStore.setState({ projectExpandedById: {} });
+    resetSelectedSidebarDeviceIdForTests();
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <SidebarDeviceSwitcher />
+      </SidebarProvider>,
+      { router: "/overview" },
+    );
+
+    const findFolderButton = (name: string) =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="sidebar-project-folder"] > button',
+        ),
+      ).find((btn) => btn.textContent?.includes(name))!;
+
+    // First visit Mac mini and collapse "Pane" so it starts collapsed when we switch back later.
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mini}`));
+    await expect.element(screen.getByText("Pane").first()).toBeVisible();
+    const initialPaneBtn = findFolderButton("Pane");
+    if (initialPaneBtn.getAttribute("aria-expanded") === "true") {
+      await userEvent.click(initialPaneBtn);
+    }
+    await expect.element(initialPaneBtn).toHaveAttribute("aria-expanded", "false");
+
+    // Switch back to MacBook, then switch MacBook -> Mac mini on /overview (listMotionLayoutKey stays unchanged).
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mbp}`));
+    await expect.element(screen.getByText("Evie").first()).toBeVisible();
+
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    await userEvent.click(screen.getByTestId(`sidebar-device-option-${mini}`));
+    await expect.element(screen.getByText("Pane").first()).toBeVisible();
+
+    // Immediately expand the first Mac mini folder ("Pane") after switching machines.
+    const list = screen.container.querySelector<HTMLUListElement>(
+      'ul[data-sidebar-device-mode="multi"]',
+    )!;
+    const paneFolderToggle = findFolderButton("Pane");
+    const desktopFolderToggle = findFolderButton("Desktop");
+    const paneLi = paneFolderToggle.closest("li")!;
+    const desktopLi = desktopFolderToggle.closest("li")!;
+
+    await expect.element(paneFolderToggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(paneFolderToggle);
+    await expect.element(screen.getByText("Pane shader pass").first()).toBeVisible();
+
+    // 1. Zero detached MacBook ghost exit clones or collapse curtains injected into <ul>.
+    const ghostClones = Array.from(list.children).filter(
+      (el) =>
+        el instanceof HTMLElement &&
+        el.getAttribute("aria-hidden") === "true" &&
+        !el.hasAttribute("data-weft-layer"),
+    );
+    expect(ghostClones).toHaveLength(0);
+
+    // 2. Neither the clicked folder nor the sibling below flashes with an opacity-0 fade-in animation.
+    const hasOpacityFadeIn = (el: HTMLElement) =>
+      el.getAnimations().some((anim) => {
+        const effect = anim.effect;
+        if (!(effect instanceof KeyframeEffect)) return false;
+        return effect.getKeyframes().some((frame) => frame.opacity === "0" || frame.opacity === 0);
+      });
+    expect(hasOpacityFadeIn(paneLi)).toBe(false);
+    expect(hasOpacityFadeIn(desktopLi)).toBe(false);
+  });
 });

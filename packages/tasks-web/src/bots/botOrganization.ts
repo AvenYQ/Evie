@@ -225,6 +225,78 @@ export function reorderOrderedKeys(
   return next;
 }
 
+export type SidebarBotListEntry<TBot, TRoom> =
+  | { readonly kind: "bot"; readonly key: string; readonly item: TBot }
+  | { readonly kind: "room"; readonly key: string; readonly item: TRoom };
+
+/**
+ * Merges unpinned Bot Rooms and unpinned Bots into a single unified orderable list so rooms can be
+ * dragged freely above, between, or below Bots. Entries already recorded in `order` keep their
+ * exact interleaved positions; unranked rooms default to the top and unranked bots follow after.
+ */
+export function mergeSidebarBotAndRoomEntries<TBot, TRoom>(
+  rooms: ReadonlyArray<TRoom>,
+  bots: ReadonlyArray<TBot>,
+  roomKeyOf: (room: TRoom) => string,
+  botKeyOf: (bot: TBot) => string,
+  order: ReadonlyArray<string>,
+): ReadonlyArray<SidebarBotListEntry<TBot, TRoom>> {
+  const ranks = new Map(order.map((key, index) => [key, index]));
+  const combined: Array<{
+    readonly entry: SidebarBotListEntry<TBot, TRoom>;
+    readonly rank: number;
+    readonly index: number;
+  }> = [];
+
+  let index = 0;
+  for (const room of rooms) {
+    const key = roomKeyOf(room);
+    combined.push({
+      entry: { kind: "room", key, item: room },
+      rank: ranks.get(key) ?? -1,
+      index: index++,
+    });
+  }
+  for (const bot of bots) {
+    const key = botKeyOf(bot);
+    combined.push({
+      entry: { kind: "bot", key, item: bot },
+      rank: ranks.get(key) ?? Number.POSITIVE_INFINITY,
+      index: index++,
+    });
+  }
+
+  return combined
+    .toSorted((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ entry }) => entry);
+}
+
+/**
+ * Moves `activeKey` to `overKey`'s slot across the unified Bots + Rooms list for the currently
+ * visible machine(s), while keeping saved order keys for other machines or pinned/grouped items
+ * untouched.
+ */
+export function reorderSidebarBotsAndRooms(input: {
+  readonly order: ReadonlyArray<string>;
+  readonly currentOrderedKeys: ReadonlyArray<string>;
+  readonly activeKey: string;
+  readonly overKey: string;
+}): ReadonlyArray<string> {
+  const { order, currentOrderedKeys, activeKey, overKey } = input;
+  if (activeKey === overKey) return order;
+  const from = currentOrderedKeys.indexOf(activeKey);
+  const to = currentOrderedKeys.indexOf(overKey);
+  if (from < 0 || to < 0 || from === to) return order;
+
+  const nextVisible = [...currentOrderedKeys];
+  nextVisible.splice(from, 1);
+  nextVisible.splice(to, 0, activeKey);
+
+  const visibleSet = new Set(currentOrderedKeys);
+  const preservedOther = order.filter((key) => !visibleSet.has(key));
+  return [...preservedOther, ...nextVisible];
+}
+
 export function reorderPinnedBots(
   state: BotOrganizationState,
   activeKey: string,

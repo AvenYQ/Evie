@@ -635,6 +635,9 @@ export function createWeftSidebarListMotion(
       for (const node of running.keys()) {
         if (!shouldAnimate || !next.has(node)) cancel(node);
       }
+      if (!shouldAnimate && positions !== null && indicators !== undefined) {
+        indicators.followShift(new Map());
+      }
 
       let shiftDuration: number = STOCK_TIMING.duration;
       let shiftEasing: string = STOCK_TIMING.easing;

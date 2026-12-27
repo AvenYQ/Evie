@@ -12,10 +12,12 @@ import {
   botRoomOrderKey,
   EMPTY_BOT_ORGANIZATION,
   mergePinnedStageEntries,
+  mergeSidebarBotAndRoomEntries,
   partitionRooms,
   reorderBotInGroup,
   reorderOrderedKeys,
   reorderPinnedBots,
+  reorderSidebarBotsAndRooms,
   togglePinBot,
 } from "./botOrganization.ts";
 import { parseDeliveryReceipt } from "./honestReceipt.ts";
@@ -68,6 +70,57 @@ describe("Evie Bot Upgrades (Reorder, Room Pinning, Routines, Receipts, Charter)
     expect(reorderedGroup.groups[0]?.botKeys).toEqual([kBot2, kBot1]);
 
     expect(reorderOrderedKeys([], ["r1", "r2", "r3"], "r3", "r1")).toEqual(["r3", "r1", "r2"]);
+
+    // Unified Bots + Rooms drag ordering works even with a single room and preserves other machines' order.
+    const kMiniRoom = botRoomOrderKey("env-mini", "room-doc");
+    const kMiniBot1 = "env-mini:bot-1";
+    const kMiniBot2 = "env-mini:bot-2";
+    const kMiniBot3 = "env-mini:bot-3";
+    const kMbpBot = "env-mbp:bot-chief";
+    const miniRooms = [{ id: "room-doc", env: "env-mini" }];
+    const miniBots = [
+      { id: "bot-1", key: kMiniBot1 },
+      { id: "bot-2", key: kMiniBot2 },
+      { id: "bot-3", key: kMiniBot3 },
+    ];
+    const initialOrder = [kMbpBot, kMiniBot1, kMiniBot2, kMiniBot3];
+    const beforeDrag = mergeSidebarBotAndRoomEntries(
+      miniRooms,
+      miniBots,
+      (r) => botRoomOrderKey(r.env, r.id),
+      (b) => b.key,
+      initialOrder,
+    );
+    expect(beforeDrag.map((e) => e.key)).toEqual([kMiniRoom, kMiniBot1, kMiniBot2, kMiniBot3]);
+
+    const afterRoomMovedDown = reorderSidebarBotsAndRooms({
+      order: initialOrder,
+      currentOrderedKeys: beforeDrag.map((e) => e.key),
+      activeKey: kMiniRoom,
+      overKey: kMiniBot2,
+    });
+    expect(afterRoomMovedDown).toEqual([kMbpBot, kMiniBot1, kMiniBot2, kMiniRoom, kMiniBot3]);
+    expect(
+      mergeSidebarBotAndRoomEntries(
+        miniRooms,
+        miniBots,
+        (r) => botRoomOrderKey(r.env, r.id),
+        (b) => b.key,
+        afterRoomMovedDown,
+      ).map((e) => e.key),
+    ).toEqual([kMiniBot1, kMiniBot2, kMiniRoom, kMiniBot3]);
+
+    // Newly created unranked room appears cleanly at top without disturbing existing interleaved items.
+    const kMiniRoomNew = botRoomOrderKey("env-mini", "room-new");
+    expect(
+      mergeSidebarBotAndRoomEntries(
+        [...miniRooms, { id: "room-new", env: "env-mini" }],
+        miniBots,
+        (r) => botRoomOrderKey(r.env, r.id),
+        (b) => b.key,
+        afterRoomMovedDown,
+      ).map((e) => e.key),
+    ).toEqual([kMiniRoomNew, kMiniBot1, kMiniBot2, kMiniRoom, kMiniBot3]);
   });
 
   it("computes smooth target indices and sibling displacement for long-press reorder", () => {

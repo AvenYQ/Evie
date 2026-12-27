@@ -131,7 +131,6 @@ import {
   resolveSidebarProjectScope,
   filterSidebarProjectScopeKeysByEnvironment,
   resolveSidebarProjectScopeKey,
-  getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { useComputerNames } from "../sidebarComputers/useSidebarComputers";
@@ -268,6 +267,7 @@ import type { createSidebarListMotion } from "./Sidebar.motion";
 import { createWeftSidebarIndicators } from "../weft/sidebarIndicators";
 import { createWeftSidebarListMotion } from "../weft/sidebarListMotion";
 import {
+  resolveDeviceProjectSettingsTarget,
   useActiveSidebarDevice,
   useDeviceSeparatedProjectGroups,
   useSyncSidebarDeviceWithRoute,
@@ -1564,16 +1564,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (isMobile) {
         setOpenMobile(false);
       }
+      const target = resolveDeviceProjectSettingsTarget({
+        group: projectGroup,
+        settings: projectGroupingSettings,
+        projects,
+        primaryEnvironmentId,
+        projectRef,
+        scopeToMachine: deviceSplit.isSplit,
+      });
+      if (target.machine !== undefined) {
+        void router.navigate({
+          to: "/settings/projects",
+          search: { project: target.projectKey, machine: target.machine },
+        });
+        return;
+      }
       void router.navigate({
         to: "/projects/$projectKey",
-        params: {
-          projectKey: getSidebarProjectSettingsKey(
-            projectGroup,
-            projectGroupingSettings,
-            projects,
-            projectRef,
-          ),
-        },
+        params: { projectKey: target.projectKey },
       });
     },
   );
@@ -2872,6 +2880,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     settledShelfExpanded,
     showEmptyState,
+    activeSidebarDevice?.environmentId ?? "",
   ].join(":");
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
