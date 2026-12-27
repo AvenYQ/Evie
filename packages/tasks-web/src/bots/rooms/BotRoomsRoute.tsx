@@ -176,7 +176,11 @@ export interface BotRoomsWorkspaceProps {
   readonly activeComputerName: string | null;
   readonly computers: ReadonlyArray<SidebarComputer>;
   readonly bots: ReadonlyArray<Bot>;
-  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
+  readonly projects: ReadonlyArray<{
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly cwd?: string | undefined;
+  }>;
   readonly threads: ReadonlyArray<{
     readonly id: ThreadId;
     readonly title: string;
@@ -260,6 +264,13 @@ export function BotRoomsWorkspace({
     () => new Map<string, Bot>(bots.map((b) => [b.agent.id as string, b])),
     [bots],
   );
+  const projectCwdById = useMemo(() => {
+    const map = new Map<ProjectId, string>();
+    for (const project of projects) {
+      if (project.cwd) map.set(project.id, project.cwd);
+    }
+    return map;
+  }, [projects]);
 
   const setCreateMode = (open: boolean) => {
     if (onNavigateCreate) {
@@ -782,9 +793,9 @@ export function BotRoomsWorkspace({
       {showingActiveRoom && decisionsExpanded && detail.decisions.length > 0 ? (
         <div
           data-testid="bot-room-decisions-drawer"
-          className="shrink-0 border-b border-border/55 bg-primary/[0.04] px-6 py-2.5 text-xs"
+          className="shrink-0 border-b border-border/55 bg-primary/[0.04] px-4 py-2.5 text-xs sm:px-8"
         >
-          <div className="mx-auto max-w-3xl space-y-1.5">
+          <div className="chat-content-lane space-y-1.5">
             {detail.decisions.map((decision) => (
               <div key={decision.id} className="flex items-start gap-2">
                 <PinIcon className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden />
@@ -834,6 +845,7 @@ export function BotRoomsWorkspace({
                 environmentId={primaryEnvId}
                 detail={detail}
                 botById={botById}
+                projectCwdById={projectCwdById}
                 onSelectTargetBot={handleSelectTargetBot}
                 onPickStarter={handlePickStarter}
                 onReplyMessage={(target) => {

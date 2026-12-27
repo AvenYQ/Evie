@@ -1,7 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import type { Bot, BotRoomDetail, BotRoomMessage, TaskAgentId } from "@t3tools/tasks-contracts/v1";
-import { useLocale } from "gt-react";
+import * as Option from "effect/Option";
+import { useGT, useLocale } from "gt-react";
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -17,16 +19,18 @@ import {
   SparklesIcon,
   WrenchIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import ChatMarkdown from "../../../../../apps/web/src/components/ChatMarkdown.tsx";
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Spinner } from "../../../../../apps/web/src/components/ui/spinner.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { useQuietThreadShell } from "../../../../../apps/web/src/state/entities.ts";
+import { useEnvironmentThread } from "../../../../../apps/web/src/state/threads.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { cleanTimelinePreviewText } from "../BotTimelineExchangeCard.tsx";
 import { formatDialogueTimestamp, shouldShowTimestampDivider } from "../botConversationMessages.ts";
+import { deriveBotSubagentLiveActivity } from "../botSubagentActivity.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import { BotRoomEmptyRoundtable } from "./BotRoomStage.tsx";
 import {
@@ -87,17 +91,77 @@ function formatWorkElapsed(
       : `${mins}m`;
 }
 
+function LiveRoomWorkSteps({
+  environmentId,
+  threadId,
+  isZh,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly isZh: boolean;
+}) {
+  const gt = useGT();
+  const threadState = useEnvironmentThread(environmentId, threadId);
+  const projection = Option.getOrNull(threadState.data);
+  const activity = useMemo(() => deriveBotSubagentLiveActivity(projection, gt), [gt, projection]);
+
+  if (!activity.currentAction && activity.recentSteps.length === 0) return null;
+
+  const tailSteps = activity.recentSteps.slice(-2);
+
+  return (
+    <div
+      data-testid="bot-room-work-card-live-steps"
+      className="mt-2 space-y-1 border-t border-border/45 pt-2 text-[11.5px] text-muted-foreground"
+    >
+      {tailSteps.length > 0 ? (
+        tailSteps.map((step) => (
+          <div key={step.id} className="flex items-center gap-1.5 min-w-0">
+            <span className="shrink-0">
+              {step.status === "running" ? (
+                <Spinner size="xs" />
+              ) : step.status === "failed" ? (
+                <AlertCircleIcon className="size-3 text-destructive" aria-hidden />
+              ) : (
+                <CheckIcon
+                  className="size-3 text-emerald-600/80 dark:text-emerald-400/80"
+                  aria-hidden
+                />
+              )}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-foreground/80">{step.label}</span>
+          </div>
+        ))
+      ) : activity.currentAction ? (
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Spinner size="xs" />
+          <span className="min-w-0 flex-1 truncate text-foreground/80">
+            {activity.currentAction}
+          </span>
+        </div>
+      ) : null}
+      {activity.stepCount > 2 ? (
+        <div className="text-[10.5px] tabular-nums text-muted-foreground/75">
+          {zhEn(isZh, `已执行 ${activity.stepCount} 步`, `${activity.stepCount} steps so far`)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function RoomWorkCard({
   environmentId,
   msg,
   workerBot,
   isZh,
+  hasCompletionReport,
   onInspect,
 }: {
   readonly environmentId: EnvironmentId;
   readonly msg: BotRoomMessage;
   readonly workerBot: Bot | undefined;
   readonly isZh: boolean;
+  readonly hasCompletionReport: boolean;
   readonly onInspect?: ((msg: BotRoomMessage) => void) | undefined;
 }) {
   const threadRef = msg.workThreadId ? scopeThreadRef(environmentId, msg.workThreadId) : null;
@@ -141,6 +205,42 @@ function RoomWorkCard({
   const avatarState = isRunning ? "working" : isDone ? "done" : "idle";
   const canInspect = Boolean(msg.workThreadId && onInspect);
 
+  // Once the full completion report is posted directly in the room, settle this card into a quiet 1-line ribbon.
+  if (isDone && hasCompletionReport) {
+    return (
+      <div
+        data-testid="bot-room-work-card"
+        data-work-status="completed"
+        data-work-settled="true"
+        className="flex w-full items-center justify-between gap-2 rounded-xl border border-border/50 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <CheckIcon
+            className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+            aria-hidden
+          />
+          <span className="truncate">
+            <span className="font-medium text-foreground/85">{msg.authorName}</span>
+            {" · "}
+            {title}
+            {elapsed ? ` · ${elapsed}` : ""}
+          </span>
+        </div>
+        {canInspect ? (
+          <button
+            type="button"
+            data-testid="bot-room-work-card-inspect"
+            onClick={() => onInspect?.(msg)}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <span>{zhEn(isZh, "查看过程", "Inspect")}</span>
+            <ArrowUpRightIcon className="size-3" aria-hidden />
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="bot-room-work-card"
@@ -158,7 +258,7 @@ function RoomWorkCard({
                   : "completed"
       }
       className={cn(
-        "mx-auto w-full max-w-xl rounded-2xl border px-3.5 py-2.5 text-xs transition-colors",
+        "w-full rounded-2xl border px-3.5 py-2.5 text-xs transition-colors",
         isRunning
           ? "border-primary/30 bg-primary/[0.04]"
           : isBlocked
@@ -228,6 +328,9 @@ function RoomWorkCard({
           </button>
         ) : null}
       </div>
+      {isRunning && msg.workThreadId ? (
+        <LiveRoomWorkSteps environmentId={environmentId} threadId={msg.workThreadId} isZh={isZh} />
+      ) : null}
       {msg.workError && (isBlocked || isFailed) ? (
         <p className="mt-2 line-clamp-2 rounded-lg bg-background/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
           {msg.workError}
@@ -245,6 +348,7 @@ export interface BotRoomMessageStreamProps {
   readonly environmentId: EnvironmentId;
   readonly detail: BotRoomDetail;
   readonly botById: ReadonlyMap<string, Bot>;
+  readonly projectCwdById?: ReadonlyMap<ProjectId, string> | undefined;
   readonly onSelectTargetBot: (botId: TaskAgentId) => void;
   readonly onPickStarter: (prompt: string) => void;
   readonly onReplyMessage: (target: BotRoomReplyTarget) => void;
@@ -260,6 +364,7 @@ export function BotRoomMessageStream({
   environmentId,
   detail,
   botById,
+  projectCwdById,
   onSelectTargetBot,
   onPickStarter,
   onReplyMessage,
@@ -277,6 +382,16 @@ export function BotRoomMessageStream({
   const lastScrollKeyRef = useRef<string | null>(null);
 
   const { room, messages } = detail;
+  const { workCardTaskIds, reportedTaskIds } = useMemo(() => {
+    const cards = new Set<string>();
+    const reported = new Set<string>();
+    for (const message of messages) {
+      if (!message.workTaskId) continue;
+      if (message.kind === "work_card") cards.add(message.workTaskId);
+      if (message.kind === "bot") reported.add(message.workTaskId);
+    }
+    return { workCardTaskIds: cards, reportedTaskIds: reported };
+  }, [messages]);
   const rt = room.runtime;
   const thinkingBotIds = rt.active ? rt.thinkingBotIds : [];
   const queuedBotIds = rt.active ? rt.queuedBotIds : [];
@@ -322,7 +437,7 @@ export function BotRoomMessageStream({
             onPickStarter={onPickStarter}
           />
         ) : (
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5">
+          <div className="chat-content-lane flex flex-col gap-5">
             {messages.map((msg, index) => {
               const previous = index > 0 ? messages[index - 1]! : null;
               const prevMs = parseIsoMs(previous?.createdAt);
@@ -353,7 +468,10 @@ export function BotRoomMessageStream({
                 return (
                   <Fragment key={msg.id}>
                     {timeDivider}
-                    <div className="mx-auto flex w-full max-w-xl items-start gap-2.5 rounded-2xl border border-primary/20 bg-primary/[0.05] px-4 py-3 text-xs">
+                    <div
+                      data-bot-room-compact-markdown=""
+                      className="flex w-full items-start gap-2.5 rounded-2xl border border-primary/20 bg-primary/[0.04] px-4 py-3 text-xs"
+                    >
                       <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/12 text-primary">
                         <PinIcon className="size-3.5" aria-hidden />
                       </span>
@@ -366,7 +484,7 @@ export function BotRoomMessageStream({
                           cwd={undefined}
                           isStreaming={false}
                           lineBreaks
-                          className="text-xs leading-relaxed text-foreground/95"
+                          className="text-foreground/95"
                         />
                       </div>
                     </div>
@@ -376,23 +494,47 @@ export function BotRoomMessageStream({
 
               if (msg.kind === "proposal" && msg.proposal) {
                 const prop = msg.proposal;
+                // Once dispatched into a live work_card, avoid duplicating the same task in two stacked boxes.
+                if (
+                  prop.status !== "pending" &&
+                  prop.dispatchedTaskId &&
+                  workCardTaskIds.has(prop.dispatchedTaskId)
+                ) {
+                  return null;
+                }
+                if (prop.status === "dismissed") {
+                  return (
+                    <Fragment key={msg.id}>
+                      {timeDivider}
+                      <div
+                        data-testid={`bot-room-proposal-${prop.proposalId}`}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-border/45 bg-muted/25 px-3 py-1.5 text-xs text-muted-foreground"
+                      >
+                        <span className="truncate">
+                          {prop.targetBotName} · {prop.title}
+                        </span>
+                        <span className="shrink-0 text-[11px]">
+                          {zhEn(isZh, "已忽略", "Dismissed")}
+                        </span>
+                      </div>
+                    </Fragment>
+                  );
+                }
                 const targetBot = botById.get(prop.targetBotId);
                 const statusBadgeLabel =
                   prop.status === "pending"
                     ? zhEn(isZh, "待确认", "Pending")
                     : prop.status === "dispatched"
                       ? zhEn(isZh, "已派发", "Dispatched")
-                      : prop.status === "dismissed"
-                        ? zhEn(isZh, "已忽略", "Dismissed")
-                        : prop.status === "completed"
-                          ? zhEn(isZh, "已完成", "Completed")
-                          : zhEn(isZh, "失败", "Failed");
+                      : prop.status === "completed"
+                        ? zhEn(isZh, "已完成", "Completed")
+                        : zhEn(isZh, "失败", "Failed");
                 return (
                   <Fragment key={msg.id}>
                     {timeDivider}
                     <div
                       data-testid={`bot-room-proposal-${prop.proposalId}`}
-                      className="mx-auto w-full max-w-xl space-y-2.5 rounded-2xl border border-border/80 bg-card/90 p-4 text-xs shadow-2xs"
+                      className="w-full space-y-2.5 rounded-2xl border border-border/75 bg-card/85 p-4 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
@@ -427,13 +569,15 @@ export function BotRoomMessageStream({
                         </span>
                       </div>
                       <p className="text-sm font-medium text-foreground">{prop.title}</p>
-                      <ChatMarkdown
-                        text={prop.task}
-                        cwd={undefined}
-                        isStreaming={false}
-                        lineBreaks
-                        className="text-xs leading-relaxed text-muted-foreground"
-                      />
+                      <div data-bot-room-compact-markdown="">
+                        <ChatMarkdown
+                          text={prop.task}
+                          cwd={undefined}
+                          isStreaming={false}
+                          lineBreaks
+                          className="text-muted-foreground"
+                        />
+                      </div>
                       {prop.status === "pending" && prop.readOnlyFallbackReason ? (
                         <p className="rounded-lg border border-border/60 bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                           {zhEn(
@@ -473,6 +617,9 @@ export function BotRoomMessageStream({
                       msg={msg}
                       workerBot={workerBot}
                       isZh={isZh}
+                      hasCompletionReport={Boolean(
+                        msg.workTaskId && reportedTaskIds.has(msg.workTaskId),
+                      )}
                       onInspect={
                         onInspectWorkCard ??
                         (msg.workThreadId && onOpenThread
@@ -489,29 +636,37 @@ export function BotRoomMessageStream({
                 return (
                   <Fragment key={msg.id}>
                     {timeDivider}
-                    <div className="flex justify-end">
-                      <div className="flex max-w-[82%] flex-col items-end gap-1 sm:max-w-[74%]">
-                        <div className="w-fit max-w-full rounded-2xl rounded-br-sm border border-primary/20 bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))] px-4 py-2.5 text-sm leading-relaxed text-foreground shadow-2xs dark:border-primary/25 dark:bg-[color-mix(in_srgb,var(--primary)_18%,var(--card))]">
-                          {parsedHuman.replyAuthor ? (
-                            <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-border/45 bg-background/55 px-2.5 py-1 text-[11px] text-muted-foreground">
-                              <CornerUpLeftIcon className="size-3 shrink-0" aria-hidden />
-                              <span className="shrink-0 font-medium text-foreground/85">
-                                {parsedHuman.replyAuthor}
-                              </span>
-                              {parsedHuman.replySnippet ? (
-                                <span className="truncate">{parsedHuman.replySnippet}</span>
-                              ) : null}
-                            </div>
-                          ) : null}
-                          <div className="whitespace-pre-wrap break-words">{parsedHuman.body}</div>
-                        </div>
+                    <div className="flex justify-end" data-message-role="user">
+                      <div
+                        data-user-message-bubble=""
+                        className="relative min-w-0 max-w-[80%] rounded-2xl bg-message p-3 text-message-foreground"
+                      >
+                        {parsedHuman.replyAuthor ? (
+                          <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-background/55 px-2.5 py-1 text-xs text-muted-foreground">
+                            <CornerUpLeftIcon className="size-3 shrink-0" aria-hidden />
+                            <span className="shrink-0 font-medium text-foreground/85">
+                              {parsedHuman.replyAuthor}
+                            </span>
+                            {parsedHuman.replySnippet ? (
+                              <span className="truncate">{parsedHuman.replySnippet}</span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <ChatMarkdown
+                          text={parsedHuman.body}
+                          cwd={undefined}
+                          isStreaming={false}
+                          lineBreaks
+                          parseRawHtml={false}
+                          className="text-message-foreground user-message-markdown"
+                        />
                       </div>
                     </div>
                   </Fragment>
                 );
               }
 
-              // Bot message bubble (GrokBot multi-Bot group chat craft)
+              // Frameless editorial Bot prose unified 1:1 with Evie regular chat typography
               const bot = msg.authorBotId ? botById.get(msg.authorBotId) : undefined;
               const isLead = msg.authorBotId !== null && room.leadBotId === msg.authorBotId;
               const accent = resolveMemberAccent(msg.authorBotId ?? msg.authorName, bot);
@@ -520,16 +675,36 @@ export function BotRoomMessageStream({
                 previous?.kind === "bot" &&
                 previous.authorBotId === msg.authorBotId;
               const handoffs = extractHandoffMentions(msg.text, room.members, msg.authorBotId);
+              const msgThreadId = msg.workThreadId ?? bot?.threadId ?? null;
+              const msgThreadRef = msgThreadId
+                ? scopeThreadRef(environmentId, msgThreadId)
+                : undefined;
+              const msgCwd = bot?.projectId ? projectCwdById?.get(bot.projectId) : undefined;
+              const isTaskDelivery = Boolean(msg.workTaskId);
+              const deliveryStatusLower = (msg.workStatus ?? "").trim().toLowerCase();
+              const deliveryBadgeLabel = isTaskDelivery
+                ? deliveryStatusLower === "blocked" || deliveryStatusLower === "needs you"
+                  ? zhEn(isZh, "需你确认", "Needs You")
+                  : deliveryStatusLower === "failed"
+                    ? zhEn(isZh, "执行失败", "Failed")
+                    : deliveryStatusLower === "stopped" || deliveryStatusLower === "cancelled"
+                      ? zhEn(isZh, "已停止", "Stopped")
+                      : zhEn(isZh, "任务交付", "Delivered")
+                : null;
+              const canInspectDelivery = Boolean(
+                msg.workThreadId && (onInspectWorkCard || onOpenThread),
+              );
 
               return (
                 <Fragment key={msg.id}>
                   {timeDivider}
                   <div
                     data-testid="bot-room-bot-message"
+                    data-message-role="assistant"
                     data-bot-id={msg.authorBotId ?? undefined}
-                    className={cn("group flex items-start gap-2.5", sameSpeakerAsPrev && "-mt-2")}
+                    className={cn("group flex items-start gap-3", sameSpeakerAsPrev && "-mt-2.5")}
                   >
-                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center">
+                    <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center">
                       {!sameSpeakerAsPrev ? (
                         <button
                           type="button"
@@ -547,29 +722,64 @@ export function BotRoomMessageStream({
                             botId={msg.authorBotId ?? "bot"}
                             appearance={bot?.appearance}
                             state="idle"
-                            size={30}
+                            size={26}
                             interactive
                           />
                         </button>
                       ) : null}
                     </div>
 
-                    <div className="flex min-w-0 max-w-[84%] flex-col items-start sm:max-w-[78%]">
-                      {!sameSpeakerAsPrev ? (
-                        <div className="mb-1 flex flex-wrap items-center gap-1.5 pl-1 text-xs">
-                          <span
-                            className="font-semibold"
-                            style={{
-                              color: `color-mix(in srgb, ${accent} 76%, var(--foreground))`,
-                            }}
-                          >
-                            {msg.authorName}
-                          </span>
-                          {isLead ? (
-                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                              <CrownIcon className="size-2.5" aria-hidden />
-                              {zhEn(isZh, "主持人", "Lead")}
+                    <div className="min-w-0 flex-1">
+                      {!sameSpeakerAsPrev || isTaskDelivery ? (
+                        <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs">
+                          {!sameSpeakerAsPrev ? (
+                            <>
+                              <span
+                                className="font-medium"
+                                style={{
+                                  color: `color-mix(in srgb, ${accent} 78%, var(--foreground))`,
+                                }}
+                              >
+                                {msg.authorName}
+                              </span>
+                              {isLead ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                  <CrownIcon className="size-2.5" aria-hidden />
+                                  {zhEn(isZh, "主持人", "Lead")}
+                                </span>
+                              ) : null}
+                            </>
+                          ) : null}
+                          {deliveryBadgeLabel ? (
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                                deliveryStatusLower === "blocked" ||
+                                  deliveryStatusLower === "needs you"
+                                  ? "bg-amber-500/14 text-amber-700 dark:text-amber-300"
+                                  : deliveryStatusLower === "failed"
+                                    ? "bg-destructive/14 text-destructive"
+                                    : "bg-emerald-500/14 text-emerald-700 dark:text-emerald-300",
+                              )}
+                            >
+                              {deliveryBadgeLabel}
+                              {msg.workTitle ? ` · ${msg.workTitle}` : ""}
                             </span>
+                          ) : null}
+                          {canInspectDelivery ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onInspectWorkCard) onInspectWorkCard(msg);
+                                else if (msg.workThreadId && onOpenThread) {
+                                  onOpenThread(msg.workThreadId);
+                                }
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-0.5 rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                            >
+                              <span>{zhEn(isZh, "查看过程", "Inspect")}</span>
+                              <ArrowUpRightIcon className="size-2.5" aria-hidden />
+                            </button>
                           ) : null}
                           {handoffs.length > 0 ? (
                             <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
@@ -589,24 +799,21 @@ export function BotRoomMessageStream({
                         </div>
                       ) : null}
 
-                      <div
-                        className="w-fit max-w-full rounded-2xl rounded-tl-sm border px-4 py-3 text-sm leading-relaxed text-foreground/95 shadow-2xs"
-                        style={{
-                          backgroundColor: `color-mix(in srgb, ${accent} 5.5%, var(--card))`,
-                          borderColor: `color-mix(in srgb, ${accent} 20%, var(--border))`,
-                        }}
-                      >
+                      <div className="min-w-0 text-foreground">
                         <ChatMarkdown
                           text={msg.text}
-                          cwd={undefined}
+                          cwd={msgCwd}
+                          threadRef={msgThreadRef}
+                          disablePanelOpen
                           isStreaming={false}
-                          lineBreaks
-                          className="text-sm leading-relaxed text-foreground/95"
+                          renderInsights
+                          previewMarkdownFences
+                          lineBreaks={shouldPreserveAssistantLineBreaks(msg.text)}
                         />
                       </div>
 
-                      {/* GrokBot Hover Action Bar */}
-                      <div className="mt-1 flex flex-wrap items-center gap-0.5 pl-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                      {/* Subtle hover action bar aligned to prose rail */}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
                         <button
                           type="button"
                           data-testid={`bot-room-reply-btn-${msg.id}`}
@@ -681,33 +888,27 @@ export function BotRoomMessageStream({
                   key={`thinking:${botId}`}
                   data-testid="bot-room-thinking-bubble"
                   data-bot-id={botId}
-                  className="flex items-start gap-2.5"
+                  className="flex items-start gap-3"
                 >
-                  <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center">
+                  <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center">
                     <BotAvatar
                       botId={botId}
                       appearance={bot?.appearance}
-                      size={30}
+                      size={26}
                       state="thinking"
                       live
                     />
                   </div>
-                  <div className="flex flex-col items-start">
+                  <div className="flex min-w-0 flex-1 flex-col items-start">
                     <span
-                      className="mb-1 pl-1 text-xs font-semibold"
+                      className="mb-1 text-xs font-medium"
                       style={{
-                        color: `color-mix(in srgb, ${accent} 76%, var(--foreground))`,
+                        color: `color-mix(in srgb, ${accent} 78%, var(--foreground))`,
                       }}
                     >
                       {name}
                     </span>
-                    <div
-                      className="inline-flex items-center gap-2.5 rounded-2xl rounded-tl-sm border px-4 py-2.5 text-xs text-muted-foreground shadow-2xs"
-                      style={{
-                        backgroundColor: `color-mix(in srgb, ${accent} 5.5%, var(--card))`,
-                        borderColor: `color-mix(in srgb, ${accent} 22%, var(--border))`,
-                      }}
-                    >
+                    <div className="inline-flex items-center gap-2 py-0.5 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1" aria-hidden>
                         <span className="size-1.5 animate-pulse rounded-full bg-primary/80" />
                         <span

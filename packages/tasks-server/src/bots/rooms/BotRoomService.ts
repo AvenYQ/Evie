@@ -2003,20 +2003,16 @@ const make = Effect.gen(function* () {
     const workerBot = botMap.get(event.agentId);
     const workerSlug = workerBot ? botSlugFor(workerBot) : null;
 
-    const cleanSummary = event.summary?.trim();
-    const reportText = isCompleted
-      ? cleanSummary
-        ? `**已完成任务：${event.task.title}**\n\n${cleanSummary}`
-        : `**已完成任务：${event.task.title}**`
-      : isBlocked
-        ? cleanSummary
-          ? `**任务受阻，需要你确认：${event.task.title}**\n\n${cleanSummary}`
-          : `**任务受阻，需要你确认：${event.task.title}**`
-        : isFailed
-          ? cleanSummary
-            ? `**任务执行失败：${event.task.title}**\n\n${cleanSummary}`
-            : `**任务执行失败：${event.task.title}**`
-          : `**任务已停止：${event.task.title}**`;
+    const fullBody = event.fullOutput?.trim() || event.summary?.trim() || "";
+    const reportText = fullBody
+      ? fullBody
+      : isCompleted
+        ? `已完成任务「${event.task.title}」。`
+        : isBlocked
+          ? `任务「${event.task.title}」受阻，需要你确认。`
+          : isFailed
+            ? `任务「${event.task.title}」执行失败。`
+            : `任务「${event.task.title}」已停止。`;
 
     yield* appendMessage({
       roomId,
@@ -2027,8 +2023,10 @@ const make = Effect.gen(function* () {
       text: reportText,
       metadata: {
         workTaskId: event.task.id,
+        workTitle: event.task.title,
         workThreadId: event.runThreadId,
         workStatus: finalWorkStatus,
+        workCompletedAt: event.completedAt,
       },
     });
 
@@ -2048,8 +2046,8 @@ const make = Effect.gen(function* () {
     }));
 
     if (isAutoContinue) {
-      const mentioned = cleanSummary
-        ? extractMentionedBots(cleanSummary, candidates, {
+      const mentioned = fullBody
+        ? extractMentionedBots(fullBody, candidates, {
             excludeBotId: event.agentId,
             maxCount: 1,
             matchBareName: false,

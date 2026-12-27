@@ -673,7 +673,17 @@ it.effect(
         expect(runningCard?.workThreadId).toBe(runThreadId);
         expect(whileRunning.room.runtime.activeWorkCount).toBe(1);
 
-        // 3. Observer onTaskCompleted settles work_card, clears activeWorkCount, and posts completion report right in the room.
+        // 3. Observer onTaskCompleted settles work_card, clears activeWorkCount, and posts full unflattened Markdown report right in the room.
+        const richMarkdownReport = [
+          "### 一、三页视觉打样核心变化",
+          "",
+          "- **P12 战略屋**：主屏降密 52.6%，细则进备注。",
+          "- **P18 电气架构**：改 90° 纯水平拓扑图。",
+          "",
+          "### 二、高清对比图",
+          "",
+          "![三页对比图](/tmp/annual-plan-compare.png)",
+        ].join("\n");
         yield* observer!.onTaskCompleted({
           roomId: created.room.id,
           task: {
@@ -688,6 +698,7 @@ it.effect(
           runThreadId,
           status: "completed",
           summary: "前 3 页已完成图示化重构，已输出至 ~/Desktop/年度规划-v2.pptx。",
+          fullOutput: richMarkdownReport,
           completedAt: "2026-12-27T03:02:00.000Z",
         });
         yield* rooms.waitForIdle(created.room.id);
@@ -701,10 +712,14 @@ it.effect(
           (m) =>
             m.kind === "bot" &&
             m.authorBotId === writer.agent.id &&
-            m.text.includes("已完成任务：重构年度规划 PPT 第 1-3 页"),
+            m.workTaskId === TaskId.make("task-1"),
         );
         expect(reportMsg).toBeDefined();
-        expect(reportMsg?.text).toContain("年度规划-v2.pptx");
+        expect(reportMsg?.workTitle).toBe("重构年度规划 PPT 第 1-3 页");
+        expect(reportMsg?.workThreadId).toBe(runThreadId);
+        // Must preserve full Markdown headings, newlines, lists, and image syntax without flattening or truncation.
+        expect(reportMsg?.text).toContain("### 一、三页视觉打样核心变化\n\n- **P12 战略屋**");
+        expect(reportMsg?.text).toContain("![三页对比图](/tmp/annual-plan-compare.png)");
       }).pipe(Effect.provide(layer));
     }),
 );

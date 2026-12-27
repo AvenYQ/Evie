@@ -1388,3 +1388,11 @@ html[data-weft][data-evie-reading-font="editorial"] [data-evie-greeting-headline
   letter-spacing: -0.01em;
   font-variant-numeric: lining-nums;
 }
+
+/* Subordinate card descriptions inside Bot Rooms (proposals, pinned decisions) stay compact without inheriting 15px prose sizing. */
+[data-bot-room-compact-markdown] .chat-markdown[data-chat-prose] {
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  letter-spacing: 0;
+  max-width: none;
+}

@@ -298,6 +298,7 @@ interface ChatMarkdownProps {
       })
     | undefined;
   threadRef?: ScopedThreadRef | undefined;
+  disablePanelOpen?: boolean;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   projectId?: ProjectId | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -764,6 +765,7 @@ function useChatMarkdownState(
     cwd,
     agentDirectories,
     threadRef,
+    disablePanelOpen = false,
     pullRequestPanelRef,
     projectId,
     environmentId: explicitEnvironmentId,
@@ -1295,7 +1297,7 @@ function useChatMarkdownState(
         }
         isAppBundle={isAppBundle}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
-        panelPath={isAppBundle ? null : panelPath}
+        panelPath={isAppBundle || disablePanelOpen ? null : panelPath}
         label={fileLinkLabel(
           {
             path: fileLinkMeta.filePath,

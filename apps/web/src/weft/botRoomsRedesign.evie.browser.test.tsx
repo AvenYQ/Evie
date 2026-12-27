@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import "./weft.css";
 
 import {
   BotRoomsWorkspace,
@@ -580,5 +581,212 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     });
     await expect.element(screen.getByTestId("sidebar-bot-room-row")).toBeVisible();
     await expect.element(screen.getByText("恢复后的群聊")).toBeVisible();
+  });
+
+  it("unifies Bot Room human bubble & frameless Bot prose typography 1:1 with regular chat in both workbench and Claude classic modes", async () => {
+    resetBotRoomsStoreForTests();
+    const room = makeRoomSummary();
+    const detail: BotRoomDetail = {
+      room,
+      decisions: [],
+      messages: [
+        {
+          id: TrimmedNonEmptyString.make("msg-bot-1"),
+          roomId: room.id,
+          seq: 1,
+          kind: "bot",
+          authorBotId: BOT_WHALE.agent.id,
+          authorName: BOT_WHALE.agent.name,
+          authorSlug: "whale",
+          text: "- **全员分工已对齐**：小柴犬采证，小熊猫主笔。",
+          createdAt: "2026-12-27T01:50:00.000Z",
+        },
+        {
+          id: TrimmedNonEmptyString.make("msg-human-1"),
+          roomId: room.id,
+          seq: 2,
+          kind: "human",
+          authorBotId: null,
+          authorName: "You",
+          authorSlug: null,
+          text: "最新版开关年度规划的 ppt 按照流程重新精细打磨一番。",
+          createdAt: "2026-12-27T01:51:00.000Z",
+        },
+      ],
+    };
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [room]),
+      get: vi.fn(async () => detail),
+    });
+
+    const html = document.documentElement;
+    const prevWeft = html.getAttribute("data-weft");
+    const prevReadingFont = html.getAttribute("data-evie-reading-font");
+    html.setAttribute("data-weft", "");
+    html.setAttribute("data-evie-reading-font", "workbench");
+
+    try {
+      await using screen = await render(
+        <BotRoomsWorkspace
+          primaryEnvId={ENV_ID}
+          activeComputerName="Mac mini"
+          computers={[]}
+          bots={[BOT_PENGUIN, BOT_PANDA, BOT_WHALE]}
+          projects={[{ id: PROJECT_ID, title: "Evie" }]}
+          threads={[]}
+          rpc={rpc}
+          onSelectEnvironment={() => {}}
+        />,
+      );
+
+      await expect.element(screen.getByTestId("bot-room-bot-message")).toBeVisible();
+
+      const stream = screen.getByTestId("bot-room-message-stream").element();
+      expect(stream.querySelector(".chat-content-lane")).not.toBeNull();
+
+      const userBubble = stream.querySelector<HTMLElement>("[data-user-message-bubble]")!;
+      expect(userBubble).not.toBeNull();
+      expect(getComputedStyle(userBubble).borderTopWidth).toBe("0px");
+
+      const userProse = userBubble.querySelector<HTMLElement>(
+        ".chat-markdown.user-message-markdown[data-chat-prose]",
+      )!;
+      const botMessage = screen.getByTestId("bot-room-bot-message").element() as HTMLElement;
+      expect(botMessage.getAttribute("data-message-role")).toBe("assistant");
+      const botProse = botMessage.querySelector<HTMLElement>(".chat-markdown[data-chat-prose]")!;
+      expect(userProse).not.toBeNull();
+      expect(botProse).not.toBeNull();
+
+      // Unified modern mode: identical font-family, font-size, and line-height between human bubble and Bot prose.
+      const userWorkbenchStyle = getComputedStyle(userProse);
+      const botWorkbenchStyle = getComputedStyle(botProse);
+      expect(userWorkbenchStyle.fontFamily).toBe(botWorkbenchStyle.fontFamily);
+      expect(userWorkbenchStyle.fontSize).toBe(botWorkbenchStyle.fontSize);
+      expect(userWorkbenchStyle.lineHeight).toBe(botWorkbenchStyle.lineHeight);
+
+      // Claude classic 1:1 mode: Bot prose switches to literary serif with lining-nums; human bubble stays sans.
+      html.setAttribute("data-evie-reading-font", "editorial");
+      const userEditorialStyle = getComputedStyle(userProse);
+      const botEditorialStyle = getComputedStyle(botProse);
+      expect(userEditorialStyle.fontFamily).toBe(userWorkbenchStyle.fontFamily);
+      expect(botEditorialStyle.fontFamily).toContain("serif");
+      expect(botEditorialStyle.fontVariantNumeric).toContain("lining-nums");
+    } finally {
+      if (prevWeft === null) html.removeAttribute("data-weft");
+      else html.setAttribute("data-weft", prevWeft);
+      if (prevReadingFont === null) html.removeAttribute("data-evie-reading-font");
+      else html.setAttribute("data-evie-reading-font", prevReadingFont);
+    }
+  });
+
+  it("renders full structured Markdown headings/lists in Bot delivery reports and collapses settled work cards without duplicate proposal boxes", async () => {
+    resetBotRoomsStoreForTests();
+    const room = makeRoomSummary();
+    const taskId = "task-ppt-demo" as BotRoomDetail["messages"][number]["workTaskId"];
+    const workThreadId = ThreadId.make("thread:room-ppt-run");
+    const detail: BotRoomDetail = {
+      room,
+      decisions: [],
+      messages: [
+        {
+          id: TrimmedNonEmptyString.make("msg-prop-1"),
+          roomId: room.id,
+          seq: 1,
+          kind: "proposal",
+          authorBotId: BOT_WHALE.agent.id,
+          authorName: BOT_WHALE.agent.name,
+          authorSlug: "whale",
+          text: "拉取开关年度规划打样",
+          workTaskId: taskId,
+          proposal: {
+            proposalId: TrimmedNonEmptyString.make("prop-ppt-1"),
+            kind: "research",
+            targetBotId: BOT_WHALE.agent.id,
+            targetBotName: TrimmedNonEmptyString.make(BOT_WHALE.agent.name),
+            title: TrimmedNonEmptyString.make("拉取开关年度规划打样"),
+            task: TrimmedNonEmptyString.make("输出三页对比图与交付清单"),
+            projectId: PROJECT_ID,
+            status: "completed",
+            dispatchedTaskId: taskId!,
+            autoDispatched: true,
+            readOnlyFallbackReason: null,
+          },
+          createdAt: "2026-12-27T01:50:00.000Z",
+        },
+        {
+          id: TrimmedNonEmptyString.make("msg-work-1"),
+          roomId: room.id,
+          seq: 2,
+          kind: "work_card",
+          authorBotId: BOT_WHALE.agent.id,
+          authorName: BOT_WHALE.agent.name,
+          authorSlug: "whale",
+          text: "拉取开关年度规划打样",
+          workTaskId: taskId,
+          workTitle: "拉取开关年度规划打样",
+          workThreadId,
+          workStatus: "Completed",
+          workStartedAt: "2026-12-27T01:50:00.000Z",
+          workCompletedAt: "2026-12-27T01:51:20.000Z",
+          workSummary: "已完成三页视觉打样。",
+          createdAt: "2026-12-27T01:50:00.000Z",
+        },
+        {
+          id: TrimmedNonEmptyString.make("msg-delivery-1"),
+          roomId: room.id,
+          seq: 3,
+          kind: "bot",
+          authorBotId: BOT_WHALE.agent.id,
+          authorName: BOT_WHALE.agent.name,
+          authorSlug: "whale",
+          workTaskId: taskId,
+          workTitle: "拉取开关年度规划打样",
+          workThreadId,
+          workStatus: "Completed",
+          text: [
+            "### 一、三页视觉打样核心变化",
+            "",
+            "- **P12 战略屋**：主屏降密 52.6%",
+            "- **P18 电气架构**：改 90° 纯水平拓扑图",
+            "",
+            "### 二、核验结论",
+            "",
+            "全部零缺字、零折弯交叉。",
+          ].join("\n"),
+          createdAt: "2026-12-27T01:51:20.000Z",
+        },
+      ],
+    };
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [room]),
+      get: vi.fn(async () => detail),
+    });
+
+    await using screen = await render(
+      <BotRoomsWorkspace
+        primaryEnvId={ENV_ID}
+        activeComputerName="Mac mini"
+        computers={[]}
+        bots={[BOT_PENGUIN, BOT_PANDA, BOT_WHALE]}
+        projects={[{ id: PROJECT_ID, title: "Evie" }]}
+        threads={[]}
+        rpc={rpc}
+        onSelectEnvironment={() => {}}
+      />,
+    );
+
+    await expect.element(screen.getByTestId("bot-room-bot-message")).toBeVisible();
+    // Superseded completed proposal box is omitted (zero triple-stack card clutter).
+    expect(
+      screen.container.querySelector('[data-testid="bot-room-proposal-prop-ppt-1"]'),
+    ).toBeNull();
+    // Settled work card collapses to quiet 1-line ribbon with Inspect button.
+    const workCard = screen.getByTestId("bot-room-work-card").element();
+    expect(workCard.getAttribute("data-work-settled")).toBe("true");
+    // Delivery report renders real structured Markdown headings & lists, never flattened raw `###`.
+    const botMsg = screen.getByTestId("bot-room-bot-message").element();
+    expect(botMsg.querySelectorAll("h3, h4, h5").length).toBeGreaterThanOrEqual(2);
+    expect(botMsg.querySelectorAll("li").length).toBe(2);
+    expect(botMsg.textContent).not.toContain("###");
   });
 });

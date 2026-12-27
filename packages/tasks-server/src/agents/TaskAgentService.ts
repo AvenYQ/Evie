@@ -131,6 +131,7 @@ export interface RoomTaskCompletedEvent {
   readonly runThreadId: ThreadId;
   readonly status: string;
   readonly summary: string | null;
+  readonly fullOutput?: string | null | undefined;
   readonly completedAt: string;
 }
 
@@ -625,6 +626,26 @@ const make = Effect.gen(function* () {
     return withoutResult.length > max ? `${withoutResult.slice(0, max - 1)}…` : withoutResult;
   };
 
+  // Preserves full Markdown structure (headings, lists, tables, code blocks, images, links) for Bot Room delivery.
+  const cleanRoomCompletionMarkdown = (
+    raw: string | null | undefined,
+    max = 64_000,
+  ): string | undefined => {
+    if (!raw) return undefined;
+    const cleaned = raw
+      .replace(/\r\n/g, "\n")
+      .replace(/(?:~~~|```)task_agent_result\s*\n?[\s\S]*?(?:~~~|```)/g, "")
+      .replace(/(?:~~~|```)task_agent_result[\s\S]*$/m, "")
+      .replace(
+        /<(?:evie_bot|bot_mention|thread_context|context)\b[^>]*>[\s\S]*?<\/(?:evie_bot|bot_mention|thread_context|context)>/gi,
+        "",
+      )
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    if (!cleaned) return undefined;
+    return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
+  };
+
   interface BotIdentityRow {
     readonly agentId: string;
     readonly threadId: ThreadId;
@@ -929,10 +950,9 @@ const make = Effect.gen(function* () {
       if (sourceRoomId !== null) {
         if (roomTaskObserver !== null) {
           const completedAt = yield* now;
-          const roomSummary = clipTimelineSnippet(
-            input.outputText ?? task.output ?? undefined,
-            1600,
-          );
+          const rawOutput = input.outputText ?? task.output ?? undefined;
+          const roomSummary = clipTimelineSnippet(rawOutput, 240);
+          const roomFullOutput = cleanRoomCompletionMarkdown(rawOutput);
           yield* roomTaskObserver
             .onTaskCompleted({
               roomId: sourceRoomId,
@@ -943,6 +963,7 @@ const make = Effect.gen(function* () {
               runThreadId: input.runThreadId,
               status: input.status,
               summary: roomSummary ?? null,
+              fullOutput: roomFullOutput ?? null,
               completedAt,
             })
             .pipe(Effect.ignoreCause);

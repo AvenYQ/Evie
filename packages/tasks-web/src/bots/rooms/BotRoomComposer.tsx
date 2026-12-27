@@ -316,7 +316,7 @@ export function BotRoomComposer({
 
   return (
     <div className="shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent px-4 pt-2 pb-4 sm:px-8">
-      <div className="relative mx-auto w-full max-w-3xl">
+      <div className="chat-content-lane relative">
         {renderStatusCapsule()}
 
         {/* Inline `@` Mention Autocomplete Popover */}
@@ -510,7 +510,7 @@ export function BotRoomComposer({
                           "Message all Bots, click a Bot pill below, or type @…",
                         )
               }
-              className="block max-h-40 w-full resize-none bg-transparent text-sm leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+              className="block max-h-40 w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
             />
           </div>
 

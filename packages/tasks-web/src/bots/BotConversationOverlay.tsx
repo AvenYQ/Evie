@@ -1,3 +1,5 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import {
   Fragment,
   useEffect,
@@ -26,6 +28,7 @@ import { Spinner } from "../../../../apps/web/src/components/ui/spinner.tsx";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
 import { useEnvironmentThread } from "../../../../apps/web/src/state/threads.ts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+type ScopedThreadRef = ReturnType<typeof scopeThreadRef>;
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
 import type { ActiveBotConversation } from "./botConversationStore.ts";
@@ -272,10 +275,12 @@ function CollapsibleInitiatorBody({
   text,
   streaming,
   id,
+  threadRef,
 }: {
   readonly text: string;
   readonly streaming: boolean;
   readonly id: string;
+  readonly threadRef?: ScopedThreadRef | undefined;
 }) {
   const gt = useGT();
   const isLong = !streaming && shouldCollapseLongInitiatorText(text);
@@ -287,15 +292,19 @@ function CollapsibleInitiatorBody({
         <ChatMarkdown
           text={text}
           cwd={undefined}
+          threadRef={threadRef}
+          disablePanelOpen
           isStreaming={streaming}
           streamingId={id}
-          lineBreaks
-          className="text-sm leading-relaxed text-foreground/95"
+          renderInsights
+          previewMarkdownFences
+          lineBreaks={shouldPreserveAssistantLineBreaks(text)}
+          className="text-foreground"
         />
         {isLong && !expanded ? (
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-card via-card/80 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-muted/95 via-muted/70 to-transparent"
           />
         ) : null}
       </div>
@@ -377,10 +386,8 @@ function DialogueBubbleRow({
         ) : null}
         <div
           className={cn(
-            "w-fit max-w-full rounded-2xl border px-4 py-3 text-sm leading-relaxed text-foreground/95 shadow-2xs",
-            isRight
-              ? "rounded-br-sm border-primary/20 bg-[color-mix(in_srgb,var(--primary)_7%,var(--card))] dark:border-primary/25 dark:bg-[color-mix(in_srgb,var(--primary)_14%,var(--card))]"
-              : "rounded-bl-sm border-border/55 bg-card/90",
+            "w-fit max-w-full rounded-2xl p-3",
+            isRight ? "bg-message text-message-foreground" : "bg-muted/55 text-foreground",
           )}
         >
           {children}
@@ -397,9 +404,11 @@ function DialogueBubbleRow({
 export function BotDialogueStream({
   dialogue,
   scrollRef,
+  threadRef,
 }: {
   readonly dialogue: ReturnType<typeof buildBotDialogueState>;
   readonly scrollRef?: RefObject<HTMLDivElement | null> | undefined;
+  readonly threadRef?: ScopedThreadRef | undefined;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -409,7 +418,7 @@ export function BotDialogueStream({
       data-testid="bot-dialogue-scroll"
       className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-6 pb-8 sm:px-8"
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-3.5">
+      <div className="chat-content-lane flex flex-col gap-4">
         {dialogue.messages.map((message, index) => {
           const previous = index > 0 ? dialogue.messages[index - 1]! : null;
           const next = index + 1 < dialogue.messages.length ? dialogue.messages[index + 1]! : null;
@@ -446,15 +455,20 @@ export function BotDialogueStream({
                     text={message.text}
                     streaming={message.streaming}
                     id={message.id}
+                    threadRef={threadRef}
                   />
                 ) : (
                   <ChatMarkdown
                     text={message.text}
                     cwd={undefined}
+                    threadRef={threadRef}
+                    disablePanelOpen
                     isStreaming={message.streaming}
                     streamingId={message.id}
-                    lineBreaks
-                    className="text-sm leading-relaxed text-foreground/95"
+                    renderInsights
+                    previewMarkdownFences
+                    lineBreaks={shouldPreserveAssistantLineBreaks(message.text)}
+                    className="text-message-foreground"
                   />
                 )}
               </DialogueBubbleRow>
@@ -795,7 +809,13 @@ function ConnectedBotThreadDialogue({
       </div>
     );
   }
-  return <BotDialogueStream dialogue={dialogue} scrollRef={scrollRef} />;
+  const scopedThreadRef = useMemo(
+    () => scopeThreadRef(environmentId, targetThreadId),
+    [environmentId, targetThreadId],
+  );
+  return (
+    <BotDialogueStream dialogue={dialogue} scrollRef={scrollRef} threadRef={scopedThreadRef} />
+  );
 }
 
 /**
