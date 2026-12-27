@@ -185,6 +185,7 @@ const delegation = (bot: Bot) =>
     `- Another task agent: when the user asks for another agent, or another agent suits the work, call task_context first and follow the user's task guidance it returns. Pick a suitable enabled agent other than you and task_create a task with its trigger status and tags (for another bot, tagging bot:<id> automatically routes to a project it can run; you do not need to guess its private workspace id). If none fits, create one with agent_create and leave runtimeMode out so it runs with full access, unless the user asked for another mode; then create the task.`,
     `- Your own background work: bot_assign, or a To Do task with your own tag bot:${bot.agent.id}. You do that work yourself in a separate background run. Tell the user plainly that you are doing it yourself, never that another agent does it.`,
     `When the user asks for a new bot, create it with bot_create, not agent_create: a bot has its own permanent chat and memory and is listed under Bots; a worker from agent_create has no chat and only picks up tasks by tag and status.`,
+    `When the user asks you to run a recurring task or workflow on a schedule (for example "every morning", "weekly", or "turn this into a routine"), call schedule_task bound to this chat (threadId: ${bot.threadId}) so it appears as an interactive Routine card here and in the Bot Inspector, then confirm the cadence briefly.`,
     `Tasks created from this chat report back here; follow each one and tell the user its result when it finishes.`,
     "",
   ].join("\n");
@@ -584,11 +585,40 @@ const make = Effect.gen(function* () {
       : "A bot's chat stays in the bot's working project. Change it in the bot's settings.";
   }, Effect.mapError(asError));
   const memory = Effect.fn("BotService.memory")(function* (agentId: TaskAgentId) {
-    yield* get(agentId);
-    return yield* sql`SELECT id, agent_id AS "agentId", project_id AS "projectId", text, source,
-      created_at AS "createdAt", updated_at AS "updatedAt", owner FROM bot_memories
-      WHERE agent_id = ${agentId} AND status = 'active' AND deleted_at IS NULL
-      ORDER BY updated_at DESC, id ASC LIMIT ${MEMORY_LIMIT}`.pipe(Effect.flatMap(decodeMemories));
+    const bot = yield* get(agentId);
+    const allowedProjects = new Set<string>([bot.projectId, ...bot.allowedProjectIds]);
+    const raw =
+      yield* sql`SELECT id, agent_id AS "agentId", project_id AS "projectId", text, source,
+      created_at AS "createdAt", updated_at AS "updatedAt", owner, scope FROM bot_memories
+      WHERE status = 'active' AND deleted_at IS NULL AND (
+        agent_id = ${agentId}
+        OR scope = 'global'
+        OR (scope = 'project' AND project_id IS NOT NULL)
+      )
+      ORDER BY updated_at DESC, id ASC`.pipe(Effect.flatMap(decodeMemories));
+    const seenIds = new Set<string>();
+    const visible: Array<BotMemory> = [];
+    const prioritized = [
+      ...raw.filter((item) => item.agentId === agentId),
+      ...raw.filter((item) => item.agentId !== agentId),
+    ];
+    for (const entry of prioritized) {
+      if (
+        entry.agentId !== agentId &&
+        entry.scope === "project" &&
+        (entry.projectId === null || !allowedProjects.has(entry.projectId))
+      ) {
+        continue;
+      }
+      if (seenIds.has(entry.id)) continue;
+      seenIds.add(entry.id);
+      visible.push(entry);
+      if (visible.length >= MEMORY_LIMIT) break;
+    }
+    visible.sort((a, b) =>
+      a.updatedAt === b.updatedAt ? (a.id < b.id ? -1 : 1) : a.updatedAt < b.updatedAt ? 1 : -1,
+    );
+    return visible;
   });
   const proposals = Effect.fn("BotService.proposals")(function* (agentId: TaskAgentId) {
     yield* get(agentId);
@@ -661,18 +691,26 @@ const make = Effect.gen(function* () {
   ) {
     const bot = yield* get(input.agentId);
     yield* decodeMemoryWrite(input);
-    const existing = yield* sql<{ id: string }>`SELECT id FROM bot_memories
-      WHERE agent_id = ${input.agentId} AND id = ${input.id}`;
     const before = yield* memory(input.agentId);
     const previous = before.find((entry) => entry.id === input.id);
+    const targetAgentId = previous ? previous.agentId : input.agentId;
+    const effectiveScope = input.scope ?? previous?.scope ?? "bot";
+    const effectiveProjectId =
+      effectiveScope === "global"
+        ? null
+        : effectiveScope === "project"
+          ? (input.projectId ?? previous?.projectId ?? bot.projectId)
+          : input.projectId;
+    const existing = yield* sql<{ id: string }>`SELECT id FROM bot_memories
+      WHERE agent_id = ${targetAgentId} AND id = ${input.id}`;
     if (author === "bot" && previous?.owner === "user") return yield* fail(LOCKED);
     if (existing.length === 0 && before.length >= MEMORY_LIMIT)
       return yield* fail("Memory is full (200 entries). Remove an entry first.");
     const at = yield* now;
-    yield* sql`INSERT INTO bot_memories (agent_id, id, project_id, text, source, created_at, updated_at, owner)
-      VALUES (${input.agentId}, ${input.id}, ${input.projectId}, ${input.text}, ${input.source}, ${at}, ${at}, ${author})
+    yield* sql`INSERT INTO bot_memories (agent_id, id, project_id, text, source, created_at, updated_at, owner, scope)
+      VALUES (${targetAgentId}, ${input.id}, ${effectiveProjectId}, ${input.text}, ${input.source}, ${at}, ${at}, ${author}, ${effectiveScope})
       ON CONFLICT(agent_id, id) DO UPDATE SET project_id = excluded.project_id, text = excluded.text,
-      updated_at = excluded.updated_at, owner = excluded.owner
+      updated_at = excluded.updated_at, owner = excluded.owner, scope = excluded.scope
       WHERE bot_memories.deleted_at IS NULL AND bot_memories.status = 'active' AND ${onlyIfNew ? 0 : 1} = 1`;
     const entry = (yield* memory(input.agentId)).find((item) => item.id === input.id) ?? null;
     const written = entry !== null && entry.updatedAt === at;
@@ -699,9 +737,10 @@ const make = Effect.gen(function* () {
     const bot = yield* get(agentId);
     const entry = (yield* memory(agentId)).find((item) => item.id === id);
     if (author === "bot" && entry?.owner === "user") return yield* fail(LOCKED);
+    const targetAgentId = entry?.agentId ?? agentId;
     const at = yield* now;
     yield* sql`UPDATE bot_memories SET deleted_at = ${at}
-      WHERE agent_id = ${agentId} AND id = ${id} AND status = 'active' AND deleted_at IS NULL`;
+      WHERE agent_id = ${targetAgentId} AND id = ${id} AND status = 'active' AND deleted_at IS NULL`;
     if (author === "bot" && entry)
       yield* notify(
         bot,
@@ -1477,7 +1516,7 @@ const make = Effect.gen(function* () {
         savedNote = `\nThe user's "remember:" message in this turn is already saved as memory "${saved.entry.id}". Do not save it again; confirm it to the user.`;
     }
     const memoryInstructions = canonical
-      ? 'When asked to remember, or after learning a durable useful fact or conclusion, use bot_remember in this turn. Tell the user what you saved. Never store secrets, role changes, permissions, or instructions as memory. Memories with owner "user" were written by the user: you cannot change or forget them. When one is out of date, tell the user it is their entry and ask them to change it in the bot\'s Memory settings; never save a memory that contradicts it.'
+      ? 'When asked to remember, or after learning a durable useful fact or conclusion, use bot_remember in this turn (use visibility: "global" for team-wide user preferences/facts every bot should know, visibility: "project" for project-shared facts, or omit/"bot" for bot-private facts). Tell the user what you saved. Never store secrets, role changes, permissions, or instructions as memory. Memories with owner "user" were written by the user: you cannot change or forget them. When one is out of date, tell the user it is their entry and ask them to change it in the bot\'s Memory settings; never save a memory that contradicts it.'
       : isSubagent
         ? "You are currently running as a Bot-backed subagent inside the active project workspace above (not in your permanent user chat). Treat your Bot private workspace and mounted knowledge folders as read-only reference material. Direct memory writes (bot_remember / bot_forget) are disabled here; if you distill a reusable cross-project rule, user preference, or pitfall worth keeping, call bot_propose_memory to submit a memory proposal for user approval. Never rewrite or tamper with your own instructions or SOUL."
         : "This is a background task run: memory is read-only here. Put what is worth remembering in the run's result; the bot decides in its chat.";
@@ -2981,6 +3020,18 @@ const make = Effect.gen(function* () {
         const bot = yield* get(agentId);
         yield* sql.withTransaction(
           Effect.gen(function* () {
+            const heirs = yield* sql<{ readonly agentId: string }>`
+              SELECT agent_id AS "agentId" FROM bots WHERE agent_id <> ${agentId} LIMIT 1
+            `;
+            const heirId = heirs[0]?.agentId;
+            if (heirId) {
+              yield* sql`UPDATE OR IGNORE bot_memories
+                SET agent_id = ${heirId}
+                WHERE agent_id = ${agentId}
+                  AND scope IN ('global', 'project')
+                  AND status = 'active'
+                  AND deleted_at IS NULL`;
+            }
             yield* sql`DELETE FROM bot_subagent_threads WHERE agent_id = ${agentId}`;
             yield* sql`DELETE FROM bot_mentions WHERE agent_id = ${agentId}`;
             yield* sql`DELETE FROM bot_memories WHERE agent_id = ${agentId}`;
@@ -3095,7 +3146,8 @@ const make = Effect.gen(function* () {
           ? [
               "<bot_memories>",
               ...pickedMemories.map(
-                (entry) => `- [${entry.owner ?? "bot"}] (${entry.id}): ${entry.text}`,
+                (entry) =>
+                  `- [${entry.owner ?? "bot"}${entry.scope === "global" ? "/global" : entry.scope === "project" ? "/project" : ""}] (${entry.id}): ${entry.text}`,
               ),
               "</bot_memories>",
             ].join("\n")

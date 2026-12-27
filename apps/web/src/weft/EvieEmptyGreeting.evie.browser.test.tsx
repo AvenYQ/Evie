@@ -181,8 +181,8 @@ describe("EvieEmptyGreeting interactive robot layout, expressions, and draft cen
     const greetingRect = greeting.getBoundingClientRect();
     const composerRect = composerHost.getBoundingClientRect();
 
-    // Greeting sits ~22px above composer.
-    expect(Math.abs(composerRect.top - greetingRect.bottom - 22)).toBeLessThan(3);
+    // Greeting sits ~36px above composer for calm breathing room.
+    expect(Math.abs(composerRect.top - greetingRect.bottom - 36)).toBeLessThan(3);
 
     // Whole group (greeting + composer + meta row) is centered in the available pane.
     const overlayCenterY = overlayRect.top + overlayRect.height / 2;

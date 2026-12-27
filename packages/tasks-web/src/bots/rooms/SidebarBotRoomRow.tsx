@@ -4,6 +4,8 @@ import {
   MessageSquarePlusIcon,
   MessagesSquareIcon,
   PauseIcon,
+  PinIcon,
+  PinOffIcon,
   PlayIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -25,13 +27,17 @@ import {
 } from "../../../../../apps/web/src/sidebarThreadRow/SidebarRowContextMenu.ts";
 import { textDirection } from "../../../../../apps/web/src/textDirection.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
+import type { BotReorderItemBinding } from "../useBotLongPressReorder.ts";
 import { BotRoomSidebarTile } from "./BotRoomAvatarCluster.tsx";
 
 export function SidebarBotRoomRow({
   room,
   botById,
   active,
+  pinned = false,
+  reorder,
   onOpen,
+  onTogglePin,
   onCreateRoom,
   onTogglePause,
   onArchive,
@@ -40,7 +46,10 @@ export function SidebarBotRoomRow({
   readonly room: BotRoomSummary;
   readonly botById: ReadonlyMap<string, Bot>;
   readonly active: boolean;
+  readonly pinned?: boolean | undefined;
+  readonly reorder?: BotReorderItemBinding | undefined;
   readonly onOpen: () => void;
+  readonly onTogglePin?: (() => void) | undefined;
   readonly onCreateRoom: () => void;
   readonly onTogglePause: () => void;
   readonly onArchive: () => void;
@@ -56,10 +65,14 @@ export function SidebarBotRoomRow({
       tabIndex={0}
       data-testid="sidebar-bot-room-row"
       data-room-id={room.id}
+      data-room-pinned={pinned ? "true" : "false"}
       aria-current={active ? "page" : undefined}
       aria-label={room.title}
       onClick={onOpen}
+      onPointerDown={reorder?.onPointerDown}
       onKeyDown={(event) => {
+        reorder?.onKeyDown(event);
+        if (event.defaultPrevented) return;
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
@@ -119,10 +132,27 @@ export function SidebarBotRoomRow({
   );
 
   return (
-    <li className="list-none">
+    <li
+      ref={reorder?.ref}
+      style={reorder?.style}
+      data-bot-reorder-item=""
+      data-bot-reorder-state={reorder?.visualState ?? "idle"}
+      className="list-none"
+    >
       <SidebarRowContextMenu>
         <SidebarRowContextMenuTrigger render={rowSurface} />
         <MenuPopup align="start" sideOffset={2}>
+          {onTogglePin ? (
+            <>
+              <MenuItem data-testid="sidebar-bot-room-pin-action" onClick={onTogglePin}>
+                {pinned ? <PinOffIcon /> : <PinIcon />}
+                {pinned
+                  ? zhEn(isZh, "取消置顶群聊", "Unpin room")
+                  : zhEn(isZh, "置顶群聊", "Pin room to top")}
+              </MenuItem>
+              <MenuSeparator />
+            </>
+          ) : null}
           <MenuItem onClick={onOpen}>
             <MessagesSquareIcon />
             {zhEn(isZh, "打开群聊", "Open room")}
@@ -152,7 +182,10 @@ export function CompactBotRoomRailItem({
   room,
   botById,
   active,
+  pinned = false,
+  reorder,
   onOpen,
+  onTogglePin,
   onCreateRoom,
   onTogglePause,
   onArchive,
@@ -160,7 +193,10 @@ export function CompactBotRoomRailItem({
   readonly room: BotRoomSummary;
   readonly botById: ReadonlyMap<string, Bot>;
   readonly active: boolean;
+  readonly pinned?: boolean | undefined;
+  readonly reorder?: BotReorderItemBinding | undefined;
   readonly onOpen: () => void;
+  readonly onTogglePin?: (() => void) | undefined;
   readonly onCreateRoom: () => void;
   readonly onTogglePause: () => void;
   readonly onArchive: () => void;
@@ -172,13 +208,17 @@ export function CompactBotRoomRailItem({
   const button = (
     <button
       type="button"
-      data-testid="compact-bot-room-item"
+      data-testid={pinned ? "compact-bot-room-pinned-item" : "compact-bot-room-item"}
       data-room-id={room.id}
+      data-room-pinned={pinned ? "true" : "false"}
       aria-current={active ? "page" : undefined}
       aria-label={room.title}
       onClick={onOpen}
+      onPointerDown={reorder?.onPointerDown}
+      onKeyDown={reorder?.onKeyDown}
       className={cn(
-        "relative inline-flex size-10 cursor-pointer items-center justify-center rounded-xl outline-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
+        "relative inline-flex cursor-pointer items-center justify-center outline-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
+        pinned ? "size-12 rounded-2xl" : "size-10 rounded-xl",
         active
           ? "bg-sidebar-row-active shadow-xs ring-1 ring-inset ring-sidebar-border/80"
           : "hover:bg-sidebar-row-hover/85",
@@ -188,7 +228,7 @@ export function CompactBotRoomRailItem({
         members={room.members}
         botById={botById}
         thinkingBotIds={isDiscussing ? room.runtime.thinkingBotIds : []}
-        size={28}
+        size={pinned ? 34 : 28}
         active={active}
       />
       {isBusy ? (
@@ -201,37 +241,56 @@ export function CompactBotRoomRailItem({
   );
 
   return (
-    <SidebarRowContextMenu>
-      <Tooltip>
-        <TooltipTrigger render={<SidebarRowContextMenuTrigger render={button} />} />
-        <TooltipPopup side="right" className="flex max-w-64 flex-col gap-0.5">
-          <span className="font-medium">{room.title}</span>
-          <span className="text-[11px] opacity-75">
-            {room.members.map((m) => m.name).join(" · ")}
-          </span>
-        </TooltipPopup>
-      </Tooltip>
-      <MenuPopup align="start" sideOffset={2}>
-        <MenuItem onClick={onOpen}>
-          <MessagesSquareIcon />
-          {zhEn(isZh, "打开群聊", "Open room")}
-        </MenuItem>
-        <MenuItem onClick={onCreateRoom}>
-          <MessageSquarePlusIcon />
-          {zhEn(isZh, "新建群聊", "New room")}
-        </MenuItem>
-        <MenuItem onClick={onTogglePause}>
-          {room.paused ? <PlayIcon /> : <PauseIcon />}
-          {room.paused
-            ? zhEn(isZh, "恢复群聊响应", "Resume room")
-            : zhEn(isZh, "静音群聊", "Pause room")}
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem variant="destructive" onClick={onArchive}>
-          <Trash2Icon />
-          {zhEn(isZh, "归档删除群聊", "Archive room")}
-        </MenuItem>
-      </MenuPopup>
-    </SidebarRowContextMenu>
+    <div
+      ref={reorder?.ref}
+      style={reorder?.style}
+      data-bot-reorder-item=""
+      data-bot-reorder-state={reorder?.visualState ?? "idle"}
+      className="shrink-0"
+    >
+      <SidebarRowContextMenu>
+        <Tooltip>
+          <TooltipTrigger render={<SidebarRowContextMenuTrigger render={button} />} />
+          <TooltipPopup side="right" className="flex max-w-64 flex-col gap-0.5">
+            <span className="font-medium">{room.title}</span>
+            <span className="text-[11px] opacity-75">
+              {room.members.map((m) => m.name).join(" · ")}
+            </span>
+          </TooltipPopup>
+        </Tooltip>
+        <MenuPopup align="start" sideOffset={2}>
+          {onTogglePin ? (
+            <>
+              <MenuItem data-testid="sidebar-bot-room-pin-action" onClick={onTogglePin}>
+                {pinned ? <PinOffIcon /> : <PinIcon />}
+                {pinned
+                  ? zhEn(isZh, "取消置顶群聊", "Unpin room")
+                  : zhEn(isZh, "置顶群聊", "Pin room to top")}
+              </MenuItem>
+              <MenuSeparator />
+            </>
+          ) : null}
+          <MenuItem onClick={onOpen}>
+            <MessagesSquareIcon />
+            {zhEn(isZh, "打开群聊", "Open room")}
+          </MenuItem>
+          <MenuItem onClick={onCreateRoom}>
+            <MessageSquarePlusIcon />
+            {zhEn(isZh, "新建群聊", "New room")}
+          </MenuItem>
+          <MenuItem onClick={onTogglePause}>
+            {room.paused ? <PlayIcon /> : <PauseIcon />}
+            {room.paused
+              ? zhEn(isZh, "恢复群聊响应", "Resume room")
+              : zhEn(isZh, "静音群聊", "Pause room")}
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem variant="destructive" onClick={onArchive}>
+            <Trash2Icon />
+            {zhEn(isZh, "归档删除群聊", "Archive room")}
+          </MenuItem>
+        </MenuPopup>
+      </SidebarRowContextMenu>
+    </div>
   );
 }

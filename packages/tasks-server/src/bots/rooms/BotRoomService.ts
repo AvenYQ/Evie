@@ -97,6 +97,58 @@ export function detectRoomAutonomousIntent(text: string): "auto" | "manual" | nu
   return null;
 }
 
+const STAGE_ARTIFACT_EXT_RE =
+  /\.(?:html?|pdf|pptx?|docx?|xlsx?|csv|md|markdown|png|jpe?g|webp|svg|json|tsx?|jsx?|py|sh|css|sql)(?:$|:)/iu;
+
+/**
+ * Compresses a completed stage output into a bounded handoff digest (summary + deliverable
+ * artifact paths) so downstream relay bots inherit signal without re-reading noisy chatter.
+ */
+export function buildCompactStageHandoffDigest(taskTitle: string, fullBody: string): string {
+  const cleanBody = fullBody.trim();
+  const artifacts: string[] = [];
+  const seen = new Set<string>();
+  const recordPath = (raw: string) => {
+    if (artifacts.length >= 4) return;
+    const trimmed = raw
+      .trim()
+      .replace(/^file:\/\//iu, "")
+      .replace(/[),.;:]+$/u, "");
+    if (!trimmed || /^https?:/iu.test(trimmed)) return;
+    if (!STAGE_ARTIFACT_EXT_RE.test(trimmed) || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    artifacts.push(trimmed);
+  };
+  for (const match of cleanBody.matchAll(/!?\[[^\]]*\]\(([^)\s]+)\)/gu)) {
+    recordPath(match[1] ?? "");
+  }
+  for (const match of cleanBody.matchAll(/`([^`\n]{3,200})`/gu)) {
+    const candidate = (match[1] ?? "").trim();
+    if (!candidate.includes(" ") || candidate.startsWith("/") || candidate.startsWith("~/")) {
+      recordPath(candidate);
+    }
+  }
+
+  const summaryLine =
+    cleanBody
+      .replace(/```[\s\S]*?```/gu, " ")
+      .split(/\r?\n/u)
+      .map((line) =>
+        line
+          .replace(/^[#>*\-\s]+/u, "")
+          .replace(/\*\*/gu, "")
+          .trim(),
+      )
+      .find((line) => line.length >= 12) ?? "";
+  const clippedSummary = summaryLine.length > 220 ? `${summaryLine.slice(0, 219)}…` : summaryLine;
+
+  const parts = [`Stage "${taskTitle}"`];
+  if (clippedSummary) parts.push(`Summary: ${clippedSummary}`);
+  if (artifacts.length > 0) parts.push(`Artifacts: ${artifacts.join(", ")}`);
+  const combined = parts.join(" | ");
+  return combined.length > 520 ? `${combined.slice(0, 519)}…` : combined;
+}
+
 interface RoomRow {
   readonly id: string;
   readonly title: string;
@@ -104,6 +156,7 @@ interface RoomRow {
   readonly leadBotId: string | null;
   readonly moderatorWrapUp: number;
   readonly autoContinue: number;
+  readonly leadFirst: number;
   readonly contextRefsJson: string;
   readonly maxChainTurns: number;
   readonly budgetUsd: number | null;
@@ -389,6 +442,7 @@ const make = Effect.gen(function* () {
              lead_bot_id AS "leadBotId",
              moderator_wrap_up AS "moderatorWrapUp",
              auto_continue AS "autoContinue",
+             lead_first AS "leadFirst",
              context_refs_json AS "contextRefsJson",
              max_chain_turns AS "maxChainTurns",
              budget_usd AS "budgetUsd",
@@ -484,6 +538,7 @@ const make = Effect.gen(function* () {
       leadBotId: row.leadBotId ? TaskAgentId.make(row.leadBotId) : null,
       moderatorWrapUp: row.moderatorWrapUp === 1,
       autoContinue: row.autoContinue === 1,
+      leadFirst: row.leadFirst === 1,
       contextRefs: parseContextRefs(row.contextRefsJson),
       maxChainTurns: row.maxChainTurns,
       budgetUsd: row.budgetUsd,
@@ -699,6 +754,7 @@ const make = Effect.gen(function* () {
     const providers = Option.isSome(providerRegistryOpt)
       ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
       : undefined;
+    let activeWork = yield* countActiveRoomWork(input.roomId);
 
     for (const spec of input.proposals) {
       const targetBot =
@@ -712,6 +768,33 @@ const make = Effect.gen(function* () {
       const canAutoReadOnly =
         spec.kind === "research" && driver !== undefined && READ_ONLY_SUPPORTED_DRIVERS.has(driver);
       const shouldAutoDispatch = input.autoContinue || canAutoReadOnly;
+
+      // Single-owner serial guard: never auto-dispatch a concurrent second task while one is active.
+      if (shouldAutoDispatch && activeWork > 0) {
+        const proposal: BotRoomActionProposal = {
+          proposalId,
+          kind: spec.kind,
+          targetBotId: targetBot.agent.id,
+          targetBotName: TrimmedNonEmptyString.make(targetBot.agent.name),
+          title: TrimmedNonEmptyString.make(spec.title),
+          task: TrimmedNonEmptyString.make(spec.task),
+          projectId: targetBot.projectId,
+          status: "pending",
+          autoDispatched: false,
+          readOnlyFallbackReason:
+            "Serial single-owner guard: another task is currently running in this room. Wait for it to finish or click Dispatch manually.",
+        };
+        yield* appendMessage({
+          roomId: input.roomId,
+          kind: "proposal",
+          authorBotId: input.speakerBot.agent.id,
+          authorName: input.speakerBot.agent.name,
+          authorSlug: input.speakerSlug,
+          text: `Queued next step for ${targetBot.agent.name}: ${spec.title}`,
+          metadata: { proposal },
+        });
+        continue;
+      }
 
       if (shouldAutoDispatch) {
         const assigned = yield* bots
@@ -730,6 +813,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
 
         if (assigned) {
+          activeWork += 1;
           const proposal: BotRoomActionProposal = {
             proposalId,
             kind: spec.kind,
@@ -1094,10 +1178,17 @@ const make = Effect.gen(function* () {
         maxCount: enabledMembers.length,
         matchBareName: false,
       });
-      round1Ids =
-        parsedMentions.length > 0
-          ? parsedMentions.map((c) => TaskAgentId.make(c.id))
-          : enabledMembers.map((m) => m.botId);
+      if (parsedMentions.length > 0) {
+        round1Ids = parsedMentions.map((c) => TaskAgentId.make(c.id));
+      } else if (
+        roomRow.leadFirst === 1 &&
+        roomRow.leadBotId &&
+        enabledMembers.some((m) => m.botId === roomRow.leadBotId)
+      ) {
+        round1Ids = [TaskAgentId.make(roomRow.leadBotId)];
+      } else {
+        round1Ids = enabledMembers.map((m) => m.botId);
+      }
     }
 
     const round1Bots = round1Ids
@@ -1309,6 +1400,7 @@ const make = Effect.gen(function* () {
              lead_bot_id AS "leadBotId",
              moderator_wrap_up AS "moderatorWrapUp",
              auto_continue AS "autoContinue",
+             lead_first AS "leadFirst",
              context_refs_json AS "contextRefsJson",
              max_chain_turns AS "maxChainTurns",
              budget_usd AS "budgetUsd",
@@ -1368,13 +1460,14 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* sql`
             INSERT INTO bot_rooms (
-              id, title, description, lead_bot_id, moderator_wrap_up, auto_continue,
+              id, title, description, lead_bot_id, moderator_wrap_up, auto_continue, lead_first,
               context_refs_json, max_chain_turns, budget_usd, spent_usd,
               paused, pause_reason, generation, created_at, updated_at, archived_at
             ) VALUES (
               ${roomId}, ${title}, ${input.description?.trim() ?? ""}, ${leadBotId},
               ${input.moderatorWrapUp ? 1 : 0},
               ${input.autoContinue ? 1 : 0},
+              ${input.leadFirst ? 1 : 0},
               ${JSON.stringify(input.contextRefs ?? [])},
               ${maxChainTurns}, ${budgetUsd}, 0,
               0, NULL, 0, ${at}, ${at}, NULL
@@ -1417,6 +1510,8 @@ const make = Effect.gen(function* () {
         : existing.moderatorWrapUp;
     const autoContinue =
       input.autoContinue !== undefined ? (input.autoContinue ? 1 : 0) : existing.autoContinue;
+    const leadFirst =
+      input.leadFirst !== undefined ? (input.leadFirst ? 1 : 0) : existing.leadFirst;
     const contextRefsJson =
       input.contextRefs !== undefined
         ? JSON.stringify(input.contextRefs)
@@ -1439,6 +1534,7 @@ const make = Effect.gen(function* () {
             lead_bot_id = ${leadBotId},
             moderator_wrap_up = ${moderatorWrapUp},
             auto_continue = ${autoContinue},
+            lead_first = ${leadFirst},
             context_refs_json = ${contextRefsJson},
             max_chain_turns = ${maxChainTurns},
             budget_usd = ${budgetUsd},
@@ -2074,6 +2170,8 @@ const make = Effect.gen(function* () {
       enabled: true,
     }));
 
+    const handoffDigest = buildCompactStageHandoffDigest(event.task.title, fullBody);
+
     if (isAutoContinue) {
       const mentioned = fullBody
         ? extractMentionedBots(fullBody, candidates, {
@@ -2091,7 +2189,7 @@ const make = Effect.gen(function* () {
         roomId,
         targetBotId: nextBotId,
         autoContinue: true,
-        wakeNote: `Task "${event.task.title}" just completed in this room. Autonomous mode is active: review the result and immediately dispatch the next step if work remains, or deliver a concise final wrap-up if everything requested by the owner is done.`,
+        wakeNote: `${handoffDigest}. Autonomous serial relay is active: emit at most ONE next-stage proposal if work remains, or deliver a concise final wrap-up if everything requested by the owner is done.`,
       });
     } else if (roomRow.leadBotId && roomRow.leadBotId !== event.agentId) {
       // Manual next-baton gating: let the Lead summarize progress and propose the next 1-click card, then stop.
@@ -2099,7 +2197,7 @@ const make = Effect.gen(function* () {
         roomId,
         targetBotId: TaskAgentId.make(roomRow.leadBotId),
         autoContinue: false,
-        wakeNote: `${event.agentName} just completed "${event.task.title}". Briefly report progress to the owner and, if a next baton is needed, emit one pending action proposal card and wait for the owner to click Dispatch.`,
+        wakeNote: `${event.agentName} completed ${handoffDigest}. Briefly report progress to the owner and, if a next baton is needed, emit one pending action proposal card and wait for the owner to click Dispatch.`,
       });
     }
   });

@@ -67,6 +67,7 @@ export interface BotRoomComposerProps {
   readonly onStop: () => void;
   readonly onResume: () => void;
   readonly onToggleAutoContinue?: (() => void) | undefined;
+  readonly onToggleLeadFirst?: (() => void) | undefined;
 }
 
 /**
@@ -93,6 +94,7 @@ export function BotRoomComposer({
   onStop,
   onResume,
   onToggleAutoContinue,
+  onToggleLeadFirst,
 }: BotRoomComposerProps) {
   const isZh = useIsZhLocale();
   const [cursorPos, setCursorPos] = useState(0);
@@ -685,7 +687,7 @@ export function BotRoomComposer({
 
               <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border/65" />
 
-              {/* Real Clickable "All" Reset Toggle Button */}
+              {/* Real Clickable Default Routing Reset Toggle Button ("Lead first" vs "All") */}
               <button
                 type="button"
                 data-testid="bot-room-target-all"
@@ -701,8 +703,17 @@ export function BotRoomComposer({
                     : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
                 )}
               >
-                <UsersIcon className="size-3" aria-hidden />
-                <span>{zhEn(isZh, "全员", "All")}</span>
+                {room.leadFirst === true && room.leadBotId ? (
+                  <>
+                    <CrownIcon className="size-3" aria-hidden />
+                    <span>{zhEn(isZh, "主持人先接", "Lead first")}</span>
+                  </>
+                ) : (
+                  <>
+                    <UsersIcon className="size-3" aria-hidden />
+                    <span>{zhEn(isZh, "全员", "All")}</span>
+                  </>
+                )}
               </button>
 
               {/* Real Toggleable Per-Bot Target Pills */}
@@ -749,6 +760,46 @@ export function BotRoomComposer({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              {onToggleLeadFirst && room.members.length >= 2 && room.leadBotId ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-testid="bot-room-lead-first-toggle"
+                        aria-pressed={room.leadFirst === true}
+                        onClick={onToggleLeadFirst}
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                          room.leadFirst === true
+                            ? "border-primary/40 bg-primary/12 text-primary"
+                            : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    <CrownIcon className="size-3" aria-hidden />
+                    <span>
+                      {room.leadFirst === true
+                        ? zhEn(isZh, "单线统筹", "Lead-first")
+                        : zhEn(isZh, "全员盲答", "Broadcast")}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipPopup side="top" className="max-w-60">
+                    {room.leadFirst === true
+                      ? zhEn(
+                          isZh,
+                          "单线统筹已开启：未点名时只由主持人先接单再按需 @ 专才，大幅节省 Token 并避免重复发言。",
+                          "Lead-first routing is on: unmentioned messages go to the Lead Bot first to save tokens; use @all to broadcast.",
+                        )
+                      : zhEn(
+                          isZh,
+                          "全员盲答模式：未点名时唤醒全部成员并发独立发言。点击切回主持人单线统筹。",
+                          "Broadcast mode: unmentioned messages wake all Bots in parallel. Click to switch to Lead-first routing.",
+                        )}
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
               {onToggleAutoContinue ? (
                 <Tooltip>
                   <TooltipTrigger

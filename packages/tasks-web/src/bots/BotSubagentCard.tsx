@@ -39,6 +39,7 @@ import type {
   ExperimentalWebSubagentCardProps,
   ExperimentalWebSubagentFooterProps,
 } from "../../../../apps/web/src/product/WebFeature.ts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useTurnItemDetail } from "../../../../apps/web/src/state/queries.ts";
 import { useEnvironmentThread } from "../../../../apps/web/src/state/threads.ts";
 import { readTasksWebAccess, readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
@@ -53,7 +54,11 @@ import {
   useBots,
 } from "./botData.tsx";
 import { invalidateBotMemoryCache } from "./BotInspectorPanel.tsx";
-import { HonestReceiptBadge, SubagentCrystallizeButton } from "./HonestReceiptBadge.tsx";
+import {
+  DeliveryReceiptCard,
+  HonestReceiptBadge,
+  SubagentCrystallizeButton,
+} from "./HonestReceiptBadge.tsx";
 import type { HonestReceiptEvent } from "./honestReceipt.ts";
 import {
   buildApplyBotSubagentResultPrompt,
@@ -812,19 +817,27 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
           className="border-t border-border/45 px-3.5 py-3"
         >
           {fullResult.length > 0 ? (
-            <div
-              data-testid="bot-subagent-report-content"
-              data-expanded={reportExpanded || !isLongReport ? "true" : "false"}
-              className={cn(
-                "text-[13px] leading-relaxed text-foreground",
-                isLongReport &&
-                  !reportExpanded &&
-                  "max-h-48 overflow-hidden [mask-image:linear-gradient(to_bottom,black_64%,transparent_100%)]",
-                isLongReport && reportExpanded && "max-h-[34rem] overflow-y-auto pr-1",
-              )}
-            >
-              {renderMarkdown(fullResult)}
-            </div>
+            <>
+              <div
+                data-testid="bot-subagent-report-content"
+                data-expanded={reportExpanded || !isLongReport ? "true" : "false"}
+                className={cn(
+                  "text-[13px] leading-relaxed text-foreground",
+                  isLongReport &&
+                    !reportExpanded &&
+                    "max-h-48 overflow-hidden [mask-image:linear-gradient(to_bottom,black_64%,transparent_100%)]",
+                  isLongReport && reportExpanded && "max-h-[34rem] overflow-y-auto pr-1",
+                )}
+              >
+                {renderMarkdown(fullResult)}
+              </div>
+              <DeliveryReceiptCard
+                markdown={fullResult}
+                threadRef={
+                  childThreadId !== null ? scopeThreadRef(environmentId, childThreadId) : undefined
+                }
+              />
+            </>
           ) : (
             <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
               <Spinner size="xs" tone="muted" />

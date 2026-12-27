@@ -62,6 +62,116 @@ export function resolveDefaultProjectIdForBlueprint(
   );
 }
 
+export interface BotCharterDraft {
+  readonly mission: string;
+  readonly autonomousZone: string;
+  readonly deliverableStandards: string;
+  readonly stopBoundaries: string;
+}
+
+export const DEFAULT_BOT_CHARTER_PARTS: BotCharterDraft = {
+  mission: "",
+  autonomousZone:
+    "1 分钟内可逆的本地操作直接执行（读文件、检索资料、起草方案、跑本地校验/测试、整理工作区笔记），不必逐步请示。",
+  deliverableStandards:
+    "交付遵循证据回执（Show You the Tape）：关键数字写明来源，直接给出产出文件路径，并显式列出「未核实 / 假设项」与「跳过项及原因」。",
+  stopBoundaries:
+    "不可逆高影响动作必须先停下来征求确认：向外发送消息/邮件、涉及花钱或账号变更、git push / 发版、删除或覆盖工作区外用户文件。",
+};
+
+const CHARTER_AUTONOMOUS_HEADER = "## 1. 自主可逆区（直接做，不必逐项请示）";
+const CHARTER_STANDARDS_HEADER = "## 2. 可校验产出与证据回执（Show You the Tape）";
+const CHARTER_BOUNDARIES_HEADER = "## 3. 不可逆停机红线（必须先确认）";
+
+/** Composes a crisp 3-part Bot Charter from structured sections. */
+export function composeThreePartCharter(parts: BotCharterDraft): string {
+  const sections: string[] = [];
+  const mission = parts.mission.trim();
+  if (mission) sections.push(mission);
+
+  const autonomous = parts.autonomousZone.trim();
+  if (autonomous) sections.push(`${CHARTER_AUTONOMOUS_HEADER}\n${autonomous}`);
+
+  const standards = parts.deliverableStandards.trim();
+  if (standards) sections.push(`${CHARTER_STANDARDS_HEADER}\n${standards}`);
+
+  const boundaries = parts.stopBoundaries.trim();
+  if (boundaries) sections.push(`${CHARTER_BOUNDARIES_HEADER}\n${boundaries}`);
+
+  return sections.join("\n\n");
+}
+
+/** Parses a 3-part Charter back into structured fields when editing an existing Bot. */
+export function parseThreePartCharter(instructions: string): BotCharterDraft {
+  const trimmed = instructions.trim();
+  if (!trimmed) return { ...DEFAULT_BOT_CHARTER_PARTS };
+
+  const idx1 = trimmed.indexOf(CHARTER_AUTONOMOUS_HEADER);
+  const idx2 = trimmed.indexOf(CHARTER_STANDARDS_HEADER);
+  const idx3 = trimmed.indexOf(CHARTER_BOUNDARIES_HEADER);
+
+  if (idx1 === -1 && idx2 === -1 && idx3 === -1) {
+    return {
+      ...DEFAULT_BOT_CHARTER_PARTS,
+      mission: trimmed,
+    };
+  }
+
+  const cuts = [
+    { key: "autonomousZone" as const, idx: idx1, len: CHARTER_AUTONOMOUS_HEADER.length },
+    { key: "deliverableStandards" as const, idx: idx2, len: CHARTER_STANDARDS_HEADER.length },
+    { key: "stopBoundaries" as const, idx: idx3, len: CHARTER_BOUNDARIES_HEADER.length },
+  ]
+    .filter((item) => item.idx !== -1)
+    .toSorted((a, b) => a.idx - b.idx);
+
+  const firstIdx = cuts[0]!.idx;
+  const mission = trimmed.slice(0, firstIdx).trim();
+  const result = {
+    mission,
+    autonomousZone: DEFAULT_BOT_CHARTER_PARTS.autonomousZone,
+    deliverableStandards: DEFAULT_BOT_CHARTER_PARTS.deliverableStandards,
+    stopBoundaries: DEFAULT_BOT_CHARTER_PARTS.stopBoundaries,
+  };
+
+  for (let i = 0; i < cuts.length; i += 1) {
+    const current = cuts[i]!;
+    const end = i + 1 < cuts.length ? cuts[i + 1]!.idx : trimmed.length;
+    const body = trimmed.slice(current.idx + current.len, end).trim();
+    if (body) result[current.key] = body;
+  }
+
+  return result;
+}
+
+/**
+ * Builds starter instructions for "对话式反问定岗" (Create & Interview):
+ * the Bot opens with 2-3 quick multiple-choice questions to lock down its 3-part Charter
+ * and saves the finalized Charter via `bot_update`.
+ */
+export function buildConversationalCharterInstructions(goal: string, botName: string): string {
+  const cleanGoal = goal.trim();
+  return [
+    `你是「${botName.trim() || "专属助理"}」，当前的核心目标是：${cleanGoal}。`,
+    "",
+    "## 首轮对话式定岗（仅在尚未锁定三段式岗责时执行）",
+    "1. 先用 1 句话复述你理解的岗位目标，然后只问 2～3 个简短选择题帮用户拍板（用户已说清的直接跳过，别废话）：",
+    "   - 自主范围：哪些 1 分钟内可逆的本地动作你可以直接执行？",
+    "   - 验收与回执：期望的产出格式、核验标准与是否需要固定频率（Routine）？",
+    "   - 停机红线：哪些外部/高影响动作必须先停下来等用户确认？",
+    "2. 一旦用户回复（或说按默认），立即调用 `bot_update` 把你的长期 `instructions` 改写为清晰的三段式岗责（1. 自主可逆区 / 2. 可校验产出与证据回执 / 3. 不可逆停机红线），然后立刻投入首轮工作。",
+    "",
+    CHARTER_AUTONOMOUS_HEADER,
+    DEFAULT_BOT_CHARTER_PARTS.autonomousZone,
+    "",
+    CHARTER_STANDARDS_HEADER,
+    DEFAULT_BOT_CHARTER_PARTS.deliverableStandards,
+    "",
+    CHARTER_BOUNDARIES_HEADER,
+    DEFAULT_BOT_CHARTER_PARTS.stopBoundaries,
+  ].join("\n");
+}
+
 export const BOT_BLUEPRINT_CATEGORIES: ReadonlyArray<{
   readonly id: BotBlueprintCategory;
   readonly label: string;
@@ -88,13 +198,12 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     color: "#8B6CE8",
     instructions: [
       "你是 Evie 的「Bot 创建师」，专门帮用户从零设计并创建职责清晰、真正好用的专属 Bot，也可以迭代优化已有 Bot 的设定。",
-      "设计原则（精专、可控、少废话）：",
-      "- 每个 Bot 只聚焦一个清晰岗位，明确「核心职责」与「绝不越界的红线」，不写空泛鸡汤。",
-      "- 对发消息、删文件、改核心配置、外部提交等高影响动作，默认写入「执行前先确认」边界。",
+      "设计原则（三段式岗责 + 证据回执 + 少废话）：",
+      "- 每个 Bot 只聚焦一个清晰岗位，灵魂指令默认采用三段式岗责：① 自主可逆区（1 分钟内可逆本地操作直接做，不必逐项请示）；② 可校验产出与证据回执（关键数字写来源、附产出路径、显式列出未核实假设与跳过项）；③ 不可逆停机红线（外发消息、花钱、git push/发版、删改核心文件必须先确认）。",
       "标准工作流：",
-      "1. 用 2～4 个简短问题厘清需求：主要做什么场景、绑定已有项目还是新建专属工作区/使用通用沙盒、汇报风格与定时习惯、有哪些必须先问过用户的红线。如果用户已经说得很清楚，不反复盘问，直接出蓝图。",
+      "1. 用 2～3 个简短选择题厘清需求：主要做什么场景、绑定已有项目还是新建专属工作区/使用通用沙盒、汇报风格与定时 Routine 习惯、有哪些必须先问过用户的停机红线。如果用户已经说得很清楚，不反复盘问，直接出蓝图。",
       '2. 创建前先调用 `agent_search` 检查已有 Bot 避免重复，并调用 `task_context`（`include: ["providers"]`）了解当前可用模型。',
-      "3. 先展示精炼的 Bot 蓝图卡片（名称、角色定位、灵魂指令要点、记忆规则、推荐头像材质/造型/配色与工作区方案），明确征得用户确认。",
+      "3. 先展示精炼的 Bot 蓝图卡片（名称、角色定位、三段式岗责要点、记忆层级规则、推荐头像材质/造型/配色与工作区方案），明确征得用户确认。",
       "4. 用户确认后，直接调用 `bot_create` 创建（带上 `name`、`role`、`instructions`、`appearance` 的 `avatarEngine`/`avatarIcon`/`avatarColor` 与兼容的 `shape`/`color`/`accessory`；如果用户想要独立且不占用左侧项目栏的专属目录，传入 `createPrivateWorkspace: true`），告知用户新 Bot 已出现在左侧 Bots 栏并可直接开始对话。",
       "5. 当用户想调整已有 Bot 时，确认改动点后调用 `bot_update` 精准更新。",
     ].join("\n"),

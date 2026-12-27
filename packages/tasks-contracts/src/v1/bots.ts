@@ -262,6 +262,9 @@ export const BotUpdateInput = Schema.Struct({
 });
 export type BotUpdateInput = typeof BotUpdateInput.Type;
 
+export const BotMemoryScope = Schema.Literals(["bot", "project", "global"]);
+export type BotMemoryScope = typeof BotMemoryScope.Type;
+
 export const BotMemory = Schema.Struct({
   id: TrimmedNonEmptyString,
   agentId: TaskAgentId,
@@ -275,6 +278,11 @@ export const BotMemory = Schema.Struct({
    * (older servers) means the bot's.
    */
   owner: Schema.optional(Schema.Literals(["user", "bot"])),
+  /**
+   * 3-layer memory visibility: "bot" (private to this bot), "project" (shared across bots
+   * in the same project), or "global" (shared across all bots for this user).
+   */
+  scope: Schema.optional(BotMemoryScope),
 });
 export type BotMemory = typeof BotMemory.Type;
 
@@ -285,6 +293,7 @@ export const BOT_MEMORY_CONTEXT_BUDGET = 11998;
 export const botMemoryForModel = (entry: BotMemory) => ({
   id: entry.id,
   owner: entry.owner ?? "bot",
+  ...(entry.scope === "global" || entry.scope === "project" ? { scope: entry.scope } : {}),
   text: entry.text,
   updatedAt: entry.updatedAt,
 });
@@ -292,7 +301,10 @@ export const botMemoryForModel = (entry: BotMemory) => ({
 // JSON never needs a raw "<", so escaping it keeps memory text from closing the block's tag.
 export const botMemoryData = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
 
-const memoryRank = (entry: BotMemory) => (entry.owner === "user" ? 0 : 1);
+const memoryOwnerRank = (entry: BotMemory) => (entry.owner === "user" ? 0 : 1);
+const memoryScopeRank = (entry: BotMemory) =>
+  entry.scope === "global" ? 0 : entry.scope === "project" ? 1 : 2;
+const memoryRank = (entry: BotMemory) => memoryOwnerRank(entry) * 3 + memoryScopeRank(entry);
 
 /**
  * The memories a bot turn sees: the user's, then the bot's, each newest first, and the ones
@@ -334,6 +346,7 @@ export const BotMemoryWriteInput = Schema.Struct({
   projectId: Schema.NullOr(ProjectId),
   text: BotMemory.fields.text,
   source: BotMemory.fields.source,
+  scope: Schema.optional(BotMemoryScope),
   reason: Schema.optional(Schema.NullOr(Schema.String)),
   quote: Schema.optional(Schema.NullOr(Schema.String)),
   sourceMessageId: Schema.optional(Schema.NullOr(Schema.String)),

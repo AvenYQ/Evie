@@ -2411,4 +2411,172 @@ describe("Evie Bot-to-Bot cross-project task dispatch", () => {
       });
     },
   );
+
+  it.live(
+    "shares global and project-scoped memories across bots and preserves them when the originating bot is removed",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<StartedTurn>>([]);
+        const heldByThread = yield* Ref.make<Map<ThreadId, Deferred.Deferred<void>>>(new Map());
+
+        return yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const projectA = ProjectId.make("project:mem-scope-alpha");
+          const projectB = ProjectId.make("project:mem-scope-beta");
+          const createdAt = IsoDateTime.make(timestamp);
+          for (const [seq, id, title, root] of [
+            [1, projectA, "Alpha Project", "/tmp/evie-mem-alpha"],
+            [2, projectB, "Beta Project", "/tmp/evie-mem-beta"],
+          ] as const) {
+            yield* projects.apply({
+              sequence: seq,
+              eventId: EventId.make(`evt:proj:${id}`),
+              aggregateKind: "project",
+              aggregateId: id,
+              occurredAt: createdAt,
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                projectId: id,
+                title,
+                workspaceRoot: root,
+                defaultModelSelection: botModel,
+                scripts: [],
+                trackedFolders: [],
+                createdAt,
+                updatedAt: createdAt,
+              },
+            });
+          }
+
+          const makeConfig = () => ({
+            role: "Assistant",
+            modelSelection: botModel,
+            runtimeMode: "full-access" as const,
+            interactionMode: "default" as const,
+            instructions: "Be concise.",
+          });
+
+          const botA = yield* bots.save({
+            id: TaskAgentId.make("bot:scope-alpha-1"),
+            projectId: projectA,
+            allowedProjectIds: [projectA],
+            name: "小鲸鱼",
+            config: makeConfig(),
+          });
+          const botA2 = yield* bots.save({
+            id: TaskAgentId.make("bot:scope-alpha-2"),
+            projectId: projectA,
+            allowedProjectIds: [projectA],
+            name: "小熊猫",
+            config: makeConfig(),
+          });
+          const botB = yield* bots.save({
+            id: TaskAgentId.make("bot:scope-beta-1"),
+            projectId: projectB,
+            allowedProjectIds: [projectB],
+            name: "小柴犬",
+            config: makeConfig(),
+          });
+
+          yield* bots.remember(
+            {
+              agentId: botA.agent.id,
+              id: "user-style",
+              projectId: null,
+              text: "老大喜欢先给结论再展开细节",
+              source: "workbench:manual",
+              scope: "global",
+            },
+            "user",
+          );
+          yield* bots.remember(
+            {
+              agentId: botA.agent.id,
+              id: "alpha-deadline",
+              projectId: projectA,
+              text: "Alpha 项目每周五封版",
+              source: "workbench:manual",
+              scope: "project",
+            },
+            "user",
+          );
+          yield* bots.remember(
+            {
+              agentId: botA.agent.id,
+              id: "whale-private",
+              projectId: null,
+              text: "仅小鲸鱼内部偏好",
+              source: "workbench:manual",
+              scope: "bot",
+            },
+            "user",
+          );
+
+          const memA = yield* bots.memory(botA.agent.id);
+          const memA2 = yield* bots.memory(botA2.agent.id);
+          const memB = yield* bots.memory(botB.agent.id);
+          assert.deepStrictEqual(memA.map((m) => m.id).toSorted(), [
+            "alpha-deadline",
+            "user-style",
+            "whale-private",
+          ]);
+          assert.deepStrictEqual(memA2.map((m) => m.id).toSorted(), [
+            "alpha-deadline",
+            "user-style",
+          ]);
+          assert.deepStrictEqual(
+            memB.map((m) => m.id),
+            ["user-style"],
+          );
+          assert.equal(memB[0]?.scope, "global");
+
+          const ctxB = yield* bots.context({
+            threadId: botB.threadId,
+            projectId: projectB,
+            messageId: MessageId.make("msg:scope-check"),
+            text: "帮我总结一下",
+            createdBy: "user",
+            interactionMode: "default",
+          });
+          assert.include(ctxB.text, '"scope":"global"');
+          assert.include(ctxB.text, "老大喜欢先给结论再展开细节");
+
+          // Editing a shared global memory from another bot updates it for all bots.
+          yield* bots.remember(
+            {
+              agentId: botB.agent.id,
+              id: "user-style",
+              projectId: null,
+              text: "老大喜欢三行结论加证据路径",
+              source: "workbench:manual",
+              scope: "global",
+            },
+            "user",
+          );
+          const memA2AfterEdit = yield* bots.memory(botA2.agent.id);
+          assert.equal(
+            memA2AfterEdit.find((m) => m.id === "user-style")?.text,
+            "老大喜欢三行结论加证据路径",
+          );
+
+          // Deleting botA preserves shared global & project memories via heir transfer.
+          yield* bots.remove(botA.agent.id);
+          const memA2AfterDelete = yield* bots.memory(botA2.agent.id);
+          const memBAfterDelete = yield* bots.memory(botB.agent.id);
+          assert.deepStrictEqual(memA2AfterDelete.map((m) => m.id).toSorted(), [
+            "alpha-deadline",
+            "user-style",
+          ]);
+          assert.deepStrictEqual(
+            memBAfterDelete.map((m) => m.id),
+            ["user-style"],
+          );
+        }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
+      }),
+  );
 });

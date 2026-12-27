@@ -78,7 +78,7 @@ describe("Evie bot organization (pinned showcase & custom groups)", () => {
       id: "grp-alpha",
       name: "Alpha",
       collapsed: false,
-      botKeys: Object.freeze(["local:bot-vave"]),
+      botKeys: Object.freeze(["local:bot-vave", "local:bot-alpha-2"]),
       __groupExtension: groupSentinel,
     }) as unknown as BotGroup;
 
@@ -91,7 +91,7 @@ describe("Evie bot organization (pinned showcase & custom groups)", () => {
     }) as unknown as BotGroup;
 
     const frozenState = Object.freeze({
-      pinnedKeys: Object.freeze(["local:bot-review"]),
+      pinnedKeys: Object.freeze(["local:bot-review", "local:bot-pinned-2"]),
       groups: Object.freeze([seedGroup, secondGroup]),
       __forwardCompatExtension: topLevelSentinel,
     }) as unknown as BotOrganizationState;
@@ -100,6 +100,15 @@ describe("Evie bot organization (pinned showcase & custom groups)", () => {
       Record<string, (state: BotOrganizationState) => BotOrganizationState>
     > = {
       togglePinBot: (s) => togglePinBot(s, "local:bot-research"),
+      reorderPinnedBots: (s) =>
+        BotOrganizationModule.reorderPinnedBots(s, "local:bot-pinned-2", "local:bot-review"),
+      reorderBotInGroup: (s) =>
+        BotOrganizationModule.reorderBotInGroup(
+          s,
+          "grp-alpha",
+          "local:bot-alpha-2",
+          "local:bot-vave",
+        ),
       createBotGroup: (s) =>
         createBotGroup(s, "Gamma", { id: "grp-gamma", initialBotKey: "local:bot-vave" }),
       renameBotGroup: (s) => renameBotGroup(s, "grp-alpha", "Alpha Renamed"),
@@ -111,7 +120,11 @@ describe("Evie bot organization (pinned showcase & custom groups)", () => {
     const nonTransformerFunctionExports = new Set([
       "botGroupIdOf",
       "botGroupNameOf",
+      "botRoomOrderKey",
+      "mergePinnedStageEntries",
       "partitionBots",
+      "partitionRooms",
+      "reorderOrderedKeys",
       "resetBotOrganizationCacheForTests",
       "updateBotOrganization",
       "useBotOrganization",

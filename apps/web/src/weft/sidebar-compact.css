@@ -5,6 +5,8 @@
    across default, dark, and custom (--app-theme-sidebar-*) themes. */
 [data-app-sidebar],
 html[data-theme-id] [data-app-sidebar] {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums lining-nums;
   --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 4.5%, transparent);
   --sidebar-row-selected: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
   --sidebar-row-active: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
@@ -153,16 +155,19 @@ html.dark[data-theme-id] [data-app-sidebar] {
     box-shadow 140ms ease;
 
   & [data-sidebar-section-label] {
-    font-size: 13px;
-    line-height: 18px;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 16px;
     font-weight: 500;
+    color: var(--sidebar-muted-foreground);
   }
 
   & [data-device-status-hint] {
-    font-size: 12px;
+    font-family: inherit;
+    font-size: 11px;
     line-height: 16px;
     font-weight: 400;
-    color: var(--sidebar-muted-foreground);
+    color: color-mix(in srgb, var(--sidebar-muted-foreground) 78%, transparent);
   }
 
   &[data-stuck="true"] {
@@ -186,10 +191,10 @@ html.dark[data-theme-id] [data-app-sidebar] {
   margin-block-end: 4px;
 }
 
-/* Legacy section headers (flat mode "Chats" or Bots row): aligned cleanly to Axis A/B with zero stray divider. */
+/* Legacy section headers (flat mode "Chats" or Bots row): match Projects quiet muted section tier. */
 [data-app-sidebar] [data-weft-section] {
   margin-inline: 0;
-  height: 32px;
+  height: 30px;
   display: flex;
   align-items: center;
   margin-block: 0;
@@ -201,15 +206,15 @@ html.dark[data-theme-id] [data-app-sidebar] {
   & > button:first-child,
   & > div:first-child,
   & > [data-sidebar-section-label] {
-    height: 32px;
-    border-radius: 9px;
+    height: 30px;
+    border-radius: 7px;
     padding-inline: 8px 36px;
-    gap: 12px;
+    gap: 6px;
     background: transparent;
-    font-size: 13px;
-    line-height: 18px;
+    font-size: 12px;
+    line-height: 16px;
     font-weight: 500;
-    color: var(--sidebar-foreground);
+    color: var(--sidebar-muted-foreground);
   }
 
   & > [data-sidebar-section-label] {
@@ -255,9 +260,19 @@ html.dark[data-theme-id] [data-app-sidebar] {
   }
 
   & [data-project-name] {
+    font-family: inherit;
     font-size: 13px;
     line-height: 18px;
     font-weight: 450;
+  }
+
+  & [data-folder-count] {
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 400;
+    color: var(--sidebar-muted-foreground);
+    opacity: 0.72;
   }
 }
 
@@ -284,14 +299,21 @@ html.dark[data-theme-id] [data-app-sidebar] {
   font-size: 12px;
 
   & [data-thread-title] {
+    font-family: inherit;
     font-size: 13px;
     line-height: 18px;
-    font-weight: 400;
+    font-weight: 450;
+    text-overflow: clip;
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
   }
 
-  /* Two-tone ink hierarchy: read unselected threads use --sidebar-muted-foreground. */
+  &:dir(rtl) [data-thread-title] {
+    mask-image: linear-gradient(to left, #000 calc(100% - 18px), transparent 100%);
+  }
+
+  /* Two-tone ink hierarchy with matching solid 450 stroke weight across folders and child threads. */
   & [data-thread-title].font-normal {
-    color: var(--sidebar-muted-foreground);
+    color: color-mix(in srgb, var(--sidebar-foreground) 88%, transparent);
   }
 
   &:is(:hover, [aria-current]:not([aria-current="false"])) [data-thread-title] {
@@ -390,11 +412,22 @@ html.dark[data-theme-id] [data-app-sidebar] {
   padding-inline: 13px 10px;
   gap: 17px;
   border-radius: 8px;
+  font-family: inherit;
   font-size: 12px;
-  font-weight: 400;
+  font-weight: 450;
+  color: var(--sidebar-muted-foreground);
 
   &::before {
     display: none;
+  }
+
+  & > svg {
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+
+  &:is(:hover, :focus-visible) > svg {
+    opacity: 0.65;
   }
 }
 
@@ -419,6 +452,11 @@ html.dark[data-theme-id] [data-app-sidebar] {
   padding-inline: 8px;
   gap: 6px;
   font-size: 13px;
+  font-weight: 450;
+
+  & [data-thread-title] {
+    font-weight: 450;
+  }
 
   &[aria-current]:not([aria-current="false"]):not(:focus-visible) {
     box-shadow: none;

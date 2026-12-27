@@ -20,6 +20,8 @@ import { EvieWorkspaceStateMigration } from "./051_EvieWorkspaceState.ts";
 import { BotMemoryProposalQuotesMigration } from "./052_BotMemoryProposalQuotes.ts";
 import { BotRoomsMigration } from "./053_BotRooms.ts";
 import { BotRoomAutoContinueMigration } from "./054_BotRoomAutoContinue.ts";
+import { BotMemoryScopesMigration } from "./055_BotMemoryScopes.ts";
+import { BotRoomLeadFirstMigration } from "./056_BotRoomLeadFirst.ts";
 import { TasksNewestFirstMigration } from "./031_TasksNewestFirst.ts";
 import { BotsMigration } from "./033_Bots.ts";
 import { UpdateDefaultFeedOrderPromptsMigration } from "./030_UpdateDefaultFeedOrderPrompts.ts";
@@ -170,5 +172,7 @@ export const TASK_MIGRATION_CONTRIBUTION = {
     { version: 52, name: "BotMemoryProposalQuotes", run: BotMemoryProposalQuotesMigration },
     { version: 53, name: "BotRooms", run: BotRoomsMigration },
     { version: 54, name: "BotRoomAutoContinue", run: BotRoomAutoContinueMigration },
+    { version: 55, name: "BotMemoryScopes", run: BotMemoryScopesMigration },
+    { version: 56, name: "BotRoomLeadFirst", run: BotRoomLeadFirstMigration },
   ],
 } as const;

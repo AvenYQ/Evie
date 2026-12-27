@@ -9,7 +9,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT } from "gt-react";
-import { FolderIcon, FolderPlusIcon, ListTreeIcon, MessageSquareDashedIcon } from "lucide-react";
+import { FolderIcon, FolderPlusIcon, ListTreeIcon, XIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -48,9 +48,9 @@ import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedC
 import {
   Combobox,
   ComboboxEmpty,
+  ComboboxInput,
   ComboboxItem,
   ComboboxPopup,
-  ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
@@ -274,7 +274,7 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
+      <h1 className="w-full text-center font-semibold text-2xl text-foreground tracking-tight sm:text-3xl">
         <T>What should we work on?</T>
       </h1>
       {projectControl}
@@ -351,8 +351,8 @@ export function DraftHeroProjectPicker({
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
     ? [
-        ...(canStartScratch ? [NO_PROJECT_VALUE] : []),
         ...menuEntries.map(({ group }) => group.projectKey),
+        ...(canStartScratch ? [NO_PROJECT_VALUE] : []),
         ADD_PROJECT_VALUE,
       ]
     : isScratchDraft && canStartScratch
@@ -416,12 +416,18 @@ export function DraftHeroProjectPicker({
     onSelectProject(readNewThreadProject(entry.targetProject));
   };
 
+  const firstActionIndex = filteredKeys.findIndex(
+    (key) => key === NO_PROJECT_VALUE || key === ADD_PROJECT_VALUE,
+  );
+  const canClearSelectedProject = !isScratchDraft && canStartScratch;
+
   const listExtraData = {
     showProjectEnvironments,
     primaryEnvironmentId,
     environmentMachineById,
     pinShortcutLabel,
     pickableGroups,
+    firstActionIndex,
   };
 
   return (
@@ -450,59 +456,90 @@ export function DraftHeroProjectPicker({
         commitSelection(key);
       }}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ComboboxTrigger
+      <span
+        data-draft-project-chip=""
+        data-clearable={canClearSelectedProject ? "true" : undefined}
+        data-open={pickerOpen ? "true" : undefined}
+      >
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ComboboxTrigger
+                render={
+                  <ComposerControl
+                    size="xs"
+                    data-composer-context-control
+                    className="pointer-events-auto min-w-0 max-w-full"
+                  />
+                }
+                // A combobox is named only by attributes, never by the project name inside it.
+                aria-label={triggerLabel}
+                data-draft-project-trigger=""
+              />
+            }
+          >
+            <span
+              data-draft-project-icon=""
+              className="inline-flex size-3.5 shrink-0 items-center justify-center"
+            >
+              <FolderIcon
+                aria-hidden="true"
+                strokeWidth={1.65}
+                className={isScratchDraft ? "size-3.5 shrink-0 opacity-65" : "size-3.5 shrink-0"}
+              />
+            </span>
+            <ComposerContextLabel>
+              <DraftProjectName value={triggerLabel} singleLine />
+            </ComposerContextLabel>
+          </TooltipTrigger>
+          {resolvedProjectTitle && !isScratchDraft ? (
+            <TooltipPopup side="top">
+              <span className="inline-flex items-center gap-1.5">
+                <span>{gt`Change Project`}</span>
+                <span aria-hidden="true" className="opacity-50">
+                  ·
+                </span>
+                <span dir={textDirection(resolvedProjectTitle)}>{resolvedProjectTitle}</span>
+              </span>
+            </TooltipPopup>
+          ) : (
+            <TooltipPopup side="top">{gt`Choose Project`}</TooltipPopup>
+          )}
+        </Tooltip>
+        {canClearSelectedProject && !pickerOpen ? (
+          <Tooltip>
+            <TooltipTrigger
               render={
-                <ComposerControl
-                  size="xs"
-                  data-composer-context-control
-                  className="pointer-events-auto min-w-0 max-w-full"
+                <button
+                  type="button"
+                  data-draft-project-clear=""
+                  aria-label={gt`Clear project`}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onSelectNoProject();
+                  }}
                 />
               }
-              // A combobox is named only by attributes, never by the project name inside it.
-              aria-label={triggerLabel}
-              data-draft-project-trigger=""
-            />
-          }
-        >
-          {isScratchDraft ? (
-            <MessageSquareDashedIcon aria-hidden="true" className="size-3 shrink-0" />
-          ) : (
-            <FolderIcon aria-hidden="true" className="size-3 shrink-0" />
-          )}
-          <ComposerContextLabel>
-            <DraftProjectName value={triggerLabel} singleLine />
-          </ComposerContextLabel>
-        </TooltipTrigger>
-        {resolvedProjectTitle && !isScratchDraft ? (
-          <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>
-            {resolvedProjectTitle}
-          </TooltipPopup>
+            >
+              <XIcon aria-hidden="true" strokeWidth={2.5} className="size-2.5" />
+            </TooltipTrigger>
+            <TooltipPopup side="top">{gt`Clear project`}</TooltipPopup>
+          </Tooltip>
         ) : null}
-      </Tooltip>
+      </span>
       <ComboboxPopup
-        align="center"
-        className="w-72 overflow-hidden"
+        side="top"
+        align="start"
+        sideOffset={8}
+        data-draft-project-popup=""
+        className="w-68 overflow-hidden"
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
-        <ComboboxSearchInput
-          aria-label={gt`Search projects`}
-          placeholder={gt`Search projects...`}
-          value={pickerQuery}
-          onChange={(event) => setPickerQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            const highlighted = combobox.getHighlightedKey();
-            const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
-            if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
-              event.preventDefault();
-              event.stopPropagation();
-              toggleProjectGroupPin(group);
-            }
-          }}
-        />
         <ComboboxEmpty>
           <T>No matching projects.</T>
         </ComboboxEmpty>
@@ -510,12 +547,14 @@ export function DraftHeroProjectPicker({
           items={filteredKeys}
           controller={combobox}
           extraData={listExtraData}
+          estimatedItemSize={34}
           initialSelectedIndex={initialSelectedIndex}
           searchQuery={pickerQuery}
           renderItem={(key, index) => {
             const label = labelForKey(key);
             const entry = projectEntryByKey.get(key);
-            return (
+            const showActionDivider = firstActionIndex > 0 && index === firstActionIndex;
+            const item = (
               <ComboboxItem
                 key={key}
                 index={index}
@@ -525,17 +564,22 @@ export function DraftHeroProjectPicker({
                 value={key}
               >
                 {key === ADD_PROJECT_VALUE ? (
-                  <FolderPlusIcon className="size-4 shrink-0" />
+                  <FolderPlusIcon strokeWidth={1.65} className="size-4 shrink-0" />
                 ) : key === NO_PROJECT_VALUE ? (
-                  <MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />
-                ) : entry ? (
+                  <FolderIcon
+                    strokeWidth={1.65}
+                    className="size-4 shrink-0 text-muted-foreground/70"
+                  />
+                ) : entry?.group.projectIcon ? (
                   <ProjectFavicon
                     project={entry.group}
                     fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
                     className="size-4 shrink-0"
                     defer
                   />
-                ) : null}
+                ) : (
+                  <FolderIcon strokeWidth={1.65} className="size-4 shrink-0" />
+                )}
                 <SharedTooltipTrigger
                   render={<span className="min-w-0 flex-1 text-sm" />}
                   label={label}
@@ -559,8 +603,35 @@ export function DraftHeroProjectPicker({
                 ) : null}
               </ComboboxItem>
             );
+            if (!showActionDivider) return item;
+            return (
+              <div key={key} data-draft-project-divider="">
+                {item}
+              </div>
+            );
           }}
         />
+        <label data-draft-project-search="" className="block min-w-0 shrink-0 cursor-text">
+          <ComboboxInput
+            aria-label={gt`Search projects`}
+            placeholder={gt`Search projects...`}
+            value={pickerQuery}
+            onChange={(event) => setPickerQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              const highlighted = combobox.getHighlightedKey();
+              const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
+              if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
+                event.preventDefault();
+                event.stopPropagation();
+                toggleProjectGroupPin(group);
+              }
+            }}
+            showTrigger={false}
+            size="sm"
+            unstyled
+          />
+        </label>
       </ComboboxPopup>
     </Combobox>
   );

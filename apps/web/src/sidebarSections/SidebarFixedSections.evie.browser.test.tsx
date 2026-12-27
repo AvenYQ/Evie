@@ -460,7 +460,9 @@ describe("Evie sidebar sections", () => {
     await expect.element(screen.getByText("Currently open chat")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Background build")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Needs approval run")).not.toBeInTheDocument();
-    expect(folderButton.querySelector("[data-folder-count]")).toBeNull();
+    // Raycast-style project row: unified folder icon at rest + quiet inline thread count when collapsed.
+    expect(folderButton.querySelector("svg.lucide-folder")).not.toBeNull();
+    expect(folderButton.querySelector("[data-folder-count]")?.textContent).toBe("3");
     expect(
       folderButton.parentElement?.querySelector('[data-folder-status-dot="attention"]'),
     ).not.toBeNull();

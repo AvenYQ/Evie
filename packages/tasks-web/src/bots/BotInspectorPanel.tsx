@@ -16,6 +16,7 @@ import {
   FileDiffIcon,
   FileTextIcon,
   FolderOpenIcon,
+  GlobeIcon,
   ListTodoIcon,
   LockIcon,
   MessagesSquareIcon,
@@ -50,6 +51,7 @@ import {
   type BotMemory,
   type BotMemoryMode,
   type BotMemoryProposal,
+  type BotMemoryScope,
   type BotSubagentRunSummary,
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
@@ -204,6 +206,13 @@ function writeBotMemoryCache(key: string, value: CachedBotMemory) {
 
 export function invalidateBotMemoryCache(environmentId: EnvironmentId, agentId: string) {
   botMemoryCache.delete(`${environmentId}:${agentId}`);
+}
+
+export function invalidateAllBotMemoryCaches(environmentId: EnvironmentId) {
+  const prefix = `${environmentId}:`;
+  for (const key of botMemoryCache.keys()) {
+    if (key.startsWith(prefix)) botMemoryCache.delete(key);
+  }
 }
 
 function useBotMemoryLive(environmentId: EnvironmentId, bot: Bot) {
@@ -1223,6 +1232,15 @@ function OverviewTab({
                         className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
                       />
                     )}
+                    {entry.scope === "global" ? (
+                      <span className="shrink-0 rounded bg-primary/10 px-1 py-0.25 text-[9.5px] font-medium text-primary">
+                        {gt`All bots`}
+                      </span>
+                    ) : entry.scope === "project" ? (
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.25 text-[9.5px] font-medium text-muted-foreground">
+                        {gt`Project`}
+                      </span>
+                    ) : null}
                     <span className="min-w-0 flex-1 truncate">{entry.text}</span>
                   </button>
                 ))}
@@ -1262,6 +1280,11 @@ function OverviewTab({
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
             <CalendarClockIcon aria-hidden className="size-3.5 text-muted-foreground" />
             <span>{gt`Routines`}</span>
+            {schedules.length > 0 ? (
+              <span className="rounded-full bg-muted px-1.5 py-0.25 text-[10px] font-normal tabular-nums text-muted-foreground">
+                {schedules.filter((task) => task.enabled).length}/{schedules.length}
+              </span>
+            ) : null}
           </span>
           <button
             type="button"
@@ -1274,10 +1297,12 @@ function OverviewTab({
         </div>
 
         {schedules.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">{gt`No scheduled routines yet`}</p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {gt`No scheduled routines yet. Tell this bot in chat to repeat any workflow on a schedule, or click Add.`}
+          </p>
         ) : (
           <div className="flex flex-col gap-1.5">
-            {schedules.slice(0, 3).map((task) => (
+            {schedules.slice(0, 5).map((task) => (
               <div
                 key={task.id}
                 className="flex items-center justify-between gap-2 rounded-xl px-1.5 py-1 transition-colors hover:bg-accent/45"
@@ -1349,6 +1374,15 @@ function OverviewTab({
                 </div>
               </div>
             ))}
+            {schedules.length > 5 ? (
+              <button
+                type="button"
+                onClick={() => onGoToTab("tasks")}
+                className="cursor-pointer px-1.5 pt-0.5 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {gt`View all ${{ count: schedules.length }} routines`}
+              </button>
+            ) : null}
           </div>
         )}
       </section>
@@ -2472,19 +2506,29 @@ function MemoryTab({
   const canSaveBot = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.save);
 
   const [draftText, setDraftText] = useState("");
+  const [draftScope, setDraftScope] = useState<BotMemoryScope>("bot");
   const [searchQuery, setSearchQuery] = useState("");
   const [ownerFilter, setOwnerFilter] = useState<"all" | "user" | "bot">("all");
+  const [scopeFilter, setScopeFilter] = useState<"all" | BotMemoryScope>("all");
   const [busy, setBusy] = useState(false);
 
-  const mutate = async (work: () => Promise<unknown>) => {
+  const mutate = async (work: () => Promise<unknown>, shared = false) => {
     setBusy(true);
     try {
       await work();
-      invalidateBotMemoryCache(environmentId, bot.agent.id);
+      if (shared) {
+        invalidateAllBotMemoryCaches(environmentId);
+      } else {
+        invalidateBotMemoryCache(environmentId, bot.agent.id);
+      }
       await onReload();
       notifyBotMemorySync(environmentId, bot.agent.id);
     } catch (cause) {
-      invalidateBotMemoryCache(environmentId, bot.agent.id);
+      if (shared) {
+        invalidateAllBotMemoryCaches(environmentId);
+      } else {
+        invalidateBotMemoryCache(environmentId, bot.agent.id);
+      }
       void onReload();
       notifyBotMemorySync(environmentId, bot.agent.id);
       toastManager.add({
@@ -2500,15 +2544,19 @@ function MemoryTab({
   const addLockedMemory = () => {
     const trimmed = draftText.trim();
     if (!canWrite || trimmed.length === 0 || busy) return;
+    const scope = draftScope;
     setDraftText("");
-    void mutate(() =>
-      client.remember({
-        agentId: bot.agent.id,
-        id: `user:${randomUUID()}`,
-        projectId: null,
-        text: trimmed.slice(0, 2000),
-        source: "workbench:manual",
-      }),
+    void mutate(
+      () =>
+        client.remember({
+          agentId: bot.agent.id,
+          id: `user:${randomUUID()}`,
+          projectId: scope === "project" ? bot.projectId : null,
+          text: trimmed.slice(0, 2000),
+          source: "workbench:manual",
+          scope,
+        }),
+      scope !== "bot",
     );
   };
 
@@ -2536,10 +2584,12 @@ function MemoryTab({
     return context.entries.filter((entry) => {
       if (ownerFilter === "user" && entry.owner !== "user") return false;
       if (ownerFilter === "bot" && entry.owner === "user") return false;
+      const entryScope: BotMemoryScope = entry.scope ?? "bot";
+      if (scopeFilter !== "all" && entryScope !== scopeFilter) return false;
       if (needle.length > 0 && !entry.text.toLowerCase().includes(needle)) return false;
       return true;
     });
-  }, [context.entries, ownerFilter, searchQuery]);
+  }, [context.entries, ownerFilter, scopeFilter, searchQuery]);
 
   const copyMemoryMarkdown = () => {
     if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
@@ -2631,14 +2681,20 @@ function MemoryTab({
         </div>
       </div>
 
-      {/* Add Locked Rule */}
+      {/* Add Locked Rule (3-Layer Scope: Bot / Project / Global) */}
       {canWrite ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
             <Input
               value={draftText}
               disabled={busy}
-              placeholder={gt`Add a locked rule or durable fact...`}
+              placeholder={
+                draftScope === "global"
+                  ? gt`Add a shared rule for all bots (About you)...`
+                  : draftScope === "project"
+                    ? gt`Add a shared rule for this project's bots...`
+                    : gt`Add a locked rule or durable fact...`
+              }
               aria-label={gt`Add locked memory`}
               onChange={(event) => setDraftText(event.target.value)}
               onKeyDown={(event) => {
@@ -2657,9 +2713,46 @@ function MemoryTab({
               <PlusIcon className="size-3.5" />
             </Button>
           </div>
-          <p className="px-0.5 text-[10.5px] text-muted-foreground">
-            {gt`Tip: start any chat message with “记住：” or “Remember:” to lock a rule.`}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
+            <div
+              role="radiogroup"
+              aria-label={gt`Memory visibility`}
+              data-testid="bot-memory-draft-scope"
+              className="inline-flex items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[10.5px]"
+            >
+              {(
+                [
+                  { id: "bot", label: gt`This bot` },
+                  { id: "project", label: gt`Project` },
+                  { id: "global", label: gt`All bots` },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={draftScope === option.id}
+                  data-testid={`bot-memory-draft-scope-${option.id}`}
+                  onClick={() => setDraftScope(option.id)}
+                  className={cn(
+                    "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors",
+                    draftScope === option.id
+                      ? "bg-background text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[10.5px] text-muted-foreground">
+              {draftScope === "global"
+                ? gt`Teach once, synced to every bot`
+                : draftScope === "project"
+                  ? gt`Shared across bots in this project`
+                  : gt`Start chat with “记住：” to lock`}
+            </span>
+          </div>
         </div>
       ) : null}
 
@@ -2725,28 +2818,55 @@ function MemoryTab({
       {/* Filter & Search */}
       {context.entries.length > 0 ? (
         <div className="flex flex-col gap-2">
-          <div className="inline-flex w-fit items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11px]">
-            {(
-              [
-                { id: "all", label: gt`All (${{ count: context.entries.length }})` },
-                { id: "user", label: gt`Locked` },
-                { id: "bot", label: gt`Learned` },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setOwnerFilter(item.id)}
-                className={cn(
-                  "cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
-                  ownerFilter === item.id
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex w-fit items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "all", label: gt`All (${{ count: context.entries.length }})` },
+                  { id: "global", label: gt`All bots` },
+                  { id: "project", label: gt`Project` },
+                  { id: "bot", label: gt`This bot` },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`bot-memory-scope-filter-${item.id}`}
+                  onClick={() => setScopeFilter(item.id)}
+                  className={cn(
+                    "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors",
+                    scopeFilter === item.id
+                      ? "bg-background text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div className="inline-flex w-fit items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "all", label: gt`Any` },
+                  { id: "user", label: gt`Locked` },
+                  { id: "bot", label: gt`Learned` },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setOwnerFilter(item.id)}
+                  className={cn(
+                    "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors",
+                    ownerFilter === item.id
+                      ? "bg-background text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
           {context.entries.length >= 4 ? (
             <div className="relative">
@@ -2781,18 +2901,24 @@ function MemoryTab({
               entry={entry}
               disabled={!canWrite || busy}
               onSave={(nextText) =>
-                void mutate(() =>
-                  client.remember({
-                    agentId: bot.agent.id,
-                    id: entry.id,
-                    projectId: entry.projectId,
-                    text: nextText.slice(0, 2000),
-                    source: entry.source,
-                  }),
+                void mutate(
+                  () =>
+                    client.remember({
+                      agentId: bot.agent.id,
+                      id: entry.id,
+                      projectId: entry.projectId,
+                      text: nextText.slice(0, 2000),
+                      source: entry.source,
+                      ...(entry.scope === undefined ? {} : { scope: entry.scope }),
+                    }),
+                  entry.scope === "global" || entry.scope === "project",
                 )
               }
               onDelete={() =>
-                void mutate(() => client.forget({ agentId: bot.agent.id, id: entry.id }))
+                void mutate(
+                  () => client.forget({ agentId: bot.agent.id, id: entry.id }),
+                  entry.scope === "global" || entry.scope === "project",
+                )
               }
             />
           ))}
@@ -2876,7 +3002,24 @@ function EditableMemoryCard({
             {entry.text}
           </button>
         )}
-        <div className="flex items-center gap-2 text-[10.5px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+          {entry.scope === "global" ? (
+            <span
+              data-testid="bot-memory-scope-badge-global"
+              className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.25 text-[10px] font-medium text-primary"
+            >
+              <GlobeIcon aria-hidden className="size-2.5" />
+              {gt`All bots`}
+            </span>
+          ) : entry.scope === "project" ? (
+            <span
+              data-testid="bot-memory-scope-badge-project"
+              className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-0.25 text-[10px] font-medium text-foreground/80"
+            >
+              <FolderOpenIcon aria-hidden className="size-2.5" />
+              {gt`Project`}
+            </span>
+          ) : null}
           {entry.owner === "user" ? (
             <span className="inline-flex items-center gap-0.5 font-medium text-foreground/75">
               <LockIcon aria-hidden className="size-2.5" />

@@ -210,14 +210,14 @@ describe("Evie sidebar row unification", () => {
     expect(Math.abs(relX(divider.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(1);
     expect(Math.abs(relRight(divider.getBoundingClientRect().right) - 16)).toBeLessThanOrEqual(1);
 
-    // 3. Single-device in-place "Projects" container header: calm 13px/500, aligned at x16, zero stray ::before divider
+    // 3. Single-device in-place "Projects" container header: calm 12px/500 muted label, aligned at x16, zero stray ::before divider
     const projectsHeader = screen
       .getByTestId("sidebar-projects-group-header")
       .element() as HTMLElement;
     const projectsLabel = projectsHeader.querySelector<HTMLElement>(
       "[data-sidebar-section-label]",
     )!;
-    expect(getComputedStyle(projectsLabel).fontSize).toBe("13px");
+    expect(getComputedStyle(projectsLabel).fontSize).toBe("12px");
     expect(getComputedStyle(projectsLabel).fontWeight).toBe("500");
     expect(Math.abs(relX(projectsLabel.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(2);
     expect(getComputedStyle(projectsHeader, "::before").content).toBe("none");

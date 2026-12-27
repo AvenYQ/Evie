@@ -136,4 +136,42 @@ describe("DraftHeroProjectPicker No project option (zero-mock)", () => {
     await userEvent.click(page.getByRole("option", { name: "Add project" }));
     expect(openedAdd).toBe(1);
   });
+
+  it("clears the selected project back to No project in one click via the hover clear button", async () => {
+    const mbp = EnvironmentId.make("env-mbp-clear");
+    const desktop = makeSnapshot(mbp, "p-desktop", "Desktop");
+    let cleared = 0;
+
+    await using _screen = await render(
+      <TooltipProvider>
+        <DraftHeroProjectPicker
+          pickableGroups={[desktop]}
+          activeProjectRef={scopeProjectRef(mbp, desktop.id)}
+          activeProjectKey={desktop.projectKey}
+          resolvedProjectTitle="Desktop"
+          isScratchDraft={false}
+          showProjectEnvironments={false}
+          primaryEnvironmentId={mbp}
+          environmentMachineById={new Map([[mbp, "laptop"]])}
+          keybindings={[]}
+          scratchWorkspaceRootFor={() => "/Users/mbp/.evie/scratch"}
+          canStartScratch
+          onSelectNoProject={() => {
+            cleared += 1;
+          }}
+          onSelectProject={() => {}}
+          onOpenAddProject={() => {}}
+        />
+      </TooltipProvider>,
+    );
+
+    const trigger = page.getByRole("combobox", { name: "Desktop" });
+    await userEvent.hover(trigger);
+    const clearButton = page.getByRole("button", { name: "Clear project" });
+    await expect.element(clearButton).toBeVisible();
+    await userEvent.click(clearButton);
+
+    expect(cleared).toBe(1);
+    await expect.element(page.getByPlaceholder("Search projects...")).not.toBeInTheDocument();
+  });
 });

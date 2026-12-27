@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState } from "react";
 
@@ -37,9 +37,9 @@ export function sidebarFolderRowId(projectKey: string) {
 }
 
 /**
- * A project folder inside a device group. Collapsed folders stay visually calm with zero
- * non-actionable total counts and zero leaked threads: only actionable states ("needs you" in
- * amber, "working" in blue) bubble a single subtle trailing dot.
+ * Raycast-inspired project folder row: shows a unified outline folder icon at rest,
+ * reveals the directional chevron on hover/focus, and shows a quiet inline thread count
+ * only while collapsed with hidden threads.
  */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
@@ -152,25 +152,40 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           dimmed && "opacity-70",
         )}
       >
-        <span className="flex size-4 shrink-0 items-center justify-center">
+        <span className="relative flex size-4 shrink-0 items-center justify-center">
+          <FolderIcon
+            aria-hidden
+            strokeWidth={1.65}
+            className="size-4 shrink-0 text-sidebar-muted-foreground transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-90 group-hover/project-folder:opacity-0 group-focus-within/project-folder:scale-90 group-focus-within/project-folder:opacity-0 motion-reduce:transition-none"
+          />
           <ChevronDownIcon
             aria-hidden
             strokeWidth={2}
             className={cn(
-              "size-3 shrink-0 text-sidebar-muted-foreground transition-transform duration-150 ease-out motion-reduce:transition-none",
+              "absolute size-3.5 shrink-0 scale-90 text-sidebar-muted-foreground opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-100 group-hover/project-folder:opacity-100 group-focus-within/project-folder:scale-100 group-focus-within/project-folder:opacity-100 motion-reduce:transition-none",
               collapsed && "-rotate-90",
             )}
           />
         </span>
-        <span
-          data-project-name=""
-          className={cn(
-            "min-w-0 flex-1 truncate text-sm",
-            dimmed ? "text-sidebar-muted-foreground" : "text-sidebar-foreground",
-          )}
-          dir={textDirection(group.displayName)}
-        >
-          {group.displayName}
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span
+            data-project-name=""
+            className={cn(
+              "min-w-0 truncate text-sm",
+              dimmed ? "text-sidebar-muted-foreground" : "text-sidebar-foreground",
+            )}
+            dir={textDirection(group.displayName)}
+          >
+            {group.displayName}
+          </span>
+          {collapsed && hiddenThreads.length > 0 ? (
+            <span
+              data-folder-count=""
+              className="shrink-0 text-xs font-normal tabular-nums text-sidebar-muted-foreground/75"
+            >
+              {hiddenThreads.length}
+            </span>
+          ) : null}
         </span>
         {dot ? <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span> : null}
       </button>

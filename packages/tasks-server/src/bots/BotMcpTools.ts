@@ -101,8 +101,9 @@ const handlers = McpToolAccess.toLayer(
                 agentId: bot.agent.id,
                 id: input.id,
                 text: input.text,
-                projectId: null,
+                projectId: input.visibility === "project" ? bot.projectId : null,
                 source: `chat:${thread.id}`,
+                ...(input.visibility === undefined ? {} : { scope: input.visibility }),
               },
               "bot",
             );

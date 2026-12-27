@@ -8,6 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -22,12 +23,16 @@ import {
   CircleDotDashedIcon,
   FolderIcon,
   FolderPlusIcon,
+  LaptopIcon,
   MessageCircleQuestionIcon,
   MessageSquarePlusIcon,
+  MessagesSquareIcon,
   MoreHorizontalIcon,
+  PauseIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  PlayIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -91,23 +96,32 @@ import { useCompactComposerChat } from "../../../../apps/web/src/composerFooter/
 import { useSidebarCompact } from "../../../../apps/web/src/adaptiveSidebar/adaptiveSidebar.tsx";
 import { openCommandPalette } from "../../../../apps/web/src/commandPaletteBus.ts";
 import { useRightPanelStore } from "../../../../apps/web/src/rightPanelStore.ts";
-import { useComputerName } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
+import {
+  useComputerName,
+  useComputerNames,
+} from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { BotAvatar, resetBotAvatarProximityForTests } from "./avatar/BotAvatar.tsx";
 import {
   botStatusToAvatarState,
   resolveBotAvatarConfig,
   type BotAvatarState,
 } from "./avatar/avatarCatalog.ts";
-import { BOTS_ORDER_STORAGE_KEY, botOrderKey, orderBots } from "./botOrder.ts";
+import { BOTS_ORDER_STORAGE_KEY, botOrderKey, moveBotInOrder, orderBots } from "./botOrder.ts";
 import {
   BOTS_ORGANIZATION_STORAGE_KEY,
   assignBotToGroup,
   botGroupIdOf,
   botGroupNameOf,
+  botRoomOrderKey,
   createBotGroup,
   deleteBotGroup,
+  mergePinnedStageEntries,
   partitionBots,
+  partitionRooms,
   renameBotGroup,
+  reorderBotInGroup,
+  reorderOrderedKeys,
+  reorderPinnedBots,
   resetBotOrganizationCacheForTests,
   toggleBotGroupCollapsed,
   togglePinBot,
@@ -116,6 +130,7 @@ import {
   type BotGroup,
   type BotOrganizationState,
 } from "./botOrganization.ts";
+import { useBotLongPressReorder, type BotReorderItemBinding } from "./useBotLongPressReorder.ts";
 import { setBotWorkbenchDismissed } from "./botWorkbenchPref.ts";
 import { useIsZhLocale, zhEn } from "../evieLocale.ts";
 import { evieBotRoomsRpc } from "../rpc/evieTasksRpc.ts";
@@ -125,6 +140,7 @@ import {
   useSidebarBotRooms,
   type SidebarBotRoomEntry,
 } from "./rooms/botRoomsStore.ts";
+import { BotRoomSidebarTile } from "./rooms/BotRoomAvatarCluster.tsx";
 import { CompactBotRoomRailItem, SidebarBotRoomRow } from "./rooms/SidebarBotRoomRow.tsx";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
@@ -445,12 +461,7 @@ function LoadingBotsSection({ rows }: { readonly rows: number }) {
         data-weft-section="sidebar-bots-header"
         className="group/sidebar-section relative flex h-7 items-center"
       >
-        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-sm font-semibold text-sidebar-foreground">
-          <BotIcon
-            aria-hidden
-            className="size-4 shrink-0 text-sidebar-muted-foreground"
-            strokeWidth={1.75}
-          />
+        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-xs font-medium text-sidebar-muted-foreground">
           <span data-sidebar-section-label="" className="min-w-0 truncate">
             {gt`Bots`}
           </span>
@@ -519,7 +530,7 @@ function BotDeviceTag({ environmentId }: { readonly environmentId: EnvironmentId
   return (
     <span
       data-testid="sidebar-bots-device-tag"
-      className="min-w-0 truncate text-[11px] font-normal text-sidebar-muted-foreground"
+      className="min-w-0 truncate text-[11px] font-normal text-sidebar-muted-foreground/75"
     >
       {name}
     </span>
@@ -529,8 +540,11 @@ function BotDeviceTag({ environmentId }: { readonly environmentId: EnvironmentId
 function BotsDeviceSubSection(props: {
   readonly environmentId: EnvironmentId;
   readonly isFirst: boolean;
+  readonly canCreate?: boolean | undefined;
+  readonly onCreateBot?: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
+  const isZh = useIsZhLocale();
   const name = useComputerName(props.environmentId) ?? String(props.environmentId);
   const [expanded, setExpanded] = useState<boolean>(
     () => readBotDevicesOpen()[props.environmentId] ?? true,
@@ -547,22 +561,44 @@ function BotsDeviceSubSection(props: {
       data-testid={`sidebar-bots-device-section-${props.environmentId}`}
       className={cn("flex flex-col gap-0.5", !props.isFirst && "mt-1.5")}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        data-testid={`sidebar-bots-device-toggle-${props.environmentId}`}
-        onClick={toggle}
-        className="group/bot-device flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-left text-[11px] font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover/65 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <ChevronRightIcon
-          aria-hidden
-          className={cn(
-            "size-3 shrink-0 opacity-70 transition-transform duration-150",
-            expanded && "rotate-90",
-          )}
-        />
-        <span className="truncate">{name}</span>
-      </button>
+      <div className="group/bot-device flex h-6 items-center gap-1 rounded-md px-1 hover:bg-sidebar-row-hover/65">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          data-testid={`sidebar-bots-device-toggle-${props.environmentId}`}
+          onClick={toggle}
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 px-1 text-left text-[11px] font-medium text-sidebar-muted-foreground outline-none transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 opacity-70 transition-transform duration-150",
+              expanded && "rotate-90",
+            )}
+          />
+          <span className="truncate">{name}</span>
+        </button>
+        {props.canCreate && props.onCreateBot ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  data-testid={`sidebar-bots-device-new-bot-${props.environmentId}`}
+                  aria-label={zhEn(isZh, `在 ${name} 新建 Bot`, `New bot on ${name}`)}
+                  onClick={props.onCreateBot}
+                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-sidebar-muted-foreground opacity-0 outline-none transition-opacity hover:text-sidebar-foreground group-hover/bot-device:opacity-100 focus-visible:opacity-100"
+                />
+              }
+            >
+              <PlusIcon aria-hidden className="size-3" strokeWidth={2} />
+            </TooltipTrigger>
+            <TooltipPopup side="right">
+              {zhEn(isZh, `在 ${name} 新建 Bot`, `New bot on ${name}`)}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+      </div>
       {expanded ? props.children : null}
     </div>
   );
@@ -574,6 +610,7 @@ interface PlacedBotEntry {
 }
 
 export const BOTS_MAX_HEIGHT_STORAGE_KEY = "evie:sidebar:bots-max-height";
+export const BOT_ROOMS_ORDER_STORAGE_KEY = "evie:sidebar:bot-rooms-order";
 const DEFAULT_BOTS_MAX_HEIGHT_PX = 224;
 const MIN_BOTS_MAX_HEIGHT_PX = 104;
 const MAX_BOTS_MAX_HEIGHT_PX = 960;
@@ -603,7 +640,13 @@ function isBotPriorityVisible(bot: Bot, active: boolean): boolean {
 export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectionList> }) {
   const gt = useGT();
   const isZh = useIsZhLocale();
-  const [order] = useBotOrder();
+  const computerNames = useComputerNames();
+  const [order, setOrder] = useBotOrder();
+  const [roomOrder, setRoomOrder] = useLocalStorage(
+    BOT_ROOMS_ORDER_STORAGE_KEY,
+    NO_ORDER,
+    botOrderSchema,
+  );
   const [storedMaxHeight, setStoredMaxHeight] = useLocalStorage(
     BOTS_MAX_HEIGHT_STORAGE_KEY,
     DEFAULT_BOTS_MAX_HEIGHT_PX,
@@ -638,7 +681,28 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     },
   });
   const envIds = useMemo(() => lists.map((list) => list.environmentId), [lists]);
-  const sidebarRooms = useSidebarBotRooms(envIds);
+  const rawSidebarRooms = useSidebarBotRooms(envIds);
+  const sidebarRooms = useMemo(() => {
+    if (roomOrder.length === 0) return rawSidebarRooms;
+    const rank = new Map(roomOrder.map((key, index) => [key, index]));
+    return [...rawSidebarRooms].toSorted((a, b) => {
+      const aRank = rank.get(botRoomOrderKey(a.environmentId, a.room.id));
+      const bRank = rank.get(botRoomOrderKey(b.environmentId, b.room.id));
+      if (aRank !== undefined && bRank !== undefined) return aRank - bRank;
+      if (aRank !== undefined) return -1;
+      if (bRank !== undefined) return 1;
+      return 0;
+    });
+  }, [rawSidebarRooms, roomOrder]);
+  const partitionedRooms = useMemo(
+    () =>
+      partitionRooms(
+        sidebarRooms,
+        (entry) => botRoomOrderKey(entry.environmentId, entry.room.id),
+        organization,
+      ),
+    [organization, sidebarRooms],
+  );
   const botsByEnvAndId = useMemo(() => {
     const outer = new Map<EnvironmentId, Map<string, Bot>>();
     for (const { environmentId, bots } of lists) {
@@ -780,8 +844,24 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     handle.addEventListener("pointercancel", onEnd);
   };
 
+  const createOnEnv = (targetEnvId: EnvironmentId) => {
+    void navigate(botPage(targetEnvId));
+  };
+
   const create = () => {
-    if (canWrite) void navigate(botPage(createOn));
+    if (canWrite) createOnEnv(createOn);
+  };
+
+  const togglePinRoom = (entry: SidebarBotRoomEntry) => {
+    const key = botRoomOrderKey(entry.environmentId, entry.room.id);
+    updateBotOrganization((current) => togglePinBot(current, key));
+  };
+
+  const handleReorderRooms = (activeKey: string, overKey: string) => {
+    const allRoomKeys = sidebarRooms.map((entry) =>
+      botRoomOrderKey(entry.environmentId, entry.room.id),
+    );
+    setRoomOrder((prev) => reorderOrderedKeys(prev, allRoomKeys, activeKey, overKey));
   };
 
   const openRoom = (environmentId: EnvironmentId, roomId: string) => {
@@ -853,12 +933,17 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     return out;
   }, [lists, shown, sidebarRooms]);
 
+  const handleReorderUngrouped = (activeKey: string, overKey: string) => {
+    setOrder((prev) => moveBotInOrder({ order: prev, lists, activeKey, overKey }));
+  };
+
   if (compact) {
     return (
       <CompactBotsRail
         pinned={partitioned.pinned}
+        pinnedRooms={partitionedRooms.pinned}
         others={[...partitioned.groups.flatMap((entry) => entry.items), ...partitioned.ungrouped]}
-        rooms={sidebarRooms}
+        rooms={partitionedRooms.unpinned}
         botsByEnvAndId={botsByEnvAndId}
         organization={organization}
         isActive={isActive}
@@ -866,8 +951,11 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
         canWrite={canWriteAny}
         onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
         onOpenRoom={(entry) => openRoom(entry.environmentId, entry.room.id)}
+        onTogglePinRoom={togglePinRoom}
         onToggleRoomPause={toggleRoomPause}
         onArchiveRoom={archiveRoom}
+        onReorderOther={handleReorderUngrouped}
+        onReorderRooms={handleReorderRooms}
         onSettings={(environmentId, bot) => {
           void navigate(botPage(environmentId, { bot: bot.agent.id }));
         }}
@@ -919,32 +1007,47 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
       (entry) => botOrderKey(entry.environmentId, entry.bot),
       organization,
     );
+    const devicePartitionedRooms = partitionRooms(
+      deviceRooms,
+      (entry) => botRoomOrderKey(entry.environmentId, entry.room.id),
+      organization,
+    );
     const deviceVisibleUngrouped = showAllUngrouped
       ? devicePartitioned.ungrouped
       : devicePartitioned.ungrouped.filter((entry) =>
           visibleUngroupedKeys.has(botOrderKey(entry.environmentId, entry.bot)),
         );
+    const hasPinnedStage =
+      devicePartitioned.pinned.length > 0 || devicePartitionedRooms.pinned.length > 0;
     const hasDeviceBody =
-      deviceRooms.length > 0 ||
+      devicePartitionedRooms.unpinned.length > 0 ||
       devicePartitioned.groups.length > 0 ||
       deviceVisibleUngrouped.length > 0;
 
     return (
       <div className="flex flex-col gap-1">
-        {devicePartitioned.pinned.length > 0 ? (
+        {hasPinnedStage ? (
           <PinnedBotsStage
             entries={devicePartitioned.pinned}
+            rooms={devicePartitionedRooms.pinned}
+            botsByEnvAndId={botsByEnvAndId}
             organization={organization}
             isActive={isActive}
+            isRoomActive={isRoomActive}
             onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
             onSettings={(environmentId, bot) => {
               void navigate(botPage(environmentId, { bot: bot.agent.id }));
             }}
+            onOpenRoom={(entry) => openRoom(entry.environmentId, entry.room.id)}
+            onTogglePinRoom={togglePinRoom}
+            onCreateRoom={(environmentId) => createRoom(environmentId)}
+            onToggleRoomPause={toggleRoomPause}
+            onArchiveRoom={archiveRoom}
             onStartCreateGroup={startCreateGroup}
           />
         ) : null}
 
-        {devicePartitioned.pinned.length > 0 && hasDeviceBody ? (
+        {hasPinnedStage && hasDeviceBody ? (
           <div aria-hidden className="mx-3 h-px shrink-0 bg-sidebar-border/50" />
         ) : null}
 
@@ -953,6 +1056,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             key={group.id}
             group={group}
             entries={items}
+            scrollPaneRef={scrollPaneRef}
             organization={organization}
             isActive={isActive}
             onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
@@ -963,36 +1067,28 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           />
         ))}
 
-        {deviceRooms.length > 0 || deviceVisibleUngrouped.length > 0 ? (
-          <ul data-testid="sidebar-bot-rooms-and-list" className="flex flex-col gap-0.5">
-            {deviceRooms.map((entry) => (
-              <SidebarBotRoomRow
-                key={`${entry.environmentId}:${entry.room.id}`}
-                environmentId={entry.environmentId}
-                room={entry.room}
-                botById={botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
-                active={isRoomActive(entry)}
-                onOpen={() => openRoom(entry.environmentId, entry.room.id)}
-                onCreateRoom={() => createRoom(entry.environmentId)}
-                onTogglePause={() => toggleRoomPause(entry)}
-                onArchive={() => archiveRoom(entry)}
-              />
-            ))}
-            {deviceVisibleUngrouped.map(({ environmentId, bot }) => (
-              <BotRow
-                key={botOrderKey(environmentId, bot)}
-                environmentId={environmentId}
-                bot={bot}
-                active={isActive(environmentId, bot)}
-                organization={organization}
-                onOpen={() => openBotChat(navigate, environmentId, bot)}
-                onSettings={() => {
-                  void navigate(botPage(environmentId, { bot: bot.agent.id }));
-                }}
-                onStartCreateGroup={startCreateGroup}
-              />
-            ))}
-          </ul>
+        {devicePartitionedRooms.unpinned.length > 0 || deviceVisibleUngrouped.length > 0 ? (
+          <SortableUngroupedBotsList
+            deviceRooms={devicePartitionedRooms.unpinned}
+            entries={deviceVisibleUngrouped}
+            botsByEnvAndId={botsByEnvAndId}
+            organization={organization}
+            scrollPaneRef={scrollPaneRef}
+            isActive={isActive}
+            isRoomActive={isRoomActive}
+            onOpen={(environmentId, bot) => openBotChat(navigate, environmentId, bot)}
+            onSettings={(environmentId, bot) => {
+              void navigate(botPage(environmentId, { bot: bot.agent.id }));
+            }}
+            onOpenRoom={(entry) => openRoom(entry.environmentId, entry.room.id)}
+            onTogglePinRoom={togglePinRoom}
+            onCreateRoom={(environmentId) => createRoom(environmentId)}
+            onToggleRoomPause={toggleRoomPause}
+            onArchiveRoom={archiveRoom}
+            onStartCreateGroup={startCreateGroup}
+            onReorder={handleReorderUngrouped}
+            onReorderRooms={handleReorderRooms}
+          />
         ) : null}
       </div>
     );
@@ -1024,15 +1120,8 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             }
             toggle();
           }}
-          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg ps-2 pe-9 text-left text-[13px] font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="group/sidebar-section-toggle flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg ps-2 pe-9 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          <span className="flex w-[26px] shrink-0 items-center justify-center">
-            <BotIcon
-              aria-hidden
-              className="size-4 shrink-0 text-sidebar-muted-foreground transition-colors group-hover/sidebar-section:text-sidebar-foreground"
-              strokeWidth={1.75}
-            />
-          </span>
           <span data-sidebar-section-label="" className="shrink-0 truncate">
             {gt`Bots`}
           </span>
@@ -1079,22 +1168,92 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
                 </TooltipPopup>
               </Tooltip>
               <MenuPopup align="end" sideOffset={4}>
-                <MenuItem
-                  data-testid="sidebar-bots-menu-new-room"
-                  disabled={!canWriteRoom}
-                  onClick={() => createRoom(preferredRoomEnvId)}
-                >
-                  <MessageSquarePlusIcon />
-                  {zhEn(isZh, "新建群聊", "New Bot Room")}
-                </MenuItem>
-                <MenuItem
-                  data-testid="sidebar-bots-menu-new-bot"
-                  disabled={!canWrite}
-                  onClick={create}
-                >
-                  <BotIcon />
-                  {gt`New bot`}
-                </MenuItem>
+                {lists.length > 1 ? (
+                  <>
+                    {lists.map((list, index) => {
+                      const label =
+                        computerNames.get(list.environmentId) ?? String(list.environmentId);
+                      return (
+                        <MenuItem
+                          key={list.environmentId}
+                          data-testid={
+                            index === 0
+                              ? "sidebar-bots-menu-new-bot"
+                              : `sidebar-bots-menu-new-bot-${list.environmentId}`
+                          }
+                          onClick={() => createOnEnv(list.environmentId)}
+                        >
+                          <LaptopIcon />
+                          <span>{zhEn(isZh, `在 ${label} 新建 Bot`, `New bot on ${label}`)}</span>
+                          {list.bots.length === 0 ? (
+                            <span className="ml-auto text-[10.5px] text-muted-foreground">
+                              {zhEn(isZh, "暂无", "Empty")}
+                            </span>
+                          ) : null}
+                        </MenuItem>
+                      );
+                    })}
+                    <MenuSeparator />
+                    {lists.filter((list) => list.bots.length > 0).length > 1 ? (
+                      <MenuSub>
+                        <MenuSubTrigger data-testid="sidebar-bots-menu-new-room">
+                          <MessageSquarePlusIcon />
+                          {zhEn(isZh, "新建群聊", "New Bot Room")}
+                        </MenuSubTrigger>
+                        <MenuSubPopup>
+                          {lists
+                            .filter((list) => list.bots.length > 0)
+                            .map((list) => {
+                              const label =
+                                computerNames.get(list.environmentId) ?? String(list.environmentId);
+                              return (
+                                <MenuItem
+                                  key={list.environmentId}
+                                  data-testid={`sidebar-bots-menu-new-room-${list.environmentId}`}
+                                  onClick={() => createRoom(list.environmentId)}
+                                >
+                                  <LaptopIcon />
+                                  {label}
+                                </MenuItem>
+                              );
+                            })}
+                        </MenuSubPopup>
+                      </MenuSub>
+                    ) : (
+                      <MenuItem
+                        data-testid="sidebar-bots-menu-new-room"
+                        disabled={!canWriteRoom}
+                        onClick={() => createRoom(preferredRoomEnvId)}
+                      >
+                        <MessageSquarePlusIcon />
+                        {zhEn(
+                          isZh,
+                          `在 ${computerNames.get(preferredRoomEnvId) ?? String(preferredRoomEnvId)} 新建群聊`,
+                          `New room on ${computerNames.get(preferredRoomEnvId) ?? String(preferredRoomEnvId)}`,
+                        )}
+                      </MenuItem>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <MenuItem
+                      data-testid="sidebar-bots-menu-new-room"
+                      disabled={!canWriteRoom}
+                      onClick={() => createRoom(preferredRoomEnvId)}
+                    >
+                      <MessageSquarePlusIcon />
+                      {zhEn(isZh, "新建群聊", "New Bot Room")}
+                    </MenuItem>
+                    <MenuItem
+                      data-testid="sidebar-bots-menu-new-bot"
+                      disabled={!canWrite}
+                      onClick={create}
+                    >
+                      <BotIcon />
+                      {gt`New bot`}
+                    </MenuItem>
+                  </>
+                )}
                 {open && hasAnyBots ? (
                   <>
                     <MenuSeparator />
@@ -1160,7 +1319,13 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
 
             {multiActiveDevices
               ? visibleDeviceEnvs.map((envId, idx) => (
-                  <BotsDeviceSubSection key={envId} environmentId={envId} isFirst={idx === 0}>
+                  <BotsDeviceSubSection
+                    key={envId}
+                    environmentId={envId}
+                    isFirst={idx === 0}
+                    canCreate={canWriteAny}
+                    onCreateBot={() => createOnEnv(envId)}
+                  >
                     {renderDeviceContent(
                       shown.filter((entry) => entry.environmentId === envId),
                       sidebarRooms.filter((entry) => entry.environmentId === envId),
@@ -1417,21 +1582,131 @@ function startBotsCollapseCurtain(
   heightAnim.addEventListener("finish", cleanup, { once: true });
 }
 
+function SortableUngroupedBotsList(props: {
+  readonly deviceRooms: ReadonlyArray<SidebarBotRoomEntry>;
+  readonly entries: ReadonlyArray<PlacedBotEntry>;
+  readonly botsByEnvAndId: ReadonlyMap<EnvironmentId, ReadonlyMap<string, Bot>>;
+  readonly organization: BotOrganizationState;
+  readonly scrollPaneRef: RefObject<HTMLDivElement | null>;
+  readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
+  readonly isRoomActive: (entry: SidebarBotRoomEntry) => boolean;
+  readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onOpenRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onTogglePinRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onCreateRoom: (environmentId: EnvironmentId) => void;
+  readonly onToggleRoomPause: (entry: SidebarBotRoomEntry) => void;
+  readonly onArchiveRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onStartCreateGroup: (botKey: string) => void;
+  readonly onReorder: (activeKey: string, overKey: string) => void;
+  readonly onReorderRooms: (activeKey: string, overKey: string) => void;
+}) {
+  const keys = useMemo(
+    () => props.entries.map(({ environmentId, bot }) => botOrderKey(environmentId, bot)),
+    [props.entries],
+  );
+  const roomKeys = useMemo(
+    () => props.deviceRooms.map((entry) => botRoomOrderKey(entry.environmentId, entry.room.id)),
+    [props.deviceRooms],
+  );
+  const reorder = useBotLongPressReorder({
+    keys,
+    axis: "y",
+    scrollContainerRef: props.scrollPaneRef,
+    onReorder: props.onReorder,
+  });
+  const roomReorder = useBotLongPressReorder({
+    keys: roomKeys,
+    axis: "y",
+    scrollContainerRef: props.scrollPaneRef,
+    onReorder: props.onReorderRooms,
+  });
+
+  return (
+    <ul
+      data-testid="sidebar-bot-rooms-and-list"
+      data-bot-reordering={reorder.isReordering || roomReorder.isReordering ? "true" : undefined}
+      className="flex flex-col gap-0.5"
+    >
+      {props.deviceRooms.map((entry) => {
+        const roomKey = botRoomOrderKey(entry.environmentId, entry.room.id);
+        return (
+          <SidebarBotRoomRow
+            key={`${entry.environmentId}:${entry.room.id}`}
+            environmentId={entry.environmentId}
+            room={entry.room}
+            botById={props.botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
+            active={props.isRoomActive(entry)}
+            pinned={false}
+            reorder={roomReorder.bindItem(roomKey)}
+            onOpen={() => props.onOpenRoom(entry)}
+            onTogglePin={() => props.onTogglePinRoom(entry)}
+            onCreateRoom={() => props.onCreateRoom(entry.environmentId)}
+            onTogglePause={() => props.onToggleRoomPause(entry)}
+            onArchive={() => props.onArchiveRoom(entry)}
+          />
+        );
+      })}
+      {props.entries.map(({ environmentId, bot }) => {
+        const key = botOrderKey(environmentId, bot);
+        return (
+          <BotRow
+            key={key}
+            environmentId={environmentId}
+            bot={bot}
+            active={props.isActive(environmentId, bot)}
+            organization={props.organization}
+            reorder={reorder.bindItem(key)}
+            onOpen={() => props.onOpen(environmentId, bot)}
+            onSettings={() => props.onSettings(environmentId, bot)}
+            onStartCreateGroup={props.onStartCreateGroup}
+          />
+        );
+      })}
+    </ul>
+  );
+}
+
 /**
- * Grok-Bot-style centered Pinned Bots stage:
- * - 1 pinned bot: large hero centered in the middle of the sidebar (76px live avatar)
- * - 2 pinned bots: balanced centered pair (60px live avatars)
- * - 3+ pinned bots: balanced centered horizontal layout (50px live avatars)
+ * Grok-Bot-style centered Pinned stage (supports both pinned Bots and pinned Bot Rooms
+ * with unified long-press drag-to-reorder).
  */
 function PinnedBotsStage(props: {
   readonly entries: ReadonlyArray<PlacedBotEntry>;
+  readonly rooms: ReadonlyArray<SidebarBotRoomEntry>;
+  readonly botsByEnvAndId: ReadonlyMap<EnvironmentId, ReadonlyMap<string, Bot>>;
   readonly organization: BotOrganizationState;
   readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
+  readonly isRoomActive: (entry: SidebarBotRoomEntry) => boolean;
   readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
   readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
+  readonly onOpenRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onTogglePinRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onCreateRoom: (environmentId: EnvironmentId) => void;
+  readonly onToggleRoomPause: (entry: SidebarBotRoomEntry) => void;
+  readonly onArchiveRoom: (entry: SidebarBotRoomEntry) => void;
   readonly onStartCreateGroup: (botKey: string) => void;
 }) {
-  const count = props.entries.length;
+  const merged = useMemo(
+    () =>
+      mergePinnedStageEntries(
+        props.entries,
+        props.rooms,
+        ({ environmentId, bot }) => botOrderKey(environmentId, bot),
+        (entry) => botRoomOrderKey(entry.environmentId, entry.room.id),
+        props.organization,
+      ),
+    [props.entries, props.organization, props.rooms],
+  );
+  const keys = useMemo(() => merged.map((entry) => entry.key), [merged]);
+  const reorder = useBotLongPressReorder({
+    keys,
+    axis: "grid",
+    onReorder: (activeKey, overKey) => {
+      updateBotOrganization((current) => reorderPinnedBots(current, activeKey, overKey));
+    },
+  });
+  const count = merged.length;
   const avatarSize = count === 1 ? 48 : count === 2 ? 42 : 36;
   const tileWidthClass =
     count === 1
@@ -1444,26 +1719,175 @@ function PinnedBotsStage(props: {
     <div
       data-testid="sidebar-bots-pinned-stage"
       data-pinned-count={count}
+      data-bot-reordering={reorder.isReordering ? "true" : undefined}
       className={cn(
         "flex flex-wrap items-start justify-center px-1.5 py-1",
         count === 1 ? "gap-0" : count === 2 ? "gap-1.5" : "gap-1",
       )}
     >
-      {props.entries.map(({ environmentId, bot }) => (
-        <PinnedBotTile
-          key={botOrderKey(environmentId, bot)}
-          environmentId={environmentId}
-          bot={bot}
-          active={props.isActive(environmentId, bot)}
-          avatarSize={avatarSize}
-          tileWidthClass={tileWidthClass}
-          isHero={count === 1}
-          organization={props.organization}
-          onOpen={() => props.onOpen(environmentId, bot)}
-          onSettings={() => props.onSettings(environmentId, bot)}
-          onStartCreateGroup={props.onStartCreateGroup}
+      {merged.map((entry) =>
+        entry.kind === "bot" ? (
+          <PinnedBotTile
+            key={entry.key}
+            environmentId={entry.item.environmentId}
+            bot={entry.item.bot}
+            active={props.isActive(entry.item.environmentId, entry.item.bot)}
+            avatarSize={avatarSize}
+            tileWidthClass={tileWidthClass}
+            isHero={count === 1}
+            organization={props.organization}
+            reorder={reorder.bindItem(entry.key)}
+            onOpen={() => props.onOpen(entry.item.environmentId, entry.item.bot)}
+            onSettings={() => props.onSettings(entry.item.environmentId, entry.item.bot)}
+            onStartCreateGroup={props.onStartCreateGroup}
+          />
+        ) : (
+          <PinnedRoomTile
+            key={entry.key}
+            entry={entry.item}
+            botById={props.botsByEnvAndId.get(entry.item.environmentId) ?? EMPTY_BOT_MAP}
+            active={props.isRoomActive(entry.item)}
+            avatarSize={avatarSize}
+            tileWidthClass={tileWidthClass}
+            isHero={count === 1}
+            reorder={reorder.bindItem(entry.key)}
+            onOpen={() => props.onOpenRoom(entry.item)}
+            onTogglePin={() => props.onTogglePinRoom(entry.item)}
+            onCreateRoom={() => props.onCreateRoom(entry.item.environmentId)}
+            onTogglePause={() => props.onToggleRoomPause(entry.item)}
+            onArchive={() => props.onArchiveRoom(entry.item)}
+          />
+        ),
+      )}
+    </div>
+  );
+}
+
+function PinnedRoomTile(props: {
+  readonly entry: SidebarBotRoomEntry;
+  readonly botById: ReadonlyMap<string, Bot>;
+  readonly active: boolean;
+  readonly avatarSize: number;
+  readonly tileWidthClass: string;
+  readonly isHero: boolean;
+  readonly reorder?: BotReorderItemBinding | undefined;
+  readonly onOpen: () => void;
+  readonly onTogglePin: () => void;
+  readonly onCreateRoom: () => void;
+  readonly onTogglePause: () => void;
+  readonly onArchive: () => void;
+}) {
+  const isZh = useIsZhLocale();
+  const { room } = props.entry;
+  const isDiscussing = room.runtime.active;
+  const activeWorkCount = room.runtime.activeWorkCount ?? 0;
+  const isBusy = isDiscussing || activeWorkCount > 0;
+
+  const surface = (
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid="sidebar-bot-room-pinned-tile"
+      data-room-id={room.id}
+      data-room-pinned="true"
+      aria-current={props.active ? "page" : undefined}
+      aria-label={room.title}
+      onClick={props.onOpen}
+      onPointerDown={props.reorder?.onPointerDown}
+      onKeyDown={(event) => {
+        props.reorder?.onKeyDown(event);
+        if (event.defaultPrevented) return;
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        props.onOpen();
+      }}
+      className={cn(
+        "group/pinned-bot relative flex cursor-pointer flex-col items-center rounded-2xl text-center outline-none select-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        props.tileWidthClass,
+        props.active
+          ? "bg-sidebar-row-active/90 text-sidebar-foreground shadow-xs ring-1 ring-inset ring-sidebar-border/80"
+          : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover/75",
+      )}
+    >
+      <div className="relative flex items-center justify-center">
+        <BotRoomSidebarTile
+          members={room.members}
+          botById={props.botById}
+          thinkingBotIds={isDiscussing ? room.runtime.thinkingBotIds : []}
+          size={props.avatarSize}
+          active={props.active}
         />
-      ))}
+        {isBusy ? (
+          <span
+            aria-hidden
+            className={cn(
+              "absolute right-0.5 bottom-0.5 size-2.5 animate-pulse rounded-full bg-primary ring-2",
+              props.active ? "ring-sidebar-row-active" : "ring-sidebar",
+            )}
+          />
+        ) : null}
+      </div>
+      <span
+        dir={textDirection(room.title)}
+        className={cn(
+          "mt-1 max-w-full truncate leading-tight transition-colors",
+          props.isHero ? "text-[13px] font-medium" : "text-xs font-medium",
+          props.active
+            ? "text-foreground"
+            : "text-foreground/85 group-hover/pinned-bot:text-foreground",
+        )}
+      >
+        {room.title}
+      </span>
+      {props.isHero && isBusy ? (
+        <span className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-primary">
+          <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-primary" />
+          <span>
+            {isDiscussing ? zhEn(isZh, "讨论中", "Live") : zhEn(isZh, "执行中", "Working")}
+          </span>
+        </span>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div
+      ref={props.reorder?.ref}
+      style={props.reorder?.style}
+      data-bot-reorder-item=""
+      data-bot-reorder-state={props.reorder?.visualState ?? "idle"}
+      className="shrink-0"
+    >
+      <SidebarRowContextMenu>
+        <SidebarRowContextMenuTrigger render={surface} />
+        <MenuPopup align="start" sideOffset={2}>
+          <MenuItem data-testid="sidebar-bot-room-pin-action" onClick={props.onTogglePin}>
+            <PinOffIcon />
+            {zhEn(isZh, "取消置顶群聊", "Unpin room")}
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem onClick={props.onOpen}>
+            <MessagesSquareIcon />
+            {zhEn(isZh, "打开群聊", "Open room")}
+          </MenuItem>
+          <MenuItem onClick={props.onCreateRoom}>
+            <MessageSquarePlusIcon />
+            {zhEn(isZh, "新建群聊", "New room")}
+          </MenuItem>
+          <MenuItem onClick={props.onTogglePause}>
+            {room.paused ? <PlayIcon /> : <PauseIcon />}
+            {room.paused
+              ? zhEn(isZh, "恢复群聊响应", "Resume room")
+              : zhEn(isZh, "静音群聊", "Pause room")}
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem variant="destructive" onClick={props.onArchive}>
+            <Trash2Icon />
+            {zhEn(isZh, "归档删除群聊", "Archive room")}
+          </MenuItem>
+        </MenuPopup>
+      </SidebarRowContextMenu>
     </div>
   );
 }
@@ -1476,6 +1900,7 @@ function PinnedBotTile(props: {
   readonly tileWidthClass: string;
   readonly isHero: boolean;
   readonly organization: BotOrganizationState;
+  readonly reorder?: BotReorderItemBinding | undefined;
   readonly onOpen: () => void;
   readonly onSettings: () => void;
   readonly onStartCreateGroup: (botKey: string) => void;
@@ -1505,7 +1930,10 @@ function PinnedBotTile(props: {
           : props.bot.agent.name
       }
       onClick={props.onOpen}
+      onPointerDown={props.reorder?.onPointerDown}
       onKeyDown={(event) => {
+        props.reorder?.onKeyDown(event);
+        if (event.defaultPrevented) return;
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
@@ -1622,22 +2050,31 @@ function PinnedBotTile(props: {
   );
 
   return (
-    <SidebarRowContextMenu>
-      <SidebarRowContextMenuTrigger render={surface} />
-      <BotContextMenuPopup
-        botKey={key}
-        isPinned
-        organization={props.organization}
-        onSettings={props.onSettings}
-        onStartCreateGroup={props.onStartCreateGroup}
-      />
-    </SidebarRowContextMenu>
+    <div
+      ref={props.reorder?.ref}
+      style={props.reorder?.style}
+      data-bot-reorder-item=""
+      data-bot-reorder-state={props.reorder?.visualState ?? "idle"}
+      className="shrink-0"
+    >
+      <SidebarRowContextMenu>
+        <SidebarRowContextMenuTrigger render={surface} />
+        <BotContextMenuPopup
+          botKey={key}
+          isPinned
+          organization={props.organization}
+          onSettings={props.onSettings}
+          onStartCreateGroup={props.onStartCreateGroup}
+        />
+      </SidebarRowContextMenu>
+    </div>
   );
 }
 
 function BotGroupBlock(props: {
   readonly group: BotGroup;
   readonly entries: ReadonlyArray<PlacedBotEntry>;
+  readonly scrollPaneRef: RefObject<HTMLDivElement | null>;
   readonly organization: BotOrganizationState;
   readonly isActive: (environmentId: EnvironmentId, bot: Bot) => boolean;
   readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
@@ -1646,6 +2083,21 @@ function BotGroupBlock(props: {
 }) {
   const gt = useGT();
   const [renaming, setRenaming] = useState<string | null>(null);
+  const groupKeys = useMemo(
+    () => props.entries.map(({ environmentId, bot }) => botOrderKey(environmentId, bot)),
+    [props.entries],
+  );
+  const groupReorder = useBotLongPressReorder({
+    keys: groupKeys,
+    axis: "y",
+    disabled: props.group.collapsed,
+    scrollContainerRef: props.scrollPaneRef,
+    onReorder: (activeKey, overKey) => {
+      updateBotOrganization((current) =>
+        reorderBotInGroup(current, props.group.id, activeKey, overKey),
+      );
+    },
+  });
 
   const commitRename = () => {
     if (renaming !== null) {
@@ -1748,19 +2200,26 @@ function BotGroupBlock(props: {
           )}
         >
           {props.entries.length > 0 ? (
-            <ul className="flex flex-col gap-0.5 pt-0.5">
-              {props.entries.map(({ environmentId, bot }) => (
-                <BotRow
-                  key={botOrderKey(environmentId, bot)}
-                  environmentId={environmentId}
-                  bot={bot}
-                  active={props.isActive(environmentId, bot)}
-                  organization={props.organization}
-                  onOpen={() => props.onOpen(environmentId, bot)}
-                  onSettings={() => props.onSettings(environmentId, bot)}
-                  onStartCreateGroup={props.onStartCreateGroup}
-                />
-              ))}
+            <ul
+              data-bot-reordering={groupReorder.isReordering ? "true" : undefined}
+              className="flex flex-col gap-0.5 pt-0.5"
+            >
+              {props.entries.map(({ environmentId, bot }) => {
+                const key = botOrderKey(environmentId, bot);
+                return (
+                  <BotRow
+                    key={key}
+                    environmentId={environmentId}
+                    bot={bot}
+                    active={props.isActive(environmentId, bot)}
+                    organization={props.organization}
+                    reorder={groupReorder.bindItem(key)}
+                    onOpen={() => props.onOpen(environmentId, bot)}
+                    onSettings={() => props.onSettings(environmentId, bot)}
+                    onStartCreateGroup={props.onStartCreateGroup}
+                  />
+                );
+              })}
             </ul>
           ) : (
             <div className="px-6 py-1 text-[11px] text-sidebar-muted-foreground/65">
@@ -1781,6 +2240,7 @@ const EMPTY_BOT_MAP: ReadonlyMap<string, Bot> = new Map();
  */
 function CompactBotsRail(props: {
   readonly pinned: ReadonlyArray<PlacedBotEntry>;
+  readonly pinnedRooms: ReadonlyArray<SidebarBotRoomEntry>;
   readonly others: ReadonlyArray<PlacedBotEntry>;
   readonly rooms: ReadonlyArray<SidebarBotRoomEntry>;
   readonly botsByEnvAndId: ReadonlyMap<EnvironmentId, ReadonlyMap<string, Bot>>;
@@ -1790,8 +2250,11 @@ function CompactBotsRail(props: {
   readonly canWrite: boolean;
   readonly onOpen: (environmentId: EnvironmentId, bot: Bot) => void;
   readonly onOpenRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onTogglePinRoom: (entry: SidebarBotRoomEntry) => void;
   readonly onToggleRoomPause: (entry: SidebarBotRoomEntry) => void;
   readonly onArchiveRoom: (entry: SidebarBotRoomEntry) => void;
+  readonly onReorderOther: (activeKey: string, overKey: string) => void;
+  readonly onReorderRooms: (activeKey: string, overKey: string) => void;
   readonly onSettings: (environmentId: EnvironmentId, bot: Bot) => void;
   readonly onCreate: () => void;
   readonly onCreateRoom: () => void;
@@ -1799,6 +2262,43 @@ function CompactBotsRail(props: {
 }) {
   const gt = useGT();
   const isZh = useIsZhLocale();
+  const mergedPinned = useMemo(
+    () =>
+      mergePinnedStageEntries(
+        props.pinned,
+        props.pinnedRooms,
+        ({ environmentId, bot }) => botOrderKey(environmentId, bot),
+        (entry) => botRoomOrderKey(entry.environmentId, entry.room.id),
+        props.organization,
+      ),
+    [props.organization, props.pinned, props.pinnedRooms],
+  );
+  const pinnedKeys = useMemo(() => mergedPinned.map((entry) => entry.key), [mergedPinned]);
+  const unpinnedRoomKeys = useMemo(
+    () => props.rooms.map((entry) => botRoomOrderKey(entry.environmentId, entry.room.id)),
+    [props.rooms],
+  );
+  const otherKeys = useMemo(
+    () => props.others.map(({ environmentId, bot }) => botOrderKey(environmentId, bot)),
+    [props.others],
+  );
+  const pinnedReorder = useBotLongPressReorder({
+    keys: pinnedKeys,
+    axis: "y",
+    onReorder: (activeKey, overKey) => {
+      updateBotOrganization((current) => reorderPinnedBots(current, activeKey, overKey));
+    },
+  });
+  const roomReorder = useBotLongPressReorder({
+    keys: unpinnedRoomKeys,
+    axis: "y",
+    onReorder: props.onReorderRooms,
+  });
+  const otherReorder = useBotLongPressReorder({
+    keys: otherKeys,
+    axis: "y",
+    onReorder: props.onReorderOther,
+  });
   return (
     <div
       data-testid="sidebar-bots-compact-rail"
@@ -1821,54 +2321,81 @@ function CompactBotsRail(props: {
         <TooltipPopup side="right">{gt`Search`}</TooltipPopup>
       </Tooltip>
 
-      {props.pinned.length > 0 || props.others.length > 0 || props.rooms.length > 0 ? (
+      {mergedPinned.length > 0 || props.others.length > 0 || props.rooms.length > 0 ? (
         <div aria-hidden className="h-px w-6 bg-sidebar-border/60" />
       ) : null}
 
-      {props.pinned.map(({ environmentId, bot }) => (
-        <CompactBotRailItem
-          key={botOrderKey(environmentId, bot)}
-          environmentId={environmentId}
-          bot={bot}
-          pinned
-          active={props.isActive(environmentId, bot)}
-          organization={props.organization}
-          onOpen={() => props.onOpen(environmentId, bot)}
-          onSettings={() => props.onSettings(environmentId, bot)}
-          onStartCreateGroup={props.onStartCreateGroup}
-        />
-      ))}
+      {mergedPinned.map((entry) =>
+        entry.kind === "bot" ? (
+          <CompactBotRailItem
+            key={entry.key}
+            environmentId={entry.item.environmentId}
+            bot={entry.item.bot}
+            pinned
+            active={props.isActive(entry.item.environmentId, entry.item.bot)}
+            organization={props.organization}
+            reorder={pinnedReorder.bindItem(entry.key)}
+            onOpen={() => props.onOpen(entry.item.environmentId, entry.item.bot)}
+            onSettings={() => props.onSettings(entry.item.environmentId, entry.item.bot)}
+            onStartCreateGroup={props.onStartCreateGroup}
+          />
+        ) : (
+          <CompactBotRoomRailItem
+            key={entry.key}
+            room={entry.item.room}
+            botById={props.botsByEnvAndId.get(entry.item.environmentId) ?? EMPTY_BOT_MAP}
+            active={props.isRoomActive(entry.item)}
+            pinned
+            reorder={pinnedReorder.bindItem(entry.key)}
+            onOpen={() => props.onOpenRoom(entry.item)}
+            onTogglePin={() => props.onTogglePinRoom(entry.item)}
+            onCreateRoom={props.onCreateRoom}
+            onTogglePause={() => props.onToggleRoomPause(entry.item)}
+            onArchive={() => props.onArchiveRoom(entry.item)}
+          />
+        ),
+      )}
 
-      {props.pinned.length > 0 && (props.others.length > 0 || props.rooms.length > 0) ? (
+      {mergedPinned.length > 0 && (props.others.length > 0 || props.rooms.length > 0) ? (
         <div aria-hidden className="h-px w-5 bg-sidebar-border/55" />
       ) : null}
 
-      {props.rooms.map((entry) => (
-        <CompactBotRoomRailItem
-          key={`${entry.environmentId}:${entry.room.id}`}
-          room={entry.room}
-          botById={props.botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
-          active={props.isRoomActive(entry)}
-          onOpen={() => props.onOpenRoom(entry)}
-          onCreateRoom={props.onCreateRoom}
-          onTogglePause={() => props.onToggleRoomPause(entry)}
-          onArchive={() => props.onArchiveRoom(entry)}
-        />
-      ))}
+      {props.rooms.map((entry) => {
+        const roomKey = botRoomOrderKey(entry.environmentId, entry.room.id);
+        return (
+          <CompactBotRoomRailItem
+            key={`${entry.environmentId}:${entry.room.id}`}
+            room={entry.room}
+            botById={props.botsByEnvAndId.get(entry.environmentId) ?? EMPTY_BOT_MAP}
+            active={props.isRoomActive(entry)}
+            pinned={false}
+            reorder={roomReorder.bindItem(roomKey)}
+            onOpen={() => props.onOpenRoom(entry)}
+            onTogglePin={() => props.onTogglePinRoom(entry)}
+            onCreateRoom={props.onCreateRoom}
+            onTogglePause={() => props.onToggleRoomPause(entry)}
+            onArchive={() => props.onArchiveRoom(entry)}
+          />
+        );
+      })}
 
-      {props.others.map(({ environmentId, bot }) => (
-        <CompactBotRailItem
-          key={botOrderKey(environmentId, bot)}
-          environmentId={environmentId}
-          bot={bot}
-          pinned={false}
-          active={props.isActive(environmentId, bot)}
-          organization={props.organization}
-          onOpen={() => props.onOpen(environmentId, bot)}
-          onSettings={() => props.onSettings(environmentId, bot)}
-          onStartCreateGroup={props.onStartCreateGroup}
-        />
-      ))}
+      {props.others.map(({ environmentId, bot }) => {
+        const key = botOrderKey(environmentId, bot);
+        return (
+          <CompactBotRailItem
+            key={key}
+            environmentId={environmentId}
+            bot={bot}
+            pinned={false}
+            active={props.isActive(environmentId, bot)}
+            organization={props.organization}
+            reorder={otherReorder.bindItem(key)}
+            onOpen={() => props.onOpen(environmentId, bot)}
+            onSettings={() => props.onSettings(environmentId, bot)}
+            onStartCreateGroup={props.onStartCreateGroup}
+          />
+        );
+      })}
 
       {props.canWrite ? (
         <>
@@ -1916,6 +2443,7 @@ function CompactBotRailItem(props: {
   readonly pinned: boolean;
   readonly active: boolean;
   readonly organization: BotOrganizationState;
+  readonly reorder?: BotReorderItemBinding | undefined;
   readonly onOpen: () => void;
   readonly onSettings: () => void;
   readonly onStartCreateGroup: (botKey: string) => void;
@@ -1945,6 +2473,8 @@ function CompactBotRailItem(props: {
           : props.bot.agent.name
       }
       onClick={props.onOpen}
+      onPointerDown={props.reorder?.onPointerDown}
+      onKeyDown={props.reorder?.onKeyDown}
       className={cn(
         "group/compact-bot relative inline-flex cursor-pointer items-center justify-center outline-none transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-ring",
         props.pinned ? "size-12 rounded-2xl" : "size-10 rounded-xl",
@@ -1989,39 +2519,47 @@ function CompactBotRailItem(props: {
   );
 
   return (
-    <SidebarRowContextMenu>
-      <Tooltip>
-        <TooltipTrigger render={<SidebarRowContextMenuTrigger render={button} />} />
-        <TooltipPopup side="right" className="flex max-w-64 flex-col gap-0.5">
-          <span className="font-medium">{props.bot.agent.name}</span>
-          {groupName || (status.label !== null && status.label.kind !== "draft") ? (
-            <span className="inline-flex items-center gap-1 text-[11px] opacity-75 tabular-nums">
-              <span>
-                {[
-                  groupName,
-                  status.label !== null && status.label.kind !== "draft"
-                    ? m(status.label.label)
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+    <div
+      ref={props.reorder?.ref}
+      style={props.reorder?.style}
+      data-bot-reorder-item=""
+      data-bot-reorder-state={props.reorder?.visualState ?? "idle"}
+      className="shrink-0"
+    >
+      <SidebarRowContextMenu>
+        <Tooltip>
+          <TooltipTrigger render={<SidebarRowContextMenuTrigger render={button} />} />
+          <TooltipPopup side="right" className="flex max-w-64 flex-col gap-0.5">
+            <span className="font-medium">{props.bot.agent.name}</span>
+            {groupName || (status.label !== null && status.label.kind !== "draft") ? (
+              <span className="inline-flex items-center gap-1 text-[11px] opacity-75 tabular-nums">
+                <span>
+                  {[
+                    groupName,
+                    status.label !== null && status.label.kind !== "draft"
+                      ? m(status.label.label)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+                {queueBadge !== null ? (
+                  <span data-testid="sidebar-bot-queue-badge">{`· ${queueBadge}`}</span>
+                ) : null}
               </span>
-              {queueBadge !== null ? (
-                <span data-testid="sidebar-bot-queue-badge">{`· ${queueBadge}`}</span>
-              ) : null}
-            </span>
-          ) : null}
-          {detail ? <span className="text-[11px] opacity-75">{detail}</span> : null}
-        </TooltipPopup>
-      </Tooltip>
-      <BotContextMenuPopup
-        botKey={key}
-        isPinned={props.pinned}
-        organization={props.organization}
-        onSettings={props.onSettings}
-        onStartCreateGroup={props.onStartCreateGroup}
-      />
-    </SidebarRowContextMenu>
+            ) : null}
+            {detail ? <span className="text-[11px] opacity-75">{detail}</span> : null}
+          </TooltipPopup>
+        </Tooltip>
+        <BotContextMenuPopup
+          botKey={key}
+          isPinned={props.pinned}
+          organization={props.organization}
+          onSettings={props.onSettings}
+          onStartCreateGroup={props.onStartCreateGroup}
+        />
+      </SidebarRowContextMenu>
+    </div>
   );
 }
 
@@ -2096,6 +2634,7 @@ export function BotRow({
   bot,
   active,
   organization,
+  reorder,
   onOpen,
   onSettings,
   onStartCreateGroup,
@@ -2104,6 +2643,7 @@ export function BotRow({
   readonly bot: Bot;
   readonly active: boolean;
   readonly organization?: BotOrganizationState;
+  readonly reorder?: BotReorderItemBinding | undefined;
   readonly onOpen: () => void;
   readonly onSettings: () => void;
   readonly onStartCreateGroup?: (botKey: string) => void;
@@ -2205,6 +2745,9 @@ export function BotRow({
       onClick={(event) => {
         if (isRowEvent(event)) onOpen();
       }}
+      onPointerDown={(event) => {
+        if (renaming === null) reorder?.onPointerDown(event);
+      }}
       onDoubleClick={(event) => {
         if (!canRename || renaming !== null || !isRowEvent(event)) return;
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -2213,6 +2756,10 @@ export function BotRow({
         setRenaming(bot.agent.name);
       }}
       onKeyDown={(event) => {
+        if (renaming === null) {
+          reorder?.onKeyDown(event);
+          if (event.defaultPrevented) return;
+        }
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
@@ -2328,7 +2875,14 @@ export function BotRow({
   );
 
   return (
-    <li data-thread-item={threadKey} className="list-none">
+    <li
+      ref={reorder?.ref}
+      style={reorder?.style}
+      data-thread-item={threadKey}
+      data-bot-reorder-item=""
+      data-bot-reorder-state={reorder?.visualState ?? "idle"}
+      className="list-none"
+    >
       <SidebarRowContextMenu disabled={renaming !== null}>
         <SidebarRowContextMenuTrigger render={rowSurface} />
         <BotContextMenuPopup

@@ -141,7 +141,7 @@ html.dark [data-weft-motion] {
   background: var(--weft-selected-capsule);
 }
 
-/* Continuous 1px vertical guide line per folder: above capsules (-1), below tick (+1). */
+/* Raycast-clean folder list: keep indicator geometry intact for motion while staying visually invisible on default themes (evie-craft overrides with its tactile milled channel). */
 [data-weft-guide],
 [data-weft-guide-curtain] {
   position: absolute;
@@ -149,7 +149,7 @@ html.dark [data-weft-motion] {
   left: 0;
   width: 1px;
   z-index: 0;
-  background: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
+  background: transparent;
   pointer-events: none;
   will-change: transform;
 }
@@ -164,6 +164,13 @@ html.dark [data-weft-motion] {
 [data-weft-indicator="selected-tick"] {
   background: var(--weft-tick-color);
   box-shadow: 0 0 6px color-mix(in srgb, var(--weft-tick-color) 45%, transparent);
+}
+
+/* Raycast-clean default & Evie sidebar: hide vertical tick marks visually while preserving craft/dune theme ticks & motion geometry. */
+html:is(:not([data-theme-id]), [data-theme-id="evie"])
+  [data-app-sidebar]
+  :is([data-weft-indicator="hover-tick"], [data-weft-indicator="selected-tick"]) {
+  visibility: hidden;
 }
 
 /* The sliding capsules replace each row's own highlight; keyboard focus keeps its ring. */
@@ -1327,19 +1334,126 @@ html.dark [data-weft-composer-quota="true"] {
 
 /* ==========================================================================
    Evie Reading Typography Presets (Unified Modern & Claude 1:1 Classic)
+   Two-tier harmonic scale inspired by native macOS / Raycast:
+   - Tier 1 (14px / 1.7): composer, user bubbles, assistant CJK & Latin prose
+   - Tier 2 (13px / 1.6): sidebar, chrome, work/thinking traces, tables, code
    ========================================================================== */
 
 html[data-weft] {
-  font-feature-settings:
-    "cv02" 1,
-    "cv03" 1,
-    "cv04" 1,
-    "cv11" 1;
   font-variant-numeric: lining-nums;
 }
 
 html[data-weft] :is(code, pre, kbd, .font-mono) {
   font-feature-settings: normal;
+}
+
+/* Unified 14px conversation prose with crisp 450 stroke weight matching sidebar titles, composer, and user bubbles. */
+html[data-weft] .chat-markdown[data-chat-prose] {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.7;
+  font-weight: 450;
+  letter-spacing: 0;
+  max-width: min(100%, 44ic);
+}
+
+html[data-weft] .composer-tiptap {
+  font-weight: 450;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] :is(p, ul, ol) {
+  margin-block: 0.85em;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] > :first-child {
+  margin-top: 0;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] > :last-child {
+  margin-bottom: 0;
+}
+
+/* Restrained chat heading hierarchy built proportionally on 14px body prose. */
+html[data-weft] .chat-markdown[data-chat-prose] :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.25em 0 0.45em;
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.012em;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] h1 {
+  font-size: 1.125rem;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] h2 {
+  font-size: 1rem;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] h3 {
+  font-size: 0.9375rem;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] :is(h4, h5, h6) {
+  font-size: 0.875rem;
+}
+
+/* Seamless borderless inline code that never jolts CJK/Latin line rhythm. */
+html[data-weft] .chat-markdown :not(pre) > code {
+  border-color: transparent;
+  border-radius: 5px;
+  padding: 0.1em 0.36em;
+  font-size: 0.9em;
+  background: color-mix(in srgb, var(--contrast-foreground) 6.5%, transparent);
+}
+
+/* Calm, cohesive Raycast-style matte code block card with quiet sans language header. */
+html[data-weft] .chat-markdown .chat-markdown-codeblock {
+  margin-block: 0.9rem;
+  border-radius: 12px;
+  border-color: color-mix(in srgb, var(--foreground) 7%, transparent);
+  background: color-mix(in srgb, var(--foreground) 3.5%, var(--background));
+}
+
+html[data-weft].dark .chat-markdown .chat-markdown-codeblock {
+  border-color: color-mix(in srgb, var(--foreground) 9%, transparent);
+  background: color-mix(in srgb, var(--foreground) 5%, var(--background));
+}
+
+html[data-weft] .chat-markdown .chat-markdown-codeblock-header {
+  padding: 8px 10px 0 14px;
+}
+
+html[data-weft] .chat-markdown .chat-markdown-codeblock-header > span:first-child {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 450;
+  color: var(--muted-foreground);
+}
+
+html[data-weft] .chat-markdown .chat-markdown-codeblock pre {
+  padding: 10px 14px 14px;
+  line-height: 1.62;
+}
+
+html[data-weft] .chat-markdown table {
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+/* Thinking & work log rows lock onto the calm 13px chrome tier. */
+html[data-weft]
+  :is(
+    [data-timeline-row-kind="thinking"],
+    [data-timeline-row-kind="work"],
+    [data-timeline-row-kind="work-live"],
+    [data-timeline-row-kind="work-toggle"]
+  )
+  :is(.text-sm, .text-xs) {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  font-weight: 450;
 }
 
 /* Hard boundary: in Claude 1:1 mode, ONLY AI replies & empty greeting use serif;
@@ -1358,7 +1472,7 @@ html[data-weft][data-evie-reading-font="editorial"]
     "Noto Serif CJK SC",
     serif
   );
-  font-size: 0.96875rem;
+  font-size: 0.90625rem;
   line-height: 1.74;
   letter-spacing: 0;
   font-weight: 400;
@@ -1395,4 +1509,284 @@ html[data-weft][data-evie-reading-font="editorial"] [data-evie-greeting-headline
   line-height: 1.55;
   letter-spacing: 0;
   max-width: none;
+}
+
+/* ==========================================================================
+   Evie Sidebar Bots Long-Press Drag-to-Reorder Choreography
+   - Tactile press-in cue (50–180ms) -> frosted glass pop-lift -> spring sibling glide -> cushioned settle
+   ========================================================================== */
+
+[data-bot-reorder-item] {
+  transform-origin: center center;
+}
+
+[data-bot-reorder-item][data-bot-reorder-state="pressing"] {
+  transform: scale(0.975);
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-bot-reorder-item][data-bot-reorder-state="dragging"] {
+  position: relative;
+  z-index: 30;
+  cursor: grabbing;
+  border-radius: var(--control-radius, 0.75rem);
+  background-color: color-mix(
+    in srgb,
+    var(--sidebar-row-active, var(--card)) 90%,
+    var(--background)
+  );
+  box-shadow:
+    0 12px 28px -8px rgb(0 0 0 / 0.24),
+    0 0 0 1px color-mix(in srgb, var(--primary) 30%, var(--sidebar-border, var(--border)));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+[data-bot-reorder-item][data-bot-reorder-state="dragging"] * {
+  cursor: grabbing !important;
+}
+
+[data-bot-reorder-item][data-bot-reorder-state="settling"] {
+  position: relative;
+  z-index: 20;
+  border-radius: var(--control-radius, 0.75rem);
+  box-shadow: 0 2px 8px -2px rgb(0 0 0 / 0.08);
+  transition:
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+[data-bot-reorder-item][data-bot-reorder-state="sibling"] {
+  pointer-events: none;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-bot-reorder-item][data-bot-reorder-state="pressing"] {
+    transform: none;
+    transition: none;
+  }
+
+  [data-bot-reorder-item][data-bot-reorder-state="dragging"],
+  [data-bot-reorder-item][data-bot-reorder-state="settling"],
+  [data-bot-reorder-item][data-bot-reorder-state="sibling"] {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   Raycast-Inspired Empty New-Chat Stage, Context Pills & Project Picker
+   - Generous vertical breathing room on empty new-chat canvas
+   - Unified pill geometry & 13px/450 sans voice across machine & project pills
+   - Hover-revealed circular clear button on selected project pill
+   - Cohesive frosted project picker with outline FolderIcon + bottom search bar
+   ========================================================================== */
+
+[data-chat-composer-stack="true"][data-draft-hero="true"] [data-chat-composer-body="true"] {
+  padding-top: 18px;
+  padding-bottom: 14px;
+  padding-inline: 18px;
+}
+
+[data-chat-composer-stack="true"][data-draft-hero="true"] [data-chat-composer-footer="true"] {
+  padding-inline: 12px;
+  padding-top: 4px;
+  padding-bottom: 12px;
+}
+
+[data-chat-composer-stack="true"][data-draft-hero="true"] [data-slot="composer-context-strip"] {
+  padding-top: 12px;
+  padding-inline: 4px;
+  gap: 6px;
+}
+
+/* Unified Raycast pill controls across machine ("Run on") and project selectors. */
+[data-slot="composer-context-strip"] [data-composer-context-control] {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 450;
+  height: 28px;
+  padding-inline: 10px;
+  gap: 6px;
+  border-radius: 9999px;
+  color: color-mix(in srgb, var(--foreground) 72%, transparent);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+[data-slot="composer-context-strip"] [data-composer-context-control]:hover,
+[data-slot="composer-context-strip"] [data-composer-context-control][data-popup-open] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+html.dark [data-slot="composer-context-strip"] [data-composer-context-control]:hover,
+html.dark [data-slot="composer-context-strip"] [data-composer-context-control][data-popup-open] {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+
+/* Project pill wrapper owns the hover capsule & hosts the hover-reveal circular clear button. */
+[data-draft-project-chip] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: 9999px;
+  transition: background-color 150ms ease;
+}
+
+[data-draft-project-chip]:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+[data-draft-project-chip][data-open="true"] {
+  background: color-mix(in srgb, var(--foreground) 8.5%, transparent);
+}
+
+html.dark [data-draft-project-chip]:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+
+html.dark [data-draft-project-chip][data-open="true"] {
+  background: color-mix(in srgb, var(--foreground) 11%, transparent);
+}
+
+[data-draft-project-chip] [data-draft-project-trigger] {
+  background: transparent !important;
+}
+
+[data-draft-project-chip]:is(:hover, :focus-within, [data-open="true"])
+  [data-draft-project-trigger] {
+  color: var(--foreground);
+}
+
+[data-draft-project-chip] [data-draft-project-icon] {
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+[data-draft-project-chip][data-clearable="true"]:not([data-open="true"]):is(:hover, :focus-within)
+  [data-draft-project-icon] {
+  opacity: 0;
+  transform: scale(0.84);
+}
+
+[data-draft-project-clear] {
+  position: absolute;
+  inset-inline-start: 10px;
+  top: 50%;
+  transform: translateY(-50%) scale(0.84);
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--foreground) 46%, transparent);
+  color: var(--background);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease,
+    background-color 140ms ease;
+}
+
+[data-draft-project-chip][data-clearable="true"]:not([data-open="true"]):is(:hover, :focus-within)
+  [data-draft-project-clear] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+
+[data-draft-project-clear]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--foreground) 76%, transparent);
+}
+
+/* Raycast-style cohesive project picker dropdown (unified 13px/450 voice + hairline + bottom search). */
+span:has(> [data-draft-project-popup]) {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+  box-shadow:
+    0 14px 36px -14px rgb(0 0 0 / 22%),
+    0 2px 8px -2px rgb(0 0 0 / 8%);
+}
+
+html.dark span:has(> [data-draft-project-popup]) {
+  border-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+  box-shadow:
+    0 18px 44px -16px rgb(0 0 0 / 72%),
+    0 2px 10px -2px rgb(0 0 0 / 35%);
+}
+
+[data-draft-project-popup] {
+  font-family: var(--font-sans);
+}
+
+[data-draft-project-popup] [data-slot="combobox-item"] {
+  min-height: 34px;
+  border-radius: 8px;
+  padding-inline: 10px;
+  padding-block: 6px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 450;
+}
+
+[data-draft-project-popup] [data-slot="combobox-item-content"] {
+  gap: 10px;
+}
+
+[data-draft-project-popup] [data-slot="combobox-item-content"] > span {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 450;
+}
+
+[data-draft-project-popup] [data-slot="combobox-item-content"] > svg {
+  color: color-mix(in srgb, var(--foreground) 70%, transparent);
+}
+
+[data-draft-project-popup] [data-draft-project-divider] {
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+[data-draft-project-popup] [data-draft-project-search] {
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+  padding: 9px 14px;
+}
+
+[data-draft-project-popup] [data-draft-project-search] input {
+  height: 22px;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+[data-draft-project-popup] [data-draft-project-search] input::placeholder {
+  color: color-mix(in srgb, var(--foreground) 42%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-draft-project-chip],
+  [data-draft-project-chip] [data-draft-project-icon],
+  [data-draft-project-clear] {
+    transition: none;
+  }
 }

@@ -19,6 +19,7 @@ export interface BotRoomCreateStudioProps {
     readonly description: string;
     readonly memberBotIds: ReadonlyArray<TaskAgentId>;
     readonly moderatorWrapUp: boolean;
+    readonly leadFirst: boolean;
   }) => Promise<void>;
 }
 
@@ -39,6 +40,7 @@ export function BotRoomCreateStudio({
   const [description, setDescription] = useState("");
   const [pickedBotIds, setPickedBotIds] = useState<TaskAgentId[]>([]);
   const [moderatorWrapUp, setModeratorWrapUp] = useState(false);
+  const [leadFirst, setLeadFirst] = useState(true);
 
   const toggleBot = (botId: TaskAgentId) => {
     setPickedBotIds((prev) =>
@@ -244,27 +246,54 @@ export function BotRoomCreateStudio({
           )}
         </div>
 
-        {/* Moderator Wrap-Up Option (Zero USD budget clutter!) */}
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border/65 bg-card/65 px-3.5 py-3">
-          <input
-            type="checkbox"
-            checked={moderatorWrapUp}
-            onChange={(e) => setModeratorWrapUp(e.target.checked)}
-            className="mt-0.5"
-          />
-          <span className="space-y-0.5">
-            <span className="block font-medium text-foreground">
-              {zhEn(isZh, "开启主持人收尾总结", "Enable Moderator wrap-up")}
+        {/* Routing & Wrap-Up Options */}
+        <div className="space-y-2">
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border/65 bg-card/65 px-3.5 py-3">
+            <input
+              type="checkbox"
+              data-testid="bot-room-create-lead-first"
+              checked={leadFirst}
+              onChange={(e) => setLeadFirst(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="space-y-0.5">
+              <span className="block font-medium text-foreground">
+                {zhEn(
+                  isZh,
+                  "主持人单线统筹（推荐 · 省额度防刷屏）",
+                  "Lead-first routing (Recommended · saves tokens)",
+                )}
+              </span>
+              <span className="block text-[11px] text-muted-foreground">
+                {zhEn(
+                  isZh,
+                  "未点名时默认只由主持人先接单拆解并按需 @ 专才，避免全员并发重复作答；随时可输入 @all 广播全员。",
+                  "Messages without @mentions route to the Lead Bot first so teammates aren't woken unnecessarily; type @all anytime to broadcast.",
+                )}
+              </span>
             </span>
-            <span className="block text-[11px] text-muted-foreground">
-              {zhEn(
-                isZh,
-                "当至少 2 位 Bot 发言完毕后，由第一位选中的主持人自动提炼共识与下一步行动。",
-                "After 2+ Bots speak, the Lead Bot automatically synthesizes agreements and next steps.",
-              )}
+          </label>
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border/65 bg-card/65 px-3.5 py-3">
+            <input
+              type="checkbox"
+              checked={moderatorWrapUp}
+              onChange={(e) => setModeratorWrapUp(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="space-y-0.5">
+              <span className="block font-medium text-foreground">
+                {zhEn(isZh, "开启主持人收尾总结", "Enable Moderator wrap-up")}
+              </span>
+              <span className="block text-[11px] text-muted-foreground">
+                {zhEn(
+                  isZh,
+                  "当至少 2 位 Bot 发言完毕后，由第一位选中的主持人自动提炼共识与下一步行动。",
+                  "After 2+ Bots speak, the Lead Bot automatically synthesizes agreements and next steps.",
+                )}
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+        </div>
 
         {/* Actions */}
         <div className="flex items-center justify-end gap-2 pt-2">
@@ -281,6 +310,7 @@ export function BotRoomCreateStudio({
                 description: description.trim(),
                 memberBotIds: pickedBotIds,
                 moderatorWrapUp,
+                leadFirst: pickedBotIds.length >= 2 && leadFirst,
               })
             }
           >

@@ -9,6 +9,7 @@ import {
   FolderLockIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  LaptopIcon,
   MessageSquareIcon,
   PinIcon,
   PinOffIcon,
@@ -43,9 +44,11 @@ import {
   waitForThreadShell,
 } from "../../../../apps/web/src/state/entities.ts";
 import {
+  useConnectedEnvironmentIds,
   useEnvironmentProviders,
   usePrimaryEnvironmentId,
 } from "../../../../apps/web/src/state/environments.ts";
+import { useComputerNames } from "../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { usePrimarySettings } from "../../../../apps/web/src/hooks/useSettings.ts";
 import {
   deriveProviderInstanceEntries,
@@ -117,10 +120,14 @@ import { useAutosave } from "./botAutosave.ts";
 import {
   BOT_BLUEPRINT_CATEGORIES,
   BOT_BLUEPRINTS,
+  buildConversationalCharterInstructions,
+  composeThreePartCharter,
+  parseThreePartCharter,
   resolveDefaultBlankBotProjectId,
   resolveDefaultProjectIdForBlueprint,
   type BotBlueprint,
   type BotBlueprintCategory,
+  type BotCharterDraft,
 } from "./botBlueprints.ts";
 import { botsChanged, errorCode, errorReason, errorText, useBots } from "./botData.tsx";
 import { BotMountedFolders } from "./BotMountedFolders.tsx";
@@ -210,7 +217,7 @@ function BotRouteContent({
   if (threadId && !loaded) return null;
   return (
     <BotStudioForm
-      key={threadId ?? "new"}
+      key={`${environmentId}:${threadId ?? "new"}`}
       environmentId={environmentId}
       {...(threadId ? { threadId: ThreadId.make(threadId) } : {})}
       onBack={back}
@@ -232,6 +239,20 @@ function BotStudioForm({
   const gt = useGT();
   const m = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const computerNames = useComputerNames();
+  const availableEnvironments = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...(primaryEnvironmentId ? [primaryEnvironmentId] : []),
+          ...connectedEnvironmentIds,
+          environmentId,
+        ]),
+      ] as ReadonlyArray<EnvironmentId>,
+    [connectedEnvironmentIds, environmentId, primaryEnvironmentId],
+  );
+  const currentComputerName = computerNames.get(environmentId) ?? null;
   const configs = useServerConfigs();
   const projectClaims = useSidebarProjectClaims();
   const scratchWorkspaceRoot = configs.get(environmentId)?.scratchWorkspaceRoot;
@@ -315,6 +336,12 @@ function BotStudioForm({
     bot?.agent.config.instructions ??
       "帮助我推进日常核心工作，主动沉淀关键规则与背景信息，汇报先给结论再列细节与待确认项。",
   );
+  const [soulEditorMode, setSoulEditorMode] = useState<"freeform" | "charter">("freeform");
+  const [quickGoal, setQuickGoal] = useState("");
+  const charterParts = useMemo(() => parseThreePartCharter(instructions), [instructions]);
+  const updateCharterPart = (key: keyof BotCharterDraft, value: string) => {
+    setInstructions(composeThreePartCharter({ ...charterParts, [key]: value }));
+  };
   const [explicitProjectId, setExplicitProjectId] = useState<ProjectId | null>(
     bot?.projectId ?? source?.projectId ?? null,
   );
@@ -521,6 +548,34 @@ function BotStudioForm({
   const create = () => {
     if (!draft) return;
     saveAndOpen(draft);
+  };
+
+  const createWithCharterInterview = () => {
+    const trimmedGoal = quickGoal.trim();
+    if (!editable || !trimmedGoal || selection === undefined || projectId === null) return;
+    const derivedName =
+      name.trim() ||
+      trimmedGoal
+        .replace(/^(?:帮我|请帮我|我想做一个|创建一个|新建一个|做一个|负责)\s*/u, "")
+        .split(/[，。,.!！?？\n]/u)[0]
+        ?.trim()
+        .slice(0, 14) ||
+      gt`New Bot`;
+    saveAndOpen({
+      id,
+      projectId,
+      allowedProjectIds: [projectId],
+      name: derivedName,
+      memoryMode: "evie",
+      appearance,
+      config: {
+        role: role.trim() || trimmedGoal.slice(0, 40),
+        instructions: buildConversationalCharterInstructions(trimmedGoal, derivedName),
+        modelSelection: selection,
+        runtimeMode,
+        delegateCompletionPolicy,
+      },
+    });
   };
 
   const registerCreatedWorkspace = (result: {
@@ -738,7 +793,15 @@ function BotStudioForm({
 
   return (
     <WorkspaceViewLayout
-      title={bot ? bot.agent.name : threadId ? gt`Turn into bot` : gt`New bot`}
+      title={
+        bot
+          ? bot.agent.name
+          : threadId
+            ? gt`Turn into bot`
+            : availableEnvironments.length > 1 && currentComputerName
+              ? gt`New bot · ${{ computer: currentComputerName }}`
+              : gt`New bot`
+      }
       onNavigateBack={onBack}
       navigateOnEscape={false}
       inset={false}
@@ -775,6 +838,56 @@ function BotStudioForm({
       <div className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-5 pt-4 pb-16 sm:px-8">
         <BotError error={error} />
 
+        {/* Target Computer Picker (Creation Mode when multiple computers are connected) */}
+        {!bot && !threadId && availableEnvironments.length > 1 ? (
+          <section
+            data-testid="bot-studio-target-computer"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-border/65 bg-card/55 px-4 py-2.5"
+          >
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <LaptopIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <span>{gt`Create on computer`}</span>
+            </span>
+            <div
+              role="radiogroup"
+              aria-label={gt`Target computer`}
+              className="inline-flex flex-wrap items-center gap-1 rounded-full bg-muted/70 p-0.5 text-xs"
+            >
+              {availableEnvironments.map((envId) => {
+                const selected = envId === environmentId;
+                const label = computerNames.get(envId) ?? String(envId);
+                return (
+                  <button
+                    key={envId}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`bot-studio-target-env-${envId}`}
+                    onClick={() => {
+                      if (!selected) {
+                        void navigate({
+                          to: "/bots",
+                          search: { environment: envId },
+                          replace: true,
+                        } as never);
+                      }
+                    }}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-all duration-150",
+                      selected
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {selected ? <CheckIcon aria-hidden className="size-3 text-primary" /> : null}
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
         {bot && restoreNotices.length > 0 ? (
           <div className="flex flex-col gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
             {restoreNotices.map((notice) => (
@@ -799,24 +912,76 @@ function BotStudioForm({
           </div>
         ) : null}
 
-        {/* Grok-Bot-Style Marketplace (Creation Mode Only) */}
+        {/* Grok-Bot-Style Marketplace + 1-Sentence Conversational Charter Studio (Creation Mode Only) */}
         {!bot && !threadId ? (
-          <BotMarketplaceSection
-            activeBlueprintId={activeBlueprintId}
-            category={marketCategory}
-            query={marketQuery}
-            expanded={marketExpanded}
-            editable={editable}
-            canQuickCreate={editable && selection !== undefined && projectId !== null}
-            onCategoryChange={(next) => {
-              setMarketCategory(next);
-              if (next !== "all") setMarketExpanded(true);
-            }}
-            onQueryChange={setMarketQuery}
-            onToggleExpanded={() => setMarketExpanded((prev) => !prev)}
-            onSelect={(blueprint) => applyBlueprint(blueprint, true)}
-            onQuickCreate={createFromBlueprint}
-          />
+          <>
+            <section
+              data-testid="bot-quick-interview-card"
+              className="flex flex-col gap-2.5 rounded-2xl border border-primary/25 bg-primary/[0.04] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <SparklesIcon aria-hidden className="size-3.5 text-primary" />
+                  <span>{gt`1-sentence create & interview`}</span>
+                </div>
+                <span className="text-[11px] text-muted-foreground">
+                  {gt`Bot asks 2-3 quick questions in chat to lock its 3-part Charter`}
+                </span>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  value={quickGoal}
+                  disabled={!editable || busy}
+                  data-testid="bot-quick-interview-input"
+                  aria-label={gt`Describe what this bot should own`}
+                  placeholder={gt`e.g. Track competitor updates every Monday morning and send a cited brief...`}
+                  onChange={(event) => setQuickGoal(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.nativeEvent.isComposing &&
+                      quickGoal.trim().length > 0
+                    ) {
+                      event.preventDefault();
+                      createWithCharterInterview();
+                    }
+                  }}
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-border/70 bg-background px-3 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary/50"
+                />
+                <Button
+                  size="sm"
+                  data-testid="bot-quick-interview-submit"
+                  disabled={
+                    !editable ||
+                    busy ||
+                    quickGoal.trim().length === 0 ||
+                    selection === undefined ||
+                    projectId === null
+                  }
+                  onClick={createWithCharterInterview}
+                >
+                  <MessageSquareIcon className="size-3.5" />
+                  {gt`Create & interview`}
+                </Button>
+              </div>
+            </section>
+            <BotMarketplaceSection
+              activeBlueprintId={activeBlueprintId}
+              category={marketCategory}
+              query={marketQuery}
+              expanded={marketExpanded}
+              editable={editable}
+              canQuickCreate={editable && selection !== undefined && projectId !== null}
+              onCategoryChange={(next) => {
+                setMarketCategory(next);
+                if (next !== "all") setMarketExpanded(true);
+              }}
+              onQueryChange={setMarketQuery}
+              onToggleExpanded={() => setMarketExpanded((prev) => !prev)}
+              onSelect={(blueprint) => applyBlueprint(blueprint, true)}
+              onQuickCreate={createFromBlueprint}
+            />
+          </>
         ) : null}
 
         {/* Open Centered Hero Stage: Live Interactive Avatar + Inline Editable Title */}
@@ -1063,33 +1228,128 @@ function BotStudioForm({
           })()}
         </section>
 
-        {/* Editorial SOUL Writing Surface */}
+        {/* Editorial SOUL Writing Surface (Freeform or 3-Part Charter) */}
         <section className="flex flex-col rounded-2xl border border-border/60 bg-card/45 transition-colors focus-within:border-foreground/25 focus-within:bg-card/75">
-          <div className="flex items-center justify-between px-4 pt-3.5 pb-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5 pb-1.5">
             <label
               htmlFor="bot-studio-soul-input"
               className="text-xs font-medium text-foreground/85"
             >
               {gt`Soul instructions`}
             </label>
-            <span className="text-[11px] text-muted-foreground">
-              {gt`Responsibilities, tone & standing rules`}
-            </span>
+            <div
+              role="radiogroup"
+              aria-label={gt`Instruction editor mode`}
+              className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={soulEditorMode === "charter"}
+                data-testid="bot-soul-mode-charter"
+                onClick={() => setSoulEditorMode("charter")}
+                className={cn(
+                  "cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
+                  soulEditorMode === "charter"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {gt`3-Part Charter`}
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={soulEditorMode === "freeform"}
+                data-testid="bot-soul-mode-freeform"
+                onClick={() => setSoulEditorMode("freeform")}
+                className={cn(
+                  "cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
+                  soulEditorMode === "freeform"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {gt`Freeform`}
+              </button>
+            </div>
           </div>
-          <div className="px-4 pb-3.5 text-sm text-foreground [&_textarea]:max-h-96 [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:leading-relaxed">
-            <Textarea
-              id="bot-studio-soul-input"
-              unstyled
-              className="block w-full"
-              aria-label={gt`Instructions`}
-              placeholder={gt`Tell this bot what it owns, how it thinks, and how to report back...`}
-              value={instructions}
-              disabled={!editable}
-              aria-invalid={instructions.trim() === ""}
-              onChange={(event) => setInstructions(event.target.value)}
-              onBlur={saveNow}
-            />
-          </div>
+
+          {soulEditorMode === "charter" ? (
+            <div
+              data-testid="bot-charter-editor"
+              className="flex flex-col gap-3 px-4 pt-1 pb-4 text-xs"
+            >
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-foreground/85">{gt`Core mission`}</span>
+                <Textarea
+                  rows={2}
+                  value={charterParts.mission}
+                  disabled={!editable}
+                  placeholder={gt`What single clear role does this bot own?`}
+                  onChange={(event) => updateCharterPart("mission", event.target.value)}
+                  onBlur={saveNow}
+                  className="min-h-14 text-xs leading-relaxed"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                  {gt`1. Autonomous reversible zone (run without asking)`}
+                </span>
+                <Textarea
+                  rows={2}
+                  value={charterParts.autonomousZone}
+                  disabled={!editable}
+                  onChange={(event) => updateCharterPart("autonomousZone", event.target.value)}
+                  onBlur={saveNow}
+                  className="min-h-14 text-xs leading-relaxed"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-sky-700 dark:text-sky-300">
+                  {gt`2. Deliverable standard & evidence receipt`}
+                </span>
+                <Textarea
+                  rows={2}
+                  value={charterParts.deliverableStandards}
+                  disabled={!editable}
+                  onChange={(event) =>
+                    updateCharterPart("deliverableStandards", event.target.value)
+                  }
+                  onBlur={saveNow}
+                  className="min-h-14 text-xs leading-relaxed"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-amber-700 dark:text-amber-300">
+                  {gt`3. Irreversible stop boundaries (confirm first)`}
+                </span>
+                <Textarea
+                  rows={2}
+                  value={charterParts.stopBoundaries}
+                  disabled={!editable}
+                  onChange={(event) => updateCharterPart("stopBoundaries", event.target.value)}
+                  onBlur={saveNow}
+                  className="min-h-14 text-xs leading-relaxed"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="px-4 pb-3.5 text-sm text-foreground [&_textarea]:max-h-96 [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:leading-relaxed">
+              <Textarea
+                id="bot-studio-soul-input"
+                unstyled
+                className="block w-full"
+                aria-label={gt`Instructions`}
+                placeholder={gt`Tell this bot what it owns, how it thinks, and how to report back...`}
+                value={instructions}
+                disabled={!editable}
+                aria-invalid={instructions.trim() === ""}
+                onChange={(event) => setInstructions(event.target.value)}
+                onBlur={saveNow}
+              />
+            </div>
+          )}
         </section>
 
         {/* Unified Horizontal Capability & Workspace Bar + Mounted Folders */}

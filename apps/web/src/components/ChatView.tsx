@@ -4491,6 +4491,7 @@ export default function ChatView(props: ChatViewProps) {
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div
                   data-chat-composer-stack="true"
+                  data-draft-hero={isDraftHeroState ? "true" : undefined}
                   data-weft-thread-key={activeThreadKey}
                   data-weft-context-percent={
                     activeContextWindow?.usedPercentage != null
@@ -4502,7 +4503,7 @@ export default function ChatView(props: ChatViewProps) {
                   {isDraftHeroState ? (
                     <div
                       // The dictation level pill floats in the same spot, so the headline steps up for it.
-                      className="pb-5.5 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-stack:pb-14"
+                      className="pb-9 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-stack:pb-14"
                       style={
                         forceExpandedMobileComposer
                           ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }

@@ -19,7 +19,7 @@ import {
 } from "./composerAtmosphereConfig";
 
 const UNIFIED_PREVIEW_FONT =
-  '"Inter Variable", "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Inter Variable", "Segoe UI", system-ui, sans-serif';
 
 export function EvieReadingFontRow() {
   const gt = useGT();

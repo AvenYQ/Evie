@@ -1,4 +1,4 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Bot, BotRoomDetail, BotRoomMessage, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import {
   ArrowUpRightIcon,
@@ -11,6 +11,7 @@ import {
   MessageSquareIcon,
   PauseIcon,
   PinIcon,
+  PinOffIcon,
   PlayIcon,
   PlusIcon,
   Trash2Icon,
@@ -24,9 +25,16 @@ import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../../apps/web/src/components/ui/input.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
+import {
+  botRoomOrderKey,
+  togglePinBot,
+  updateBotOrganization,
+  useBotOrganization,
+} from "../botOrganization.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 
 export interface BotRoomRosterPanelProps {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly detail: BotRoomDetail;
   readonly allBots: ReadonlyArray<Bot>;
   readonly botById: ReadonlyMap<string, Bot>;
@@ -45,6 +53,7 @@ export interface BotRoomRosterPanelProps {
     readonly leadBotId?: TaskAgentId | null;
     readonly moderatorWrapUp?: boolean;
     readonly autoContinue?: boolean;
+    readonly leadFirst?: boolean;
   }) => Promise<void>;
   readonly onInspectWorkCard?: ((msg: BotRoomMessage) => void) | undefined;
   readonly onAddMember: (botId: TaskAgentId) => Promise<void>;
@@ -61,6 +70,7 @@ export interface BotRoomRosterPanelProps {
  * edit room goal, inspect pinned decisions, pause/resume, or archive safely.
  */
 export function BotRoomRosterPanel({
+  environmentId,
   detail,
   allBots,
   botById,
@@ -79,7 +89,10 @@ export function BotRoomRosterPanel({
   onArchiveRoom,
 }: BotRoomRosterPanelProps) {
   const isZh = useIsZhLocale();
+  const organization = useBotOrganization();
   const { room, messages, decisions } = detail;
+  const roomPinKey = environmentId ? botRoomOrderKey(environmentId, room.id) : null;
+  const isRoomPinned = roomPinKey !== null && organization.pinnedKeys.includes(roomPinKey);
   const roomWorkCards = messages.filter((msg) => msg.kind === "work_card").toReversed();
 
   const [titleDraft, setTitleDraft] = useState<string>(room.title);
@@ -237,6 +250,17 @@ export function BotRoomRosterPanel({
               type="checkbox"
               checked={room.moderatorWrapUp}
               onChange={(e) => void onUpdateRoom({ moderatorWrapUp: e.target.checked })}
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
+            <span className="text-[11.5px] text-foreground/90">
+              {zhEn(isZh, "主持人单线统筹（省额度）", "Lead-first routing (saves tokens)")}
+            </span>
+            <input
+              type="checkbox"
+              data-testid="bot-room-roster-lead-first"
+              checked={room.leadFirst === true}
+              onChange={(e) => void onUpdateRoom({ leadFirst: e.target.checked })}
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
@@ -558,6 +582,27 @@ export function BotRoomRosterPanel({
 
         {/* Room Controls */}
         <section className="space-y-2 border-t border-border/55 pt-4">
+          {roomPinKey !== null ? (
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="bot-room-roster-pin-toggle"
+              className="w-full justify-center"
+              onClick={() => updateBotOrganization((current) => togglePinBot(current, roomPinKey))}
+            >
+              {isRoomPinned ? (
+                <>
+                  <PinOffIcon className="mr-1.5 size-3" aria-hidden />
+                  {zhEn(isZh, "取消置顶群聊", "Unpin Room")}
+                </>
+              ) : (
+                <>
+                  <PinIcon className="mr-1.5 size-3" aria-hidden />
+                  {zhEn(isZh, "置顶群聊到侧边栏顶部", "Pin Room to Top")}
+                </>
+              )}
+            </Button>
+          ) : null}
           <Button
             size="xs"
             variant="outline"

@@ -104,6 +104,7 @@ import {
   EvieTranslatedInlineLabel,
   EvieTranslatedThinkingEntry,
 } from "../../weft/EvieTranslatedContent";
+import { EvieRoutineToolCard, isEvieRoutineToolEntry } from "../../weft/EvieRoutineToolCard";
 
 const NO_TARGET = Atom.make(null);
 
@@ -362,6 +363,9 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const item = props.workEntry.projectedItem?.item;
   if (item?.type === "notification" && hasProductNotificationCard(item.source.kind)) {
     return <ProductNotificationCard item={item} createdAt={props.workEntry.createdAt} />;
+  }
+  if (isEvieRoutineToolEntry(props.workEntry)) {
+    return <EvieRoutineToolCard workEntry={props.workEntry} />;
   }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;

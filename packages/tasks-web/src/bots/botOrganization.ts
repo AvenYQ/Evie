@@ -129,6 +129,10 @@ export function resetBotOrganizationCacheForTests(): void {
   organizationStore.resetForTests();
 }
 
+export function botRoomOrderKey(environmentId: string, roomId: string): string {
+  return `room:${environmentId}\t${roomId}`;
+}
+
 export function togglePinBot(state: BotOrganizationState, botKey: string): BotOrganizationState {
   const isPinned = state.pinnedKeys.includes(botKey);
   return {
@@ -137,6 +141,125 @@ export function togglePinBot(state: BotOrganizationState, botKey: string): BotOr
       ? state.pinnedKeys.filter((key) => key !== botKey)
       : [...state.pinnedKeys, botKey],
   };
+}
+
+export function partitionRooms<T>(
+  rooms: ReadonlyArray<T>,
+  keyOf: (room: T) => string,
+  state: BotOrganizationState,
+): {
+  readonly pinned: ReadonlyArray<T>;
+  readonly unpinned: ReadonlyArray<T>;
+} {
+  const byKey = new Map<string, T>();
+  for (const room of rooms) byKey.set(keyOf(room), room);
+  const pinnedSet = new Set<string>();
+  const pinned: T[] = [];
+  for (const key of state.pinnedKeys) {
+    const room = byKey.get(key);
+    if (room !== undefined) {
+      pinned.push(room);
+      pinnedSet.add(key);
+    }
+  }
+  const unpinned = rooms.filter((room) => !pinnedSet.has(keyOf(room)));
+  return { pinned, unpinned };
+}
+
+export type PinnedStageEntry<TBot, TRoom> =
+  | { readonly kind: "bot"; readonly key: string; readonly item: TBot }
+  | { readonly kind: "room"; readonly key: string; readonly item: TRoom };
+
+/** Merges pinned Bots and pinned Bot Rooms in the user's exact `pinnedKeys` order. */
+export function mergePinnedStageEntries<TBot, TRoom>(
+  pinnedBots: ReadonlyArray<TBot>,
+  pinnedRooms: ReadonlyArray<TRoom>,
+  botKeyOf: (bot: TBot) => string,
+  roomKeyOf: (room: TRoom) => string,
+  state: BotOrganizationState,
+): ReadonlyArray<PinnedStageEntry<TBot, TRoom>> {
+  const botsByKey = new Map(pinnedBots.map((item) => [botKeyOf(item), item]));
+  const roomsByKey = new Map(pinnedRooms.map((item) => [roomKeyOf(item), item]));
+  const out: Array<PinnedStageEntry<TBot, TRoom>> = [];
+  const emitted = new Set<string>();
+  for (const key of state.pinnedKeys) {
+    const bot = botsByKey.get(key);
+    if (bot !== undefined) {
+      out.push({ kind: "bot", key, item: bot });
+      emitted.add(key);
+      continue;
+    }
+    const room = roomsByKey.get(key);
+    if (room !== undefined) {
+      out.push({ kind: "room", key, item: room });
+      emitted.add(key);
+    }
+  }
+  for (const [key, item] of botsByKey) {
+    if (!emitted.has(key)) out.push({ kind: "bot", key, item });
+  }
+  for (const [key, item] of roomsByKey) {
+    if (!emitted.has(key)) out.push({ kind: "room", key, item });
+  }
+  return out;
+}
+
+export function reorderOrderedKeys(
+  order: ReadonlyArray<string>,
+  allKeys: ReadonlyArray<string>,
+  activeKey: string,
+  overKey: string,
+): ReadonlyArray<string> {
+  if (activeKey === overKey) return order;
+  const known = new Set(allKeys);
+  const current = [
+    ...order.filter((key) => known.has(key)),
+    ...allKeys.filter((key) => !order.includes(key)),
+  ];
+  const from = current.indexOf(activeKey);
+  const to = current.indexOf(overKey);
+  if (from < 0 || to < 0 || from === to) return order;
+  const next = [...current];
+  next.splice(from, 1);
+  next.splice(to, 0, activeKey);
+  return next;
+}
+
+export function reorderPinnedBots(
+  state: BotOrganizationState,
+  activeKey: string,
+  overKey: string,
+): BotOrganizationState {
+  if (activeKey === overKey) return state;
+  const from = state.pinnedKeys.indexOf(activeKey);
+  const to = state.pinnedKeys.indexOf(overKey);
+  if (from < 0 || to < 0 || from === to) return state;
+  const nextPinned = [...state.pinnedKeys];
+  nextPinned.splice(from, 1);
+  nextPinned.splice(to, 0, activeKey);
+  return { ...state, pinnedKeys: nextPinned };
+}
+
+export function reorderBotInGroup(
+  state: BotOrganizationState,
+  groupId: string,
+  activeKey: string,
+  overKey: string,
+): BotOrganizationState {
+  if (activeKey === overKey) return state;
+  let changed = false;
+  const nextGroups = state.groups.map((group) => {
+    if (group.id !== groupId) return group;
+    const from = group.botKeys.indexOf(activeKey);
+    const to = group.botKeys.indexOf(overKey);
+    if (from < 0 || to < 0 || from === to) return group;
+    const nextKeys = [...group.botKeys];
+    nextKeys.splice(from, 1);
+    nextKeys.splice(to, 0, activeKey);
+    changed = true;
+    return { ...group, botKeys: nextKeys };
+  });
+  return changed ? { ...state, groups: nextGroups } : state;
 }
 
 export function createBotGroup(

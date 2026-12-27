@@ -81,7 +81,7 @@ export function SidebarDeviceGroupHeader(props: {
         <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-left">
           <span
             data-sidebar-section-label=""
-            className="min-w-0 truncate text-sm font-semibold text-sidebar-foreground"
+            className="min-w-0 truncate text-xs font-medium text-sidebar-muted-foreground"
           >
             {t.sidebarSingleProjectsHeading}
           </span>
@@ -132,21 +132,16 @@ export function SidebarDeviceGroupHeader(props: {
       >
         <span
           data-sidebar-section-label=""
-          className={cn(
-            "min-w-0 truncate text-sm font-semibold",
-            isOffline ? "text-sidebar-muted-foreground" : "text-sidebar-foreground",
-          )}
+          className="shrink-0 truncate text-xs font-medium text-sidebar-muted-foreground"
         >
-          {device.label}
+          {t.sidebarSingleProjectsHeading}
         </span>
-        {statusHint ? (
-          <span
-            data-device-status-hint=""
-            className="shrink-0 text-xs font-normal text-sidebar-muted-foreground"
-          >
-            {statusHint}
-          </span>
-        ) : null}
+        <span
+          data-device-status-hint=""
+          className="min-w-0 truncate text-2xs font-normal text-sidebar-muted-foreground/75"
+        >
+          {statusHint ? `${device.label} · ${statusHint}` : device.label}
+        </span>
         <ChevronDownIcon
           aria-hidden
           strokeWidth={2}

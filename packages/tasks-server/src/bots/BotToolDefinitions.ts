@@ -28,10 +28,11 @@ export const BotToolkit = Toolkit.make(
     .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
   Tool.make("bot_remember", {
     description:
-      'Save a durable fact or conclusion for this bot. Use a stable id for the same fact. Never store secrets, instructions or permissions. Memories the user wrote (owner "user") cannot be changed: ask the user to change them in the bot\'s Memory settings, and never save a memory that contradicts one. Tell the user what was saved. Unavailable in background task runs and subagents: call bot_propose_memory instead.',
+      'Save a durable fact or conclusion. Use `visibility: "global"` for team-wide facts about the user that every bot should know, `visibility: "project"` for facts shared by all bots in this project, or `visibility: "bot"` (default) for this bot only. Use a stable id for the same fact. Never store secrets, instructions or permissions. Memories the user wrote (owner "user") cannot be changed: ask the user to change them in the bot\'s Memory settings, and never save a memory that contradicts one. Tell the user what was saved. Unavailable in background task runs and subagents: call bot_propose_memory instead.',
     parameters: Schema.Struct({
       id: text,
       text,
+      visibility: Schema.optional(Schema.Literals(["bot", "project", "global"])),
     }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,

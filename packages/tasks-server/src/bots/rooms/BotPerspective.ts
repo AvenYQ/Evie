@@ -145,7 +145,10 @@ export function buildBotRoomSystemPrompt(input: {
     input.memories.length > 0
       ? [
           "<bot_memories>",
-          ...input.memories.map((m) => `- [${m.owner ?? "bot"}] (${m.id}): ${m.text}`),
+          ...input.memories.map(
+            (m) =>
+              `- [${m.owner ?? "bot"}${m.scope === "global" ? "/global" : m.scope === "project" ? "/project" : ""}] (${m.id}): ${m.text}`,
+          ),
           "</bot_memories>",
         ].join("\n")
       : "";

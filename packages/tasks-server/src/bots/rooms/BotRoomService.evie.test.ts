@@ -26,6 +26,7 @@ import { findRepeatedPeerMessageId, roomRestates } from "./BotRoomRestatement.ts
 import {
   BotRoomService,
   BotRoomServiceLive,
+  buildCompactStageHandoffDigest,
   detectRoomAutonomousIntent,
 } from "./BotRoomService.ts";
 import { TaskAgentService, type RoomTaskObserver } from "../../agents/TaskAgentService.ts";
@@ -722,6 +723,109 @@ it.effect(
         // Must preserve full Markdown headings, newlines, lists, and image syntax without flattening or truncation.
         expect(reportMsg?.text).toContain("### 一、三页视觉打样核心变化\n\n- **P12 战略屋**");
         expect(reportMsg?.text).toContain("![三页对比图](/tmp/annual-plan-compare.png)");
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "enforces lead-first token-saving routing, single-owner serial auto-dispatch guard, and compact stage handoff digests",
+  () =>
+    Effect.gen(function* () {
+      const digest = buildCompactStageHandoffDigest(
+        "视觉打样",
+        [
+          "# 视觉打样完成",
+          "已完成 P12/P16/P18 三页重构并自检通过。",
+          "- 交互稿：[annual-plan-3page-demo.html](/Users/demo/annual-plan-3page-demo.html)",
+          "- 原图：`assets/v9.png`",
+        ].join("\n"),
+      );
+      expect(digest).toContain('Stage "视觉打样"');
+      expect(digest).toContain("/Users/demo/annual-plan-3page-demo.html");
+      expect(digest).toContain("assets/v9.png");
+      expect(digest.length).toBeLessThanOrEqual(520);
+
+      const projectId = ProjectId.make("proj-room-serial");
+      const lead = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
+      const writer = makeBot("panda", "材料主笔·小熊猫", "antigravity", projectId);
+      const reviewer = makeBot("penguin", "材料把关·小企鹅", "antigravity", projectId);
+      const spokenBy: string[] = [];
+
+      const { layer, assignedCalls } = makeRoomHarness({
+        bots: [lead, writer, reviewer],
+        speak: (input) => {
+          spokenBy.push(input.bot.agent.id);
+          if (input.bot.agent.id === lead.agent.id && spokenBy.length === 1) {
+            return Effect.succeed({
+              text: [
+                "我先安排两步串行推进。",
+                "```evie_proposal",
+                JSON.stringify({
+                  kind: "write",
+                  title: "第一棒：写初稿",
+                  task: "先由小熊猫完成初稿。",
+                  targetBotSlug: "panda",
+                }),
+                "```",
+                "```evie_proposal",
+                JSON.stringify({
+                  kind: "write",
+                  title: "第二棒：终审门禁",
+                  task: "等初稿完成后由小企鹅终审。",
+                  targetBotSlug: "penguin",
+                }),
+                "```",
+              ].join("\n"),
+              estimatedCostUsd: 0.002,
+            });
+          }
+          return Effect.succeed({ text: "收到，待命。", estimatedCostUsd: 0.001 });
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const rooms = yield* BotRoomService;
+        const created = yield* rooms.create({
+          title: "单线统筹群",
+          memberBotIds: [lead.agent.id, writer.agent.id, reviewer.agent.id],
+          leadBotId: lead.agent.id,
+          leadFirst: true,
+          autoContinue: true,
+        });
+        expect(created.room.leadFirst).toBe(true);
+
+        // Unmentioned message in leadFirst room wakes ONLY Lead in Round 1
+        yield* rooms.sendMessage({
+          roomId: created.room.id,
+          text: TrimmedNonEmptyString.make("把年度规划重做一版"),
+        });
+        yield* rooms.waitForIdle(created.room.id);
+
+        expect(spokenBy).toEqual([lead.agent.id]);
+        // Only ONE task auto-dispatched; the 2nd stayed pending due to single-owner serial guard
+        expect(assignedCalls).toHaveLength(1);
+        expect(assignedCalls[0]?.title).toBe("第一棒：写初稿");
+
+        const detail = yield* rooms.get({ roomId: created.room.id });
+        const pendingProposals = (detail?.messages ?? []).filter(
+          (m) => m.kind === "proposal" && m.proposal?.status === "pending",
+        );
+        expect(pendingProposals).toHaveLength(1);
+        expect(pendingProposals[0]?.proposal?.title).toBe("第二棒：终审门禁");
+        expect(pendingProposals[0]?.proposal?.readOnlyFallbackReason).toContain(
+          "Serial single-owner guard",
+        );
+
+        // Explicit @all still broadcasts to everyone even when leadFirst is enabled
+        spokenBy.length = 0;
+        yield* rooms.sendMessage({
+          roomId: created.room.id,
+          text: TrimmedNonEmptyString.make("@all 大家各自同步下状态"),
+        });
+        yield* rooms.waitForIdle(created.room.id);
+        expect(new Set(spokenBy)).toEqual(
+          new Set([lead.agent.id, writer.agent.id, reviewer.agent.id]),
+        );
       }).pipe(Effect.provide(layer));
     }),
 );

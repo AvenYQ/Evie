@@ -29,6 +29,7 @@ import { useQuietThreadShell } from "../../../../../apps/web/src/state/entities.
 import { useEnvironmentThread } from "../../../../../apps/web/src/state/threads.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { cleanTimelinePreviewText } from "../BotTimelineExchangeCard.tsx";
+import { DeliveryReceiptCard } from "../HonestReceiptBadge.tsx";
 import { formatDialogueTimestamp, shouldShowTimestampDivider } from "../botConversationMessages.ts";
 import { deriveBotSubagentLiveActivity } from "../botSubagentActivity.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
@@ -864,6 +865,9 @@ export function BotRoomMessageStream({
                           previewMarkdownFences
                           lineBreaks={shouldPreserveAssistantLineBreaks(msg.text)}
                         />
+                        {isTaskDelivery ? (
+                          <DeliveryReceiptCard markdown={msg.text} threadRef={msgThreadRef} />
+                        ) : null}
                       </div>
 
                       {/* Subtle hover action bar aligned to prose rail */}

@@ -525,6 +525,7 @@ Agent run identity:
 ${triggerSection(trigger)}
 Task system protocol:
 - Work only on the assigned task. The task above, its output and its recent events are current as of this run's start, so do not call task_get at the start. Call it only right before changing the task, when another run may have changed it since.
+- Delivery receipt ("show the tape"): ground every concrete metric or check in the source file or command you actually ran, cite deliverable file paths cleanly, and explicitly list any "Unverified / Assumptions" or "Skipped" items with reasons instead of smoothing them over.
 ${claimLine(task, runId)}
 ${
   agent.config.readOnly === true

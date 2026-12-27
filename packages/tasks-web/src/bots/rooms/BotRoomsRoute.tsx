@@ -478,6 +478,7 @@ export function BotRoomsWorkspace({
     readonly description: string;
     readonly memberBotIds: ReadonlyArray<TaskAgentId>;
     readonly moderatorWrapUp: boolean;
+    readonly leadFirst?: boolean | undefined;
   }) => {
     if (input.memberBotIds.length === 0 || creatingSubmit) return;
     setCreatingSubmit(true);
@@ -488,6 +489,7 @@ export function BotRoomsWorkspace({
         memberBotIds: [...input.memberBotIds],
         leadBotId: input.memberBotIds[0] ?? null,
         moderatorWrapUp: input.moderatorWrapUp,
+        ...(input.leadFirst !== undefined ? { leadFirst: input.leadFirst } : {}),
         budgetUsd: null,
       });
       upsertBotRoomInStore(primaryEnvId, created.room);
@@ -515,6 +517,7 @@ export function BotRoomsWorkspace({
       description: "",
       memberBotIds: picked,
       moderatorWrapUp: false,
+      leadFirst: picked.length >= 2,
     });
   };
 
@@ -573,6 +576,7 @@ export function BotRoomsWorkspace({
     readonly leadBotId?: TaskAgentId | null;
     readonly moderatorWrapUp?: boolean;
     readonly autoContinue?: boolean;
+    readonly leadFirst?: boolean;
   }) => {
     if (!detail) return;
     const updated = await rpc.update(primaryEnvId, {
@@ -582,6 +586,7 @@ export function BotRoomsWorkspace({
       ...(patch.leadBotId !== undefined ? { leadBotId: patch.leadBotId } : {}),
       ...(patch.moderatorWrapUp !== undefined ? { moderatorWrapUp: patch.moderatorWrapUp } : {}),
       ...(patch.autoContinue !== undefined ? { autoContinue: patch.autoContinue } : {}),
+      ...(patch.leadFirst !== undefined ? { leadFirst: patch.leadFirst } : {}),
     });
     syncRoomSummary(updated);
   };
@@ -974,12 +979,16 @@ export function BotRoomsWorkspace({
                   onToggleAutoContinue={() =>
                     void handleUpdateRoom({ autoContinue: detail.room.autoContinue !== true })
                   }
+                  onToggleLeadFirst={() =>
+                    void handleUpdateRoom({ leadFirst: detail.room.leadFirst !== true })
+                  }
                 />
               </div>
 
               {rosterOpen ? (
                 <BotRoomRosterPanel
                   key={detail.room.id}
+                  environmentId={primaryEnvId}
                   detail={detail}
                   allBots={bots}
                   botById={botById}
