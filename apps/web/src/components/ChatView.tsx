@@ -266,8 +266,9 @@ import {
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
 import {
-  openComposerWorkspaceControl,
+  openComposerDetailsControl,
   shouldShowComposerWorkspaceControls,
+  shouldShowEvieComposerContextStrip,
 } from "~/weft/composerContextStrip";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
@@ -423,8 +424,6 @@ import {
   offersWorkspaceModes,
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
-  shouldShowComposerContextStrip,
-  shouldShowEnvironmentIndicator,
 } from "./BranchToolbar.logic";
 import {
   getProviderStatusDismissalKey,
@@ -1525,14 +1524,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
   const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
-  const activeEnvironmentOption =
-    logicalProjectEnvironments.find(
-      (environment) => environment.environmentId === activeThread?.environmentId,
-    ) ?? null;
-  const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
-    activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
-  });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
   // Best effort: the thread already exists, so a failed link is only logged.
@@ -2758,22 +2749,28 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
-  const detailsWorkspaceVisible =
-    !embedded && !isBotChat && resolveThreadDetailsVisibility(settings).workspace;
+  const detailsVisibility = resolveThreadDetailsVisibility(settings);
+  const detailsEnvironmentVisible = !embedded && !isBotChat && detailsVisibility.environment;
+  const detailsWorkspaceVisible = !embedded && !isBotChat && detailsVisibility.workspace;
+  const composerWorkspaceControlsShown = shouldShowComposerWorkspaceControls({
+    showGitControls: workspaceModesOffered,
+    effectiveEnvMode: multipleModelSelections !== null ? "worktree" : envMode,
+    activeWorktreePath: multipleModelSelections !== null ? null : activeWorktreePath,
+    detailsWorkspaceVisible,
+  });
   const showComposerContextStrip =
     !embedded &&
-    shouldShowComposerContextStrip({
+    shouldShowEvieComposerContextStrip({
       isDraftHeroState,
       persistInActiveThreads: settings.persistComposerContextStrip,
       hasActiveProject: activeProject !== null && !showProviderSubagentBar,
-      isGitRepo: shouldShowComposerWorkspaceControls({
-        showGitControls: workspaceModesOffered,
-        effectiveEnvMode: multipleModelSelections !== null ? "worktree" : envMode,
-        activeWorktreePath: multipleModelSelections !== null ? null : activeWorktreePath,
-        detailsWorkspaceVisible,
-      }),
-      showEnvironmentIndicator: showComposerEnvironmentIndicator,
+      showWorkspaceControls: composerWorkspaceControlsShown,
     });
+  const mountComposerBranchToolbar =
+    !embedded &&
+    activeProject !== null &&
+    !showProviderSubagentBar &&
+    (showComposerContextStrip || isDraftHeroState);
   const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
   const sendEnvMode = resolveSendEnvMode({
     requestedEnvMode: envMode,
@@ -3455,15 +3452,39 @@ export default function ChatView(props: ChatViewProps) {
         const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
         if (next) onEnvironmentChangeStable(next.environmentId);
       },
-      "composer.workspace": ({ event }) => {
+      "composer.host": ({ event }) => {
         if (event.repeat) return;
         const detailsRef = isBotChat ? null : detailsCardThread;
-        openComposerWorkspaceControl({
+        openComposerDetailsControl({
+          command: "composer.host",
           doc: view.document,
           composerElement: composerOverlayElement,
           composerRef,
           detailsThreadRef: detailsRef,
-          canOpenDetailsWorkspace:
+          canOpenDetailsControl:
+            detailsRef !== null &&
+            detailsEnvironmentVisible &&
+            !machineLocked &&
+            canChangeEnvironment &&
+            hasMultipleEnvironments,
+          openDetailsPanel: () => {
+            if (!detailsRef) return;
+            useRightPanelStore
+              .getState()
+              .setThreadPanelOpen(detailsRef, threadPanelPresentation, true);
+          },
+        });
+      },
+      "composer.workspace": ({ event }) => {
+        if (event.repeat) return;
+        const detailsRef = isBotChat ? null : detailsCardThread;
+        openComposerDetailsControl({
+          command: "composer.workspace",
+          doc: view.document,
+          composerElement: composerOverlayElement,
+          composerRef,
+          detailsThreadRef: detailsRef,
+          canOpenDetailsControl:
             detailsRef !== null &&
             detailsWorkspaceVisible &&
             workspaceModesOffered &&
@@ -4726,6 +4747,7 @@ export default function ChatView(props: ChatViewProps) {
                                 permissionsShownInStrip={
                                   showComposerContextStrip && !isServerThread
                                 }
+                                showProjectSlot={isDraftHeroState && !embedded && !backgroundThread}
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}
@@ -4785,7 +4807,7 @@ export default function ChatView(props: ChatViewProps) {
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                             className="relative z-0"
                           >
-                            {showComposerContextStrip && (
+                            {mountComposerBranchToolbar && (
                               <div className="pointer-events-auto">
                                 <BranchToolbar
                                   forceNewWorktree={multipleModelSelections !== null}

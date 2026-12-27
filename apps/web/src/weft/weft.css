@@ -1621,8 +1621,9 @@ html:not(.dark) [data-bot-reorder-item][data-bot-reorder-state="dragging"] {
   gap: 6px;
 }
 
-/* Unified Raycast pill controls across machine ("Run on") and project selectors. */
-[data-slot="composer-context-strip"] [data-composer-context-control]:not([data-slot="separator"]) {
+/* Unified Raycast pill controls across project footer slot and worktree context strip. */
+:is([data-slot="composer-context-strip"], [data-evie-project-slot])
+  [data-composer-context-control]:not([data-slot="separator"]) {
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 18px;
@@ -1637,21 +1638,45 @@ html:not(.dark) [data-bot-reorder-item][data-bot-reorder-state="dragging"] {
     color 150ms ease;
 }
 
-[data-slot="composer-context-strip"]
+:is([data-slot="composer-context-strip"], [data-evie-project-slot])
   [data-composer-context-control]:not([data-slot="separator"]):hover,
-[data-slot="composer-context-strip"]
+:is([data-slot="composer-context-strip"], [data-evie-project-slot])
   [data-composer-context-control]:not([data-slot="separator"])[data-popup-open] {
   color: var(--foreground);
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
 html.dark
-  [data-slot="composer-context-strip"]
+  :is([data-slot="composer-context-strip"], [data-evie-project-slot])
   [data-composer-context-control]:not([data-slot="separator"]):hover,
 html.dark
-  [data-slot="composer-context-strip"]
+  :is([data-slot="composer-context-strip"], [data-evie-project-slot])
   [data-composer-context-control]:not([data-slot="separator"])[data-popup-open] {
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+
+/* Integrated project pill in the composer footer left (Scheme 1). */
+[data-chat-composer-footer="true"] [data-evie-project-slot]:not(:empty) {
+  min-width: 0;
+  max-width: min(13rem, 38%);
+  flex: 0 1 auto;
+  margin-inline-end: 6px;
+}
+
+[data-chat-composer-footer="true"]
+  > :not([data-evie-project-slot])
+  + [data-evie-project-slot]:not(:empty) {
+  margin-inline-start: -2px;
+}
+
+[data-chat-composer-footer="true"]
+  > :not([data-evie-project-slot])
+  + [data-evie-project-slot]:not(:empty)::before {
+  content: "";
+  width: 1px;
+  height: 14px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
 /* Project pill wrapper owns the hover capsule & hosts the hover-reveal circular clear button. */

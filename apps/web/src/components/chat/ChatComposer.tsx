@@ -226,6 +226,7 @@ import {
   useComposerPromptEnhancer,
 } from "../../weft/ComposerPromptEnhancer";
 import { ComposerUsageQuotaButton } from "../../weft/ComposerUsageQuotaButton";
+import { EvieComposerProjectSlot } from "../../weft/evieComposerProjectSlot";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -559,6 +560,8 @@ export interface ChatComposerProps {
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
+  /** Mounts the new-thread project picker inside the composer footer left. */
+  showProjectSlot?: boolean;
 
   phase: SessionPhase;
   canInterrupt: boolean;
@@ -792,6 +795,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readPromptHistory,
     forceExpandedOnMobile,
     projectSelectionRequired,
+    showProjectSlot = false,
     phase,
     canInterrupt,
     isSendBusy,
@@ -5623,6 +5627,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {!hiddenThread && showProjectSlot ? <EvieComposerProjectSlot /> : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * A spot in the composer's context strip, beside the machine, where the Evie theme's empty
- * thread puts its project picker instead of under the greeting.
+ * A spot inside the composer footer (right of the attach button) where the new-thread project
+ * picker mounts so the canvas below the composer stays completely clear on default local threads.
  */
 let slot: HTMLElement | null = null;
 const listeners = new Set<() => void>();
@@ -30,10 +30,12 @@ export function EvieComposerProjectSlot() {
   return (
     <span
       data-evie-project-slot=""
-      className="flex min-w-0 items-center gap-x-2 empty:hidden"
+      className="flex min-w-0 shrink items-center gap-x-1.5 empty:hidden"
       ref={(element) => {
         setSlot(element);
-        return () => setSlot(null);
+        return () => {
+          if (slot === element) setSlot(null);
+        };
       }}
     />
   );

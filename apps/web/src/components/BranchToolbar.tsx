@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { EvieComposerProjectSlot } from "~/weft/evieComposerProjectSlot";
 import { shouldShowComposerWorkspaceControls } from "~/weft/composerContextStrip";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -64,7 +63,6 @@ import {
   BranchToolbarBranchSelector,
   type BranchToolbarBranchSelectorHandle,
 } from "./BranchToolbarBranchSelector";
-import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
@@ -932,6 +930,10 @@ export const BranchToolbar = memo(function BranchToolbar({
     );
   }
 
+  const hasComposerStripContent =
+    showComposerWorkspaceControls || offersRepositoryChoice || trailing != null;
+  if (!hasComposerStripContent) return null;
+
   return (
     <ComposerSurface.ContextStrip
       ref={attachStrip}
@@ -939,31 +941,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
       {showComposerWorkspaceControls ? (
-        <div className="contents @xl/composer-surface:hidden">
-          <RunContextSelector {...runContextProps} />
-        </div>
-      ) : null}
-      {showEnvironmentIndicator && availableEnvironments ? (
-        <div
-          className={cn(
-            "min-h-7 shrink-0 items-center gap-1 sm:min-h-6",
-            showComposerWorkspaceControls ? "hidden @xl/composer-surface:flex" : "flex",
-          )}
-        >
-          <BranchToolbarEnvironmentSelector
-            autoEnvironmentLabel={autoEnvironmentLabel}
-            onAutoEnvironment={onAutoEnvironment}
-            envLocked={machineLocked}
-            environmentId={environmentId}
-            availableEnvironments={availableEnvironments}
-            {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
-            {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
-          />
-        </div>
-      ) : null}
-      <EvieComposerProjectSlot />
-      {showComposerWorkspaceControls ? (
-        <div className="hidden min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6 @xl/composer-surface:flex">
+        <div className="flex min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6">
           <BranchToolbarEnvModeSelector
             forceNewWorktree={forceNewWorktree}
             envLocked={envModeLocked}
