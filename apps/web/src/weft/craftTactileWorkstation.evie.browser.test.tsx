@@ -38,7 +38,7 @@ function mountEvieCraftTheme(dark = false): Disposable {
 }
 
 describe("Evie craft tactile workstation & refined sidebar (zero-mock)", () => {
-  it("restores evie-craft 2px workspace groove and 5px vertical milled channel without section grooves", async () => {
+  it("restores evie-craft 2px horizontal workspace grooves and hides vertical guide/tick aligned with other themes", async () => {
     using _theme = mountEvieCraftTheme(true);
 
     await using screen = await render(
@@ -66,15 +66,13 @@ describe("Evie craft tactile workstation & refined sidebar (zero-mock)", () => {
 
     const guide = screen.container.querySelector<HTMLElement>("[data-weft-guide]")!;
     const guideStyle = window.getComputedStyle(guide);
-    expect(guideStyle.width).toBe("5px");
-    expect(guideStyle.boxShadow).not.toBe("none");
+    expect(guideStyle.boxShadow).toBe("none");
 
     const tick = screen.container.querySelector<HTMLElement>(
       '[data-weft-indicator="selected-tick"]',
     )!;
     const tickStyle = window.getComputedStyle(tick);
-    expect(tickStyle.width).toBe("3px");
-    expect(tickStyle.boxShadow).not.toBe("none");
+    expect(tickStyle.visibility).toBe("hidden");
   });
 
   it("styles evie-craft composer as a concentric soft-tactile matte console with zero paper grain or typewriter rail", async () => {

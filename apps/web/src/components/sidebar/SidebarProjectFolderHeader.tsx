@@ -11,6 +11,8 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
 import { SidebarRowTrail } from "../../weft/SidebarRowTrail";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { hasDefaultProjectIcon } from "../settings/ProjectSettingsPanel.logic";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -96,6 +98,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       : rawDot === "working"
         ? "working"
         : null;
+  const hasCustomIcon =
+    !hasDefaultProjectIcon(group) ||
+    group.memberProjects.some((member) => !hasDefaultProjectIcon(member));
 
   return (
     <li
@@ -153,11 +158,24 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         )}
       >
         <span className="relative flex size-4 shrink-0 items-center justify-center">
-          <FolderIcon
-            aria-hidden
-            strokeWidth={1.65}
-            className="size-4 shrink-0 text-sidebar-muted-foreground transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-90 group-hover/project-folder:opacity-0 group-has-[:focus-visible]/project-folder:scale-90 group-has-[:focus-visible]/project-folder:opacity-0 motion-reduce:transition-none"
-          />
+          {hasCustomIcon ? (
+            <span
+              data-project-custom-icon=""
+              className="inline-flex size-4 shrink-0 items-center justify-center transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-90 group-hover/project-folder:opacity-0 group-has-[:focus-visible]/project-folder:scale-90 group-has-[:focus-visible]/project-folder:opacity-0 motion-reduce:transition-none"
+            >
+              <ProjectFavicon
+                project={group}
+                fallbackProjects={group.memberProjects}
+                className="size-4 shrink-0"
+              />
+            </span>
+          ) : (
+            <FolderIcon
+              aria-hidden
+              strokeWidth={1.65}
+              className="size-4 shrink-0 text-sidebar-muted-foreground transition-[opacity,transform] duration-150 ease-out group-hover/project-folder:scale-90 group-hover/project-folder:opacity-0 group-has-[:focus-visible]/project-folder:scale-90 group-has-[:focus-visible]/project-folder:opacity-0 motion-reduce:transition-none"
+            />
+          )}
           <ChevronDownIcon
             aria-hidden
             strokeWidth={2}

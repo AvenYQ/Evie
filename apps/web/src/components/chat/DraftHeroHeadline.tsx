@@ -42,6 +42,7 @@ import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { hasDefaultProjectIcon } from "../settings/ProjectSettingsPanel.logic";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
@@ -420,6 +421,23 @@ export function DraftHeroProjectPicker({
     (key) => key === NO_PROJECT_VALUE || key === ADD_PROJECT_VALUE,
   );
   const canClearSelectedProject = !isScratchDraft && canStartScratch;
+  const activeProjectGroup = !isScratchDraft
+    ? (pickableGroups.find((group) => group.projectKey === activeProjectKey) ??
+      (activeProjectRef
+        ? pickableGroups.find((group) =>
+            group.memberProjects.some(
+              (member) =>
+                member.environmentId === activeProjectRef.environmentId &&
+                member.id === activeProjectRef.projectId,
+            ),
+          )
+        : undefined) ??
+      null)
+    : null;
+  const hasActiveCustomIcon =
+    activeProjectGroup !== null &&
+    (!hasDefaultProjectIcon(activeProjectGroup) ||
+      activeProjectGroup.memberProjects.some((member) => !hasDefaultProjectIcon(member)));
 
   const listExtraData = {
     showProjectEnvironments,
@@ -482,11 +500,22 @@ export function DraftHeroProjectPicker({
               data-draft-project-icon=""
               className="inline-flex size-3.5 shrink-0 items-center justify-center"
             >
-              <FolderIcon
-                aria-hidden="true"
-                strokeWidth={1.65}
-                className={isScratchDraft ? "size-3.5 shrink-0 opacity-65" : "size-3.5 shrink-0"}
-              />
+              {hasActiveCustomIcon && activeProjectGroup ? (
+                <ProjectFavicon
+                  project={activeProjectGroup}
+                  fallbackProjects={groupIconFallbacks(
+                    activeProjectGroup.memberProjects,
+                    activeProjectGroup,
+                  )}
+                  className="size-3.5 shrink-0"
+                />
+              ) : (
+                <FolderIcon
+                  aria-hidden="true"
+                  strokeWidth={1.65}
+                  className={isScratchDraft ? "size-3.5 shrink-0 opacity-65" : "size-3.5 shrink-0"}
+                />
+              )}
             </span>
             <ComposerContextLabel>
               <DraftProjectName value={triggerLabel} singleLine />
@@ -570,7 +599,9 @@ export function DraftHeroProjectPicker({
                     strokeWidth={1.65}
                     className="size-4 shrink-0 text-muted-foreground/70"
                   />
-                ) : entry?.group.projectIcon ? (
+                ) : entry &&
+                  (!hasDefaultProjectIcon(entry.group) ||
+                    entry.group.memberProjects.some((member) => !hasDefaultProjectIcon(member))) ? (
                   <ProjectFavicon
                     project={entry.group}
                     fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}

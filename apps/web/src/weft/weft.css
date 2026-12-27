@@ -166,8 +166,8 @@ html.dark [data-weft-motion] {
   box-shadow: 0 0 6px color-mix(in srgb, var(--weft-tick-color) 45%, transparent);
 }
 
-/* Raycast-clean default & Evie sidebar: hide vertical tick marks visually while preserving craft/dune theme ticks & motion geometry. */
-html:is(:not([data-theme-id]), [data-theme-id="evie"])
+/* Raycast-clean default, Evie, and Evie Craft sidebar: hide vertical tick marks visually while preserving motion geometry. */
+html:is(:not([data-theme-id]), [data-theme-id="evie"], [data-theme-id="evie-craft"])
   [data-app-sidebar]
   :is([data-weft-indicator="hover-tick"], [data-weft-indicator="selected-tick"]) {
   visibility: hidden;

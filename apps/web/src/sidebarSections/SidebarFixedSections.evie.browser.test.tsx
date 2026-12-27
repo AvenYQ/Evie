@@ -1128,7 +1128,11 @@ describe("Evie sidebar sections", () => {
     const mini = EnvironmentId.make("env-mini-motion");
     const mbpAlpha: Project = { ...makeProject("proj-mbp-a", "Evie"), environmentId: mbp };
     const mbpBeta: Project = { ...makeProject("proj-mbp-b", "Notes"), environmentId: mbp };
-    const miniPane: Project = { ...makeProject("proj-mini-pane", "Pane"), environmentId: mini };
+    const miniPane: Project = {
+      ...makeProject("proj-mini-pane", "Pane"),
+      environmentId: mini,
+      projectIcon: { kind: "lucide", name: "camera", color: "blue" },
+    };
     const miniDesktop: Project = {
       ...makeProject("proj-mini-desktop", "Desktop"),
       environmentId: mini,
@@ -1229,6 +1233,10 @@ describe("Evie sidebar sections", () => {
     const desktopFolderToggle = findFolderButton("Desktop");
     const paneLi = paneFolderToggle.closest("li")!;
     const desktopLi = desktopFolderToggle.closest("li")!;
+
+    // Custom project icon (Pane: camera/blue) renders instead of generic folder; default project (Desktop) keeps folder.
+    expect(paneLi.querySelector("[data-project-custom-icon]")).not.toBeNull();
+    expect(desktopLi.querySelector("[data-project-custom-icon]")).toBeNull();
 
     await expect.element(paneFolderToggle).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(paneFolderToggle);

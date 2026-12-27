@@ -45,10 +45,10 @@
     inset 0 2px 5px rgb(var(--cf-ink) / 8%), inset 0 1px 1px rgb(var(--cf-ink) / 5%),
     inset 0 0 0 1px rgb(var(--cf-ink) / 4.5%);
 
-  /* Sidebar states (flat translucent fill sitting cleanly right of the 5px milled vertical groove) */
+  /* Sidebar states (full-row flat translucent fill aligned with other Evie themes) */
   --cf-hover-bg: rgb(0 0 0 / 4%);
   --cf-sel-bg: rgb(0 0 0 / 7%);
-  --cf-cap-inset: 22px;
+  --cf-cap-inset: 0px;
   --weft-capsule-inset-left: var(--cf-cap-inset);
   --weft-capsule-radius: 7px;
 
@@ -455,24 +455,16 @@
   box-shadow: none !important;
 }
 
-/* Milled 5px recessed vertical groove + physical 3px tactile ceramic/warm-stone shuttle sliding inside */
+/* Align folder thread rows with other Evie themes: no vertical guide line or sliding tick;
+   keep indicator geometry intact for motion while full-row capsules highlight rows cleanly. */
 [data-weft-guide],
 [data-weft-guide-curtain] {
-  width: 5px !important;
-  margin-left: -2.5px;
-  border-radius: 999px;
-  background: var(--cf-channel-bg) !important;
-  box-shadow: var(--cf-channel-shadow) !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
-[data-weft-indicator="hover-tick"] {
-  display: none !important;
-}
+[data-weft-indicator="hover-tick"],
 [data-weft-indicator="selected-tick"] {
-  width: 3px !important;
-  margin-left: 0 !important;
-  border-radius: 999px !important;
-  background: var(--cf-shuttle-bg) !important;
-  box-shadow: var(--cf-shuttle-shadow) !important;
+  visibility: hidden !important;
 }
 
 /* Thread capsules span the row cleanly with flat translucent fill */
