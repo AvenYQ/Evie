@@ -101,6 +101,7 @@ function installFakeRuntime() {
     getDisplayMatching: () => ({ workArea: WORK_AREA }),
     shouldUseDarkColors: () => false,
     prefersReducedMotion: () => false,
+    showSettleDelayMs: 0,
   });
   return { createdStages };
 }
@@ -152,16 +153,13 @@ describe("evieLaunchStage", () => {
     ).toEqual({ x: 264, y: 171, width: 1200, height: 800 });
   });
 
-  it("builds a transparent standalone Dot-Matrix visor portal stage with full-viewport clearance and depth entry", () => {
+  it("builds a transparent standalone Dot-Matrix visor portal stage with atomic GPU canvas dive and full-viewport clearance", () => {
     const html = buildLaunchStageHtml({ dark: false });
     expect(html).toContain("background: transparent !important");
     expect(html).toContain('data-evie-launch-robot="dot-matrix"');
     expect(html).toContain('id="frame-cutout"');
-    expect(html).toContain('id="portal-clip"');
-    expect(html).toContain('id="portal-workspace-img"');
-    expect(html).toContain('id="dive-frame"');
-    expect(html).toContain('id="dive-screen"');
-    expect(html).toContain('id="dive-eyes"');
+    expect(html).toContain('id="portal-canvas"');
+    expect(html).toContain("drawLayerClipped");
     expect(html).toContain('id="dots"');
     expect(html).toContain('id="dotmask"');
     expect(html).toContain("window.__evieWaitForWake");
@@ -169,10 +167,8 @@ describe("evieLaunchStage", () => {
     expect(html).toContain("window.__eviePortalDive");
     expect(html).toContain("window.__evieRevealWorkspace");
     expect(html).toContain("border-radius: 12px;");
-    expect(html).toContain("portalClip.animate(");
     expect(html).toContain("Math.min(hw / (vw / 2), hh / (vh / 2))");
-    expect(html).toContain("scale(0.86)");
-    expect(html).toContain("offset: 0.88");
+    expect(html).toContain("0.88 + 0.12 * wakeCurve(t)");
     expect(html).not.toContain("Math.min(14.5");
     expect(html).not.toContain('id="portal-theme-fill"');
     expect(html).not.toContain('id="stage-portal-mask"');
