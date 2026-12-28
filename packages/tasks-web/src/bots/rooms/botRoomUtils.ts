@@ -281,3 +281,83 @@ export function buildHumanReplyPayload(
     : `> Replying to ${replyTarget.authorName}: ${cleanSnippet}`;
   return `${header}\n\n${trimmed}`;
 }
+
+export const MAX_ROOM_FLOATING_AVATARS = 3;
+
+export interface RoomStageSelection {
+  readonly hero: BotRoomMemberView | null;
+  readonly leftFlanker: BotRoomMemberView | null;
+  readonly rightFlanker: BotRoomMemberView | null;
+  readonly visibleMembers: ReadonlyArray<BotRoomMemberView>;
+  readonly overflowCount: number;
+  readonly activeBotIds: ReadonlySet<string>;
+}
+
+/**
+ * Selects at most 3 members for the floating Group Chat ensemble so multi-Bot identity stays
+ * compact (~100px wide) and never sprawls horizontally across the reading column.
+ * Priority: thinking -> running work -> queued -> room lead -> latest speaker -> roster order.
+ */
+export function selectRoomStageMembers(
+  members: ReadonlyArray<BotRoomMemberView>,
+  options: {
+    readonly leadBotId?: TaskAgentId | null | undefined;
+    readonly thinkingBotIds?: ReadonlyArray<TaskAgentId> | undefined;
+    readonly runningWorkBotIds?: ReadonlyArray<TaskAgentId> | undefined;
+    readonly queuedBotIds?: ReadonlyArray<TaskAgentId> | undefined;
+    readonly recentSpeakerBotId?: TaskAgentId | null | undefined;
+  } = {},
+): RoomStageSelection {
+  if (members.length === 0) {
+    return {
+      hero: null,
+      leftFlanker: null,
+      rightFlanker: null,
+      visibleMembers: [],
+      overflowCount: 0,
+      activeBotIds: new Set<string>(),
+    };
+  }
+
+  const memberById = new Map<string, BotRoomMemberView>(members.map((m) => [m.botId as string, m]));
+  const thinkingIds = options.thinkingBotIds ?? [];
+  const runningIds = options.runningWorkBotIds ?? [];
+  const queuedIds = options.queuedBotIds ?? [];
+  const activeBotIds = new Set<string>([...thinkingIds, ...runningIds]);
+
+  const ordered: BotRoomMemberView[] = [];
+  const seen = new Set<string>();
+  const pushById = (botId: string | null | undefined) => {
+    if (!botId || seen.has(botId)) return;
+    const matched = memberById.get(botId);
+    if (!matched) return;
+    seen.add(botId);
+    ordered.push(matched);
+  };
+
+  for (const id of thinkingIds) pushById(id);
+  for (const id of runningIds) pushById(id);
+  for (const id of queuedIds) pushById(id);
+  pushById(options.leadBotId);
+  pushById(options.recentSpeakerBotId);
+  for (const member of members) pushById(member.botId);
+
+  const visibleMembers = ordered.slice(0, MAX_ROOM_FLOATING_AVATARS);
+  const hero = visibleMembers[0] ?? null;
+  const leftFlanker = visibleMembers.length >= 3 ? (visibleMembers[1] ?? null) : null;
+  const rightFlanker =
+    visibleMembers.length >= 3
+      ? (visibleMembers[2] ?? null)
+      : visibleMembers.length === 2
+        ? (visibleMembers[1] ?? null)
+        : null;
+
+  return {
+    hero,
+    leftFlanker,
+    rightFlanker,
+    visibleMembers,
+    overflowCount: Math.max(0, members.length - visibleMembers.length),
+    activeBotIds,
+  };
+}

@@ -20,14 +20,11 @@ import {
 } from "@t3tools/tasks-contracts/v1";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
-  ChevronDownIcon,
-  ChevronUpIcon,
   ExternalLinkIcon,
   Maximize2Icon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
   Minimize2Icon,
-  PinIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -62,19 +59,19 @@ import {
 import { WorkspacePageHeader } from "../../../../../apps/web/src/components/WorkspacePageHeader.tsx";
 import { isElectron } from "../../../../../apps/web/src/env.ts";
 import { lazyPanel } from "../../../../../apps/web/src/lib/lazyPanel.tsx";
-import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { useProjects, useQuietThreadShells } from "../../../../../apps/web/src/state/entities.ts";
 import type { SidebarComputer } from "../../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { ComputerSwitcherPill, useActiveFeatureEnvironment } from "../ActiveComputerSwitcher.tsx";
+import { botStageTopClearancePx, useBotStageAvatarSize } from "../BotChatStageHeader.tsx";
 import { BotConversationOverlay } from "../BotConversationOverlay.tsx";
 import type { ActiveBotConversation } from "../botConversationStore.ts";
 import { useBots } from "../botData.tsx";
 import { CrystallizeDialog } from "../../crystallize/CrystallizeDialog.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import { evieBotRoomsRpc } from "../../rpc/evieTasksRpc.ts";
-import { BotRoomAvatarCluster } from "./BotRoomAvatarCluster.tsx";
 import { BotRoomComposer } from "./BotRoomComposer.tsx";
 import { BotRoomCreateStudio } from "./BotRoomCreateStudio.tsx";
+import { BotRoomFloatingStage } from "./BotRoomFloatingStage.tsx";
 import { BotRoomMessageStream } from "./BotRoomMessageStream.tsx";
 import { BotRoomRosterPanel } from "./BotRoomRosterPanel.tsx";
 import { BotRoomWorkDrawer } from "./BotRoomWorkDrawer.tsx";
@@ -288,7 +285,7 @@ export function BotRoomsWorkspace({
   const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
   const [selectedTargetBotIds, setSelectedTargetBotIds] = useState<ReadonlyArray<TaskAgentId>>([]);
   const [rosterOpen, setRosterOpen] = useState(false);
-  const [decisionsExpanded, setDecisionsExpanded] = useState(false);
+  const [stageAvatarSize] = useBotStageAvatarSize();
   const [crystallizeSeed, setCrystallizeSeed] = useState<{
     readonly title: string;
     readonly body: string;
@@ -335,7 +332,6 @@ export function BotRoomsWorkspace({
     setInspectedRunTarget(null);
     setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
-    setDecisionsExpanded(false);
   }, [routeSelectionKey]);
 
   const botById = useMemo(
@@ -366,7 +362,6 @@ export function BotRoomsWorkspace({
     setInspectedRunTarget(null);
     setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
-    setDecisionsExpanded(false);
     onNavigateRoom?.(nextRoomId);
   };
 
@@ -849,169 +844,42 @@ export function BotRoomsWorkspace({
   return (
     <div
       data-testid="evie-bot-rooms-page"
-      className="flex min-h-0 min-w-0 flex-1 flex-col text-foreground"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col text-foreground"
     >
-      {/* SINGLE Clean Top Bar — matches single-Bot chat 1:1 (one centered Group Pill!) */}
-      <WorkspacePageHeader
-        electron={isElectron}
-        className={cn(
-          "border-b border-border/55",
-          showingActiveRoom
-            ? "grid grid-cols-[1fr_auto_1fr] items-center gap-3"
-            : "justify-between gap-3",
-        )}
-      >
-        {showingActiveRoom ? (
-          <>
-            <div aria-hidden className="min-w-0" />
-            <div className="flex justify-center [-webkit-app-region:no-drag]">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-testid="bot-room-header-pill"
-                      aria-label={zhEn(isZh, "群聊成员与设置", "Room members & settings")}
-                      aria-pressed={rosterOpen}
-                      onClick={() => {
-                        setRosterOpen((prev) => {
-                          const next = !prev;
-                          if (next) {
-                            setSelectedWorkId(null);
-                            if (!previewExpanded) {
-                              setPreviewFile(null);
-                              setPreviewBrowser(null);
-                            }
-                          }
-                          return next;
-                        });
-                      }}
-                      className={cn(
-                        "inline-flex h-8 max-w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-full border py-1 pr-3.5 pl-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                        rosterOpen
-                          ? "border-border bg-accent/70"
-                          : "border-border/60 bg-card/75 hover:border-border hover:bg-accent/50",
-                      )}
-                    />
-                  }
-                >
-                  <BotRoomAvatarCluster
-                    members={detail.room.members}
-                    botById={botById}
-                    thinkingBotIds={
-                      detail.room.runtime.active ? detail.room.runtime.thinkingBotIds : []
-                    }
-                    size={20}
-                    maxVisible={4}
-                    interactive
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-foreground">
-                        {detail.room.title}
-                      </span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">
-                        {zhEn(
-                          isZh,
-                          `${detail.room.members.length} 位 Bot`,
-                          `${detail.room.members.length} Bots`,
-                        )}
-                      </span>
-                      {detail.room.paused ? (
-                        <span className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.25 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                          {zhEn(isZh, "已静音", "Paused")}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                </TooltipTrigger>
-                <TooltipPopup side="bottom">
-                  {computers.length > 1 && activeComputerName ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span>{zhEn(isZh, "群聊成员与设置", "Room members & settings")}</span>
-                      <span aria-hidden className="opacity-50">
-                        ·
-                      </span>
-                      <span className="text-muted-foreground">{activeComputerName}</span>
-                    </span>
-                  ) : (
-                    zhEn(isZh, "群聊成员与设置", "Room members & settings")
-                  )}
-                </TooltipPopup>
-              </Tooltip>
-            </div>
-            <div className="flex shrink-0 items-center justify-end gap-1.5 [-webkit-app-region:no-drag]">
-              {detail.decisions.length > 0 ? (
-                <button
-                  type="button"
-                  data-testid="bot-room-decisions-toggle"
-                  onClick={() => setDecisionsExpanded((v) => !v)}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-primary/25 bg-primary/8 px-2.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/14"
-                >
-                  <PinIcon className="size-3" aria-hidden />
-                  <span>
-                    {zhEn(
-                      isZh,
-                      `${detail.decisions.length} 条决议`,
-                      `${detail.decisions.length} pinned`,
-                    )}
-                  </span>
-                  {decisionsExpanded ? (
-                    <ChevronUpIcon className="size-3" aria-hidden />
-                  ) : (
-                    <ChevronDownIcon className="size-3" aria-hidden />
-                  )}
-                </button>
-              ) : null}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-              <MessagesSquareIcon className="size-4 text-foreground/75" aria-hidden />
-              <h1 className="text-sm font-medium">
-                {creating
-                  ? zhEn(isZh, "新建 Bot 群聊", "New Bot Room")
-                  : zhEn(isZh, "Bot 群聊", "Bot Rooms")}
-              </h1>
-            </div>
-            <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
-              <ComputerSwitcherPill
-                computers={computers}
-                activeEnvId={primaryEnvId}
-                onChange={onSelectEnvironment}
-              />
-              {!creating ? (
-                <Button
-                  size="xs"
-                  data-testid="bot-rooms-create-btn"
-                  className="[-webkit-app-region:no-drag]"
-                  onClick={() => setCreateMode(true)}
-                >
-                  <MessageSquarePlusIcon className="mr-1 size-3.5" aria-hidden />
-                  {zhEn(isZh, "新建群聊", "New Room")}
-                </Button>
-              ) : null}
-            </div>
-          </>
-        )}
-      </WorkspacePageHeader>
-
-      {/* Expandable Pinned Decisions Ribbon */}
-      {showingActiveRoom && decisionsExpanded && detail.decisions.length > 0 ? (
-        <div
-          data-testid="bot-room-decisions-drawer"
-          className="shrink-0 border-b border-border/55 bg-primary/[0.04] px-4 py-2.5 text-xs sm:px-8"
+      {/* Keep the standard page header only for room creation and zero-rooms showcase.
+          Active group chats float their avatar ensemble directly over the full-height transcript. */}
+      {!showingActiveRoom ? (
+        <WorkspacePageHeader
+          electron={isElectron}
+          className="justify-between gap-3 border-b border-border/55"
         >
-          <div className="chat-content-lane space-y-1.5">
-            {detail.decisions.map((decision) => (
-              <div key={decision.id} className="flex items-start gap-2">
-                <PinIcon className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden />
-                <p className="min-w-0 flex-1 leading-relaxed text-foreground/90">{decision.text}</p>
-              </div>
-            ))}
+          <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
+            <MessagesSquareIcon className="size-4 text-foreground/75" aria-hidden />
+            <h1 className="text-sm font-medium">
+              {creating
+                ? zhEn(isZh, "新建 Bot 群聊", "New Bot Room")
+                : zhEn(isZh, "Bot 群聊", "Bot Rooms")}
+            </h1>
           </div>
-        </div>
+          <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
+            <ComputerSwitcherPill
+              computers={computers}
+              activeEnvId={primaryEnvId}
+              onChange={onSelectEnvironment}
+            />
+            {!creating ? (
+              <Button
+                size="xs"
+                data-testid="bot-rooms-create-btn"
+                className="[-webkit-app-region:no-drag]"
+                onClick={() => setCreateMode(true)}
+              >
+                <MessageSquarePlusIcon className="mr-1 size-3.5" aria-hidden />
+                {zhEn(isZh, "新建群聊", "New Room")}
+              </Button>
+            ) : null}
+          </div>
+        </WorkspacePageHeader>
       ) : null}
 
       {/* Full-Bleed Main Canvas (Zero nested left room-list sidebar!) */}
@@ -1043,18 +911,47 @@ export function BotRoomsWorkspace({
         ) : detail ? (
           <FileLinkOpenerContext value={handleOpenRoomFile}>
             <BrowserPreviewOpenerContext value={handleOpenRoomBrowserPreview}>
-              <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+              <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+                {isElectron ? (
+                  <div
+                    aria-hidden
+                    data-testid="bot-room-electron-drag-strip"
+                    className="drag-region absolute inset-x-0 top-0 z-15 h-[22px]"
+                  />
+                ) : null}
                 {inspectedConversation ? (
                   <BotConversationOverlay
                     conversation={inspectedConversation}
                     onClose={() => setInspectedRunTarget(null)}
                   />
-                ) : null}
+                ) : (
+                  <BotRoomFloatingStage
+                    detail={detail}
+                    botById={botById}
+                    rosterOpen={rosterOpen}
+                    activeComputerName={activeComputerName}
+                    multiComputer={computers.length > 1}
+                    onToggleRoster={() => {
+                      setRosterOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setSelectedWorkId(null);
+                          if (!previewExpanded) {
+                            setPreviewFile(null);
+                            setPreviewBrowser(null);
+                          }
+                        }
+                        return next;
+                      });
+                    }}
+                  />
+                )}
                 <BotRoomMessageStream
                   environmentId={primaryEnvId}
                   detail={detail}
                   botById={botById}
                   projectCwdById={projectCwdById}
+                  topClearancePx={botStageTopClearancePx(stageAvatarSize)}
                   onSelectTargetBot={handleSelectTargetBot}
                   onPickStarter={handlePickStarter}
                   onReplyMessage={(target) => {

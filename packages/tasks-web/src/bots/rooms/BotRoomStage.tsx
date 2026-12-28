@@ -55,7 +55,7 @@ export function BotRoomEmptyRoundtable({
   return (
     <div
       data-testid="bot-room-roundtable-stage"
-      className="mx-auto flex min-h-full w-full max-w-2xl flex-col items-center justify-center gap-7 py-10 text-center"
+      className="mx-auto flex min-h-full w-full max-w-2xl flex-col items-center justify-center gap-7 py-6 text-center"
     >
       {/* Interactive Bot Ensemble */}
       <div className="flex flex-wrap items-end justify-center gap-3.5">

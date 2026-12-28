@@ -2,9 +2,10 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import {
-  BOT_STAGE_SIZE_PRESETS,
+  BOT_STAGE_DEFAULT_SIZE,
   BotAvatar,
   BotChatStageView,
+  BotStageSizeControl,
   resetBotStageSizeForTests,
 } from "@t3tools/tasks-web/bots";
 import { useState } from "react";
@@ -201,27 +202,33 @@ describe("Evie 4-Material Bot Avatars & Integrated Bot Chat Stage", () => {
     }
   });
 
-  it("supports S/M/L sizing, double-click compact toggle, live status badge, and Cockpit toggle in BotChatStageView", async () => {
+  it("renders floating Muse-style avatar + frosted name capsule with disclosure chevron and right-sidebar S/M/L control", async () => {
     resetBotStageSizeForTests();
     const bot = makeStageBot();
     const onToggleInspector = vi.fn();
 
     function Harness() {
-      const [size, setSize] = useState<number>(BOT_STAGE_SIZE_PRESETS.l);
+      const [size, setSize] = useState<number>(BOT_STAGE_DEFAULT_SIZE);
+      const [open, setOpen] = useState(false);
       return (
         <TooltipProvider>
-          <BotChatStageView
-            bot={bot}
-            avatarState="working"
-            statusKind="working"
-            statusLabel="正在工作"
-            statusDetail="审查 PR 架构改动"
-            inspectorOpen={false}
-            workbenchLabel="Bot 设定与工作台"
-            avatarSize={size}
-            onAvatarSizeChange={setSize}
-            onToggleInspector={onToggleInspector}
-          />
+          <div className="relative h-64 w-full bg-background">
+            <BotChatStageView
+              bot={bot}
+              avatarState="working"
+              statusLabel="正在工作"
+              inspectorOpen={open}
+              workbenchLabel="Bot 设定与工作台"
+              avatarSize={size}
+              onToggleInspector={() => {
+                onToggleInspector();
+                setOpen((prev) => !prev);
+              }}
+            />
+          </div>
+          <aside data-testid="mock-right-sidebar">
+            <BotStageSizeControl size={size} onChange={setSize} />
+          </aside>
         </TooltipProvider>
       );
     }
@@ -233,30 +240,35 @@ describe("Evie 4-Material Bot Avatars & Integrated Bot Chat Stage", () => {
 
     const stage = screen.getByTestId("bot-chat-stage");
     await expect.element(stage).toBeVisible();
-    expect(stage.element().getAttribute("data-bot-stage-mode")).toBe("expanded");
-    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("96");
+    expect(stage.element().getAttribute("data-bot-stage-floating")).toBe("true");
+    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("58");
+    expect(stage.element().getAttribute("data-bot-stage-size-preset")).toBe("m");
 
-    const statusBadge = screen.getByTestId("bot-stage-status");
-    await expect.element(statusBadge).toBeVisible();
-    expect(statusBadge.element().textContent ?? "").toContain("正在工作");
+    // Top floating area stays strictly pure: only avatar + frosted name capsule with interactive chevron.
+    expect(stage.element().querySelector('[data-testid="bot-stage-role"]')).toBeNull();
+    expect(stage.element().querySelector('[data-testid="bot-stage-cockpit-button"]')).toBeNull();
+    expect(stage.element().querySelector('[data-testid="bot-stage-resize-handle"]')).toBeNull();
+    expect(stage.element().querySelector('[data-testid="bot-stage-size-s"]')).toBeNull();
 
-    await userEvent.click(screen.getByTestId("bot-stage-workbench-toggle"));
+    const capsule = screen.getByTestId("bot-stage-workbench-toggle");
+    await expect.element(capsule).toBeVisible();
+    expect(capsule.element().getAttribute("data-frosted-capsule")).toBe("true");
+    expect(capsule.element().textContent).toContain("代码架构评审");
+    expect(capsule.element().textContent).not.toContain("资深代码与架构评审专家");
+    await expect.element(screen.getByTestId("bot-stage-capsule-chevron")).toBeVisible();
+    await expect.element(screen.getByTestId("bot-stage-status-dot")).toBeInTheDocument();
+
+    await userEvent.click(capsule);
     expect(onToggleInspector).toHaveBeenCalledOnce();
+    expect(capsule.element().getAttribute("data-active")).toBe("true");
 
+    // Right-sidebar S/M/L control updates the floating stage size smoothly.
     await userEvent.click(screen.getByTestId("bot-stage-size-s"));
-    expect(stage.element().getAttribute("data-bot-stage-mode")).toBe("compact");
-    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("36");
+    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("44");
+    expect(stage.element().getAttribute("data-bot-stage-size-preset")).toBe("s");
 
-    await userEvent.click(screen.getByTestId("bot-stage-size-m"));
-    expect(stage.element().getAttribute("data-bot-stage-mode")).toBe("expanded");
-    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("68");
-
-    await userEvent.dblClick(screen.getByTestId("bot-stage-resize-handle"));
-    expect(stage.element().getAttribute("data-bot-stage-mode")).toBe("compact");
-    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("36");
-
-    await userEvent.dblClick(screen.getByTestId("bot-stage-resize-handle"));
-    expect(stage.element().getAttribute("data-bot-stage-mode")).toBe("expanded");
-    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("96");
+    await userEvent.click(screen.getByTestId("bot-stage-size-l"));
+    expect(stage.element().getAttribute("data-bot-stage-size")).toBe("80");
+    expect(stage.element().getAttribute("data-bot-stage-size-preset")).toBe("l");
   });
 });

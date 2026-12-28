@@ -1025,4 +1025,135 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       autoContinue: false,
     });
   });
+
+  it("floats a compact max-3 dynamic avatar ensemble with frosted name capsule over full-bleed messages and converges avatar size to Room Details", async () => {
+    resetBotRoomsStoreForTests();
+    const botFox = makeTestBot("fox", "超级人力·小狐狸", "coral");
+    const botOwl = makeTestBot("owl", "鹰眼挑刺·猫头鹰", "purple");
+    const fiveBotRoom = makeRoomSummary({
+      title: TrimmedNonEmptyString.make("五人攻坚组"),
+      leadBotId: BOT_PENGUIN.agent.id,
+      members: [
+        {
+          botId: BOT_PENGUIN.agent.id,
+          name: TrimmedNonEmptyString.make(BOT_PENGUIN.agent.name),
+          slug: TrimmedNonEmptyString.make("penguin"),
+          role: "lead",
+          enabled: true,
+          joinedAt: "2026-12-26T00:00:00.000Z",
+        },
+        {
+          botId: BOT_PANDA.agent.id,
+          name: TrimmedNonEmptyString.make(BOT_PANDA.agent.name),
+          slug: TrimmedNonEmptyString.make("panda"),
+          role: "member",
+          enabled: true,
+          joinedAt: "2026-12-26T00:00:01.000Z",
+        },
+        {
+          botId: BOT_WHALE.agent.id,
+          name: TrimmedNonEmptyString.make(BOT_WHALE.agent.name),
+          slug: TrimmedNonEmptyString.make("whale"),
+          role: "member",
+          enabled: true,
+          joinedAt: "2026-12-26T00:00:02.000Z",
+        },
+        {
+          botId: botFox.agent.id,
+          name: TrimmedNonEmptyString.make(botFox.agent.name),
+          slug: TrimmedNonEmptyString.make("fox"),
+          role: "member",
+          enabled: true,
+          joinedAt: "2026-12-26T00:00:03.000Z",
+        },
+        {
+          botId: botOwl.agent.id,
+          name: TrimmedNonEmptyString.make(botOwl.agent.name),
+          slug: TrimmedNonEmptyString.make("owl"),
+          role: "member",
+          enabled: true,
+          joinedAt: "2026-12-26T00:00:04.000Z",
+        },
+      ],
+      runtime: {
+        active: true,
+        phase: "fanout",
+        thinkingBotIds: [botOwl.agent.id],
+        queuedBotIds: [BOT_WHALE.agent.id],
+        fanoutCompleted: 0,
+        fanoutTotal: 2,
+        chainTurns: 0,
+      },
+    });
+    const detail: BotRoomDetail = {
+      room: fiveBotRoom,
+      decisions: [],
+      messages: [
+        {
+          id: TrimmedNonEmptyString.make("msg-five-1"),
+          roomId: fiveBotRoom.id,
+          seq: 1,
+          kind: "bot",
+          authorBotId: BOT_PENGUIN.agent.id,
+          authorName: BOT_PENGUIN.agent.name,
+          authorSlug: "penguin",
+          text: "这是群聊正文，可以流畅延伸至悬浮头像与磨砂胶囊下方。",
+          createdAt: "2026-12-28T03:00:00.000Z",
+        },
+      ],
+    };
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [fiveBotRoom]),
+      get: vi.fn(async () => detail),
+    });
+
+    await using screen = await render(
+      <div className="flex h-[520px] w-[760px] flex-col bg-background">
+        <BotRoomsWorkspace
+          primaryEnvId={ENV_ID}
+          activeComputerName="Mac mini"
+          computers={[]}
+          bots={[BOT_PENGUIN, BOT_PANDA, BOT_WHALE, botFox, botOwl]}
+          projects={[{ id: PROJECT_ID, title: "Evie" }]}
+          threads={[]}
+          rpc={rpc}
+          onSelectEnvironment={() => {}}
+        />
+      </div>,
+    );
+
+    const floatingStage = screen.getByTestId("bot-room-floating-stage");
+    await expect.element(floatingStage).toBeVisible();
+    // Active group chat eliminates the separated 52px bordered WorkspacePageHeader.
+    expect(screen.container.querySelector("header")).toBeNull();
+    // Strictly caps visible floating avatars at 3 even in a 5-Bot room and spotlights the active speaker.
+    expect(floatingStage.element().getAttribute("data-bot-room-stage-visible-count")).toBe("3");
+    expect(floatingStage.element().getAttribute("data-bot-room-stage-hero")).toBe(botOwl.agent.id);
+    expect(floatingStage.element().querySelectorAll("[data-bot-room-stage-avatar]").length).toBe(3);
+
+    // Frosted room name capsule carries room title, member count, live dot, and interactive chevron.
+    const capsule = screen.getByTestId("bot-room-header-pill");
+    await expect.element(capsule).toBeVisible();
+    expect(capsule.element().getAttribute("data-frosted-capsule")).toBe("true");
+    expect(capsule.element().textContent).toContain("五人攻坚组");
+    expect(capsule.element().textContent).toContain("5");
+    await expect.element(screen.getByTestId("bot-room-capsule-chevron")).toBeVisible();
+    await expect.element(screen.getByTestId("bot-room-stage-status-dot")).toBeVisible();
+
+    // Message stream starts at the very top of the room canvas (zero titlebar compression).
+    const streamRect = screen
+      .getByTestId("bot-room-message-stream")
+      .element()
+      .getBoundingClientRect();
+    const stageRect = floatingStage.element().getBoundingClientRect();
+    expect(Math.abs(streamRect.top - stageRect.top)).toBeLessThanOrEqual(2);
+
+    // Clicking the frosted capsule opens Room Details where S/M/L avatar sizing lives cleanly.
+    await userEvent.click(capsule);
+    await expect.element(screen.getByTestId("bot-room-roster-avatar-size")).toBeVisible();
+    await userEvent.click(screen.getByTestId("bot-stage-size-l"));
+    expect(floatingStage.element().getAttribute("data-bot-stage-size-preset")).toBe("l");
+    await userEvent.click(screen.getByTestId("bot-stage-size-m"));
+    expect(floatingStage.element().getAttribute("data-bot-stage-size-preset")).toBe("m");
+  });
 });

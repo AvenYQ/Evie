@@ -1128,10 +1128,16 @@ html
   display: none;
 }
 
-/* Muse-inspired integrated Bot chat layout: when BotChatStageHeader is active inside the
-   conversation surface, collapse the narrow topbar strip (0px on web; slim 22px drag-safe
-   channel on Electron) so the enlarged Bot avatar and messages share one unified surface.
-   Ordinary chats (!isBotChat) never mount data-bot-stage-header and stay completely untouched. */
+/* Muse-inspired floating Bot chat layout:
+   - On Bot chats (`data-bot-stage-header="true"`), collapse the topbar so the message timeline
+     extends all the way to y=0 (zero viewport compression). On Electron, the 22px drag-region
+     floats transparently at top:0 (z-15) behind the interactive floating avatar/capsule (z-20).
+   - Initial scroll padding lets the opening turn sit cleanly beneath the floating lockup at
+     scrollTop=0 while scrolled prose glides seamlessly behind the avatar and frosted capsule.
+   - Ordinary chats (!isBotChat) never mount data-bot-stage-header and stay completely untouched. */
+[data-chat-column]:has([data-bot-stage-header="true"]) {
+  position: relative;
+}
 [data-chat-column]:has([data-bot-stage-header="true"]) > [data-chat-header] {
   height: 0 !important;
   min-height: 0 !important;
@@ -1141,12 +1147,97 @@ html
   overflow: hidden !important;
 }
 [data-chat-column]:has([data-bot-stage-header="true"]) > [data-chat-header].drag-region {
+  position: absolute !important;
+  top: 0 !important;
+  inset-inline: 0 !important;
+  z-index: 15 !important;
   height: 22px !important;
   min-height: 22px !important;
+  background: transparent !important;
+  border-bottom-color: transparent !important;
 }
 [data-chat-column]:has([data-bot-stage-header="true"]) > [data-chat-header] > * {
   opacity: 0;
   pointer-events: none;
+}
+
+[data-chat-column]:has([data-bot-stage-header="true"][data-bot-stage-size-preset="s"])
+  .messages-timeline-scroll {
+  padding-top: 48px;
+}
+[data-chat-column]:has([data-bot-stage-header="true"][data-bot-stage-size-preset="m"])
+  .messages-timeline-scroll,
+[data-chat-column]:has([data-bot-stage-header="true"]:not([data-bot-stage-size-preset]))
+  .messages-timeline-scroll {
+  padding-top: 62px;
+}
+[data-chat-column]:has([data-bot-stage-header="true"][data-bot-stage-size-preset="l"])
+  .messages-timeline-scroll {
+  padding-top: 84px;
+}
+
+/* Soft radial mist directly behind floating avatars so scrolled strokes never tangle with ears/eyes. */
+[data-bot-stage-ambient-mist="true"] {
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--background) 82%, transparent) 0%,
+    color-mix(in srgb, var(--background) 44%, transparent) 56%,
+    transparent 76%
+  );
+}
+
+/* Shared frosted glass name capsule tucked beneath floating Bot & Group Chat avatars.
+   Keeps prose legible around the capsule while isolating the Bot/Room name over scrolling text. */
+[data-frosted-capsule="true"] {
+  background-color: color-mix(in srgb, var(--background) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  box-shadow:
+    0 2px 10px -2px rgb(15 23 42 / 0.11),
+    0 1px 2px 0 rgb(15 23 42 / 0.05),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.76);
+  -webkit-backdrop-filter: blur(16px) saturate(1.45);
+  backdrop-filter: blur(16px) saturate(1.45);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+[data-frosted-capsule="true"]:hover,
+[data-frosted-capsule="true"][data-active="true"] {
+  background-color: color-mix(in srgb, var(--background) 84%, transparent);
+  border-color: color-mix(in srgb, var(--foreground) 16%, transparent);
+  box-shadow:
+    0 5px 15px -3px rgb(15 23 42 / 0.15),
+    0 1px 3px 0 rgb(15 23 42 / 0.07),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.86);
+}
+[data-frosted-capsule="true"]:hover {
+  transform: translateY(-0.5px);
+}
+[data-frosted-capsule="true"]:active {
+  transform: scale(0.97);
+}
+html.dark [data-frosted-capsule="true"] {
+  background-color: color-mix(in srgb, var(--background) 66%, transparent);
+  border-color: rgb(255 255 255 / 0.16);
+  box-shadow:
+    0 4px 16px -4px rgb(0 0 0 / 0.55),
+    0 1px 3px 0 rgb(0 0 0 / 0.36),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.12);
+}
+html.dark [data-frosted-capsule="true"]:hover,
+html.dark [data-frosted-capsule="true"][data-active="true"] {
+  background-color: color-mix(in srgb, var(--background) 76%, transparent);
+  border-color: rgb(255 255 255 / 0.24);
+  box-shadow:
+    0 6px 18px -4px rgb(0 0 0 / 0.6),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.15);
+}
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  [data-frosted-capsule="true"] {
+    background-color: color-mix(in srgb, var(--background) 92%, transparent);
+  }
 }
 
 /* Hide the host composer while inspecting an in-place Bot-to-Bot conversation overlay. */

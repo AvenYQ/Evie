@@ -10,6 +10,7 @@ import {
   formatRelativeRoomTime,
   insertMentionAtTrigger,
   parseHumanReplyEnvelope,
+  selectRoomStageMembers,
 } from "./botRoomUtils.ts";
 
 const MEMBERS: ReadonlyArray<BotRoomMemberView> = [
@@ -107,5 +108,56 @@ describe("botRoomUtils", () => {
     expect(formatRelativeRoomTime("2026-12-26T11:59:40.000Z", true, now)).toBe("刚刚");
     expect(formatRelativeRoomTime("2026-12-26T11:55:00.000Z", true, now)).toBe("5分钟前");
     expect(formatRelativeRoomTime("2026-12-26T10:00:00.000Z", false, now)).toBe("2h");
+  });
+
+  it("caps floating group stage avatars at 3 and dynamically spotlights active speakers", () => {
+    const fiveMembers: ReadonlyArray<BotRoomMemberView> = [
+      ...MEMBERS,
+      {
+        ...MEMBERS[1]!,
+        botId: TaskAgentId.make("whale"),
+        name: TrimmedNonEmptyString.make("项目经理·小鲸鱼"),
+        slug: TrimmedNonEmptyString.make("whale"),
+      },
+      {
+        ...MEMBERS[1]!,
+        botId: TaskAgentId.make("fox"),
+        name: TrimmedNonEmptyString.make("超级人力·小狐狸"),
+        slug: TrimmedNonEmptyString.make("fox"),
+      },
+      {
+        ...MEMBERS[1]!,
+        botId: TaskAgentId.make("owl"),
+        name: TrimmedNonEmptyString.make("鹰眼挑刺·猫头鹰"),
+        slug: TrimmedNonEmptyString.make("owl"),
+      },
+    ];
+
+    const idle = selectRoomStageMembers(fiveMembers, {
+      leadBotId: TaskAgentId.make("whale"),
+    });
+    expect(idle.hero?.botId).toBe("whale");
+    expect(idle.visibleMembers).toHaveLength(3);
+    expect(idle.overflowCount).toBe(2);
+    expect(idle.leftFlanker?.botId).toBe("penguin");
+    expect(idle.rightFlanker?.botId).toBe("panda");
+
+    const live = selectRoomStageMembers(fiveMembers, {
+      leadBotId: TaskAgentId.make("whale"),
+      thinkingBotIds: [TaskAgentId.make("owl")],
+      runningWorkBotIds: [TaskAgentId.make("fox")],
+    });
+    expect(live.hero?.botId).toBe("owl");
+    expect(live.leftFlanker?.botId).toBe("fox");
+    expect(live.rightFlanker?.botId).toBe("whale");
+    expect(live.overflowCount).toBe(2);
+    expect(live.activeBotIds.has("owl")).toBe(true);
+    expect(live.activeBotIds.has("fox")).toBe(true);
+
+    const duo = selectRoomStageMembers(MEMBERS, { leadBotId: TaskAgentId.make("penguin") });
+    expect(duo.hero?.botId).toBe("penguin");
+    expect(duo.leftFlanker).toBeNull();
+    expect(duo.rightFlanker?.botId).toBe("panda");
+    expect(duo.overflowCount).toBe(0);
   });
 });

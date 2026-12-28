@@ -31,6 +31,7 @@ import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../../apps/web/src/components/ui/input.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
+import { BotStageSizeControl } from "../BotChatStageHeader.tsx";
 import {
   botRoomOrderKey,
   togglePinBot,
@@ -331,6 +332,15 @@ export function BotRoomRosterPanel({
               onChange={(e) => void onUpdateRoom({ fastChat: e.target.checked })}
             />
           </label>
+          <div
+            data-testid="bot-room-roster-avatar-size"
+            className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2"
+          >
+            <span className="text-[11.5px] text-foreground/90">
+              {zhEn(isZh, "顶部悬浮头像", "Floating avatar")}
+            </span>
+            <BotStageSizeControl />
+          </div>
         </section>
 
         {/* Live Member Roster */}

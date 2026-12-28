@@ -600,6 +600,7 @@ export interface BotRoomMessageStreamProps {
   readonly detail: BotRoomDetail;
   readonly botById: ReadonlyMap<string, Bot>;
   readonly projectCwdById?: ReadonlyMap<ProjectId, string> | undefined;
+  readonly topClearancePx?: number | undefined;
   readonly onSelectTargetBot: (botId: TaskAgentId) => void;
   readonly onPickStarter: (prompt: string) => void;
   readonly onReplyMessage: (target: BotRoomReplyTarget) => void;
@@ -620,6 +621,7 @@ export function BotRoomMessageStream({
   detail,
   botById,
   projectCwdById,
+  topClearancePx = 86,
   onSelectTargetBot,
   onPickStarter,
   onReplyMessage,
@@ -678,15 +680,11 @@ export function BotRoomMessageStream({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Soft GrokBot top scrim so scrolled messages glide cleanly beneath the room bar */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-background via-background/70 to-transparent"
-      />
       <div
         ref={scrollRef}
         data-testid="bot-room-message-stream"
-        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-8 sm:px-8"
+        style={{ paddingTop: topClearancePx }}
+        className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 pb-8 sm:px-8"
       >
         {messages.length === 0 && !rt.active ? (
           <BotRoomEmptyRoundtable

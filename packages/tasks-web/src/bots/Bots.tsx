@@ -177,6 +177,7 @@ import {
   BOT_STAGE_SIZE_PRESETS,
   BotChatStageHeader,
   BotChatStageView,
+  BotStageSizeControl,
   resetBotStageSizeForTests,
 } from "./BotChatStageHeader.tsx";
 import {
@@ -221,6 +222,7 @@ export {
   BotAvatar,
   BotChatStageHeader,
   BotChatStageView,
+  BotStageSizeControl,
   BotCollaborationStripView,
   BotSubagentLiveStripView,
   BotTimelineExchangeCard,

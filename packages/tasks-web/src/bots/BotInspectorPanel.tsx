@@ -89,7 +89,9 @@ import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { cn, randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
+import { useIsZhLocale, zhEn } from "../evieLocale.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
+import { BotStageSizeControl } from "./BotChatStageHeader.tsx";
 import { botStatusToAvatarState, resolveBotAvatarConfig } from "./avatar/avatarCatalog.ts";
 import {
   botPage,
@@ -694,6 +696,7 @@ function OverviewTab({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const isZh = useIsZhLocale();
   const navigate = useNavigate();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const client = readTasksWebClient(environmentId);
@@ -1466,6 +1469,17 @@ function OverviewTab({
             {bot.agent.config.instructions}
           </p>
         </button>
+      </section>
+
+      {/* 6. Display Preferences (converged from top canvas into right sidebar) */}
+      <section
+        data-testid="bot-inspector-display-settings"
+        className="flex items-center justify-between gap-2 rounded-2xl border border-border/60 bg-card/45 px-3 py-2.5"
+      >
+        <span className="text-xs font-medium text-foreground">
+          {zhEn(isZh, "顶部悬浮头像", "Floating avatar")}
+        </span>
+        <BotStageSizeControl />
       </section>
     </div>
   );
