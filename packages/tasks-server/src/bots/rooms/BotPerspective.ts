@@ -70,12 +70,22 @@ export function projectBotRoomHistory(
   for (const msg of messages) {
     if (msg.hiddenReason) continue;
     if (msg.kind === "human") {
-      const attachmentNames = (msg.attachments ?? [])
+      const imageNames = (msg.attachments ?? [])
+        .filter((attachment) => attachment.type === "image")
         .map((attachment) => attachment.name.trim())
         .filter(Boolean);
-      const attachmentNote =
-        attachmentNames.length > 0 ? `[Attached images: ${attachmentNames.join(", ")}]` : "";
-      const body = [msg.text.trim(), attachmentNote].filter(Boolean).join("\n");
+      const fileNames = (msg.attachments ?? [])
+        .filter((attachment) => attachment.type === "file")
+        .map((attachment) => attachment.name.trim())
+        .filter(Boolean);
+      const attachmentNotes: string[] = [];
+      if (imageNames.length > 0) {
+        attachmentNotes.push(`[Attached images: ${imageNames.join(", ")}]`);
+      }
+      if (fileNames.length > 0) {
+        attachmentNotes.push(`[Attached files: ${fileNames.join(", ")}]`);
+      }
+      const body = [msg.text.trim(), ...attachmentNotes].filter(Boolean).join("\n");
       lines.push(`[${ownerName} (User)]: ${body}`);
     } else if (msg.kind === "decision") {
       lines.push(`[Pinned Decision]: ${msg.text}`);

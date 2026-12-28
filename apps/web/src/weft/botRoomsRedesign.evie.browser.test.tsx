@@ -1343,12 +1343,15 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     const firstCallInput = sendMessage.mock.calls[0]?.[1];
     expect(firstCallInput?.text).toBe("");
     expect(firstCallInput?.attachments).toHaveLength(1);
-    expect(firstCallInput?.attachments?.[0]).toMatchObject({
+    const firstAttachment = firstCallInput?.attachments?.[0];
+    expect(firstAttachment).toMatchObject({
       type: "image",
       name: "window-paste.png",
       mimeType: "image/png",
     });
-    expect(firstCallInput?.attachments?.[0]?.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(firstAttachment && "dataUrl" in firstAttachment ? firstAttachment.dataUrl : "").toMatch(
+      /^data:image\/png;base64,/,
+    );
 
     const renderedImg = sentImages.element().querySelector("img");
     expect(renderedImg?.getAttribute("src")).toMatch(/^blob:/);
@@ -1373,5 +1376,163 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
         );
     });
     await expect.element(screen.getByTestId("bot-room-composer-images")).toBeVisible();
+  });
+
+  it("aligns group chat composer with 1:1 Bot chat: single paperclip button, direct Finder file paste attaches file chip instead of filename text, and drag-drop supports non-image files", async () => {
+    resetBotRoomsStoreForTests();
+    const room = makeRoomSummary({
+      id: BotRoomId.make("room-paste-file"),
+      title: TrimmedNonEmptyString.make("文档协作群"),
+    });
+    replaceBotRoomsInStore(ENV_ID, [room]);
+
+    let uploadSeq = 0;
+    const uploadFile = vi.fn(async () => {
+      uploadSeq += 1;
+      return {
+        ok: true as const,
+        attachmentId: ChatAttachmentId.make(
+          `pending-22222222-2222-4222-8222-22222222220${uploadSeq}-md`,
+        ),
+      };
+    });
+
+    let currentDetail: BotRoomDetail = { room, messages: [], decisions: [] };
+    const sendMessage = vi.fn<BotRoomsRpcClient["sendMessage"]>(async (_envId, input) => {
+      const persistedAttachments = (input.attachments ?? []).map((att, idx) =>
+        att.type === "file"
+          ? {
+              type: "file" as const,
+              id: ChatAttachmentId.make(
+                `room-paste-file-00000000-0000-4000-8000-00000000000${idx + 1}-md`,
+              ),
+              name: att.name,
+              mimeType: att.mimeType,
+              sizeBytes: att.sizeBytes,
+            }
+          : {
+              type: "image" as const,
+              id: ChatAttachmentId.make(
+                `room-paste-file-00000000-0000-4000-8000-00000000000${idx + 1}`,
+              ),
+              name: att.name,
+              mimeType: att.mimeType,
+              sizeBytes: att.sizeBytes,
+            },
+      );
+      currentDetail = {
+        ...currentDetail,
+        messages: [
+          ...currentDetail.messages,
+          {
+            id: TrimmedNonEmptyString.make(`msg-file-${currentDetail.messages.length + 1}`),
+            roomId: room.id,
+            seq: currentDetail.messages.length + 1,
+            kind: "human",
+            authorBotId: null,
+            authorName: "Owner",
+            authorSlug: null,
+            text: input.text,
+            ...(persistedAttachments.length > 0 ? { attachments: persistedAttachments } : {}),
+            createdAt: "2026-12-28T06:00:00.000Z",
+          },
+        ],
+      };
+      return currentDetail;
+    });
+
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [room]),
+      get: vi.fn(async () => currentDetail),
+      sendMessage,
+    });
+
+    await using screen = await render(
+      <div className="flex h-[560px] w-[780px] flex-col bg-background">
+        <BotRoomsWorkspace
+          primaryEnvId={ENV_ID}
+          activeComputerName="Mac mini"
+          computers={[]}
+          bots={[BOT_PENGUIN, BOT_PANDA]}
+          projects={[{ id: PROJECT_ID, title: "Evie" }]}
+          threads={[]}
+          requestedRoomId={room.id}
+          rpc={rpc}
+          uploadFile={uploadFile}
+          onSelectEnvironment={() => {}}
+        />
+      </div>,
+    );
+
+    const composer = screen.getByTestId("bot-room-composer");
+    await expect.element(composer).toBeVisible();
+
+    // 1. Single unified paperclip button — NO duplicate separate image picker button!
+    await expect.element(screen.getByTestId("bot-room-context-trigger")).toBeVisible();
+    expect(screen.container.querySelector('[data-testid="bot-room-image-picker-btn"]')).toBeNull();
+    const fileInput = screen.container.querySelector<HTMLInputElement>(
+      '[data-testid="bot-room-file-input"]',
+    );
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.getAttribute("accept")).toBeNull();
+
+    // Clicking the unified paperclip exposes the Files/Images picker right at the top.
+    await userEvent.click(screen.getByTestId("bot-room-context-trigger"));
+    await expect.element(screen.getByTestId("bot-room-pick-files-action")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    // 2. Pasting a Finder-copied file (file + bare filename text/plain) prevents filename text
+    //    paste and stages a real file attachment chip.
+    const docFile = new File(["# 设计方案\n群聊和单聊附件对齐"], "设计方案.md", {
+      type: "text/markdown",
+    });
+    const pasteFileData = new DataTransfer();
+    pasteFileData.items.add(docFile);
+    pasteFileData.setData("text/plain", "设计方案.md");
+    const pasteEvent = new ClipboardEvent("paste", {
+      clipboardData: pasteFileData,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      composer.element().dispatchEvent(pasteEvent);
+    });
+    expect(pasteEvent.defaultPrevented).toBe(true);
+    expect((composer.element() as HTMLTextAreaElement).value).toBe("");
+
+    const filesStrip = screen.getByTestId("bot-room-composer-files");
+    await expect.element(filesStrip).toBeVisible();
+    await expect.element(screen.getByText("设计方案.md")).toBeVisible();
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+
+    const sendBtn = screen.getByTestId("bot-room-send-btn");
+    await expect.element(sendBtn).toBeEnabled();
+    await userEvent.click(sendBtn);
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    const sentInput = sendMessage.mock.calls[0]?.[1];
+    expect(sentInput?.text).toBe("");
+    expect(sentInput?.attachments).toHaveLength(1);
+    expect(sentInput?.attachments?.[0]).toMatchObject({
+      type: "file",
+      name: "设计方案.md",
+      mimeType: "text/markdown",
+    });
+    await expect.element(screen.getByTestId("bot-room-human-files")).toBeVisible();
+
+    // 3. Drag-and-dropping a non-image file onto the room canvas also stages a real file chip.
+    const pdfFile = new File(["%PDF-1.4 demo"], "需求文档.pdf", { type: "application/pdf" });
+    const dropFileData = new DataTransfer();
+    dropFileData.items.add(pdfFile);
+    await act(async () => {
+      screen
+        .getByTestId("bot-room-message-stream")
+        .element()
+        .dispatchEvent(
+          new DragEvent("drop", { dataTransfer: dropFileData, bubbles: true, cancelable: true }),
+        );
+    });
+    await expect.element(screen.getByTestId("bot-room-composer-files")).toBeVisible();
+    await expect.element(screen.getByText("需求文档.pdf")).toBeVisible();
   });
 });

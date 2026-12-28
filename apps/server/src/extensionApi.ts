@@ -62,11 +62,16 @@ export {
 } from "./product/FeatureProjects.ts";
 export { BackgroundNotices } from "./background/BackgroundNotices.ts";
 export { ServerConfig } from "./config.ts";
+export { extractedTextPath } from "./attachmentPaths.ts";
 export {
   attachmentRelativePath,
   createAttachmentId,
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  planAttachmentClaim,
   resolveAttachmentPath,
 } from "./attachmentStore.ts";
+export { DocumentText } from "./provider/DocumentText.ts";
 export { parseBase64DataUrl } from "./imageMime.ts";
 export { GitManager } from "./git/GitManager.ts";
 export { ServerSettingsService } from "./serverSettings.ts";

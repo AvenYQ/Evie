@@ -4,7 +4,12 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
-import { ChatAttachment, UploadChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  ChatAttachment,
+  ChatFileAttachment,
+  ChatImageAttachment,
+  UploadChatImageAttachment,
+} from "@t3tools/contracts/chatAttachment";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";
@@ -255,19 +260,26 @@ export type BotRoomUpdateInput = typeof BotRoomUpdateInput.Type;
 
 export const BOT_ROOM_MAX_MESSAGE_ATTACHMENTS = 12;
 
+export const BotRoomSendMessageAttachment = Schema.Union([
+  UploadChatImageAttachment,
+  ChatFileAttachment,
+  ChatImageAttachment,
+]);
+export type BotRoomSendMessageAttachment = typeof BotRoomSendMessageAttachment.Type;
+
 export const BotRoomSendMessageInput = Schema.Struct({
   roomId: BotRoomId,
   text: Schema.String,
   mentionedBotIds: Schema.optional(Schema.Array(TaskAgentId)),
-  attachments: Schema.optional(Schema.Array(UploadChatImageAttachment)),
+  attachments: Schema.optional(Schema.Array(BotRoomSendMessageAttachment)),
 }).check(
   Schema.makeFilter((input) => {
     const attachmentCount = input.attachments?.length ?? 0;
     if (attachmentCount > BOT_ROOM_MAX_MESSAGE_ATTACHMENTS) {
-      return `A room message can include at most ${BOT_ROOM_MAX_MESSAGE_ATTACHMENTS} images.`;
+      return `A room message can include at most ${BOT_ROOM_MAX_MESSAGE_ATTACHMENTS} attachments.`;
     }
     if (input.text.trim().length === 0 && attachmentCount === 0) {
-      return "Room message must include text or at least one image.";
+      return "Room message must include text or at least one attachment.";
     }
     return undefined;
   }),

@@ -1,16 +1,19 @@
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Bot, BotRoomSummary, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import {
+  AlertCircleIcon,
   ArrowUpIcon,
   CornerUpLeftIcon,
   CrownIcon,
   FileCode2Icon,
+  FileIcon,
   FolderGit2Icon,
-  ImagePlusIcon,
+  FolderIcon,
   MessageSquareIcon,
   PaperclipIcon,
   PlayIcon,
   PlusIcon,
+  RotateCcwIcon,
   SquareIcon,
   UsersIcon,
   XIcon,
@@ -29,7 +32,12 @@ import {
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
-import { extractClipboardImageFiles, type BotRoomDraftImage } from "./botRoomImages.ts";
+import {
+  extractClipboardAttachments,
+  formatRoomFileSize,
+  type BotRoomDraftFile,
+  type BotRoomDraftImage,
+} from "./botRoomImages.ts";
 import {
   findActiveAtTrigger,
   insertMentionAtTrigger,
@@ -57,14 +65,19 @@ export interface BotRoomComposerProps {
   }>;
   readonly draft: string;
   readonly draftImages: ReadonlyArray<BotRoomDraftImage>;
+  readonly draftFiles: ReadonlyArray<BotRoomDraftFile>;
   readonly preparingImageCount: number;
   readonly sending: boolean;
   readonly replyTarget: BotRoomReplyTarget | null;
   readonly selectedTargetBotIds: ReadonlyArray<TaskAgentId>;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onDraftChange: (next: string) => void;
-  readonly onAttachImages: (files: ReadonlyArray<File>) => void;
+  readonly onAttachFiles: (files: ReadonlyArray<File>) => void;
+  readonly onAttachFolders?: ((folders: ReadonlyArray<File>) => void) | undefined;
+  readonly onPickFolder?: (() => void) | undefined;
   readonly onRemoveDraftImage: (imageId: string) => void;
+  readonly onRemoveDraftFile: (fileId: string) => void;
+  readonly onRetryDraftFile: (fileId: string) => void;
   readonly onPreviewDraftImage: (imageId: string) => void;
   readonly onClearReply: () => void;
   readonly onToggleTargetBot: (botId: TaskAgentId) => void;
@@ -87,14 +100,19 @@ export function BotRoomComposer({
   threads,
   draft,
   draftImages,
+  draftFiles,
   preparingImageCount,
   sending,
   replyTarget,
   selectedTargetBotIds,
   textareaRef,
   onDraftChange,
-  onAttachImages,
+  onAttachFiles,
+  onAttachFolders,
+  onPickFolder,
   onRemoveDraftImage,
+  onRemoveDraftFile,
+  onRetryDraftFile,
   onPreviewDraftImage,
   onClearReply,
   onToggleTargetBot,
@@ -116,7 +134,7 @@ export function BotRoomComposer({
   const [ctxKind, setCtxKind] = useState<"project" | "thread" | "file">("project");
   const [ctxValue, setCtxValue] = useState("");
   const contextAnchorRef = useRef<HTMLDivElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const rt = room.runtime;
 
@@ -302,8 +320,15 @@ export function BotRoomComposer({
     );
   };
 
+  const uploadingFileCount = draftFiles.filter((file) => file.status === "uploading").length;
+  const failedFileCount = draftFiles.filter((file) => file.status === "error").length;
+  const totalStagedAttachments = draftImages.length + draftFiles.length;
   const canSend =
-    !sending && preparingImageCount === 0 && (draft.trim().length > 0 || draftImages.length > 0);
+    !sending &&
+    preparingImageCount === 0 &&
+    uploadingFileCount === 0 &&
+    failedFileCount === 0 &&
+    (draft.trim().length > 0 || totalStagedAttachments > 0);
   const replyBot = replyTarget?.botId ? botById.get(replyTarget.botId) : undefined;
 
   return (
@@ -415,7 +440,7 @@ export function BotRoomComposer({
             </div>
           ) : null}
 
-          {/* Staged Image Thumbnails Strip */}
+          {/* Staged Attachments Strip (Images + Files aligned with 1:1 Bot Composer) */}
           {draftImages.length > 0 || preparingImageCount > 0 ? (
             <div
               data-testid="bot-room-composer-images"
@@ -462,6 +487,63 @@ export function BotRoomComposer({
             </div>
           ) : null}
 
+          {draftFiles.length > 0 ? (
+            <div
+              data-testid="bot-room-composer-files"
+              className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5 pb-0.5"
+            >
+              {draftFiles.map((file) => (
+                <div
+                  key={file.id}
+                  data-testid={`bot-room-draft-file-${file.id}`}
+                  data-upload-status={file.status}
+                  className={cn(
+                    "inline-flex max-w-64 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs",
+                    file.status === "error"
+                      ? "border-destructive/45 bg-destructive/10 text-destructive"
+                      : "border-border/70 bg-muted/40 text-foreground",
+                  )}
+                >
+                  {file.status === "uploading" ? (
+                    <Spinner size="xs" className="shrink-0" />
+                  ) : file.status === "error" ? (
+                    <AlertCircleIcon className="size-3.5 shrink-0" aria-hidden />
+                  ) : (
+                    <FileIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  )}
+                  <span className="min-w-0 truncate font-medium">{file.name}</span>
+                  <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
+                    {file.status === "uploading"
+                      ? zhEn(isZh, "上传中…", "Uploading…")
+                      : file.status === "error"
+                        ? zhEn(isZh, "失败", "Failed")
+                        : formatRoomFileSize(file.sizeBytes)}
+                  </span>
+                  {file.status === "error" ? (
+                    <button
+                      type="button"
+                      data-testid={`bot-room-draft-file-retry-${file.id}`}
+                      aria-label={zhEn(isZh, `重试上传 ${file.name}`, `Retry upload ${file.name}`)}
+                      onClick={() => onRetryDraftFile(file.id)}
+                      className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-destructive/15"
+                    >
+                      <RotateCcwIcon className="size-3" aria-hidden />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid={`bot-room-draft-file-remove-${file.id}`}
+                    aria-label={zhEn(isZh, `移除文件 ${file.name}`, `Remove ${file.name}`)}
+                    onClick={() => onRemoveDraftFile(file.id)}
+                    className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <XIcon className="size-3" aria-hidden />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           {/* Clean Borderless Auto-Growing Textarea */}
           <div className="px-4 pt-3 pb-1.5">
             <textarea
@@ -470,7 +552,7 @@ export function BotRoomComposer({
               data-testid="bot-room-composer"
               value={draft}
               onPaste={(e) => {
-                const extracted = extractClipboardImageFiles(e.clipboardData);
+                const extracted = extractClipboardAttachments(e.clipboardData);
                 if (extracted.kind === "unready") {
                   e.preventDefault();
                   toastManager.add({
@@ -483,11 +565,13 @@ export function BotRoomComposer({
                   });
                   return;
                 }
-                if (extracted.kind === "images") {
+                if (extracted.kind === "attachments") {
                   if (extracted.preventTextPaste) {
                     e.preventDefault();
                   }
-                  onAttachImages(extracted.files);
+                  const combined = [...extracted.images, ...extracted.files];
+                  if (combined.length > 0) onAttachFiles(combined);
+                  if (extracted.folders.length > 0) onAttachFolders?.(extracted.folders);
                 }
               }}
               onChange={(e) => {
@@ -546,11 +630,11 @@ export function BotRoomComposer({
                 }
               }}
               placeholder={
-                draftImages.length > 0
+                totalStagedAttachments > 0
                   ? zhEn(
                       isZh,
-                      "补充一句说明，或直接按 Enter 发送图片…",
-                      "Add a note, or press Enter to send image…",
+                      "补充一句说明，或直接按 Enter 发送…",
+                      "Add a note, or press Enter to send…",
                     )
                   : replyTarget
                     ? zhEn(
@@ -572,62 +656,31 @@ export function BotRoomComposer({
                           )
                         : zhEn(
                             isZh,
-                            "给群里发消息，输入 @ 可点名指定 Bot，支持直接粘贴图片…",
-                            "Message the room, type @ to mention a Bot, or paste an image…",
+                            "给群里发消息，输入 @ 可点名指定 Bot…",
+                            "Message the room, type @ to mention a Bot…",
                           )
               }
               className="block max-h-40 w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
             />
           </div>
 
-          {/* Bottom Action Bar: Inline Context Popover + Image Picker + Real Toggleable Target Pills + Send */}
+          {/* Bottom Action Bar: Single Unified Paperclip Entry + Target Chips + Send */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
               <input
-                ref={imageInputRef}
+                ref={fileInputRef}
                 type="file"
-                accept="image/*"
                 multiple
-                data-testid="bot-room-image-input"
+                data-testid="bot-room-file-input"
                 className="hidden"
                 onChange={(e) => {
                   const files = e.currentTarget.files ? Array.from(e.currentTarget.files) : [];
                   e.currentTarget.value = "";
-                  if (files.length > 0) onAttachImages(files);
+                  if (files.length > 0) onAttachFiles(files);
                 }}
               />
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-testid="bot-room-image-picker-btn"
-                      aria-label={zhEn(isZh, "添加图片", "Attach images")}
-                      onClick={() => imageInputRef.current?.click()}
-                      className={cn(
-                        "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                        draftImages.length > 0
-                          ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
-                          : "border-border/60 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground",
-                      )}
-                    />
-                  }
-                >
-                  <ImagePlusIcon className="size-3.5" aria-hidden />
-                  {draftImages.length > 0 ? (
-                    <span className="tabular-nums">{draftImages.length}</span>
-                  ) : null}
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  {zhEn(
-                    isZh,
-                    "添加图片（也支持直接 Ctrl/⌘+V 粘贴或拖入）",
-                    "Attach images (or paste / drag & drop)",
-                  )}
-                </TooltipPopup>
-              </Tooltip>
 
-              {/* Inline Context Attachment Popover (never opens the right room-details drawer!) */}
+              {/* Single Unified Attachment & Shared Context Trigger (mirrors 1:1 Bot paperclip) */}
               <div ref={contextAnchorRef} className="relative">
                 <Tooltip>
                   <TooltipTrigger
@@ -636,11 +689,15 @@ export function BotRoomComposer({
                         type="button"
                         data-testid="bot-room-context-trigger"
                         aria-expanded={contextOpen}
-                        aria-label={zhEn(isZh, "挂载群聊上下文", "Attach room context")}
+                        aria-label={zhEn(
+                          isZh,
+                          "添加附件或挂载群聊上下文",
+                          "Attach files or room context",
+                        )}
                         onClick={() => setContextOpen((v) => !v)}
                         className={cn(
                           "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                          contextOpen || room.contextRefs.length > 0
+                          contextOpen || room.contextRefs.length > 0 || totalStagedAttachments > 0
                             ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
                             : "border-border/60 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground",
                         )}
@@ -648,12 +705,18 @@ export function BotRoomComposer({
                     }
                   >
                     <PaperclipIcon className="size-3.5" aria-hidden />
-                    {room.contextRefs.length > 0 ? (
-                      <span className="tabular-nums">{room.contextRefs.length}</span>
+                    {room.contextRefs.length + totalStagedAttachments > 0 ? (
+                      <span className="tabular-nums">
+                        {room.contextRefs.length + totalStagedAttachments}
+                      </span>
                     ) : null}
                   </TooltipTrigger>
                   <TooltipPopup side="top">
-                    {zhEn(isZh, "挂载共享上下文（项目 / 对话 / 文件）", "Attach shared context")}
+                    {zhEn(
+                      isZh,
+                      "添加文件 / 图片或挂载共享上下文",
+                      "Attach files, images, or shared context",
+                    )}
                   </TooltipPopup>
                 </Tooltip>
 
@@ -662,18 +725,52 @@ export function BotRoomComposer({
                     data-testid="bot-room-context-popover"
                     className="absolute bottom-full left-0 z-30 mb-2 w-80 space-y-2.5 rounded-2xl border border-border/80 bg-popover/95 p-3 text-xs shadow-lg backdrop-blur-xl"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-foreground">
-                        {zhEn(isZh, "群聊共享上下文", "Shared Room Context")}
-                      </span>
+                    <div className="space-y-1">
                       <button
                         type="button"
-                        aria-label={zhEn(isZh, "关闭", "Close")}
-                        onClick={() => setContextOpen(false)}
-                        className="flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        data-testid="bot-room-pick-files-action"
+                        onClick={() => {
+                          setContextOpen(false);
+                          fileInputRef.current?.click();
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-accent"
                       >
-                        <XIcon className="size-3.5" aria-hidden />
+                        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                        <span>{zhEn(isZh, "选择文件或图片…", "Files or images…")}</span>
                       </button>
+                      {onPickFolder ? (
+                        <button
+                          type="button"
+                          data-testid="bot-room-pick-folder-action"
+                          onClick={() => {
+                            setContextOpen(false);
+                            onPickFolder();
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                        >
+                          <FolderIcon
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                            aria-hidden
+                          />
+                          <span>{zhEn(isZh, "选择文件夹…", "Folder…")}</span>
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="border-t border-border/60 pt-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-foreground">
+                          {zhEn(isZh, "群聊共享上下文", "Shared Room Context")}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={zhEn(isZh, "关闭", "Close")}
+                          onClick={() => setContextOpen(false)}
+                          className="flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <XIcon className="size-3.5" aria-hidden />
+                        </button>
+                      </div>
                     </div>
 
                     {room.contextRefs.length > 0 ? (

@@ -23,11 +23,11 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ExternalLinkIcon,
-  ImagePlusIcon,
   Maximize2Icon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
   Minimize2Icon,
+  PaperclipIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -90,12 +90,18 @@ import {
 } from "./botRoomsStore.ts";
 import { BotRoomsZeroState } from "./BotRoomStage.tsx";
 import {
+  deleteBotRoomPendingUpload,
   encodeBotRoomImagesForSend,
-  extractClipboardImageFiles,
-  extractDroppedImageFiles,
+  extractClipboardAttachments,
+  extractDroppedAttachments,
   isRoomImageAttachment,
   prepareBotRoomImageFiles,
+  splitPickedAttachments,
+  stageBotRoomFileAttachments,
+  uploadBotRoomDraftFile,
+  type BotRoomDraftFile,
   type BotRoomDraftImage,
+  type BotRoomFileUploadFn,
   type BotRoomImageLightboxState,
 } from "./botRoomImages.ts";
 import { buildHumanReplyPayload, type BotRoomReplyTarget } from "./botRoomUtils.ts";
@@ -254,6 +260,7 @@ export interface BotRoomsWorkspaceProps {
   readonly requestedRoomId?: BotRoomId | null | undefined;
   readonly requestedCreateMode?: boolean | undefined;
   readonly rpc?: BotRoomsRpcClient | undefined;
+  readonly uploadFile?: BotRoomFileUploadFn | undefined;
   readonly onSelectEnvironment: (nextEnvId: EnvironmentId) => void;
   readonly onNavigateRoom?: ((roomId: BotRoomId | null) => void) | undefined;
   readonly onNavigateCreate?: ((open: boolean) => void) | undefined;
@@ -275,6 +282,7 @@ export function BotRoomsWorkspace({
   requestedRoomId = null,
   requestedCreateMode = false,
   rpc = evieBotRoomsRpc,
+  uploadFile = uploadBotRoomDraftFile,
   onSelectEnvironment,
   onNavigateRoom,
   onNavigateCreate,
@@ -301,6 +309,7 @@ export function BotRoomsWorkspace({
   // Active room UI state
   const [draft, setDraft] = useState("");
   const [draftImages, setDraftImages] = useState<ReadonlyArray<BotRoomDraftImage>>([]);
+  const [draftFiles, setDraftFiles] = useState<ReadonlyArray<BotRoomDraftFile>>([]);
   const [preparingImageCount, setPreparingImageCount] = useState(0);
   const [imageDragActive, setImageDragActive] = useState(false);
   const [imageLightbox, setImageLightbox] = useState<BotRoomImageLightboxState | null>(null);
@@ -349,24 +358,43 @@ export function BotRoomsWorkspace({
   const clearedLegacyBudgetIdsRef = useRef<Set<string>>(new Set());
   const prevRouteKeyRef = useRef<string | null>(null);
   const draftImagesRef = useRef<ReadonlyArray<BotRoomDraftImage>>(draftImages);
+  const draftFilesRef = useRef<ReadonlyArray<BotRoomDraftFile>>(draftFiles);
+  const draftFileAbortsRef = useRef<Map<string, AbortController>>(new Map());
   const localPreviewMapRef = useRef<ReadonlyMap<string, string>>(localPreviewUrlByAttachmentId);
   const selectedRoomIdRef = useRef<BotRoomId | null>(null);
 
   const creating = localCreateOverride !== null ? localCreateOverride : requestedCreateMode;
   const selectedRoomId = requestedRoomId ?? fallbackRoomId;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps async image prep and unmount cleanup aligned with the latest room and blob URLs
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps async attachment prep and unmount cleanup aligned with the latest room and blob URLs
   useEffect(() => {
     draftImagesRef.current = draftImages;
+    draftFilesRef.current = draftFiles;
     localPreviewMapRef.current = localPreviewUrlByAttachmentId;
     selectedRoomIdRef.current = selectedRoomId;
-  }, [draftImages, localPreviewUrlByAttachmentId, selectedRoomId]);
+  }, [draftFiles, draftImages, localPreviewUrlByAttachmentId, selectedRoomId]);
 
   const revokeDraftImages = useCallback((images: ReadonlyArray<BotRoomDraftImage>) => {
     for (const image of images) {
       URL.revokeObjectURL(image.previewUrl);
     }
   }, []);
+
+  const releaseDraftFiles = useCallback(
+    (files: ReadonlyArray<BotRoomDraftFile>) => {
+      for (const file of files) {
+        const controller = draftFileAbortsRef.current.get(file.id);
+        if (controller) {
+          controller.abort();
+          draftFileAbortsRef.current.delete(file.id);
+        }
+        if (file.uploadedAttachmentId) {
+          deleteBotRoomPendingUpload(primaryEnvId, file.uploadedAttachmentId);
+        }
+      }
+    },
+    [primaryEnvId],
+  );
 
   const clearDraftImages = useCallback(() => {
     setDraftImages((prev) => {
@@ -376,12 +404,25 @@ export function BotRoomsWorkspace({
     });
   }, [revokeDraftImages]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases object URLs owned by staged or sent image previews on workspace unmount
+  const clearDraftFiles = useCallback(() => {
+    setDraftFiles((prev) => {
+      if (prev.length === 0) return prev;
+      releaseDraftFiles(prev);
+      return [];
+    });
+  }, [releaseDraftFiles]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases object URLs and cancels pending file uploads on workspace unmount
   useEffect(() => {
+    const aborts = draftFileAbortsRef.current;
     return () => {
       for (const image of draftImagesRef.current) {
         URL.revokeObjectURL(image.previewUrl);
       }
+      for (const controller of aborts.values()) {
+        controller.abort();
+      }
+      aborts.clear();
       for (const url of localPreviewMapRef.current.values()) {
         URL.revokeObjectURL(url);
       }
@@ -396,6 +437,7 @@ export function BotRoomsWorkspace({
     prevRouteKeyRef.current = routeSelectionKey;
     setLocalCreateOverride(null);
     clearDraftImages();
+    clearDraftFiles();
     setPreparingImageCount(0);
     setImageDragActive(false);
     setImageLightbox(null);
@@ -403,7 +445,7 @@ export function BotRoomsWorkspace({
     setInspectedRunTarget(null);
     setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
-  }, [clearDraftImages, routeSelectionKey]);
+  }, [clearDraftFiles, clearDraftImages, routeSelectionKey]);
 
   const botById = useMemo(
     () => new Map<string, Bot>(bots.map((b) => [b.agent.id as string, b])),
@@ -430,6 +472,7 @@ export function BotRoomsWorkspace({
     setFallbackRoomId(nextRoomId);
     setLocalCreateOverride(false);
     clearDraftImages();
+    clearDraftFiles();
     setPreparingImageCount(0);
     setImageDragActive(false);
     setImageLightbox(null);
@@ -555,39 +598,135 @@ export function BotRoomsWorkspace({
     });
   }, []);
 
-  const handleAttachImages = useCallback(
-    (files: ReadonlyArray<File>) => {
-      if (files.length === 0) return;
-      const originRoomId = selectedRoomIdRef.current;
-      setPreparingImageCount((count) => count + files.length);
-      void prepareBotRoomImageFiles(files, draftImagesRef.current.length, isZh)
-        .then(({ images, errors }) => {
-          if (selectedRoomIdRef.current !== originRoomId) {
-            revokeDraftImages(images);
+  const startUploadDraftFile = useCallback(
+    (draftFile: BotRoomDraftFile, originRoomId: BotRoomId | null) => {
+      const prevController = draftFileAbortsRef.current.get(draftFile.id);
+      if (prevController) prevController.abort();
+      const controller = new AbortController();
+      draftFileAbortsRef.current.set(draftFile.id, controller);
+
+      void uploadFile(primaryEnvId, draftFile, controller.signal)
+        .then((res) => {
+          if (draftFileAbortsRef.current.get(draftFile.id) === controller) {
+            draftFileAbortsRef.current.delete(draftFile.id);
+          }
+          if (controller.signal.aborted || selectedRoomIdRef.current !== originRoomId) {
+            if (res.ok) deleteBotRoomPendingUpload(primaryEnvId, res.attachmentId);
             return;
           }
-          if (images.length > 0) {
-            setDraftImages((prev) => [...prev, ...images]);
-          }
-          if (errors.length > 0) {
+          if (res.ok) {
+            setDraftFiles((prev) =>
+              prev.map((item) =>
+                item.id === draftFile.id
+                  ? {
+                      ...item,
+                      status: "ready",
+                      uploadedAttachmentId: res.attachmentId,
+                      errorMessage: undefined,
+                    }
+                  : item,
+              ),
+            );
+          } else {
+            setDraftFiles((prev) =>
+              prev.map((item) =>
+                item.id === draftFile.id
+                  ? { ...item, status: "error", errorMessage: res.error }
+                  : item,
+              ),
+            );
             toastManager.add({
               type: "error",
-              title: errors[0]!,
-              description: errors.length > 1 ? errors.slice(1).join("；") : undefined,
+              title: zhEn(
+                isZh,
+                `文件 ${draftFile.name} 上传失败`,
+                `Failed to upload ${draftFile.name}`,
+              ),
+              description: res.error,
             });
           }
         })
         .catch(() => {
-          toastManager.add({
-            type: "error",
-            title: zhEn(isZh, "无法读取粘贴的图片", "Could not read pasted image"),
-          });
-        })
-        .finally(() => {
-          setPreparingImageCount((count) => Math.max(0, count - files.length));
+          if (draftFileAbortsRef.current.get(draftFile.id) === controller) {
+            draftFileAbortsRef.current.delete(draftFile.id);
+          }
+          if (controller.signal.aborted || selectedRoomIdRef.current !== originRoomId) return;
+          setDraftFiles((prev) =>
+            prev.map((item) =>
+              item.id === draftFile.id
+                ? {
+                    ...item,
+                    status: "error",
+                    errorMessage: zhEn(isZh, "上传失败", "Upload failed"),
+                  }
+                : item,
+            ),
+          );
         });
     },
-    [isZh, revokeDraftImages],
+    [isZh, primaryEnvId, uploadFile],
+  );
+
+  const handleAttachFiles = useCallback(
+    (rawFiles: ReadonlyArray<File>) => {
+      if (rawFiles.length === 0) return;
+      const originRoomId = selectedRoomIdRef.current;
+      const { images: imageCandidates, files: fileCandidates } = splitPickedAttachments(rawFiles);
+      const existingCount = draftImagesRef.current.length + draftFilesRef.current.length;
+
+      if (fileCandidates.length > 0) {
+        const { files: stagedFiles, errors } = stageBotRoomFileAttachments(
+          fileCandidates,
+          existingCount,
+          isZh,
+        );
+        if (stagedFiles.length > 0) {
+          setDraftFiles((prev) => [...prev, ...stagedFiles]);
+          for (const staged of stagedFiles) {
+            startUploadDraftFile(staged, originRoomId);
+          }
+        }
+        if (errors.length > 0) {
+          toastManager.add({
+            type: "error",
+            title: errors[0]!,
+            description: errors.length > 1 ? errors.slice(1).join("；") : undefined,
+          });
+        }
+      }
+
+      if (imageCandidates.length > 0) {
+        const imageBaseCount = existingCount + fileCandidates.length;
+        setPreparingImageCount((count) => count + imageCandidates.length);
+        void prepareBotRoomImageFiles(imageCandidates, imageBaseCount, isZh)
+          .then(({ images, errors }) => {
+            if (selectedRoomIdRef.current !== originRoomId) {
+              revokeDraftImages(images);
+              return;
+            }
+            if (images.length > 0) {
+              setDraftImages((prev) => [...prev, ...images]);
+            }
+            if (errors.length > 0) {
+              toastManager.add({
+                type: "error",
+                title: errors[0]!,
+                description: errors.length > 1 ? errors.slice(1).join("；") : undefined,
+              });
+            }
+          })
+          .catch(() => {
+            toastManager.add({
+              type: "error",
+              title: zhEn(isZh, "无法读取粘贴的图片", "Could not read pasted image"),
+            });
+          })
+          .finally(() => {
+            setPreparingImageCount((count) => Math.max(0, count - imageCandidates.length));
+          });
+      }
+    },
+    [isZh, revokeDraftImages, startUploadDraftFile],
   );
 
   const handleRemoveDraftImage = useCallback((imageId: string) => {
@@ -597,6 +736,17 @@ export function BotRoomsWorkspace({
       return prev.filter((img) => img.id !== imageId);
     });
   }, []);
+
+  const handleRemoveDraftFile = useCallback(
+    (fileId: string) => {
+      setDraftFiles((prev) => {
+        const target = prev.find((file) => file.id === fileId);
+        if (target) releaseDraftFiles([target]);
+        return prev.filter((file) => file.id !== fileId);
+      });
+    },
+    [releaseDraftFiles],
+  );
 
   const handlePreviewDraftImage = useCallback((imageId: string) => {
     const current = draftImagesRef.current;
@@ -613,7 +763,24 @@ export function BotRoomsWorkspace({
     });
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets users press Cmd/Ctrl+V anywhere on an active room canvas to paste screenshots straight into the composer
+  const handleRetryDraftFile = useCallback(
+    (fileId: string) => {
+      const target = draftFilesRef.current.find((file) => file.id === fileId);
+      if (!target) return;
+      const reset: BotRoomDraftFile = {
+        ...target,
+        status: "uploading",
+        errorMessage: undefined,
+      };
+      setDraftFiles((prev) => prev.map((item) => (item.id === fileId ? reset : item)));
+      startUploadDraftFile(reset, selectedRoomIdRef.current);
+    },
+    [startUploadDraftFile],
+  );
+
+  const handleAttachFoldersRef = useRef<((folders: ReadonlyArray<File>) => void) | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets users press Cmd/Ctrl+V anywhere on an active room canvas to paste images or files straight into the composer
   useEffect(() => {
     if (creating || !selectedRoomId) return;
     const onWindowPaste = (event: ClipboardEvent) => {
@@ -628,7 +795,7 @@ export function BotRoomsWorkspace({
           return;
         }
       }
-      const extracted = extractClipboardImageFiles(event.clipboardData);
+      const extracted = extractClipboardAttachments(event.clipboardData);
       if (extracted.kind === "unready") {
         event.preventDefault();
         toastManager.add({
@@ -641,17 +808,19 @@ export function BotRoomsWorkspace({
         });
         return;
       }
-      if (extracted.kind === "images") {
+      if (extracted.kind === "attachments") {
         if (extracted.preventTextPaste) {
           event.preventDefault();
         }
-        handleAttachImages(extracted.files);
+        const combined = [...extracted.images, ...extracted.files];
+        if (combined.length > 0) handleAttachFiles(combined);
+        if (extracted.folders.length > 0) handleAttachFoldersRef.current?.(extracted.folders);
         focusComposer();
       }
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
-  }, [creating, focusComposer, handleAttachImages, isZh, selectedRoomId]);
+  }, [creating, focusComposer, handleAttachFiles, isZh, selectedRoomId]);
 
   const handleRoomDragEnter = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
     if (!event.dataTransfer.types.includes("Files")) return;
@@ -683,11 +852,13 @@ export function BotRoomsWorkspace({
       if (!event.dataTransfer.types.includes("Files")) return;
       event.preventDefault();
       setImageDragActive(false);
-      const { files, unreadyImages, skippedNonImages } = extractDroppedImageFiles(
+      const { images, files, folders, unreadyImages } = extractDroppedAttachments(
         event.dataTransfer,
       );
-      if (files.length > 0) {
-        handleAttachImages(files);
+      const combined = [...images, ...files];
+      if (combined.length > 0 || folders.length > 0) {
+        if (combined.length > 0) handleAttachFiles(combined);
+        if (folders.length > 0) handleAttachFoldersRef.current?.(folders);
         focusComposer();
       } else if (unreadyImages > 0) {
         toastManager.add({
@@ -698,18 +869,9 @@ export function BotRoomsWorkspace({
             "The dropped image is still copying. Try again in a moment.",
           ),
         });
-      } else if (skippedNonImages > 0) {
-        toastManager.add({
-          type: "info",
-          title: zhEn(
-            isZh,
-            "群聊直接拖入目前仅支持图片；代码或文件可通过左下角回形针挂载上下文",
-            "Drop images directly here, or use the paperclip button to attach files as room context",
-          ),
-        });
       }
     },
-    [focusComposer, handleAttachImages, isZh],
+    [focusComposer, handleAttachFiles, isZh],
   );
 
   const handleToggleTargetBot = (botId: TaskAgentId) => {
@@ -785,12 +947,14 @@ export function BotRoomsWorkspace({
       !selectedRoomId ||
       sending ||
       preparingImageCount > 0 ||
-      (!draft.trim() && draftImages.length === 0)
+      draftFiles.some((f) => f.status !== "ready" || !f.uploadedAttachmentId) ||
+      (!draft.trim() && draftImages.length === 0 && draftFiles.length === 0)
     ) {
       return;
     }
     const rawDraft = draft;
     const activeImages = draftImages;
+    const activeFiles = draftFiles;
     const activeReply = replyTarget;
     const activeTargets = selectedTargetBotIds;
     const payloadText = buildHumanReplyPayload(rawDraft, activeReply, isZh);
@@ -801,17 +965,26 @@ export function BotRoomsWorkspace({
 
     setDraft("");
     setDraftImages([]);
+    setDraftFiles([]);
     setReplyTarget(null);
     setSelectedTargetBotIds([]);
     setSending(true);
     try {
-      const uploadedAttachments =
+      const uploadedImages =
         activeImages.length > 0 ? await encodeBotRoomImagesForSend(activeImages) : [];
+      const uploadedFiles = activeFiles.map((file) => ({
+        type: "file" as const,
+        id: file.uploadedAttachmentId!,
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes,
+      }));
+      const uploadedAttachments = [...uploadedImages, ...uploadedFiles];
       const next = await rpc.sendMessage(primaryEnvId, {
         roomId: selectedRoomId,
         text: payloadText,
         ...(mentionedBotIds ? { mentionedBotIds } : {}),
-        ...(uploadedAttachments.length > 0 ? { attachments: [...uploadedAttachments] } : {}),
+        ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
       });
       if (activeImages.length > 0) {
         const latestHuman = [...next.messages].reverse().find((m) => m.kind === "human");
@@ -845,6 +1018,7 @@ export function BotRoomsWorkspace({
     } catch (err) {
       setDraft(rawDraft);
       setDraftImages(activeImages);
+      setDraftFiles(activeFiles);
       setReplyTarget(activeReply);
       setSelectedTargetBotIds(activeTargets);
       toastManager.add({
@@ -953,6 +1127,75 @@ export function BotRoomsWorkspace({
       contextRefs: nextRefs,
     });
     syncRoomSummary(updated);
+  };
+
+  const desktopPickFolder =
+    typeof window !== "undefined" ? window.desktopBridge?.pickFolder : undefined;
+
+  const handleAttachFolders = (folders: ReadonlyArray<File>) => {
+    if (folders.length === 0 || !detail) return;
+    const getPathForFile =
+      typeof window !== "undefined" ? window.desktopBridge?.getPathForFile : undefined;
+    const newRefs: BotRoomContextRef[] = [];
+    const existingIds = new Set(detail.room.contextRefs.map((ref) => ref.id as string));
+    let missingPathCount = 0;
+
+    for (const folder of folders) {
+      const localPath = getPathForFile?.(folder)?.trim() ?? "";
+      if (!localPath) {
+        missingPathCount += 1;
+        continue;
+      }
+      if (existingIds.has(localPath)) continue;
+      existingIds.add(localPath);
+      const base = localPath.split(/[\\/]/).filter(Boolean).pop() || localPath;
+      newRefs.push({
+        kind: "file",
+        id: TrimmedNonEmptyString.make(localPath),
+        label: TrimmedNonEmptyString.make(base),
+        projectId: projects[0]?.id ?? null,
+      });
+    }
+
+    if (newRefs.length > 0) {
+      void rpc
+        .update(primaryEnvId, {
+          roomId: detail.room.id,
+          contextRefs: [...detail.room.contextRefs, ...newRefs],
+        })
+        .then((updated) => {
+          syncRoomSummary(updated);
+          toastManager.add({
+            type: "info",
+            title: zhEn(
+              isZh,
+              `已挂载文件夹到群聊上下文：${newRefs.map((r) => r.label).join("、")}`,
+              `Attached folder to room context: ${newRefs.map((r) => r.label).join(", ")}`,
+            ),
+          });
+        })
+        .catch(() => {});
+    } else if (missingPathCount > 0) {
+      toastManager.add({
+        type: "info",
+        title: zhEn(
+          isZh,
+          "无法直接获取该文件夹路径，可通过左下角回形针手动添加",
+          "Could not resolve folder path; add it from the paperclip menu instead.",
+        ),
+      });
+    }
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes latest folder-attach handler to the window-level paste listener
+  useEffect(() => {
+    handleAttachFoldersRef.current = handleAttachFolders;
+  });
+
+  const handlePickFolder = async () => {
+    if (!desktopPickFolder || !detail) return;
+    const picked = await desktopPickFolder().catch(() => null);
+    if (!picked) return;
+    await handleAddContextRef("file", picked);
   };
 
   const handleTogglePause = async () => {
@@ -1218,10 +1461,14 @@ export function BotRoomsWorkspace({
                     className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-sm"
                   >
                     <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/12 text-primary">
-                      <ImagePlusIcon className="size-5" aria-hidden />
+                      <PaperclipIcon className="size-5" aria-hidden />
                     </span>
                     <p className="text-sm font-medium text-foreground">
-                      {zhEn(isZh, "松开即可将图片添加到群聊", "Drop images to attach to this room")}
+                      {zhEn(
+                        isZh,
+                        "松开即可将文件或图片添加到群聊",
+                        "Drop files or images to attach to this room",
+                      )}
                     </p>
                   </div>
                 ) : null}
@@ -1312,14 +1559,19 @@ export function BotRoomsWorkspace({
                   threads={threads}
                   draft={draft}
                   draftImages={draftImages}
+                  draftFiles={draftFiles}
                   preparingImageCount={preparingImageCount}
                   sending={sending}
                   replyTarget={replyTarget}
                   selectedTargetBotIds={selectedTargetBotIds}
                   textareaRef={composerRef}
                   onDraftChange={setDraft}
-                  onAttachImages={handleAttachImages}
+                  onAttachFiles={handleAttachFiles}
+                  onAttachFolders={handleAttachFolders}
+                  onPickFolder={desktopPickFolder ? () => void handlePickFolder() : undefined}
                   onRemoveDraftImage={handleRemoveDraftImage}
+                  onRemoveDraftFile={handleRemoveDraftFile}
+                  onRetryDraftFile={handleRetryDraftFile}
                   onPreviewDraftImage={handlePreviewDraftImage}
                   onClearReply={() => setReplyTarget(null)}
                   onToggleTargetBot={handleToggleTargetBot}

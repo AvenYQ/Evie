@@ -14,12 +14,20 @@ export interface LaunchStageDisplayLike {
   readonly workArea: LaunchStageRect;
 }
 
+export interface LaunchStageTriggerInput {
+  readonly persistedBounds: DesktopWindowBounds | null;
+  readonly maximized: boolean;
+  readonly isPackaged: boolean;
+  readonly platform: NodeJS.Platform;
+}
+
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 860;
-const FAILSAFE_TIMEOUT_MS = 6000;
-const MAIN_READY_WAIT_MS = 1400;
+const FAILSAFE_TIMEOUT_MS = 15_000;
+const MAIN_READY_WAIT_MS = 4_500;
+const VISOR_INNER_PATH =
+  "M33.6,15.6 L66.4,15.6 C79.8,15.6 85.8,21.4 85.8,35 L85.8,65 C85.8,78.6 79.8,84.4 66.4,84.4 L33.6,84.4 C20.2,84.4 14.2,78.6 14.2,65 L14.2,35 C14.2,21.4 20.2,15.6 33.6,15.6 Z";
 
-let startedOnce = false;
 let activeStageWindow: Electron.BrowserWindow | null = null;
 let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
 let stageReadyPromise: Promise<boolean> | null = null;
@@ -88,7 +96,7 @@ export function resolveLaunchStageRect(input: {
   };
 }
 
-/** Self-contained HTML/WAAPI macOS floating Dot-Matrix robot + Visor Portal Dive stage. */
+/** Self-contained HTML/WAAPI macOS floating Dot-Matrix robot + live-workspace Visor Portal Dive. */
 export function buildLaunchStageHtml(options: {
   readonly dark: boolean;
   readonly surprise?: boolean | undefined;
@@ -97,7 +105,9 @@ export function buildLaunchStageHtml(options: {
   const eyeStop0 = options.surprise ? "#fff0f6" : "#eef8ff";
   const eyeStop1 = options.surprise ? "#ff85b3" : "#9bd2ff";
   const eyeStop2 = options.surprise ? "#ff4d8d" : "#5ea4ff";
-  const fallbackBg = options.dark ? "#000000" : "#ffffff";
+  const auraCenter = options.surprise ? "#ff9ac2" : "#9ed2ff";
+  const auraMid = options.surprise ? "#ff5c9c" : "#4b92ff";
+  const fallbackBg = options.dark ? "#101114" : "#f7f7f5";
   const shadowColor = options.dark ? "rgba(0, 0, 0, 0.54)" : "rgba(10, 14, 24, 0.24)";
 
   return `<!doctype html>
@@ -125,41 +135,22 @@ export function buildLaunchStageHtml(options: {
     border-radius: 12px;
     background: transparent;
   }
-  /* Expanding portal window behind the hollow ceramic robot bezel, tucked inside the opaque
-     dark metallic rim (134x129, rx 34px) and scaled in lockstep with #robot-mark. */
-  #portal-surface {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 134px;
-    height: 129px;
-    margin-left: -67px;
-    margin-top: -64.5px;
-    border-radius: 34px;
-    overflow: hidden;
+  /* Full-window 1:1 live workspace portal masked to the robot's exact VISOR_INNER squircle so
+     diving through the dot-matrix visor reveals the real painted workspace with zero white flash. */
+  #portal-svg {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
     opacity: 0;
-    background: #0b1222;
+    pointer-events: none;
+  }
+  #stage-portal-hole {
+    transform-box: fill-box;
     transform-origin: 50% 50%;
-    will-change: transform, opacity;
-  }
-  #portal-glow {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    background: radial-gradient(
-      circle at 50% 50%,
-      ${options.surprise ? "rgba(255, 168, 204, 0.92)" : "rgba(182, 224, 255, 0.94)"} 0%,
-      ${options.surprise ? "rgba(255, 102, 166, 0.45)" : "rgba(75, 146, 255, 0.48)"} 34%,
-      rgba(11, 18, 34, 0) 72%
-    );
-    will-change: transform, opacity;
-  }
-  #portal-theme-fill {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    background: ${fallbackBg};
-    will-change: opacity;
+    transform: scale(0);
+    will-change: transform;
   }
   #robot-mark {
     position: relative;
@@ -196,19 +187,36 @@ export function buildLaunchStageHtml(options: {
 </head>
 <body>
   <div id="stage" data-evie-desktop-launch-stage="true">
-    <div id="portal-surface" data-evie-portal-surface="true">
-      <div id="portal-glow"></div>
-      <div id="portal-theme-fill"></div>
-    </div>
+    <svg id="portal-svg" viewBox="0 0 1280 860" preserveAspectRatio="none" aria-hidden="true" data-evie-portal-surface="true">
+      <defs>
+        <mask id="stage-portal-mask">
+          <rect id="stage-mask-bg" x="0" y="0" width="1280" height="860" fill="#000000"/>
+          <g id="stage-hole-pos">
+            <path id="stage-portal-hole" d="${VISOR_INNER_PATH}" fill="#ffffff"/>
+          </g>
+        </mask>
+        <radialGradient id="portal-aura-grad" cx="50%" cy="50%" r="58%">
+          <stop offset="0%" stop-color="${auraCenter}" stop-opacity="0.46"/>
+          <stop offset="48%" stop-color="${auraMid}" stop-opacity="0.20"/>
+          <stop offset="100%" stop-color="#0b1222" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <g mask="url(#stage-portal-mask)">
+        <rect id="portal-void" x="0" y="0" width="1280" height="860" fill="#0b1222"/>
+        <image id="portal-workspace-img" x="0" y="0" width="1280" height="860" preserveAspectRatio="none" opacity="0"/>
+        <rect id="portal-fallback-fill" x="0" y="0" width="1280" height="860" fill="${fallbackBg}" opacity="0"/>
+        <rect id="portal-aura" x="0" y="0" width="1280" height="860" fill="url(#portal-aura-grad)" opacity="0"/>
+      </g>
+    </svg>
     <div id="robot-mark" data-evie-launch-mark="true">
       <div id="portal-ring" data-evie-portal-ring="true"></div>
       <svg id="robot-svg" viewBox="0 0 100 100" aria-hidden="true" data-evie-launch-robot="dot-matrix">
         <defs>
           <clipPath id="ct"><path d="M28,4 L72,4 C90,4 96,10 96,28 L96,72 C96,90 90,96 72,96 L28,96 C10,96 4,90 4,72 L4,28 C4,10 10,4 28,4 Z"/></clipPath>
-          <clipPath id="cv"><path d="M33.6,15.6 L66.4,15.6 C79.8,15.6 85.8,21.4 85.8,35 L85.8,65 C85.8,78.6 79.8,84.4 66.4,84.4 L33.6,84.4 C20.2,84.4 14.2,78.6 14.2,65 L14.2,35 C14.2,21.4 20.2,15.6 33.6,15.6 Z"/></clipPath>
+          <clipPath id="cv"><path d="${VISOR_INNER_PATH}"/></clipPath>
           <mask id="frame-cutout">
             <rect x="0" y="0" width="100" height="100" fill="#ffffff"/>
-            <path d="M33.6,15.6 L66.4,15.6 C79.8,15.6 85.8,21.4 85.8,35 L85.8,65 C85.8,78.6 79.8,84.4 66.4,84.4 L33.6,84.4 C20.2,84.4 14.2,78.6 14.2,65 L14.2,35 C14.2,21.4 20.2,15.6 33.6,15.6 Z" fill="#000000"/>
+            <path d="${VISOR_INNER_PATH}" fill="#000000"/>
           </mask>
           <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
             <feGaussianBlur in="SourceAlpha" stdDeviation="2.6" result="gb"/>
@@ -266,7 +274,7 @@ export function buildLaunchStageHtml(options: {
           <g id="boot-visor">
             <g clip-path="url(#cv)">
               <g id="boot-screen">
-                <path d="M33.6,15.6 L66.4,15.6 C79.8,15.6 85.8,21.4 85.8,35 L85.8,65 C85.8,78.6 79.8,84.4 66.4,84.4 L33.6,84.4 C20.2,84.4 14.2,78.6 14.2,65 L14.2,35 C14.2,21.4 20.2,15.6 33.6,15.6 Z" fill="url(#visor)"/>
+                <path d="${VISOR_INNER_PATH}" fill="url(#visor)"/>
                 <rect x="12" y="16" width="76" height="68" fill="url(#amb)"/>
                 <rect x="12" y="16" width="76" height="68" fill="url(#dots)"/>
               </g>
@@ -274,8 +282,8 @@ export function buildLaunchStageHtml(options: {
                 <rect x="32.6" y="37.9" width="12.8" height="25.2" rx="6.4" fill="url(#eye)"/>
                 <rect x="54.6" y="37.9" width="12.8" height="25.2" rx="6.4" fill="url(#eye)"/>
               </g>
-              <path d="M33.6,15.6 L66.4,15.6 C79.8,15.6 85.8,21.4 85.8,35 L85.8,65 C85.8,78.6 79.8,84.4 66.4,84.4 L33.6,84.4 C20.2,84.4 14.2,78.6 14.2,65 L14.2,35 C14.2,21.4 20.2,15.6 33.6,15.6 Z" fill="none" stroke="#000000" stroke-opacity="0.58" stroke-width="1.2" transform="translate(0 0.5)"/>
-              <path d="M33.6,15.6 L66.4,15.6 C79.8,15.6 85.8,21.4 85.8,35 L85.8,65 C85.8,78.6 79.8,84.4 66.4,84.4 L33.6,84.4 C20.2,84.4 14.2,78.6 14.2,65 L14.2,35 C14.2,21.4 20.2,15.6 33.6,15.6 Z" fill="none" stroke="#8fb3e8" stroke-opacity="0.22" stroke-width="0.7"/>
+              <path d="${VISOR_INNER_PATH}" fill="none" stroke="#000000" stroke-opacity="0.58" stroke-width="1.2" transform="translate(0 0.5)"/>
+              <path d="${VISOR_INNER_PATH}" fill="none" stroke="#8fb3e8" stroke-opacity="0.22" stroke-width="0.7"/>
             </g>
           </g>
           <g mask="url(#frame-cutout)">
@@ -296,8 +304,9 @@ export function buildLaunchStageHtml(options: {
   const WAKE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
   const DIVE_EASE = "cubic-bezier(0.64, 0.04, 0.26, 1)";
   const WAKE_MS = 920;
-  const DIVE_MS = 520;
-  const DISSOLVE_MS = 210;
+  const DIVE_MS = 560;
+  const DISSOLVE_MS = 85;
+  const MARK_SIZE = 180;
 
   const stage = document.getElementById("stage");
   const mark = document.getElementById("robot-mark");
@@ -306,11 +315,17 @@ export function buildLaunchStageHtml(options: {
   const visor = document.getElementById("boot-visor");
   const screen = document.getElementById("boot-screen");
   const eyes = document.getElementById("boot-eyes");
-  const portalSurface = document.getElementById("portal-surface");
-  const portalGlow = document.getElementById("portal-glow");
-  const portalThemeFill = document.getElementById("portal-theme-fill");
+  const portalSvg = document.getElementById("portal-svg");
+  const maskBg = document.getElementById("stage-mask-bg");
+  const holePos = document.getElementById("stage-hole-pos");
+  const portalHole = document.getElementById("stage-portal-hole");
+  const portalVoid = document.getElementById("portal-void");
+  const portalWorkspaceImg = document.getElementById("portal-workspace-img");
+  const portalFallbackFill = document.getElementById("portal-fallback-fill");
+  const portalAura = document.getElementById("portal-aura");
 
   let idleAnim = null;
+  let hasWorkspaceSnapshot = false;
   let resolveWake;
   const wakePromise = new Promise((r) => { resolveWake = r; });
 
@@ -375,7 +390,28 @@ export function buildLaunchStageHtml(options: {
 
   window.__evieWaitForWake = () => wakePromise;
 
-  // Act 2: Dive straight through the glowing dot-matrix visor into the workspace bounds.
+  // Pre-decode the live mainWindow snapshot before Frame 0 of the dive so the real workspace
+  // appears immediately behind the translucent dot-matrix visor with zero decode or white flash.
+  window.__eviePrepareWorkspaceSnapshot = async (dataUrl) => {
+    if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+      hasWorkspaceSnapshot = false;
+      return false;
+    }
+    try {
+      const probe = new Image();
+      probe.src = dataUrl;
+      await probe.decode();
+      portalWorkspaceImg.setAttribute("href", dataUrl);
+      hasWorkspaceSnapshot = true;
+      await new Promise((r) => requestAnimationFrame(() => r(true)));
+      return true;
+    } catch {
+      hasWorkspaceSnapshot = false;
+      return false;
+    }
+  };
+
+  // Act 2: Dive straight through the glowing dot-matrix visor into the live 1:1 workspace.
   window.__eviePortalDive = (themeBg) => {
     for (const anim of wakeAnims) anim.cancel();
     wakeAnims.length = 0;
@@ -384,15 +420,44 @@ export function buildLaunchStageHtml(options: {
       idleAnim = null;
     }
     if (typeof themeBg === "string" && themeBg.trim().length > 0 && themeBg !== "transparent") {
-      portalThemeFill.style.background = themeBg;
+      portalFallbackFill.setAttribute("fill", themeBg);
     }
 
-    const vw = Math.max(320, window.innerWidth || 1280);
-    const vh = Math.max(240, window.innerHeight || 860);
-    const portalScale = Math.max(7, Math.hypot(vw / 118, vh / 114) * 1.08);
+    const vw = Math.max(320, Math.round(window.innerWidth || 1280));
+    const vh = Math.max(240, Math.round(window.innerHeight || 860));
+    portalSvg.setAttribute("viewBox", "0 0 " + vw + " " + vh);
+    for (const el of [maskBg, portalVoid, portalWorkspaceImg, portalFallbackFill, portalAura]) {
+      el.setAttribute("width", String(vw));
+      el.setAttribute("height", String(vh));
+    }
+    const visorScale = (MARK_SIZE / 100) * 1.012;
+    holePos.setAttribute(
+      "transform",
+      "translate(" + (vw / 2).toFixed(2) + " " + (vh / 2).toFixed(2) + ") scale(" + visorScale.toFixed(5) + ") translate(-50 -50)",
+    );
 
-    portalSurface.style.opacity = "1";
-    const expandAnim = portalSurface.animate(
+    const holeW = MARK_SIZE * 0.716;
+    const holeH = MARK_SIZE * 0.688;
+    const portalScale = Math.max(6.5, Math.hypot(vw / holeW, vh / holeH) * 1.22);
+
+    portalSvg.style.opacity = "1";
+    if (hasWorkspaceSnapshot) {
+      portalWorkspaceImg.setAttribute("opacity", "1");
+      portalFallbackFill.setAttribute("opacity", "0");
+    } else {
+      portalWorkspaceImg.setAttribute("opacity", "0");
+      portalFallbackFill.animate(
+        [
+          { opacity: 0 },
+          { opacity: 0.45, offset: 0.36 },
+          { opacity: 0.94, offset: 0.84 },
+          { opacity: 0.96 },
+        ],
+        { duration: DIVE_MS, easing: DIVE_EASE, fill: "both" },
+      );
+    }
+
+    const expandAnim = portalHole.animate(
       [
         { transform: "scale(1)" },
         { transform: "scale(" + portalScale.toFixed(2) + ")" },
@@ -400,23 +465,14 @@ export function buildLaunchStageHtml(options: {
       { duration: DIVE_MS, easing: DIVE_EASE, fill: "both" },
     );
 
-    portalGlow.animate(
+    portalAura.animate(
       [
-        { transform: "scale(0.82)", opacity: 0.94 },
-        { transform: "scale(1.12)", opacity: 0.68, offset: 0.45 },
-        { transform: "scale(1.38)", opacity: 0 },
-      ],
-      { duration: DIVE_MS, easing: DIVE_EASE, fill: "both" },
-    );
-
-    portalThemeFill.animate(
-      [
+        { opacity: 0.52 },
+        { opacity: 0.24, offset: 0.38 },
+        { opacity: 0, offset: 0.72 },
         { opacity: 0 },
-        { opacity: 0.48, offset: 0.34 },
-        { opacity: 1, offset: 0.78 },
-        { opacity: 1 },
       ],
-      { duration: DIVE_MS, easing: DIVE_EASE, fill: "both" },
+      { duration: DIVE_MS, easing: "ease-out", fill: "both" },
     );
 
     mark.animate(
@@ -439,8 +495,8 @@ export function buildLaunchStageHtml(options: {
     screen.animate(
       [
         { opacity: 1 },
-        { opacity: 0.68, offset: 0.24 },
-        { opacity: 0.14, offset: 0.56 },
+        { opacity: 0.64, offset: 0.24 },
+        { opacity: 0.12, offset: 0.56 },
         { opacity: 0, offset: 0.74 },
         { opacity: 0 },
       ],
@@ -469,7 +525,7 @@ export function buildLaunchStageHtml(options: {
     return expandAnim.finished.then(() => true, () => true);
   };
 
-  // Act 3: Dissolve aligned expanded veil seamlessly into the hydrated live main window beneath.
+  // Act 3: Lift pixel-matched stage cleanly once live mainWindow sits painted directly underneath.
   window.__evieRevealWorkspace = () => {
     const fade = stage.animate([{ opacity: 1 }, { opacity: 0 }], {
       duration: DISSOLVE_MS,
@@ -503,35 +559,34 @@ export function dismissEvieLaunchStage(): void {
 
 export function resetEvieLaunchStageForTests(): void {
   dismissEvieLaunchStage();
-  startedOnce = false;
 }
 
-/**
- * Opens the standalone floating Dot-Matrix Evie robot on the macOS desktop immediately after
- * `app.whenReady`, before the local backend finishes starting. Never runs in non-macOS, reduced
- * motion, or non-packaged test environments unless explicitly opted in via `EVIE_LAUNCH_STAGE=1`.
- */
-export function showEvieLaunchStageEarly(input: {
-  readonly persistedBounds: DesktopWindowBounds | null;
-  readonly maximized: boolean;
+function canUseDesktopLaunchStage(input: {
   readonly isPackaged: boolean;
   readonly platform: NodeJS.Platform;
-}): void {
-  if (startedOnce) return;
-  if (input.platform !== "darwin") return;
+}): boolean {
+  if (input.platform !== "darwin") return false;
   const forcePreview = process.env.EVIE_LAUNCH_STAGE === "1";
-  if (!input.isPackaged && !forcePreview) return;
-  if (typeof Electron.BrowserWindow !== "function") return;
+  if (!input.isPackaged && !forcePreview) return false;
+  if (typeof Electron.BrowserWindow !== "function") return false;
   try {
     const sysPrefs = Electron.systemPreferences as unknown as {
       readonly prefersReducedMotion?: () => boolean;
     };
-    if (sysPrefs?.prefersReducedMotion?.() === true) return;
+    if (sysPrefs?.prefersReducedMotion?.() === true) return false;
   } catch {
     // Proceed when preference query is unavailable.
   }
+  return true;
+}
 
-  startedOnce = true;
+/**
+ * Opens the standalone floating Dot-Matrix Evie robot on the macOS desktop immediately on cold
+ * start or when reopening a closed window from the Dock. No-ops if a stage is already active.
+ */
+export function showEvieLaunchStageEarly(input: LaunchStageTriggerInput): void {
+  if (activeStageWindow !== null && !activeStageWindow.isDestroyed()) return;
+  if (!canUseDesktopLaunchStage(input)) return;
 
   try {
     const dark = Electron.nativeTheme?.shouldUseDarkColors ?? false;
@@ -607,11 +662,41 @@ export function showEvieLaunchStageEarly(input: {
   }
 }
 
+const SUPPRESS_IN_WINDOW_BOOT_JS = `(() => {
+  window.__evieDesktopLaunchStageDone = true;
+  const existing = document.querySelector("[data-weft-boot]");
+  if (existing) existing.remove();
+})()`;
+
+/**
+ * Ensures any newly created macOS main window (cold start OR reopened after red-button close)
+ * uses the floating desktop launch stage and suppresses the in-window white boot overlay early.
+ */
+export function attachEvieLaunchStageToMainWindow(
+  mainWindow: Electron.BrowserWindow,
+  input: LaunchStageTriggerInput,
+): void {
+  showEvieLaunchStageEarly(input);
+  if (activeStageWindow === null || activeStageWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.once("dom-ready", () => {
+      if (mainWindow.isDestroyed()) return;
+      void mainWindow.webContents.executeJavaScript(SUPPRESS_IN_WINDOW_BOOT_JS).catch(() => {});
+    });
+    mainWindow.once("closed", () => {
+      dismissEvieLaunchStage();
+    });
+  } catch {
+    // Ignore listener attachment errors in lightweight mock environments.
+  }
+}
+
 const MAIN_WINDOW_READY_PROBE_JS = `(() => new Promise((resolve) => {
-  const READY = "[data-app-sidebar], main, [role='main'], [role='alert'], button, input, textarea, a[href], h1, h2";
+  const PRIMARY_CHROME = "[data-app-sidebar], [data-testid='evie-bot-rooms-page'], [role='alert'], form";
+  const FALLBACK_READY = "main, [role='main'], button, input, textarea, a[href], h1, h2";
   const isShown = (el) => el.getClientRects().length > 0 && el.closest("[hidden], [aria-hidden='true']") === null;
   const readBg = () => {
-    for (const el of [document.getElementById("boot-shell"), document.getElementById("root"), document.body, document.documentElement]) {
+    for (const el of [document.getElementById("root"), document.body, document.documentElement]) {
       if (!el) continue;
       const c = getComputedStyle(el).backgroundColor;
       if (c && c !== "transparent" && !/[,/]\\s*0(?:\\.0+)?\\)$/.test(c)) return c;
@@ -623,18 +708,43 @@ const MAIN_WINDOW_READY_PROBE_JS = `(() => new Promise((resolve) => {
     const existing = document.querySelector("[data-weft-boot]");
     if (existing) existing.remove();
   };
+  const waitFontsAndPaint = () => {
+    const fonts = document.fonts && document.fonts.ready
+      ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 350))])
+      : Promise.resolve();
+    return fonts.then(
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))),
+      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))),
+    );
+  };
   const finish = (immediate) => {
     suppressInWindowBoot();
-    resolve({ bg: readBg(), immediate });
+    if (immediate) {
+      resolve({ bg: readBg(), immediate: true });
+      return;
+    }
+    void waitFontsAndPaint().then(() => {
+      suppressInWindowBoot();
+      resolve({ bg: readBg(), immediate: false });
+    });
   };
+  const startedAt = performance.now();
   const check = () => {
     if (document.getElementById("boot-error")) return "immediate";
     const progress = document.getElementById("boot-shell-progress");
     if (progress && !progress.hidden) return "immediate";
     const shell = document.getElementById("boot-shell");
     const root = document.getElementById("root");
-    if ((!shell || !shell.isConnected) && root && Array.from(root.querySelectorAll(READY)).some(isShown)) {
-      return "ready";
+    if ((shell && shell.isConnected) || !root) return null;
+    const primary = Array.from(root.querySelectorAll(PRIMARY_CHROME)).find((el) => {
+      if (!isShown(el)) return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 40 && rect.height > 40;
+    });
+    if (primary) return "ready";
+    if (performance.now() - startedAt >= 900) {
+      const fallback = Array.from(root.querySelectorAll(FALLBACK_READY)).some(isShown);
+      if (fallback && (root.textContent ?? "").trim().length > 0) return "ready";
     }
     return null;
   };
@@ -645,25 +755,51 @@ const MAIN_WINDOW_READY_PROBE_JS = `(() => new Promise((resolve) => {
     return;
   }
   let settled = false;
-  const timer = setTimeout(() => {
+  const done = (immediate) => {
     if (settled) return;
     settled = true;
+    clearTimeout(timer);
+    clearTimeout(graceTimer);
     observer.disconnect();
-    finish(false);
-  }, ${MAIN_READY_WAIT_MS});
+    finish(immediate);
+  };
+  const timer = setTimeout(() => done(false), ${MAIN_READY_WAIT_MS});
+  const graceTimer = setTimeout(() => {
+    const state = check();
+    if (state !== null) done(state === "immediate");
+  }, 950);
   const observer = new MutationObserver(() => {
     const state = check();
-    if (state === null || settled) return;
-    settled = true;
-    clearTimeout(timer);
-    observer.disconnect();
-    requestAnimationFrame(() => finish(state === "immediate"));
+    if (state !== null) done(state === "immediate");
   });
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
 }))()`;
 
+const WAIT_TWO_FRAMES_JS =
+  "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))";
+
 function quoteJsString(value: string): string {
   return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll("\n", "")}'`;
+}
+
+function setMainWindowOpacitySafe(window: Electron.BrowserWindow, opacity: number): void {
+  try {
+    if (!window.isDestroyed() && typeof window.setOpacity === "function") {
+      window.setOpacity(opacity);
+    }
+  } catch {
+    // Platform or mock window may not support setOpacity.
+  }
+}
+
+function showMainWindowInactiveSafe(window: Electron.BrowserWindow): boolean {
+  try {
+    if (window.isDestroyed() || typeof window.showInactive !== "function") return false;
+    window.showInactive();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function syncStageBounds(
@@ -672,19 +808,65 @@ function syncStageBounds(
   maximized: boolean,
 ): void {
   try {
-    const targetRect = maximized
-      ? Electron.screen.getDisplayMatching(mainWindow.getBounds()).workArea
-      : mainWindow.getBounds();
+    const contentBounds =
+      typeof mainWindow.getContentBounds === "function"
+        ? mainWindow.getContentBounds()
+        : mainWindow.getBounds();
+    const targetRect =
+      maximized && contentBounds.width <= 0
+        ? Electron.screen.getDisplayMatching(mainWindow.getBounds()).workArea
+        : contentBounds;
     stageWin.setBounds(targetRect);
   } catch {
     // Keep original launch stage rect if bounds sync fails.
   }
 }
 
+async function captureMainWindowSnapshot(
+  mainWindow: Electron.BrowserWindow,
+): Promise<string | null> {
+  try {
+    if (mainWindow.isDestroyed() || typeof mainWindow.webContents.capturePage !== "function") {
+      return null;
+    }
+    await mainWindow.webContents.executeJavaScript(WAIT_TWO_FRAMES_JS).catch(() => {});
+    if (mainWindow.isDestroyed()) return null;
+    const image = await mainWindow.webContents.capturePage();
+    if (image.isEmpty()) return null;
+    const jpeg = image.toJPEG(94);
+    if (jpeg.byteLength === 0) return null;
+    return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
+function prepareInvisibleMainWindowForCapture(
+  stageWin: Electron.BrowserWindow,
+  mainWindow: Electron.BrowserWindow,
+  maximized: boolean,
+): boolean {
+  try {
+    if (mainWindow.isDestroyed() || typeof mainWindow.setOpacity !== "function") {
+      syncStageBounds(stageWin, mainWindow, maximized);
+      return false;
+    }
+    setMainWindowOpacitySafe(mainWindow, 0);
+    if (maximized && typeof mainWindow.maximize === "function") {
+      mainWindow.maximize();
+    }
+    syncStageBounds(stageWin, mainWindow, maximized);
+    return showMainWindowInactiveSafe(mainWindow);
+  } catch {
+    setMainWindowOpacitySafe(mainWindow, 1);
+    return false;
+  }
+}
+
 /**
- * Coordinates the seamless Visor Portal Dive handoff from the floating desktop launch stage
- * to the hydrated main BrowserWindow. Falls through directly to `revealMain` when no launch
- * stage is active (non-macOS, dev, reduced-motion, tests, or subsequent windows).
+ * Coordinates the zero-white-flash Visor Portal Dive handoff from the floating desktop robot
+ * into the already-painted main BrowserWindow. Falls through directly to `revealMain` when no
+ * launch stage is active (non-macOS, dev, reduced-motion, or unit tests).
  */
 export function handoffEvieLaunchStageToMain<E, R>(
   mainWindow: Electron.BrowserWindow,
@@ -695,6 +877,8 @@ export function handoffEvieLaunchStageToMain<E, R>(
   if (stageWin === null || stageWin.isDestroyed()) {
     return revealMain;
   }
+
+  let opacityHidden = false;
 
   return Effect.gen(function* () {
     const loaded = yield* Effect.promise(async () => {
@@ -710,9 +894,6 @@ export function handoffEvieLaunchStageToMain<E, R>(
       yield* revealMain;
       return;
     }
-
-    // Align the transparent stage window to the exact final main-window rectangle before diving.
-    yield* Effect.sync(() => syncStageBounds(stageWin, mainWindow, maximized));
 
     const probe = yield* Effect.promise(async () => {
       try {
@@ -737,10 +918,35 @@ export function handoffEvieLaunchStageToMain<E, R>(
       return;
     }
 
-    // Let the floating robot finish its tilt+blink wake-up, then dive through its glowing visor.
+    // Map mainWindow at opacity 0 behind stageWin so Chromium paints its real Retina surface
+    // invisibly, then capture that 1:1 live frame to project directly inside the robot's visor.
+    opacityHidden = yield* Effect.sync(() =>
+      prepareInvisibleMainWindowForCapture(stageWin, mainWindow, maximized),
+    );
+    const workspaceSnapshot = opacityHidden
+      ? yield* Effect.promise(() => captureMainWindowSnapshot(mainWindow))
+      : null;
+
+    if (stageWin.isDestroyed() || mainWindow.isDestroyed()) {
+      setMainWindowOpacitySafe(mainWindow, 1);
+      opacityHidden = false;
+      dismissEvieLaunchStage();
+      yield* revealMain;
+      return;
+    }
+
+    // Finish the floating robot's tilt+blink wake-up and pre-decode the live workspace frame,
+    // then dive straight through the translucent dot-matrix visor into the real workspace.
     yield* Effect.promise(async () => {
       try {
-        await stageWin.webContents.executeJavaScript("window.__evieWaitForWake?.()");
+        await Promise.all([
+          stageWin.webContents.executeJavaScript("window.__evieWaitForWake?.()"),
+          workspaceSnapshot
+            ? stageWin.webContents.executeJavaScript(
+                `window.__eviePrepareWorkspaceSnapshot?.(${quoteJsString(workspaceSnapshot)})`,
+              )
+            : Promise.resolve(false),
+        ]);
         if (stageWin.isDestroyed()) return;
         await stageWin.webContents.executeJavaScript(
           `window.__eviePortalDive?.(${quoteJsString(probe.bg ?? "")})`,
@@ -750,7 +956,19 @@ export function handoffEvieLaunchStageToMain<E, R>(
       }
     });
 
+    setMainWindowOpacitySafe(mainWindow, 1);
+    opacityHidden = false;
     yield* revealMain;
+
+    if (!mainWindow.isDestroyed()) {
+      yield* Effect.promise(async () => {
+        try {
+          await mainWindow.webContents.executeJavaScript(WAIT_TWO_FRAMES_JS);
+        } catch {
+          // Proceed to dissolve stage cleanly.
+        }
+      });
+    }
 
     if (!stageWin.isDestroyed()) {
       yield* Effect.promise(async () => {
@@ -761,6 +979,17 @@ export function handoffEvieLaunchStageToMain<E, R>(
         }
       });
     }
+
     dismissEvieLaunchStage();
-  });
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        if (opacityHidden) {
+          setMainWindowOpacitySafe(mainWindow, 1);
+          opacityHidden = false;
+        }
+        dismissEvieLaunchStage();
+      }),
+    ),
+  );
 }

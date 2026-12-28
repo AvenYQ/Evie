@@ -1,7 +1,7 @@
 import { expect, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, TaskError, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Deferred from "effect/Deferred";
@@ -1283,6 +1283,94 @@ describe("BotRoomService Path A' Work Ledger & Gentle Star", () => {
             expect(badExit._tag).toBe("Failure");
             const reloaded = yield* rooms.get({ roomId: created.room.id });
             expect(reloaded?.messages.some((m) => m.text === "bad image")).toBe(false);
+          }).pipe(Effect.provide(harness.layer));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "claims uploaded pending file attachments into room storage, injects file text excerpt into Bot voice prompts, and forwards files to delegated Bot tasks",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "evie-bot-room-file-test-",
+          });
+
+          const projectId = ProjectId.make("proj-room-file-1");
+          const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+          const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+
+          const pendingId = ChatAttachmentId.make(
+            "pending-11111111-1111-4111-8111-111111111111-md",
+          );
+          const fileContent = "# Q4 发布计划\n1. 对齐群聊与单聊附件体验\n2. 支持直接粘贴文件与图片";
+          const fileBytes = Buffer.from(fileContent, "utf8");
+          yield* fs.writeFile(path.join(attachmentsDir, `${pendingId}.md`), fileBytes);
+
+          const speakCalls: Array<BotVoiceSpeakInput> = [];
+          const harness = makeRoomHarness({
+            bots: [whale, panda],
+            attachmentsDir,
+            speak: (input) => {
+              speakCalls.push(input);
+              return Effect.succeed({
+                text: '收到这份 Q4 发布计划文档，我派小熊猫整理拆解。\n```evie_dispatch\n[{"to":"小熊猫","kind":"research","title":"拆解 Q4 发布计划文档","brief":"根据群里附带的发布计划文档梳理验收清单"}]\n```',
+                model: "antigravity:neon",
+                durationMs: 12,
+                estimatedCostUsd: 0.001,
+              });
+            },
+          });
+
+          yield* Effect.gen(function* () {
+            const rooms = yield* BotRoomService;
+            const created = yield* rooms.create({
+              title: "文档评审群",
+              memberBotIds: [whale.agent.id, panda.agent.id],
+              leadBotId: whale.agent.id,
+            });
+
+            const afterFile = yield* rooms.sendMessage({
+              roomId: created.room.id,
+              text: "",
+              attachments: [
+                {
+                  type: "file",
+                  id: pendingId,
+                  name: "发布计划.md",
+                  mimeType: "text/markdown",
+                  sizeBytes: fileBytes.byteLength,
+                },
+              ],
+            });
+            yield* rooms.waitForIdle(created.room.id);
+
+            const humanMsg = afterFile.messages.find((m) => m.kind === "human");
+            expect(humanMsg?.attachments).toHaveLength(1);
+            const savedFile = humanMsg!.attachments![0]!;
+            expect(savedFile.type).toBe("file");
+            expect(savedFile.name).toBe("发布计划.md");
+            expect(savedFile.id).not.toBe(pendingId);
+            expect(afterFile.room.lastMessagePreview).toBe("[File]");
+
+            // Claimed file must exist on disk at its permanent room-owned path.
+            const relPath = attachmentRelativePath(savedFile);
+            expect(relPath).toBeTruthy();
+            const diskBytes = yield* fs.readFile(path.join(attachmentsDir, relPath!));
+            expect(Buffer.from(diskBytes).equals(fileBytes)).toBe(true);
+
+            // Bot voice prompt receives both `[Attached files: ...]` history note and file content excerpt.
+            expect(speakCalls).toHaveLength(1);
+            expect(speakCalls[0]!.userPrompt).toContain("[Attached files: 发布计划.md]");
+            expect(speakCalls[0]!.systemPrompt).toContain("Attached files in this turn:");
+            expect(speakCalls[0]!.systemPrompt).toContain("对齐群聊与单聊附件体验");
+
+            // Delegated hands-on task receives the persisted ChatFileAttachment just like 1:1 Bot chat.
+            expect(harness.assignedCalls).toHaveLength(1);
+            expect(harness.assignedCalls[0]!.attachments).toEqual([savedFile]);
           }).pipe(Effect.provide(harness.layer));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),

@@ -1230,6 +1230,12 @@ export const make = Effect.gen(function* () {
             Effect.sync(() => {
               developmentLoadRetryFiber = undefined;
               if (!window.isDestroyed()) {
+                EvieLaunchStage.attachEvieLaunchStageToMainWindow(window, {
+                  persistedBounds: persistedSettings.mainWindowBounds,
+                  maximized: persistedSettings.mainWindowMaximized,
+                  isPackaged: environment.isPackaged,
+                  platform: environment.platform,
+                });
                 loadApplication();
               }
             }),
@@ -1321,6 +1327,12 @@ export const make = Effect.gen(function* () {
           rendererRecoveryTimestamps.push(now + reloadInMs);
           yield* Effect.sleep(reloadInMs);
           if (!window.isDestroyed()) {
+            EvieLaunchStage.attachEvieLaunchStageToMainWindow(window, {
+              persistedBounds: persistedSettings.mainWindowBounds,
+              maximized: persistedSettings.mainWindowMaximized,
+              isPackaged: environment.isPackaged,
+              platform: environment.platform,
+            });
             loadApplication();
           }
         }),
@@ -1343,7 +1355,6 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      window.webContents.setBackgroundThrottling(true);
       yield* EvieLaunchStage.handoffEvieLaunchStageToMain(
         window,
         persistedSettings.mainWindowMaximized,
@@ -1352,6 +1363,9 @@ export const make = Effect.gen(function* () {
           yield* electronWindow.reveal(window);
         }),
       );
+      if (!window.isDestroyed()) {
+        window.webContents.setBackgroundThrottling(true);
+      }
       yield* dismissConnectingSplash;
     });
     pendingMainReveals.set(window, revealWhenReady);
@@ -1375,6 +1389,12 @@ export const make = Effect.gen(function* () {
         isDevelopment: environment.isDevelopment,
       },
     );
+    EvieLaunchStage.attachEvieLaunchStageToMainWindow(window, {
+      persistedBounds: persistedSettings.mainWindowBounds,
+      maximized: persistedSettings.mainWindowMaximized,
+      isPackaged: environment.isPackaged,
+      platform: environment.platform,
+    });
     loadApplication();
     if (environment.isDevelopment) {
       window.webContents.openDevTools({ mode: "detach" });

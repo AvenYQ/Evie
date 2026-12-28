@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import type {
   Bot,
@@ -26,6 +26,7 @@ import {
   CopyIcon,
   CornerUpLeftIcon,
   CrownIcon,
+  FileIcon,
   PinIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -51,6 +52,8 @@ import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import { BotRoomEmptyRoundtable } from "./BotRoomStage.tsx";
 import { formatWorkGateReason, formatWorkStatusText } from "./BotRoomWorkDrawer.tsx";
 import {
+  formatRoomFileSize,
+  isRoomFileAttachment,
   isRoomImageAttachment,
   type BotRoomImageLightboxItem,
   type BotRoomImageLightboxState,
@@ -711,6 +714,68 @@ function HumanMessageImages({
   );
 }
 
+function HumanMessageFiles({
+  environmentId,
+  files,
+  hasTextBelow,
+  isZh,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly files: ReadonlyArray<ChatFileAttachment>;
+  readonly hasTextBelow: boolean;
+  readonly isZh: boolean;
+}) {
+  const resources = useMemo(
+    () =>
+      files.map((file) => ({
+        _tag: "attachment" as const,
+        attachmentId: file.id,
+      })),
+    [files],
+  );
+  const signedUrls = useAssetUrls(environmentId, resources);
+
+  return (
+    <div
+      data-testid="bot-room-human-files"
+      className={cn("flex flex-wrap items-center gap-1.5", hasTextBelow && "mb-2")}
+    >
+      {files.map((file, index) => {
+        const href = signedUrls[index];
+        const chipClass =
+          "inline-flex max-w-64 items-center gap-1.5 rounded-xl bg-background/70 px-2.5 py-1.5 text-xs text-foreground ring-1 ring-inset ring-black/8 dark:ring-white/12";
+        const content = (
+          <>
+            <FileIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 truncate font-medium">{file.name}</span>
+            <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
+              {formatRoomFileSize(file.sizeBytes)}
+            </span>
+          </>
+        );
+        return href ? (
+          <a
+            key={file.id}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            download={file.name}
+            data-testid={`bot-room-human-file-${file.id}`}
+            aria-label={zhEn(isZh, `打开附件 ${file.name}`, `Open attachment ${file.name}`)}
+            className={cn(chipClass, "transition-colors hover:bg-background/95")}
+          >
+            {content}
+          </a>
+        ) : (
+          <div key={file.id} data-testid={`bot-room-human-file-${file.id}`} className={chipClass}>
+            {content}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export interface BotRoomMessageStreamProps {
   readonly environmentId: EnvironmentId;
   readonly detail: BotRoomDetail;
@@ -1046,6 +1111,7 @@ export function BotRoomMessageStream({
               if (msg.kind === "human") {
                 const parsedHuman = parseHumanReplyEnvelope(msg.text);
                 const humanImages = (msg.attachments ?? []).filter(isRoomImageAttachment);
+                const humanFiles = (msg.attachments ?? []).filter(isRoomFileAttachment);
                 const hasBodyText = parsedHuman.body.trim().length > 0;
                 const explicitIds = msg.mentionedBotIds ?? [];
                 const calledTargets =
@@ -1116,10 +1182,18 @@ export function BotRoomMessageStream({
                           <HumanMessageImages
                             environmentId={environmentId}
                             images={humanImages}
-                            hasTextBelow={hasBodyText}
+                            hasTextBelow={humanFiles.length > 0 || hasBodyText}
                             localPreviewUrlByAttachmentId={localPreviewUrlByAttachmentId}
                             isZh={isZh}
                             onExpandImages={onExpandImages}
+                          />
+                        ) : null}
+                        {humanFiles.length > 0 ? (
+                          <HumanMessageFiles
+                            environmentId={environmentId}
+                            files={humanFiles}
+                            hasTextBelow={hasBodyText}
+                            isZh={isZh}
                           />
                         ) : null}
                         {hasBodyText ? (

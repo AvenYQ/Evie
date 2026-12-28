@@ -1,14 +1,27 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ChatFileAttachment,
   type ChatImageAttachment,
   type UploadChatImageAttachment,
 } from "@t3tools/contracts/chatAttachment";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { attachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
+import {
+  deletePendingAttachmentUpload,
+  runAttachmentUploadCycle,
+} from "@t3tools/client-runtime/state/attachments";
 import { BOT_ROOM_MAX_MESSAGE_ATTACHMENTS } from "@t3tools/tasks-contracts/v1";
+import * as Effect from "effect/Effect";
 
 import {
   classifyComposerAttachmentFile,
   clipboardHtmlImageContent,
   clipboardImageNotReady,
+  composerFileAttachmentMimeType,
   imagesToAttachBesidePastedText,
   normalizeComposerImageFileMimeType,
   shouldHandleComposerAttachmentPaste,
@@ -21,6 +34,12 @@ import {
   readFileAsDataUrl,
 } from "../../../../../apps/web/src/lib/imageCompression.ts";
 import { randomUUID } from "../../../../../apps/web/src/lib/utils.ts";
+import { appAtomRegistry } from "../../../../../apps/web/src/rpc/atomRegistry.ts";
+import { attachmentEnvironment } from "../../../../../apps/web/src/state/attachments.ts";
+import {
+  readEnvironmentScope,
+  readPreparedConnection,
+} from "../../../../../apps/web/src/state/session.ts";
 import { zhEn } from "../../evieLocale.ts";
 
 export interface BotRoomDraftImage {
@@ -31,6 +50,26 @@ export interface BotRoomDraftImage {
   readonly file: File;
   readonly previewUrl: string;
 }
+
+export interface BotRoomDraftFile {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly file: File;
+  readonly status: "uploading" | "ready" | "error";
+  readonly uploadedAttachmentId?: ChatAttachmentId | undefined;
+  readonly errorMessage?: string | undefined;
+}
+
+export type BotRoomFileUploadFn = (
+  environmentId: EnvironmentId,
+  draftFile: BotRoomDraftFile,
+  signal: AbortSignal,
+) => Promise<
+  | { readonly ok: true; readonly attachmentId: ChatAttachmentId }
+  | { readonly ok: false; readonly error: string }
+>;
 
 export interface BotRoomImageLightboxItem {
   readonly id: string;
@@ -44,12 +83,23 @@ export interface BotRoomImageLightboxState {
   readonly index: number;
 }
 
+export type ClipboardAttachmentExtractResult =
+  | { readonly kind: "unready" }
+  | {
+      readonly kind: "attachments";
+      readonly images: ReadonlyArray<File>;
+      readonly files: ReadonlyArray<File>;
+      readonly folders: ReadonlyArray<File>;
+      /** True when the clipboard is file/image-only (screenshot, Copy Image, Finder copy) so bare filename text paste should be prevented. */
+      readonly preventTextPaste: boolean;
+    }
+  | { readonly kind: "passthrough" };
+
 export type ClipboardImageExtractResult =
   | { readonly kind: "unready" }
   | {
       readonly kind: "images";
       readonly files: ReadonlyArray<File>;
-      /** True when the clipboard is image-only (screenshot, Copy Image, Finder copy) so default text paste should be prevented. */
       readonly preventTextPaste: boolean;
     }
   | { readonly kind: "passthrough" };
@@ -78,13 +128,12 @@ function ensureNamedImageFile(file: File): File {
 }
 
 /**
- * Inspects a clipboard DataTransfer and decides whether image(s) should be attached to the
- * Bot Room composer, matching regular chat's handling of screenshots, browser Copy Image,
- * Finder copies, QQ/WeChat text+image copies, and macOS Universal Clipboard.
+ * Inspects a clipboard DataTransfer and extracts pasted images, files, and folders identically
+ * to 1:1 Bot / ChatComposer paste handling (including blocking macOS Finder filename pastes).
  */
-export function extractClipboardImageFiles(
+export function extractClipboardAttachments(
   clipboardData: DataTransfer | null | undefined,
-): ClipboardImageExtractResult {
+): ClipboardAttachmentExtractResult {
   if (!clipboardData) return { kind: "passthrough" };
 
   const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
@@ -92,38 +141,45 @@ export function extractClipboardImageFiles(
     return { kind: "unready" };
   }
 
-  const imageFiles = files.filter(isImageCandidate);
-  if (imageFiles.length === 0) {
+  if (files.length === 0 && folders.length === 0) {
     return { kind: "passthrough" };
   }
 
   const plainText = clipboardData.getData("text/plain");
   const htmlImageContent =
-    plainText.length > 0 ? clipboardHtmlImageContent(clipboardData.getData("text/html")) : "none";
+    files.length > 0 && plainText.length > 0
+      ? clipboardHtmlImageContent(clipboardData.getData("text/html"))
+      : "none";
 
   if (
+    folders.length > 0 ||
     shouldHandleComposerAttachmentPaste({
-      files: imageFiles,
+      files,
       plainText,
       htmlIsOnlyImage: htmlImageContent === "only-image",
     })
   ) {
+    const { images, files: otherFiles } = splitPickedAttachments(files);
     return {
-      kind: "images",
-      files: imageFiles.map(ensureNamedImageFile),
+      kind: "attachments",
+      images,
+      files: otherFiles,
+      folders,
       preventTextPaste: true,
     };
   }
 
   const besideText = imagesToAttachBesidePastedText({
-    files: imageFiles,
+    files,
     plainText,
     htmlHasImageAndText: htmlImageContent === "image-and-text",
   });
   if (besideText.length > 0) {
     return {
-      kind: "images",
-      files: besideText.map(ensureNamedImageFile),
+      kind: "attachments",
+      images: besideText.map(ensureNamedImageFile),
+      files: [],
+      folders: [],
       preventTextPaste: false,
     };
   }
@@ -131,26 +187,219 @@ export function extractClipboardImageFiles(
   return { kind: "passthrough" };
 }
 
+export function extractClipboardImageFiles(
+  clipboardData: DataTransfer | null | undefined,
+): ClipboardImageExtractResult {
+  const result = extractClipboardAttachments(clipboardData);
+  if (result.kind === "unready") return { kind: "unready" };
+  if (result.kind === "attachments" && result.images.length > 0) {
+    return {
+      kind: "images",
+      files: result.images,
+      preventTextPaste: result.preventTextPaste,
+    };
+  }
+  return { kind: "passthrough" };
+}
+
+export function splitPickedAttachments(rawFiles: ReadonlyArray<File>): {
+  readonly images: ReadonlyArray<File>;
+  readonly files: ReadonlyArray<File>;
+} {
+  const images: File[] = [];
+  const files: File[] = [];
+  for (const file of rawFiles) {
+    if (isImageCandidate(file)) {
+      images.push(ensureNamedImageFile(file));
+    } else {
+      files.push(file);
+    }
+  }
+  return { images, files };
+}
+
 /**
- * Extracts supported image files from a drag-and-drop DataTransfer.
+ * Extracts dropped images, non-image files, and folders from a drag-and-drop DataTransfer.
  */
+export function extractDroppedAttachments(dataTransfer: DataTransfer | null | undefined): {
+  readonly images: ReadonlyArray<File>;
+  readonly files: ReadonlyArray<File>;
+  readonly folders: ReadonlyArray<File>;
+  readonly unreadyImages: number;
+} {
+  if (!dataTransfer) return { images: [], files: [], folders: [], unreadyImages: 0 };
+  const { files: allFiles, folders, unreadyImages } = splitTransferredFiles(dataTransfer);
+  const { images, files } = splitPickedAttachments(allFiles);
+  return { images, files, folders, unreadyImages };
+}
+
 export function extractDroppedImageFiles(dataTransfer: DataTransfer | null | undefined): {
   readonly files: ReadonlyArray<File>;
   readonly unreadyImages: number;
   readonly skippedNonImages: number;
 } {
-  if (!dataTransfer) return { files: [], unreadyImages: 0, skippedNonImages: 0 };
-  const { files, unreadyImages } = splitTransferredFiles(dataTransfer);
-  const images: File[] = [];
-  let skippedNonImages = 0;
-  for (const file of files) {
-    if (isImageCandidate(file)) {
-      images.push(ensureNamedImageFile(file));
-    } else {
-      skippedNonImages += 1;
+  const dropped = extractDroppedAttachments(dataTransfer);
+  return {
+    files: dropped.images,
+    unreadyImages: dropped.unreadyImages,
+    skippedNonImages: dropped.files.length,
+  };
+}
+
+export function formatRoomFileSize(sizeBytes: number): string {
+  if (sizeBytes < 1024) return `${sizeBytes} B`;
+  const kb = sizeBytes / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(1)} GB`;
+}
+
+/**
+ * Validates and stages non-image files for immediate upload via the server attachment endpoint.
+ */
+export function stageBotRoomFileAttachments(
+  rawFiles: ReadonlyArray<File>,
+  existingAttachmentCount: number,
+  isZh: boolean,
+): {
+  readonly files: ReadonlyArray<BotRoomDraftFile>;
+  readonly errors: ReadonlyArray<string>;
+} {
+  const staged: BotRoomDraftFile[] = [];
+  const errors: string[] = [];
+  let remaining = Math.max(0, BOT_ROOM_MAX_MESSAGE_ATTACHMENTS - existingAttachmentCount);
+
+  for (const rawFile of rawFiles) {
+    if (remaining <= 0) {
+      errors.push(
+        zhEn(
+          isZh,
+          `单条消息最多附带 ${BOT_ROOM_MAX_MESSAGE_ATTACHMENTS} 个附件`,
+          `Up to ${BOT_ROOM_MAX_MESSAGE_ATTACHMENTS} attachments per message`,
+        ),
+      );
+      break;
     }
+    const name = rawFile.name.trim() || "file";
+    if (rawFile.size <= 0) {
+      errors.push(
+        zhEn(isZh, `文件 ${name} 为空或无法读取`, `File ${name} is empty or could not be read`),
+      );
+      continue;
+    }
+    if (rawFile.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+      errors.push(
+        zhEn(isZh, `文件 ${name} 超过 50MB 大小限制`, `File ${name} exceeds the 50 MB size limit`),
+      );
+      continue;
+    }
+    const mimeType = composerFileAttachmentMimeType(rawFile);
+    const normalizedFile =
+      rawFile.type === mimeType
+        ? rawFile
+        : new File([rawFile], name, { type: mimeType, lastModified: rawFile.lastModified });
+    staged.push({
+      id: randomUUID(),
+      name,
+      mimeType,
+      sizeBytes: normalizedFile.size,
+      file: normalizedFile,
+      status: "uploading",
+    });
+    remaining -= 1;
   }
-  return { files: images, unreadyImages, skippedNonImages };
+
+  return { files: staged, errors };
+}
+
+async function postFileUploadBytes(input: {
+  readonly url: string;
+  readonly file: File;
+  readonly mimeType: string;
+  readonly signal: AbortSignal;
+}): Promise<void> {
+  const response = await fetch(input.url, {
+    method: "POST",
+    headers: { "Content-Type": input.mimeType },
+    body: input.file,
+    signal: input.signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Upload rejected (${response.status})`);
+  }
+}
+
+export async function uploadBotRoomDraftFile(
+  environmentId: EnvironmentId,
+  draftFile: BotRoomDraftFile,
+  signal: AbortSignal,
+  isZh = true,
+): Promise<
+  | { readonly ok: true; readonly attachmentId: ChatAttachmentId }
+  | { readonly ok: false; readonly error: string }
+> {
+  if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    return {
+      ok: false,
+      error: zhEn(isZh, "当前连接无上传附件权限", "This connection cannot upload attachments."),
+    };
+  }
+  const result = await Effect.runPromise(
+    runAttachmentUploadCycle({
+      registry: appAtomRegistry,
+      createUploadUrl: attachmentEnvironment.createUploadUrl,
+      remove: attachmentEnvironment.remove,
+      environmentId,
+      upload: {
+        type: "file",
+        name: draftFile.name,
+        mimeType: draftFile.mimeType,
+        sizeBytes: draftFile.sizeBytes,
+      },
+      resolveUploadUrl: (relativeUrl) => {
+        if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return null;
+        const connection = readPreparedConnection(environmentId);
+        return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
+      },
+      transport: (url) =>
+        Effect.tryPromise({
+          try: (innerSignal) =>
+            postFileUploadBytes({
+              url,
+              file: draftFile.file,
+              mimeType: draftFile.mimeType,
+              signal: AbortSignal.any([signal, innerSignal]),
+            }),
+          catch: attachmentUploadError,
+        }),
+    }),
+  );
+
+  if (result.status === "uploaded") {
+    return { ok: true, attachmentId: ChatAttachmentId.make(result.attachmentId) };
+  }
+  const reason =
+    result.error instanceof Error && result.error.message
+      ? result.error.message
+      : result.step === "resolve-url"
+        ? zhEn(isZh, "未连接到目标环境", "Not connected to target environment")
+        : zhEn(isZh, "附件上传失败", "Upload failed");
+  return { ok: false, error: reason };
+}
+
+export function deleteBotRoomPendingUpload(
+  environmentId: EnvironmentId,
+  attachmentId: string,
+): void {
+  if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+  deletePendingAttachmentUpload({
+    registry: appAtomRegistry,
+    remove: attachmentEnvironment.remove,
+    environmentId,
+    attachmentId,
+  });
 }
 
 /**
@@ -254,4 +503,10 @@ export function isRoomImageAttachment(attachment: {
   readonly type: string;
 }): attachment is ChatImageAttachment {
   return attachment.type === "image";
+}
+
+export function isRoomFileAttachment(attachment: {
+  readonly type: string;
+}): attachment is ChatFileAttachment {
+  return attachment.type === "file";
 }

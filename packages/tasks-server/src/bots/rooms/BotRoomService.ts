@@ -5,9 +5,10 @@ import {
   ChatAttachment,
   ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ChatFileAttachment,
   type ChatImageAttachment,
-  type UploadChatImageAttachment,
 } from "@t3tools/contracts/chatAttachment";
+import { isSvgAttachment } from "@t3tools/shared/image";
 import {
   BOT_ROOMS_RPC_METHODS as M,
   BOT_ROOMS_RPC_NAMESPACE,
@@ -32,6 +33,7 @@ import {
   type BotRoomProposalActionInput,
   type BotRoomProposalKind,
   type BotRoomRuntimeState,
+  type BotRoomSendMessageAttachment,
   type BotRoomSendMessageInput,
   type BotRoomSummary,
   type BotRoomUpdateInput,
@@ -61,10 +63,16 @@ import {
   attachmentRelativePath,
   createAttachmentId,
   defineNamespacedRpcContribution,
+  DocumentText,
+  extractedTextPath,
   GitManager,
   parseBase64DataUrl,
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  planAttachmentClaim,
   ProjectStoreV2,
   ProviderRegistry,
+  resolveAttachmentPath,
   ServerConfig,
   ThreadManagementService,
 } from "../../../../../apps/server/src/extensionApi.ts";
@@ -480,16 +488,22 @@ interface RoomMessageMetadata {
 
 const decodeRoomMessageAttachments = Schema.decodeUnknownOption(Schema.Array(ChatAttachment));
 
-const MAX_CURRENT_TURN_ROOM_IMAGES = 6;
-const MAX_FOLLOWUP_TURN_ROOM_IMAGES = 4;
-const FOLLOWUP_IMAGE_LOOKBACK_MESSAGES = 6;
+const MAX_CURRENT_TURN_ROOM_ATTACHMENTS = 8;
+const MAX_FOLLOWUP_TURN_ROOM_ATTACHMENTS = 4;
+const FOLLOWUP_ATTACHMENT_LOOKBACK_MESSAGES = 6;
+const TURN_FILE_INLINE_READ_MAX_BYTES = 512 * 1024;
+const TURN_FILE_EXCERPT_MAX_CHARS = 4_000;
+const TURN_FILE_TOTAL_EXCERPT_MAX_CHARS = 10_000;
 
-export function selectRoomTurnImageAttachments(
+export function selectRoomTurnAttachments(
   messages: ReadonlyArray<BotRoomMessage>,
-): ReadonlyArray<ChatImageAttachment> {
-  const imageAttachmentsOf = (msg: BotRoomMessage): ReadonlyArray<ChatImageAttachment> =>
+): ReadonlyArray<ChatImageAttachment | ChatFileAttachment> {
+  const usableAttachmentsOf = (
+    msg: BotRoomMessage,
+  ): ReadonlyArray<ChatImageAttachment | ChatFileAttachment> =>
     (msg.attachments ?? []).filter(
-      (attachment): attachment is ChatImageAttachment => attachment.type === "image",
+      (attachment): attachment is ChatImageAttachment | ChatFileAttachment =>
+        attachment.type === "image" || attachment.type === "file",
     );
 
   let latestHumanIdx = -1;
@@ -502,21 +516,29 @@ export function selectRoomTurnImageAttachments(
   }
   if (latestHumanIdx < 0) return [];
 
-  const latestImages = imageAttachmentsOf(messages[latestHumanIdx]!);
-  if (latestImages.length > 0) {
-    return latestImages.slice(0, MAX_CURRENT_TURN_ROOM_IMAGES);
+  const latestAttachments = usableAttachmentsOf(messages[latestHumanIdx]!);
+  if (latestAttachments.length > 0) {
+    return latestAttachments.slice(0, MAX_CURRENT_TURN_ROOM_ATTACHMENTS);
   }
 
-  const floor = Math.max(0, latestHumanIdx - FOLLOWUP_IMAGE_LOOKBACK_MESSAGES);
+  const floor = Math.max(0, latestHumanIdx - FOLLOWUP_ATTACHMENT_LOOKBACK_MESSAGES);
   for (let i = latestHumanIdx - 1; i >= floor; i -= 1) {
     const msg = messages[i]!;
     if (msg.kind !== "human" || msg.hiddenReason) continue;
-    const recentImages = imageAttachmentsOf(msg);
-    if (recentImages.length > 0) {
-      return recentImages.slice(0, MAX_FOLLOWUP_TURN_ROOM_IMAGES);
+    const recentAttachments = usableAttachmentsOf(msg);
+    if (recentAttachments.length > 0) {
+      return recentAttachments.slice(0, MAX_FOLLOWUP_TURN_ROOM_ATTACHMENTS);
     }
   }
   return [];
+}
+
+export function selectRoomTurnImageAttachments(
+  messages: ReadonlyArray<BotRoomMessage>,
+): ReadonlyArray<ChatImageAttachment> {
+  return selectRoomTurnAttachments(messages).filter(
+    (attachment): attachment is ChatImageAttachment => attachment.type === "image",
+  );
 }
 
 function parseMessageMetadata(raw: string): RoomMessageMetadata {
@@ -647,6 +669,7 @@ const make = Effect.gen(function* () {
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
   const pathOpt = yield* Effect.serviceOption(Path.Path);
   const serverConfigOpt = yield* Effect.serviceOption(ServerConfig);
+  const documentsOpt = yield* Effect.serviceOption(DocumentText);
   const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry);
   const taskAgentsOpt = yield* Effect.serviceOption(TaskAgentService);
 
@@ -784,37 +807,39 @@ const make = Effect.gen(function* () {
     return out;
   });
 
-  const persistRoomImageAttachments = Effect.fn("BotRoomService.persistRoomImageAttachments")(
-    function* (
-      roomId: BotRoomId,
-      uploads: ReadonlyArray<UploadChatImageAttachment> | undefined,
-    ): Effect.fn.Return<ReadonlyArray<ChatImageAttachment>, TaskError> {
-      if (!uploads || uploads.length === 0) return [];
-      if (uploads.length > BOT_ROOM_MAX_MESSAGE_ATTACHMENTS) {
-        return yield* new TaskError({
-          message: `A room message can include at most ${BOT_ROOM_MAX_MESSAGE_ATTACHMENTS} images.`,
-          code: "bot_room_too_many_attachments",
-        });
-      }
-      if (Option.isNone(serverConfigOpt) || Option.isNone(fsOpt) || Option.isNone(pathOpt)) {
-        return yield* new TaskError({
-          message: "Image attachment storage is unavailable in this server runtime.",
-          code: "bot_room_attachment_storage_unavailable",
-        });
-      }
-      const attachmentsDir = serverConfigOpt.value.attachmentsDir;
-      yield* fsOpt.value.makeDirectory(attachmentsDir, { recursive: true }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new TaskError({
-              message: "Could not prepare attachment storage directory.",
-              cause,
-            }),
-        ),
-      );
+  const persistRoomAttachments = Effect.fn("BotRoomService.persistRoomAttachments")(function* (
+    roomId: BotRoomId,
+    uploads: ReadonlyArray<BotRoomSendMessageAttachment> | undefined,
+  ): Effect.fn.Return<ReadonlyArray<ChatImageAttachment | ChatFileAttachment>, TaskError> {
+    if (!uploads || uploads.length === 0) return [];
+    if (uploads.length > BOT_ROOM_MAX_MESSAGE_ATTACHMENTS) {
+      return yield* new TaskError({
+        message: `A room message can include at most ${BOT_ROOM_MAX_MESSAGE_ATTACHMENTS} attachments.`,
+        code: "bot_room_too_many_attachments",
+      });
+    }
+    if (Option.isNone(serverConfigOpt) || Option.isNone(fsOpt) || Option.isNone(pathOpt)) {
+      return yield* new TaskError({
+        message: "Attachment storage is unavailable in this server runtime.",
+        code: "bot_room_attachment_storage_unavailable",
+      });
+    }
+    const attachmentsDir = serverConfigOpt.value.attachmentsDir;
+    const fs = fsOpt.value;
+    const path = pathOpt.value;
+    yield* fs.makeDirectory(attachmentsDir, { recursive: true }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new TaskError({
+            message: "Could not prepare attachment storage directory.",
+            cause,
+          }),
+      ),
+    );
 
-      const persistedList: ChatImageAttachment[] = [];
-      for (const upload of uploads) {
+    const persistedList: Array<ChatImageAttachment | ChatFileAttachment> = [];
+    for (const upload of uploads) {
+      if ("dataUrl" in upload) {
         const parsed = parseBase64DataUrl(upload.dataUrl);
         if (parsed === null || parsed.mimeType !== upload.mimeType.toLowerCase()) {
           return yield* new TaskError({
@@ -862,7 +887,7 @@ const make = Effect.gen(function* () {
             code: "bot_room_invalid_attachment",
           });
         }
-        yield* fsOpt.value.writeFile(pathOpt.value.join(attachmentsDir, relative), bytes).pipe(
+        yield* fs.writeFile(path.join(attachmentsDir, relative), bytes).pipe(
           Effect.mapError(
             (cause) =>
               new TaskError({
@@ -872,8 +897,149 @@ const make = Effect.gen(function* () {
           ),
         );
         persistedList.push(persisted);
+        continue;
       }
-      return persistedList;
+
+      // Uploaded file/image attachment already persisted via `/api/attachments/upload`.
+      const isPending =
+        parseThreadSegmentFromAttachmentId(upload.id) === PENDING_ATTACHMENT_THREAD_SEGMENT;
+      if (!isPending) {
+        const existingPath = resolveAttachmentPath({ attachmentsDir, attachment: upload });
+        if (!existingPath) {
+          return yield* new TaskError({
+            message: `Attachment ${upload.name} has an invalid path.`,
+            code: "bot_room_invalid_attachment",
+          });
+        }
+        const info = yield* fs.stat(existingPath).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TaskError({
+                message: `Attachment ${upload.name} could not be found.`,
+                code: "bot_room_invalid_attachment",
+                cause,
+              }),
+          ),
+        );
+        if (Number(info.size) !== upload.sizeBytes) {
+          return yield* new TaskError({
+            message: `Attachment ${upload.name} size does not match stored file.`,
+            code: "bot_room_invalid_attachment",
+          });
+        }
+        persistedList.push(upload);
+        continue;
+      }
+
+      const claim = planAttachmentClaim({
+        attachmentsDir,
+        threadId: roomId,
+        attachmentId: upload.id,
+      });
+      if (!claim.ok) {
+        return yield* new TaskError({
+          message: `Attachment ${upload.name} cannot be sent: ${claim.reason}.`,
+          code: "bot_room_invalid_attachment",
+        });
+      }
+      const info = yield* fs.stat(claim.currentPath).pipe(
+        Effect.mapError(
+          (cause) =>
+            new TaskError({
+              message: `Attachment ${upload.name} cannot be sent: attachment not found.`,
+              code: "bot_room_invalid_attachment",
+              cause,
+            }),
+        ),
+      );
+      if (Number(info.size) !== upload.sizeBytes) {
+        return yield* new TaskError({
+          message: `Attachment ${upload.name} cannot be sent: stored size does not match.`,
+          code: "bot_room_invalid_attachment",
+        });
+      }
+      const normalizedName =
+        upload.type === "file" && isSvgAttachment(upload) && !/\.svg$/i.test(upload.name)
+          ? `${upload.name}.svg`
+          : upload.name;
+      const normalized: ChatImageAttachment | ChatFileAttachment = {
+        ...upload,
+        id: ChatAttachmentId.make(claim.finalId),
+        name: normalizedName,
+        mimeType: upload.mimeType.toLowerCase(),
+      };
+      const expectedPath = resolveAttachmentPath({ attachmentsDir, attachment: normalized });
+      if (expectedPath !== claim.finalPath) {
+        return yield* new TaskError({
+          message: `Attachment ${upload.name} cannot be sent: attachment type does not match the upload.`,
+          code: "bot_room_invalid_attachment",
+        });
+      }
+      yield* fs.copyFile(claim.currentPath, claim.finalPath).pipe(
+        Effect.mapError(
+          (cause) =>
+            new TaskError({
+              message: `Could not claim attachment ${upload.name} for this room.`,
+              cause,
+            }),
+        ),
+      );
+      const pendingSidecar = extractedTextPath(claim.currentPath);
+      if (yield* fs.exists(pendingSidecar).pipe(Effect.orElseSucceed(() => false))) {
+        yield* fs
+          .copyFile(pendingSidecar, extractedTextPath(claim.finalPath))
+          .pipe(Effect.orElseSucceed(() => undefined));
+      } else if (Option.isSome(documentsOpt)) {
+        yield* documentsOpt.value
+          .ensure(claim.finalPath)
+          .pipe(Effect.orElseSucceed(() => undefined));
+      }
+      persistedList.push(normalized);
+    }
+    return persistedList;
+  });
+
+  const buildTurnFileContextDigest = Effect.fn("BotRoomService.buildTurnFileContextDigest")(
+    function* (files: ReadonlyArray<ChatFileAttachment>): Effect.fn.Return<string> {
+      if (files.length === 0 || Option.isNone(serverConfigOpt) || Option.isNone(fsOpt)) {
+        return "";
+      }
+      const attachmentsDir = serverConfigOpt.value.attachmentsDir;
+      const fs = fsOpt.value;
+      const decoder = new TextDecoder("utf-8", { fatal: false });
+      const blocks: string[] = [];
+      let totalChars = 0;
+
+      for (const file of files) {
+        const filePath = resolveAttachmentPath({ attachmentsDir, attachment: file });
+        if (!filePath) continue;
+        let excerpt = "";
+        const sidecar = extractedTextPath(filePath);
+        const sidecarExists = yield* fs.exists(sidecar).pipe(Effect.orElseSucceed(() => false));
+        if (sidecarExists) {
+          const text = yield* fs.readFileString(sidecar).pipe(Effect.orElseSucceed(() => ""));
+          excerpt = text.trim();
+        } else if (file.sizeBytes <= TURN_FILE_INLINE_READ_MAX_BYTES) {
+          const bytes = yield* fs.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
+          if (bytes && !bytes.includes(0)) {
+            excerpt = decoder.decode(bytes).trim();
+          }
+        }
+        const remaining = Math.max(0, TURN_FILE_TOTAL_EXCERPT_MAX_CHARS - totalChars);
+        const cap = Math.min(TURN_FILE_EXCERPT_MAX_CHARS, remaining);
+        const clipped =
+          excerpt.length > cap && cap > 0
+            ? `${excerpt.slice(0, cap)}\n… (truncated; read full file at ${filePath})`
+            : cap > 0
+              ? excerpt
+              : "";
+        totalChars += clipped.length;
+        const header = `- "${file.name}" (${file.mimeType}, ${file.sizeBytes} bytes, saved at: ${filePath})`;
+        blocks.push(clipped ? `${header}\n${clipped}` : header);
+      }
+
+      if (blocks.length === 0) return "";
+      return `Attached files in this turn:\n${blocks.join("\n\n")}`;
     },
   );
 
@@ -894,10 +1060,14 @@ const make = Effect.gen(function* () {
       return text.length > 100 ? `${text.slice(0, 99)}…` : text;
     }
     const meta = parseMessageMetadata(latest.metadataJson);
-    const count = Array.isArray(meta.attachments) ? meta.attachments.length : 0;
-    if (count > 1) return `[Image ×${count}]`;
-    if (count === 1) return "[Image]";
-    return null;
+    const items = Array.isArray(meta.attachments) ? meta.attachments : [];
+    const count = items.length;
+    if (count === 0) return null;
+    const imageCount = items.filter((item) => item?.type === "image").length;
+    const fileCount = items.filter((item) => item?.type === "file").length;
+    if (imageCount === count) return count > 1 ? `[Image ×${count}]` : "[Image]";
+    if (fileCount === count) return count > 1 ? `[File ×${count}]` : "[File]";
+    return count > 1 ? `[Attachment ×${count}]` : "[Attachment]";
   });
 
   const loadWorkRowById = Effect.fn("BotRoomService.loadWorkRowById")(function* (workId: string) {
@@ -1309,7 +1479,7 @@ const make = Effect.gen(function* () {
     const resolvedAttachments =
       input.attachments !== undefined
         ? input.attachments
-        : selectRoomTurnImageAttachments(
+        : selectRoomTurnAttachments(
             yield* loadMessages(BotRoomId.make(input.work.roomId), 20).pipe(
               Effect.orElseSucceed(() => [] as ReadonlyArray<BotRoomMessage>),
             ),
@@ -1732,6 +1902,18 @@ const make = Effect.gen(function* () {
         maxBotChars: 3_000,
       });
 
+      const turnAttachments = selectRoomTurnAttachments(input.snapshotMessages);
+      const turnImages = turnAttachments.filter(
+        (attachment): attachment is ChatImageAttachment => attachment.type === "image",
+      );
+      const turnFiles = turnAttachments.filter(
+        (attachment): attachment is ChatFileAttachment => attachment.type === "file",
+      );
+      const turnFileDigest = yield* buildTurnFileContextDigest(turnFiles);
+      const effectiveContextDigest = [input.contextDigest.trim(), turnFileDigest]
+        .filter(Boolean)
+        .join("\n\n");
+
       const systemPrompt = buildBotRoomSystemPrompt({
         roomTitle: input.roomRow.title,
         roomDescription: input.roomRow.description,
@@ -1739,7 +1921,7 @@ const make = Effect.gen(function* () {
         botSlug: slug,
         members: input.members,
         memories: relevantMemories,
-        contextDigest: input.contextDigest,
+        contextDigest: effectiveContextDigest,
         dispatchScope: input.dispatchScope,
         wakeNote: input.wakeNote,
       });
@@ -1759,13 +1941,12 @@ const make = Effect.gen(function* () {
         .filter(Boolean)
         .join("\n");
 
-      const turnAttachments = selectRoomTurnImageAttachments(input.snapshotMessages);
       const speakResult = yield* voiceOpt.value
         .speak({
           bot: input.bot,
           systemPrompt,
           userPrompt,
-          ...(turnAttachments.length > 0 ? { attachments: turnAttachments } : {}),
+          ...(turnImages.length > 0 ? { attachments: turnImages } : {}),
           timeoutMs: BOT_ROOM_VOICE_TIMEOUT_MS,
           reasoningMode: input.roomRow.fastChat !== 0 ? "low" : "preserve",
         })
@@ -2698,13 +2879,10 @@ const make = Effect.gen(function* () {
       }
 
       const trimmedText = input.text.trim();
-      const persistedAttachments = yield* persistRoomImageAttachments(
-        input.roomId,
-        input.attachments,
-      );
+      const persistedAttachments = yield* persistRoomAttachments(input.roomId, input.attachments);
       if (trimmedText.length === 0 && persistedAttachments.length === 0) {
         return yield* new TaskError({
-          message: "Room message must include text or at least one image.",
+          message: "Room message must include text or at least one attachment.",
           code: "bot_room_empty_message",
         });
       }
