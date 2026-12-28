@@ -495,7 +495,8 @@ async function main() {
   const standardWebSvg = buildMasterSvg({ mode: "sidebar", small: false });
   NodeFS.writeFileSync(NodePath.join(ASSETS_DIR, "evie-mark.svg"), standardWebSvg, "utf8");
 
-  // 4. Web public / PWA / Apple-touch / Favicon icons
+  // 4. Web public / PWA / Apple-touch / Favicon / Boot Splash icons
+  NodeFS.writeFileSync(NodePath.join(WEB_PUBLIC_EVIE, "evie-mark.svg"), standardWebSvg, "utf8");
   const fullTileSvg = buildMasterSvg({ mode: "full-tile", small: false });
   for (const sz of [512, 192, 180]) {
     const png = await svgToPng(fullTileSvg, sz);
@@ -520,6 +521,7 @@ async function main() {
     NodePath.join(ICON_ASSETS_DIR, "visor-eyes.png"),
     NodePath.join(ASSETS_DIR, "evie-macos-1024.png"),
     NodePath.join(ASSETS_DIR, "evie-mark.svg"),
+    NodePath.join(WEB_PUBLIC_EVIE, "evie-mark.svg"),
     NodePath.join(WEB_PUBLIC_EVIE, "favicon.ico"),
     NodePath.join(WEB_PUBLIC_EVIE, "icon-512.png"),
     NodePath.join(WEB_PUBLIC_EVIE, "icon-32.png"),

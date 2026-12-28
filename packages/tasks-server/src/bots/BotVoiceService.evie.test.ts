@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
@@ -238,4 +239,47 @@ it.effect(
         options: [{ id: "thought_level", value: "xhigh" }],
       });
     }),
+);
+
+it.effect("BotVoiceService.speak forwards image attachments to TextGeneration", () =>
+  Effect.gen(function* () {
+    let seenAttachments: ReadonlyArray<ChatAttachment> | undefined;
+    const textGenLayer = Layer.succeed(TextGeneration, {
+      generateTranscriptionPostProcessing: (input: {
+        readonly prompt: string;
+        readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+      }) => {
+        seenAttachments = input.attachments;
+        return Effect.succeed({ transcription: "图片里是登录页报错弹窗。" });
+      },
+    } as never);
+
+    const settingsLayer = Layer.succeed(ServerSettingsService, {
+      getSettings: Effect.succeed({ textGenerators: {} }),
+    } as never);
+
+    const layer = BotVoiceServiceLive.pipe(
+      Layer.provide(Layer.mergeAll(textGenLayer, settingsLayer)),
+    );
+
+    const imageAttachment: ChatAttachment = {
+      type: "image",
+      id: ChatAttachmentId.make("room-1-00000000-0000-4000-8000-000000000001"),
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 128,
+    };
+
+    const result = yield* Effect.flatMap(BotVoiceService, (voice) =>
+      voice.speak({
+        bot: makeTestBot(),
+        systemPrompt: "You are 磐石.",
+        userPrompt: "看看这张报错截图",
+        attachments: [imageAttachment],
+      }),
+    ).pipe(Effect.provide(layer));
+
+    expect(result.text).toBe("图片里是登录页报错弹窗。");
+    expect(seenAttachments).toEqual([imageAttachment]);
+  }),
 );

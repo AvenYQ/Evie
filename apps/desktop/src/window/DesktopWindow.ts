@@ -62,6 +62,7 @@ import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeade
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
+import * as EvieLaunchStage from "../weft/evieLaunchStage.ts";
 import connectingTemplate from "./connecting.html?raw";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
@@ -1343,8 +1344,14 @@ export const make = Effect.gen(function* () {
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
-      if (persistedSettings.mainWindowMaximized) window.maximize();
-      yield* electronWindow.reveal(window);
+      yield* EvieLaunchStage.handoffEvieLaunchStageToMain(
+        window,
+        persistedSettings.mainWindowMaximized,
+        Effect.gen(function* () {
+          if (persistedSettings.mainWindowMaximized) window.maximize();
+          yield* electronWindow.reveal(window);
+        }),
+      );
       yield* dismissConnectingSplash;
     });
     pendingMainReveals.set(window, revealWhenReady);

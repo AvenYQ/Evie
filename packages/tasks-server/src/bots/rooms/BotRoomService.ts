@@ -2,8 +2,16 @@ import * as NodeCrypto from "node:crypto";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
+  ChatAttachment,
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ChatImageAttachment,
+  type UploadChatImageAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import {
   BOT_ROOMS_RPC_METHODS as M,
   BOT_ROOMS_RPC_NAMESPACE,
+  BOT_ROOM_MAX_MESSAGE_ATTACHMENTS,
   BotRoomId,
   BotRoomsRpcGroup,
   TaskAgentId,
@@ -38,20 +46,26 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
+  attachmentRelativePath,
+  createAttachmentId,
   defineNamespacedRpcContribution,
   GitManager,
+  parseBase64DataUrl,
   ProjectStoreV2,
   ProviderRegistry,
+  ServerConfig,
   ThreadManagementService,
 } from "../../../../../apps/server/src/extensionApi.ts";
 import {
@@ -450,6 +464,7 @@ function parseContextRefs(raw: string): BotRoomContextRef[] {
 }
 
 interface RoomMessageMetadata {
+  attachments?: ReadonlyArray<ChatAttachment> | null;
   mentionedBotIds?: ReadonlyArray<TaskAgentId> | null;
   workId?: string | null;
   proposal?: BotRoomActionProposal | null;
@@ -461,6 +476,47 @@ interface RoomMessageMetadata {
   workCompletedAt?: string | null;
   workSummary?: string | null;
   workError?: string | null;
+}
+
+const decodeRoomMessageAttachments = Schema.decodeUnknownOption(Schema.Array(ChatAttachment));
+
+const MAX_CURRENT_TURN_ROOM_IMAGES = 6;
+const MAX_FOLLOWUP_TURN_ROOM_IMAGES = 4;
+const FOLLOWUP_IMAGE_LOOKBACK_MESSAGES = 6;
+
+export function selectRoomTurnImageAttachments(
+  messages: ReadonlyArray<BotRoomMessage>,
+): ReadonlyArray<ChatImageAttachment> {
+  const imageAttachmentsOf = (msg: BotRoomMessage): ReadonlyArray<ChatImageAttachment> =>
+    (msg.attachments ?? []).filter(
+      (attachment): attachment is ChatImageAttachment => attachment.type === "image",
+    );
+
+  let latestHumanIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!;
+    if (msg.kind === "human" && !msg.hiddenReason) {
+      latestHumanIdx = i;
+      break;
+    }
+  }
+  if (latestHumanIdx < 0) return [];
+
+  const latestImages = imageAttachmentsOf(messages[latestHumanIdx]!);
+  if (latestImages.length > 0) {
+    return latestImages.slice(0, MAX_CURRENT_TURN_ROOM_IMAGES);
+  }
+
+  const floor = Math.max(0, latestHumanIdx - FOLLOWUP_IMAGE_LOOKBACK_MESSAGES);
+  for (let i = latestHumanIdx - 1; i >= floor; i -= 1) {
+    const msg = messages[i]!;
+    if (msg.kind !== "human" || msg.hiddenReason) continue;
+    const recentImages = imageAttachmentsOf(msg);
+    if (recentImages.length > 0) {
+      return recentImages.slice(0, MAX_FOLLOWUP_TURN_ROOM_IMAGES);
+    }
+  }
+  return [];
 }
 
 function parseMessageMetadata(raw: string): RoomMessageMetadata {
@@ -475,6 +531,10 @@ function parseMessageMetadata(raw: string): RoomMessageMetadata {
 
 function toMessage(row: MessageRow): BotRoomMessage {
   const meta = parseMessageMetadata(row.metadataJson);
+  const attachments =
+    Array.isArray(meta.attachments) && meta.attachments.length > 0
+      ? Option.getOrElse(decodeRoomMessageAttachments(meta.attachments), () => [])
+      : [];
   return {
     id: TrimmedNonEmptyString.make(row.id),
     roomId: BotRoomId.make(row.roomId),
@@ -484,6 +544,7 @@ function toMessage(row: MessageRow): BotRoomMessage {
     authorName: row.authorName,
     authorSlug: row.authorSlug,
     text: row.text,
+    ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
     ...(Array.isArray(meta.mentionedBotIds) && meta.mentionedBotIds.length > 0
       ? { mentionedBotIds: meta.mentionedBotIds.map((id) => TaskAgentId.make(id)) }
       : {}),
@@ -585,6 +646,7 @@ const make = Effect.gen(function* () {
   const threadsOpt = yield* Effect.serviceOption(ThreadManagementService);
   const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
   const pathOpt = yield* Effect.serviceOption(Path.Path);
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig);
   const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry);
   const taskAgentsOpt = yield* Effect.serviceOption(TaskAgentService);
 
@@ -722,18 +784,120 @@ const make = Effect.gen(function* () {
     return out;
   });
 
+  const persistRoomImageAttachments = Effect.fn("BotRoomService.persistRoomImageAttachments")(
+    function* (
+      roomId: BotRoomId,
+      uploads: ReadonlyArray<UploadChatImageAttachment> | undefined,
+    ): Effect.fn.Return<ReadonlyArray<ChatImageAttachment>, TaskError> {
+      if (!uploads || uploads.length === 0) return [];
+      if (uploads.length > BOT_ROOM_MAX_MESSAGE_ATTACHMENTS) {
+        return yield* new TaskError({
+          message: `A room message can include at most ${BOT_ROOM_MAX_MESSAGE_ATTACHMENTS} images.`,
+          code: "bot_room_too_many_attachments",
+        });
+      }
+      if (Option.isNone(serverConfigOpt) || Option.isNone(fsOpt) || Option.isNone(pathOpt)) {
+        return yield* new TaskError({
+          message: "Image attachment storage is unavailable in this server runtime.",
+          code: "bot_room_attachment_storage_unavailable",
+        });
+      }
+      const attachmentsDir = serverConfigOpt.value.attachmentsDir;
+      yield* fsOpt.value.makeDirectory(attachmentsDir, { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new TaskError({
+              message: "Could not prepare attachment storage directory.",
+              cause,
+            }),
+        ),
+      );
+
+      const persistedList: ChatImageAttachment[] = [];
+      for (const upload of uploads) {
+        const parsed = parseBase64DataUrl(upload.dataUrl);
+        if (parsed === null || parsed.mimeType !== upload.mimeType.toLowerCase()) {
+          return yield* new TaskError({
+            message: `Attachment ${upload.name} has an invalid image payload.`,
+            code: "bot_room_invalid_attachment",
+          });
+        }
+        const bytes = yield* Effect.fromResult(Base64.decode(parsed.base64)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TaskError({
+                message: `Attachment ${upload.name} is not valid base64.`,
+                code: "bot_room_invalid_attachment",
+                cause,
+              }),
+          ),
+        );
+        if (
+          bytes.byteLength !== upload.sizeBytes ||
+          bytes.byteLength > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+        ) {
+          return yield* new TaskError({
+            message: `Attachment ${upload.name} size does not match its payload.`,
+            code: "bot_room_invalid_attachment",
+          });
+        }
+        const rawId = createAttachmentId(roomId);
+        if (rawId === null) {
+          return yield* new TaskError({
+            message: "Could not allocate an attachment identifier.",
+          });
+        }
+        const persisted: ChatImageAttachment = {
+          type: "image",
+          id: ChatAttachmentId.make(rawId),
+          name: upload.name,
+          mimeType: upload.mimeType,
+          sizeBytes: bytes.byteLength,
+          ...(upload.source ? { source: upload.source } : {}),
+        };
+        const relative = attachmentRelativePath(persisted);
+        if (!relative) {
+          return yield* new TaskError({
+            message: `Unsupported image format for ${upload.name}.`,
+            code: "bot_room_invalid_attachment",
+          });
+        }
+        yield* fsOpt.value.writeFile(pathOpt.value.join(attachmentsDir, relative), bytes).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TaskError({
+                message: `Could not persist attachment ${upload.name}.`,
+                cause,
+              }),
+          ),
+        );
+        persistedList.push(persisted);
+      }
+      return persistedList;
+    },
+  );
+
   const loadLastPreview = Effect.fn("BotRoomService.loadLastPreview")(function* (
     roomId: BotRoomId,
   ) {
-    const rows = yield* sql<{ readonly text: string }>`
-      SELECT text FROM bot_room_messages
-      WHERE room_id = ${roomId} AND hidden_reason IS NULL AND text <> ''
+    const rows = yield* sql<{ readonly text: string; readonly metadataJson: string }>`
+      SELECT text, metadata_json AS "metadataJson" FROM bot_room_messages
+      WHERE room_id = ${roomId} AND hidden_reason IS NULL
+        AND (text <> '' OR metadata_json LIKE '%"attachments":%')
       ORDER BY seq DESC
       LIMIT 1
     `;
-    const text = rows[0]?.text?.trim();
-    if (!text) return null;
-    return text.length > 100 ? `${text.slice(0, 99)}…` : text;
+    const latest = rows[0];
+    if (!latest) return null;
+    const text = latest.text.trim();
+    if (text) {
+      return text.length > 100 ? `${text.slice(0, 99)}…` : text;
+    }
+    const meta = parseMessageMetadata(latest.metadataJson);
+    const count = Array.isArray(meta.attachments) ? meta.attachments.length : 0;
+    if (count > 1) return `[Image ×${count}]`;
+    if (count === 1) return "[Image]";
+    return null;
   });
 
   const loadWorkRowById = Effect.fn("BotRoomService.loadWorkRowById")(function* (workId: string) {
@@ -1139,8 +1303,17 @@ const make = Effect.gen(function* () {
     readonly work: WorkRow;
     readonly roomTitle: string;
     readonly autoContinue: boolean;
+    readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   }) {
     const at = yield* nowIso;
+    const resolvedAttachments =
+      input.attachments !== undefined
+        ? input.attachments
+        : selectRoomTurnImageAttachments(
+            yield* loadMessages(BotRoomId.make(input.work.roomId), 20).pipe(
+              Effect.orElseSucceed(() => [] as ReadonlyArray<BotRoomMessage>),
+            ),
+          );
     const assignedResult = yield* bots
       .assign({
         agentId: TaskAgentId.make(input.work.targetBotId),
@@ -1153,6 +1326,7 @@ const make = Effect.gen(function* () {
         sourceRoomId: input.work.roomId,
         sourceRoomTitle: input.roomTitle,
         autoContinue: input.autoContinue,
+        ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
       })
       .pipe(Effect.result);
 
@@ -1263,6 +1437,7 @@ const make = Effect.gen(function* () {
     readonly autoContinue: boolean;
     readonly bypassApproval: boolean;
     readonly providers: Effect.Success<ProviderRegistry["Service"]["getProviders"]> | undefined;
+    readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   }) {
     const dispatchKey = computeDispatchKey({
       roomId: input.roomId,
@@ -1370,6 +1545,7 @@ const make = Effect.gen(function* () {
               work: insertedRow,
               roomTitle: input.roomTitle,
               autoContinue: input.autoContinue,
+              attachments: input.attachments,
             });
           }
         }
@@ -1401,6 +1577,7 @@ const make = Effect.gen(function* () {
       readonly members: ReadonlyArray<BotRoomMemberView>;
       readonly botMap: ReadonlyMap<string, Bot>;
       readonly specs: ReadonlyArray<ParsedDispatchSpec>;
+      readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
     }) {
       if (input.dispatchScope === "none" || input.specs.length === 0) {
         return [];
@@ -1489,6 +1666,7 @@ const make = Effect.gen(function* () {
           autoContinue: input.autoContinue,
           bypassApproval: false,
           providers,
+          attachments: input.attachments,
         });
         created.push(outcome.work);
       }
@@ -1581,11 +1759,13 @@ const make = Effect.gen(function* () {
         .filter(Boolean)
         .join("\n");
 
+      const turnAttachments = selectRoomTurnImageAttachments(input.snapshotMessages);
       const speakResult = yield* voiceOpt.value
         .speak({
           bot: input.bot,
           systemPrompt,
           userPrompt,
+          ...(turnAttachments.length > 0 ? { attachments: turnAttachments } : {}),
           timeoutMs: BOT_ROOM_VOICE_TIMEOUT_MS,
           reasoningMode: input.roomRow.fastChat !== 0 ? "low" : "preserve",
         })
@@ -1803,6 +1983,7 @@ const make = Effect.gen(function* () {
           members: input.members,
           botMap: input.botMap,
           specs: parsed.dispatches,
+          attachments: turnAttachments,
         });
         dispatchedCount = works.length;
       }
@@ -2516,10 +2697,22 @@ const make = Effect.gen(function* () {
         return yield* new TaskError({ message: `Bot Room '${input.roomId}' not found.` });
       }
 
+      const trimmedText = input.text.trim();
+      const persistedAttachments = yield* persistRoomImageAttachments(
+        input.roomId,
+        input.attachments,
+      );
+      if (trimmedText.length === 0 && persistedAttachments.length === 0) {
+        return yield* new TaskError({
+          message: "Room message must include text or at least one image.",
+          code: "bot_room_empty_message",
+        });
+      }
+
       yield* preemptRoom(input.roomId);
       const slot = getSlot(input.roomId, existing.generation);
       const generation = slot.generation;
-      const detectedIntent = detectRoomAutonomousIntent(input.text);
+      const detectedIntent = detectRoomAutonomousIntent(trimmedText);
       slot.turnAutoContinue =
         detectedIntent === "auto"
           ? true
@@ -2540,14 +2733,21 @@ const make = Effect.gen(function* () {
       for (const explicitId of input.mentionedBotIds ?? []) {
         persistedMentionSet.add(explicitId);
       }
-      if (!mentionsAllBots(input.text, memberCandidates)) {
-        for (const inlineMention of extractMentionedBots(input.text, memberCandidates, {
+      if (!mentionsAllBots(trimmedText, memberCandidates)) {
+        for (const inlineMention of extractMentionedBots(trimmedText, memberCandidates, {
           maxCount: memberCandidates.length,
         })) {
           persistedMentionSet.add(TaskAgentId.make(inlineMention.id));
         }
       }
       const persistedMentionIds = [...persistedMentionSet];
+      const metadata: Record<string, unknown> = {};
+      if (persistedMentionIds.length > 0) {
+        metadata.mentionedBotIds = persistedMentionIds;
+      }
+      if (persistedAttachments.length > 0) {
+        metadata.attachments = persistedAttachments;
+      }
 
       const humanMsg = yield* appendMessage({
         roomId: input.roomId,
@@ -2555,10 +2755,8 @@ const make = Effect.gen(function* () {
         authorBotId: null,
         authorName: "Owner",
         authorSlug: null,
-        text: input.text,
-        ...(persistedMentionIds.length > 0
-          ? { metadata: { mentionedBotIds: persistedMentionIds } }
-          : {}),
+        text: trimmedText,
+        ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
       });
 
       if (existing.paused === 0) {
@@ -2566,7 +2764,7 @@ const make = Effect.gen(function* () {
           roomId: input.roomId,
           generation,
           triggerKey: `human:${humanMsg.id}`,
-          ownerText: input.text,
+          ownerText: trimmedText,
           explicitMentionIds: input.mentionedBotIds ?? [],
           autoContinue: slot.turnAutoContinue,
           resumeCount: 0,

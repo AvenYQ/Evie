@@ -134,10 +134,18 @@ fi
 old=${quote(`${to}.old-${Date.now()}`)}
 if mv ${quote(to)} "$old"; then
   if mv ${quote(from)} ${quote(dest)}; then
+    icon_changed=0
+    if ! /usr/bin/cmp -s "$old/Contents/Resources/Assets.car" ${quote(`${dest}/Contents/Resources/Assets.car`)} 2>/dev/null \
+      || ! /usr/bin/cmp -s "$old/Contents/Resources/icon.icns" ${quote(`${dest}/Contents/Resources/icon.icns`)} 2>/dev/null; then
+      icon_changed=1
+    fi
     rm -rf "$old"
     /usr/bin/xattr -dr com.apple.quarantine ${quote(dest)} 2>/dev/null
-    /usr/bin/touch ${quote(dest)} 2>/dev/null
+    /usr/bin/touch ${quote(dest)} ${quote(`${dest}/Contents/Info.plist`)} ${quote(`${dest}/Contents/Resources`)} 2>/dev/null
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${quote(dest)} 2>/dev/null
+    if [ "$icon_changed" = "1" ]; then
+      /usr/bin/killall Dock 2>/dev/null || true
+    fi
     echo "$(date) swap: done"
   else
     mv "$old" ${quote(to)}

@@ -6,6 +6,7 @@ import {
   CrownIcon,
   FileCode2Icon,
   FolderGit2Icon,
+  ImagePlusIcon,
   MessageSquareIcon,
   PaperclipIcon,
   PlayIcon,
@@ -18,6 +19,8 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../../apps/web/src/components/ui/input.tsx";
+import { Spinner } from "../../../../../apps/web/src/components/ui/spinner.tsx";
+import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";
 import {
   Tooltip,
   TooltipPopup,
@@ -26,6 +29,7 @@ import {
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
+import { extractClipboardImageFiles, type BotRoomDraftImage } from "./botRoomImages.ts";
 import {
   findActiveAtTrigger,
   insertMentionAtTrigger,
@@ -52,11 +56,16 @@ export interface BotRoomComposerProps {
     readonly projectId: ProjectId | null;
   }>;
   readonly draft: string;
+  readonly draftImages: ReadonlyArray<BotRoomDraftImage>;
+  readonly preparingImageCount: number;
   readonly sending: boolean;
   readonly replyTarget: BotRoomReplyTarget | null;
   readonly selectedTargetBotIds: ReadonlyArray<TaskAgentId>;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onDraftChange: (next: string) => void;
+  readonly onAttachImages: (files: ReadonlyArray<File>) => void;
+  readonly onRemoveDraftImage: (imageId: string) => void;
+  readonly onPreviewDraftImage: (imageId: string) => void;
   readonly onClearReply: () => void;
   readonly onToggleTargetBot: (botId: TaskAgentId) => void;
   readonly onSelectAllTargets: () => void;
@@ -77,11 +86,16 @@ export function BotRoomComposer({
   projects,
   threads,
   draft,
+  draftImages,
+  preparingImageCount,
   sending,
   replyTarget,
   selectedTargetBotIds,
   textareaRef,
   onDraftChange,
+  onAttachImages,
+  onRemoveDraftImage,
+  onPreviewDraftImage,
   onClearReply,
   onToggleTargetBot,
   onSelectAllTargets: _onSelectAllTargets,
@@ -102,6 +116,7 @@ export function BotRoomComposer({
   const [ctxKind, setCtxKind] = useState<"project" | "thread" | "file">("project");
   const [ctxValue, setCtxValue] = useState("");
   const contextAnchorRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const rt = room.runtime;
 
@@ -287,7 +302,8 @@ export function BotRoomComposer({
     );
   };
 
-  const canSend = !sending && draft.trim().length > 0;
+  const canSend =
+    !sending && preparingImageCount === 0 && (draft.trim().length > 0 || draftImages.length > 0);
   const replyBot = replyTarget?.botId ? botById.get(replyTarget.botId) : undefined;
 
   return (
@@ -399,6 +415,53 @@ export function BotRoomComposer({
             </div>
           ) : null}
 
+          {/* Staged Image Thumbnails Strip */}
+          {draftImages.length > 0 || preparingImageCount > 0 ? (
+            <div
+              data-testid="bot-room-composer-images"
+              className="flex flex-wrap items-center gap-2 px-3.5 pt-3 pb-0.5"
+            >
+              {draftImages.map((image) => (
+                <div
+                  key={image.id}
+                  data-testid={`bot-room-draft-image-${image.id}`}
+                  className="group/img relative size-14 shrink-0 overflow-hidden rounded-xl border border-border/75 bg-muted/35"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onPreviewDraftImage(image.id)}
+                    aria-label={zhEn(isZh, `预览图片 ${image.name}`, `Preview ${image.name}`)}
+                    className="block size-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <img
+                      src={image.previewUrl}
+                      alt={image.name}
+                      className="size-full object-cover"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`bot-room-draft-image-remove-${image.id}`}
+                    aria-label={zhEn(isZh, `移除图片 ${image.name}`, `Remove ${image.name}`)}
+                    onClick={() => onRemoveDraftImage(image.id)}
+                    className="absolute top-1 right-1 flex size-4.5 cursor-pointer items-center justify-center rounded-full bg-background/90 text-foreground/85 shadow-xs ring-1 ring-border/70 transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 sm:opacity-0 sm:group-hover/img:opacity-100"
+                  >
+                    <XIcon className="size-3" aria-hidden />
+                  </button>
+                </div>
+              ))}
+              {Array.from({ length: preparingImageCount }, (_, idx) => (
+                <div
+                  key={`preparing-${idx}`}
+                  data-testid="bot-room-draft-image-preparing"
+                  className="flex size-14 shrink-0 items-center justify-center rounded-xl border border-dashed border-border/75 bg-muted/35"
+                >
+                  <Spinner size="xs" />
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           {/* Clean Borderless Auto-Growing Textarea */}
           <div className="px-4 pt-3 pb-1.5">
             <textarea
@@ -406,6 +469,27 @@ export function BotRoomComposer({
               rows={1}
               data-testid="bot-room-composer"
               value={draft}
+              onPaste={(e) => {
+                const extracted = extractClipboardImageFiles(e.clipboardData);
+                if (extracted.kind === "unready") {
+                  e.preventDefault();
+                  toastManager.add({
+                    type: "info",
+                    title: zhEn(
+                      isZh,
+                      "粘贴的图片仍在同步中，请稍后再试",
+                      "The pasted image is still copying. Paste again in a moment.",
+                    ),
+                  });
+                  return;
+                }
+                if (extracted.kind === "images") {
+                  if (extracted.preventTextPaste) {
+                    e.preventDefault();
+                  }
+                  onAttachImages(extracted.files);
+                }
+              }}
               onChange={(e) => {
                 const nextVal = e.target.value;
                 const nextPos = e.target.selectionStart ?? nextVal.length;
@@ -458,41 +542,91 @@ export function BotRoomComposer({
                 }
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  onSend();
+                  if (canSend) onSend();
                 }
               }}
               placeholder={
-                replyTarget
+                draftImages.length > 0
                   ? zhEn(
                       isZh,
-                      `向 ${replyTarget.authorName} 追问或补充…`,
-                      `Reply directly to ${replyTarget.authorName}…`,
+                      "补充一句说明，或直接按 Enter 发送图片…",
+                      "Add a note, or press Enter to send image…",
                     )
-                  : selectedNamesSummary.length > 0
+                  : replyTarget
                     ? zhEn(
                         isZh,
-                        `只发给 ${selectedNamesSummary.join("、")}…`,
-                        `Direct message to ${selectedNamesSummary.join(", ")}…`,
+                        `向 ${replyTarget.authorName} 追问或补充…`,
+                        `Reply directly to ${replyTarget.authorName}…`,
                       )
-                    : rt.active
+                    : selectedNamesSummary.length > 0
                       ? zhEn(
                           isZh,
-                          "输入新消息可立即打断并切换讨论方向…",
-                          "Send anytime to steer or interrupt…",
+                          `只发给 ${selectedNamesSummary.join("、")}…`,
+                          `Direct message to ${selectedNamesSummary.join(", ")}…`,
                         )
-                      : zhEn(
-                          isZh,
-                          "给群里发消息，输入 @ 可点名指定 Bot…",
-                          "Message the room, or type @ to mention a Bot…",
-                        )
+                      : rt.active
+                        ? zhEn(
+                            isZh,
+                            "输入新消息可立即打断并切换讨论方向…",
+                            "Send anytime to steer or interrupt…",
+                          )
+                        : zhEn(
+                            isZh,
+                            "给群里发消息，输入 @ 可点名指定 Bot，支持直接粘贴图片…",
+                            "Message the room, type @ to mention a Bot, or paste an image…",
+                          )
               }
               className="block max-h-40 w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
             />
           </div>
 
-          {/* Bottom Action Bar: Inline Context Popover + Real Toggleable Target Pills + Send */}
+          {/* Bottom Action Bar: Inline Context Popover + Image Picker + Real Toggleable Target Pills + Send */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                data-testid="bot-room-image-input"
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.currentTarget.files ? Array.from(e.currentTarget.files) : [];
+                  e.currentTarget.value = "";
+                  if (files.length > 0) onAttachImages(files);
+                }}
+              />
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-testid="bot-room-image-picker-btn"
+                      aria-label={zhEn(isZh, "添加图片", "Attach images")}
+                      onClick={() => imageInputRef.current?.click()}
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        draftImages.length > 0
+                          ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
+                          : "border-border/60 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+                      )}
+                    />
+                  }
+                >
+                  <ImagePlusIcon className="size-3.5" aria-hidden />
+                  {draftImages.length > 0 ? (
+                    <span className="tabular-nums">{draftImages.length}</span>
+                  ) : null}
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  {zhEn(
+                    isZh,
+                    "添加图片（也支持直接 Ctrl/⌘+V 粘贴或拖入）",
+                    "Attach images (or paste / drag & drop)",
+                  )}
+                </TooltipPopup>
+              </Tooltip>
+
               {/* Inline Context Attachment Popover (never opens the right room-details drawer!) */}
               <div ref={contextAnchorRef} className="relative">
                 <Tooltip>

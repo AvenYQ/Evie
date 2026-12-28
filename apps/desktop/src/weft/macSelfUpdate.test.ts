@@ -35,6 +35,9 @@ describe("macSelfUpdate", () => {
     );
     expect(script).toContain("/usr/bin/open");
     expect(script).toContain("lsregister -f");
+    expect(script).toContain("Assets.car");
+    expect(script).toContain('if [ "$icon_changed" = "1" ]');
+    expect(script.indexOf("icon_changed=1")).toBeLessThan(script.indexOf('rm -rf "$old"'));
     expect(swapScript({ pid: 1, from: "/a", to: "/b", log: "/c", reopen: false })).not.toContain(
       "/usr/bin/open",
     );

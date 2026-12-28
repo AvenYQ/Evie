@@ -4,6 +4,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   BotRoomId,
@@ -1155,5 +1156,222 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     expect(floatingStage.element().getAttribute("data-bot-stage-size-preset")).toBe("l");
     await userEvent.click(screen.getByTestId("bot-stage-size-m"));
     expect(floatingStage.element().getAttribute("data-bot-stage-size-preset")).toBe("m");
+  });
+
+  it("opens directly into the floating group stage without flashing the legacy header or empty roundtable while room detail hydrates", async () => {
+    resetBotRoomsStoreForTests();
+    const room = makeRoomSummary({
+      id: BotRoomId.make("room-zero-flash"),
+      title: TrimmedNonEmptyString.make("零闪烁交付组"),
+    });
+    replaceBotRoomsInStore(ENV_ID, [room]);
+
+    const pendingDetail = Promise.withResolvers<BotRoomDetail>();
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [room]),
+      get: vi.fn(() => pendingDetail.promise),
+    });
+
+    await using screen = await render(
+      <div className="flex h-[520px] w-[760px] flex-col bg-background">
+        <BotRoomsWorkspace
+          primaryEnvId={ENV_ID}
+          activeComputerName="Mac mini"
+          computers={[]}
+          bots={[BOT_PENGUIN, BOT_PANDA, BOT_WHALE]}
+          projects={[{ id: PROJECT_ID, title: "Evie" }]}
+          threads={[]}
+          requestedRoomId={room.id}
+          rpc={rpc}
+          onSelectEnvironment={() => {}}
+        />
+      </div>,
+    );
+
+    // On frame 0 while rpc.get is still in-flight: zero legacy WorkspacePageHeader, floating stage already visible, zero empty-roundtable flash.
+    expect(screen.container.querySelector("header")).toBeNull();
+    await expect.element(screen.getByTestId("bot-room-floating-stage")).toBeVisible();
+    expect(screen.getByTestId("bot-room-header-pill").element().textContent).toContain(
+      "零闪烁交付组",
+    );
+    expect(screen.container.querySelector('[data-testid="bot-room-roundtable-stage"]')).toBeNull();
+
+    // Once detail hydrates, real messages appear seamlessly inside the same full-bleed canvas.
+    pendingDetail.resolve({
+      room,
+      decisions: [],
+      messages: [
+        {
+          id: TrimmedNonEmptyString.make("msg-hydrated-1"),
+          roomId: room.id,
+          seq: 1,
+          kind: "bot",
+          authorBotId: BOT_PENGUIN.agent.id,
+          authorName: BOT_PENGUIN.agent.name,
+          authorSlug: "penguin",
+          text: "历史消息已无缝接续呈现。",
+          createdAt: "2026-12-28T04:00:00.000Z",
+        },
+      ],
+    });
+    await expect.element(screen.getByText("历史消息已无缝接续呈现。")).toBeVisible();
+    expect(screen.container.querySelector("header")).toBeNull();
+  });
+
+  it("supports pasting images directly into group chat (composer & unfocused canvas), removing staged thumbnails, previewing in lightbox, sending image-only messages, and dragging images onto the room", async () => {
+    resetBotRoomsStoreForTests();
+    const room = makeRoomSummary({
+      id: BotRoomId.make("room-paste-img"),
+      title: TrimmedNonEmptyString.make("视觉评审群"),
+    });
+    replaceBotRoomsInStore(ENV_ID, [room]);
+
+    const pngBytes = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    const makePngFile = (name: string) => new File([pngBytes], name, { type: "image/png" });
+
+    let currentDetail: BotRoomDetail = { room, messages: [], decisions: [] };
+    const sendMessage = vi.fn<BotRoomsRpcClient["sendMessage"]>(async (_envId, input) => {
+      const persistedAttachments = (input.attachments ?? []).map((att, idx) => ({
+        type: "image" as const,
+        id: ChatAttachmentId.make(`room-paste-img-00000000-0000-4000-8000-00000000000${idx + 1}`),
+        name: att.name,
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+      }));
+      currentDetail = {
+        ...currentDetail,
+        messages: [
+          ...currentDetail.messages,
+          {
+            id: TrimmedNonEmptyString.make(`msg-${currentDetail.messages.length + 1}`),
+            roomId: room.id,
+            seq: currentDetail.messages.length + 1,
+            kind: "human",
+            authorBotId: null,
+            authorName: "Owner",
+            authorSlug: null,
+            text: input.text,
+            ...(persistedAttachments.length > 0 ? { attachments: persistedAttachments } : {}),
+            createdAt: "2026-12-28T05:00:00.000Z",
+          },
+        ],
+      };
+      return currentDetail;
+    });
+
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [room]),
+      get: vi.fn(async () => currentDetail),
+      sendMessage,
+    });
+
+    await using screen = await render(
+      <div className="flex h-[560px] w-[780px] flex-col bg-background">
+        <BotRoomsWorkspace
+          primaryEnvId={ENV_ID}
+          activeComputerName="Mac mini"
+          computers={[]}
+          bots={[BOT_PENGUIN, BOT_PANDA]}
+          projects={[{ id: PROJECT_ID, title: "Evie" }]}
+          threads={[]}
+          requestedRoomId={room.id}
+          rpc={rpc}
+          onSelectEnvironment={() => {}}
+        />
+      </div>,
+    );
+
+    const composer = screen.getByTestId("bot-room-composer");
+    await expect.element(composer).toBeVisible();
+    const sendBtn = screen.getByTestId("bot-room-send-btn");
+    expect(sendBtn.element()).toBeDisabled();
+
+    // 1. Direct paste into composer stages a thumbnail and enables Send even without text.
+    const paste1 = new DataTransfer();
+    paste1.items.add(makePngFile("clipboard-shot.png"));
+    await act(async () => {
+      composer
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: paste1, bubbles: true, cancelable: true }),
+        );
+    });
+
+    const strip = screen.getByTestId("bot-room-composer-images");
+    await expect.element(strip).toBeVisible();
+    await expect.element(sendBtn).toBeEnabled();
+
+    // Clicking the staged thumbnail opens the lightbox; Escape/close exits cleanly.
+    const previewBtn = strip.element().querySelector("button[aria-label*='clipboard-shot.png']");
+    expect(previewBtn).not.toBeNull();
+    await userEvent.click(previewBtn!);
+    await expect.element(screen.getByTestId("bot-room-image-lightbox")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByTestId("bot-room-image-lightbox")).not.toBeInTheDocument();
+
+    // Removing the staged image disables Send again (reverse state).
+    const removeBtn = strip
+      .element()
+      .querySelector("[data-testid^='bot-room-draft-image-remove-']");
+    expect(removeBtn).not.toBeNull();
+    await userEvent.click(removeBtn!);
+    await expect.element(screen.getByTestId("bot-room-composer-images")).not.toBeInTheDocument();
+    expect(sendBtn.element()).toBeDisabled();
+
+    // 2. Unfocused window-level paste still captures the screenshot and sends image-only cleanly.
+    (composer.element() as HTMLElement).blur();
+    const paste2 = new DataTransfer();
+    paste2.items.add(makePngFile("window-paste.png"));
+    await act(async () => {
+      window.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: paste2, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect.element(screen.getByTestId("bot-room-composer-images")).toBeVisible();
+    await expect.element(sendBtn).toBeEnabled();
+    await userEvent.click(sendBtn);
+
+    // Sent image immediately appears inside the human message bubble with zero flicker after FileReader finishes.
+    const sentImages = screen.getByTestId("bot-room-human-images");
+    await expect.element(sentImages).toBeVisible();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    const firstCallInput = sendMessage.mock.calls[0]?.[1];
+    expect(firstCallInput?.text).toBe("");
+    expect(firstCallInput?.attachments).toHaveLength(1);
+    expect(firstCallInput?.attachments?.[0]).toMatchObject({
+      type: "image",
+      name: "window-paste.png",
+      mimeType: "image/png",
+    });
+    expect(firstCallInput?.attachments?.[0]?.dataUrl).toMatch(/^data:image\/png;base64,/);
+
+    const renderedImg = sentImages.element().querySelector("img");
+    expect(renderedImg?.getAttribute("src")).toMatch(/^blob:/);
+
+    // Clicking the sent human bubble image opens the lightbox too.
+    const sentPreviewBtn = sentImages.element().querySelector("button");
+    expect(sentPreviewBtn).not.toBeNull();
+    await userEvent.click(sentPreviewBtn!);
+    await expect.element(screen.getByTestId("bot-room-image-lightbox")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByTestId("bot-room-image-lightbox")).not.toBeInTheDocument();
+
+    // 3. Dropping an image onto the room canvas also stages it cleanly.
+    const dropData = new DataTransfer();
+    dropData.items.add(makePngFile("dropped-shot.png"));
+    const stream = screen.getByTestId("bot-room-message-stream");
+    await act(async () => {
+      stream
+        .element()
+        .dispatchEvent(
+          new DragEvent("drop", { dataTransfer: dropData, bubbles: true, cancelable: true }),
+        );
+    });
+    await expect.element(screen.getByTestId("bot-room-composer-images")).toBeVisible();
   });
 });

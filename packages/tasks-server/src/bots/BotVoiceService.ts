@@ -1,3 +1,4 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { TaskError, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Context from "effect/Context";
@@ -18,6 +19,7 @@ export interface BotVoiceSpeakInput {
   readonly bot: Bot;
   readonly systemPrompt: string;
   readonly userPrompt: string;
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly modelOverride?: ModelSelection | undefined;
   readonly timeoutMs?: number | undefined;
   /** `"low"` lowers reasoning depth for fast group-chat coordination; `"preserve"` (default) keeps the Bot's full config. */
@@ -117,11 +119,14 @@ const make = Effect.gen(function* () {
       const timeoutMs = Math.max(1_000, input.timeoutMs ?? DEFAULT_VOICE_TIMEOUT_MS);
       const startedAt = performance.now();
 
+      const attachments =
+        input.attachments && input.attachments.length > 0 ? input.attachments : undefined;
       const runCall =
         isDirectHttpGenerator || Option.isNone(fsOpt)
           ? textGenOpt.value.generateTranscriptionPostProcessing({
               cwd: ".",
               prompt: fullPrompt,
+              ...(attachments ? { attachments } : {}),
               modelSelection: selection,
             })
           : Effect.scoped(
@@ -132,6 +137,7 @@ const make = Effect.gen(function* () {
                 return yield* textGenOpt.value.generateTranscriptionPostProcessing({
                   cwd,
                   prompt: fullPrompt,
+                  ...(attachments ? { attachments } : {}),
                   modelSelection: selection,
                 });
               }),

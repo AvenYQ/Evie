@@ -62,6 +62,12 @@ export {
 } from "./product/FeatureProjects.ts";
 export { BackgroundNotices } from "./background/BackgroundNotices.ts";
 export { ServerConfig } from "./config.ts";
+export {
+  attachmentRelativePath,
+  createAttachmentId,
+  resolveAttachmentPath,
+} from "./attachmentStore.ts";
+export { parseBase64DataUrl } from "./imageMime.ts";
 export { GitManager } from "./git/GitManager.ts";
 export { ServerSettingsService } from "./serverSettings.ts";
 export { TextGeneration } from "./textGeneration/TextGeneration.ts";

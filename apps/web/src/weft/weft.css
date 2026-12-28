@@ -26,13 +26,42 @@
   position: fixed;
   inset: 0;
   z-index: 10000;
+  overflow: hidden;
   pointer-events: none;
   will-change: opacity;
+}
+[data-weft-boot-curtain] {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 [data-weft-boot-mark] {
   position: absolute;
   overflow: visible;
   background: transparent;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+[data-weft-boot-ring] {
+  position: absolute;
+  inset: 14%;
+  border-radius: 26%;
+  pointer-events: none;
+  opacity: 0;
+  border: 1.5px solid color-mix(in srgb, #7cc2ff 68%, transparent);
+  box-shadow:
+    0 0 36px 4px color-mix(in srgb, #4b92ff 36%, transparent),
+    inset 0 0 24px 2px color-mix(in srgb, #bfe4ff 28%, transparent);
+  will-change: transform, opacity;
+}
+[data-weft-boot-scene="surprise"] [data-weft-boot-ring] {
+  border-color: color-mix(in srgb, #ff85b3 72%, transparent);
+  box-shadow:
+    0 0 36px 4px color-mix(in srgb, #ff4d8d 34%, transparent),
+    inset 0 0 24px 2px color-mix(in srgb, #ffc4da 28%, transparent);
 }
 [data-weft-boot-robot] {
   position: absolute;
@@ -40,10 +69,10 @@
   display: block;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 12px 24px rgb(10 14 24 / 16%));
+  filter: drop-shadow(0 14px 28px rgb(10 14 24 / 16%));
 }
 html.dark [data-weft-boot-robot] {
-  filter: drop-shadow(0 14px 28px rgb(0 0 0 / 48%));
+  filter: drop-shadow(0 16px 32px rgb(0 0 0 / 52%));
 }
 
 /* Dialog & Sheet motion unified onto Weft's drawer easing without editing official UI files. */

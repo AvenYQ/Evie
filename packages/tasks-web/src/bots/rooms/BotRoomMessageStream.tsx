@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import type {
   Bot,
@@ -33,7 +34,9 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
+import { useAssetUrls } from "../../../../../apps/web/src/assets/assetUrls.ts";
 import ChatMarkdown from "../../../../../apps/web/src/components/ChatMarkdown.tsx";
+import { AttachmentImage } from "../../../../../apps/web/src/components/media/AttachmentImage.tsx";
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Spinner } from "../../../../../apps/web/src/components/ui/spinner.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
@@ -47,6 +50,11 @@ import { deriveBotSubagentLiveActivity } from "../botSubagentActivity.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import { BotRoomEmptyRoundtable } from "./BotRoomStage.tsx";
 import { formatWorkGateReason, formatWorkStatusText } from "./BotRoomWorkDrawer.tsx";
+import {
+  isRoomImageAttachment,
+  type BotRoomImageLightboxItem,
+  type BotRoomImageLightboxState,
+} from "./botRoomImages.ts";
 import {
   extractHandoffMentions,
   parseHumanReplyEnvelope,
@@ -595,12 +603,123 @@ function RoomWorkRow({
   );
 }
 
+function HumanMessageImages({
+  environmentId,
+  images,
+  hasTextBelow,
+  localPreviewUrlByAttachmentId,
+  isZh,
+  onExpandImages,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly images: ReadonlyArray<ChatImageAttachment>;
+  readonly hasTextBelow: boolean;
+  readonly localPreviewUrlByAttachmentId?: ReadonlyMap<string, string> | undefined;
+  readonly isZh: boolean;
+  readonly onExpandImages?: ((preview: BotRoomImageLightboxState) => void) | undefined;
+}) {
+  const resources = useMemo(
+    () =>
+      images.map((image) => ({
+        _tag: "attachment" as const,
+        attachmentId: image.id,
+      })),
+    [images],
+  );
+  const signedUrls = useAssetUrls(environmentId, resources);
+
+  const resolvedImages = useMemo(
+    () =>
+      images.map((image, index) => ({
+        image,
+        src: signedUrls[index] ?? localPreviewUrlByAttachmentId?.get(image.id) ?? null,
+      })),
+    [images, localPreviewUrlByAttachmentId, signedUrls],
+  );
+
+  const openLightbox = (clickedId: string) => {
+    if (!onExpandImages) return;
+    const lightboxItems: BotRoomImageLightboxItem[] = [];
+    let clickedIndex = 0;
+    for (const entry of resolvedImages) {
+      if (!entry.src) continue;
+      if (entry.image.id === clickedId) clickedIndex = lightboxItems.length;
+      lightboxItems.push({
+        id: entry.image.id,
+        name: entry.image.name,
+        mimeType: entry.image.mimeType,
+        src: entry.src,
+      });
+    }
+    if (lightboxItems.length > 0) {
+      onExpandImages({ items: lightboxItems, index: clickedIndex });
+    }
+  };
+
+  const single = resolvedImages.length === 1;
+
+  return (
+    <div
+      data-testid="bot-room-human-images"
+      className={cn(
+        hasTextBelow && "mb-2",
+        single ? "inline-block max-w-full" : "grid max-w-sm grid-cols-2 gap-1.5",
+      )}
+    >
+      {resolvedImages.map(({ image, src }) => (
+        <div
+          key={image.id}
+          data-testid={`bot-room-human-image-${image.id}`}
+          className={cn(
+            "relative overflow-hidden rounded-xl bg-background/60 ring-1 ring-inset ring-black/10 dark:ring-white/12",
+            !single && "aspect-[4/3]",
+          )}
+        >
+          {src ? (
+            <button
+              type="button"
+              onClick={() => openLightbox(image.id)}
+              aria-label={zhEn(isZh, `查看大图 ${image.name}`, `Preview ${image.name}`)}
+              className="block size-full cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AttachmentImage
+                name={image.name}
+                mimeType={image.mimeType}
+                src={src}
+                alt={image.name}
+                decoding="async"
+                loading="lazy"
+                className={cn(
+                  "block transform-gpu",
+                  single ? "max-h-64 max-w-full object-contain" : "size-full object-cover",
+                )}
+              />
+            </button>
+          ) : (
+            <div
+              className={cn(
+                "flex min-h-[72px] items-center justify-center px-3 py-4 text-center text-[11px] text-muted-foreground",
+                single && "w-48 max-w-full",
+              )}
+            >
+              <span className="truncate">{image.name}</span>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export interface BotRoomMessageStreamProps {
   readonly environmentId: EnvironmentId;
   readonly detail: BotRoomDetail;
   readonly botById: ReadonlyMap<string, Bot>;
   readonly projectCwdById?: ReadonlyMap<ProjectId, string> | undefined;
   readonly topClearancePx?: number | undefined;
+  readonly hydrating?: boolean | undefined;
+  readonly localPreviewUrlByAttachmentId?: ReadonlyMap<string, string> | undefined;
+  readonly onExpandImages?: ((preview: BotRoomImageLightboxState) => void) | undefined;
   readonly onSelectTargetBot: (botId: TaskAgentId) => void;
   readonly onPickStarter: (prompt: string) => void;
   readonly onReplyMessage: (target: BotRoomReplyTarget) => void;
@@ -622,6 +741,9 @@ export function BotRoomMessageStream({
   botById,
   projectCwdById,
   topClearancePx = 86,
+  hydrating = false,
+  localPreviewUrlByAttachmentId,
+  onExpandImages,
   onSelectTargetBot,
   onPickStarter,
   onReplyMessage,
@@ -686,7 +808,7 @@ export function BotRoomMessageStream({
         style={{ paddingTop: topClearancePx }}
         className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 pb-8 sm:px-8"
       >
-        {messages.length === 0 && !rt.active ? (
+        {hydrating ? null : messages.length === 0 && !rt.active ? (
           <BotRoomEmptyRoundtable
             room={room}
             botById={botById}
@@ -923,6 +1045,8 @@ export function BotRoomMessageStream({
 
               if (msg.kind === "human") {
                 const parsedHuman = parseHumanReplyEnvelope(msg.text);
+                const humanImages = (msg.attachments ?? []).filter(isRoomImageAttachment);
+                const hasBodyText = parsedHuman.body.trim().length > 0;
                 const explicitIds = msg.mentionedBotIds ?? [];
                 const calledTargets =
                   explicitIds.length > 0
@@ -988,14 +1112,26 @@ export function BotRoomMessageStream({
                             ) : null}
                           </div>
                         ) : null}
-                        <ChatMarkdown
-                          text={parsedHuman.body}
-                          cwd={undefined}
-                          isStreaming={false}
-                          lineBreaks
-                          parseRawHtml={false}
-                          className="text-message-foreground user-message-markdown"
-                        />
+                        {humanImages.length > 0 ? (
+                          <HumanMessageImages
+                            environmentId={environmentId}
+                            images={humanImages}
+                            hasTextBelow={hasBodyText}
+                            localPreviewUrlByAttachmentId={localPreviewUrlByAttachmentId}
+                            isZh={isZh}
+                            onExpandImages={onExpandImages}
+                          />
+                        ) : null}
+                        {hasBodyText ? (
+                          <ChatMarkdown
+                            text={parsedHuman.body}
+                            cwd={undefined}
+                            isStreaming={false}
+                            lineBreaks
+                            parseRawHtml={false}
+                            className="text-message-foreground user-message-markdown"
+                          />
+                        ) : null}
                       </div>
                     </div>
                   </Fragment>

@@ -1,13 +1,21 @@
 import { expect, it, describe } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, TaskError, TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ProviderRegistry } from "../../../../../apps/server/src/extensionApi.ts";
+import {
+  attachmentRelativePath,
+  ProviderRegistry,
+  ServerConfig,
+} from "../../../../../apps/server/src/extensionApi.ts";
 import { BotService } from "../BotService.ts";
 import {
   BotVoiceService,
@@ -305,6 +313,7 @@ function makeRoomHarness(options: {
   readonly bots: ReadonlyArray<Bot>;
   readonly speak: (input: BotVoiceSpeakInput) => Effect.Effect<BotVoiceSpeakResult, TaskError>;
   readonly providers?: ReadonlyArray<{ readonly instanceId: string; readonly driver: string }>;
+  readonly attachmentsDir?: string | undefined;
   readonly onAssign?: (input: {
     readonly agentId: TaskAgentId;
     readonly requestId: string;
@@ -325,6 +334,7 @@ function makeRoomHarness(options: {
     readonly description: string;
     readonly sourceRoomId?: string | undefined;
     readonly autoContinue?: boolean | undefined;
+    readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   }> = [];
   const taskIdByRequestKey = new Map<string, TaskId>();
   let registeredObserver: RoomTaskObserver | null = null;
@@ -339,6 +349,7 @@ function makeRoomHarness(options: {
       readonly description: string;
       readonly sourceRoomId?: string | undefined;
       readonly autoContinue?: boolean | undefined;
+      readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
     }) =>
       Effect.gen(function* () {
         if (options.onAssign) {
@@ -360,6 +371,7 @@ function makeRoomHarness(options: {
           description: input.description,
           sourceRoomId: input.sourceRoomId,
           autoContinue: input.autoContinue,
+          attachments: input.attachments,
         });
         const id = TaskId.make(`task-${assignedCalls.length}`);
         taskIdByRequestKey.set(key, id);
@@ -382,9 +394,25 @@ function makeRoomHarness(options: {
     getProviders: Effect.succeed(options.providers ?? []),
   } as never);
 
+  const serverConfigLayer = options.attachmentsDir
+    ? Layer.mergeAll(
+        Layer.succeed(ServerConfig, {
+          attachmentsDir: options.attachmentsDir,
+        } as never),
+        NodeServices.layer,
+      )
+    : Layer.empty;
+
   const layer = BotRoomServiceLive.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(base.toolLayer, botServiceLayer, taskAgentLayer, voiceLayer, providerLayer),
+      Layer.mergeAll(
+        base.toolLayer,
+        botServiceLayer,
+        taskAgentLayer,
+        voiceLayer,
+        providerLayer,
+        serverConfigLayer,
+      ),
     ),
   );
 
@@ -1134,5 +1162,129 @@ describe("BotRoomService Path A' Work Ledger & Gentle Star", () => {
           expect(detail?.messages.some((m) => m.text === "收到新指令。")).toBe(true);
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect(
+    "persists pasted room images to attachmentsDir, supports image-only messages, forwards multimodal attachments to BotVoiceService & follow-up turns, and attaches them to dispatched tasks",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "evie-bot-room-img-test-",
+          });
+
+          const projectId = ProjectId.make("proj-room-1");
+          const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+          const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+
+          const pngBytes = Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            "base64",
+          );
+          const pngDataUrl = `data:image/png;base64,${pngBytes.toString("base64")}`;
+
+          const speakCalls: Array<BotVoiceSpeakInput> = [];
+          const harness = makeRoomHarness({
+            bots: [whale, panda],
+            attachmentsDir,
+            speak: (input) => {
+              speakCalls.push(input);
+              if (speakCalls.length === 1) {
+                return Effect.succeed({
+                  text: '看到这张截图里的按钮错位了，我让小熊猫马上修。\n```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"修复截图里的按钮错位","brief":"参照群里截图调整按钮对齐"}]\n```',
+                  model: "antigravity:neon",
+                  durationMs: 12,
+                  estimatedCostUsd: 0.001,
+                });
+              }
+              return Effect.succeed({
+                text: "左上角那个蓝色按钮往右偏了 8px。",
+                model: "antigravity:neon",
+                durationMs: 10,
+                estimatedCostUsd: 0.001,
+              });
+            },
+          });
+
+          yield* Effect.gen(function* () {
+            const rooms = yield* BotRoomService;
+            const created = yield* rooms.create({
+              title: "设计评审群",
+              memberBotIds: [whale.agent.id, panda.agent.id],
+              leadBotId: whale.agent.id,
+            });
+
+            // 1. Send image-only message (empty text + PNG upload).
+            const afterImg = yield* rooms.sendMessage({
+              roomId: created.room.id,
+              text: "",
+              attachments: [
+                {
+                  type: "image",
+                  name: "ui-bug.png",
+                  mimeType: "image/png",
+                  sizeBytes: pngBytes.byteLength,
+                  dataUrl: pngDataUrl,
+                },
+              ],
+            });
+            yield* rooms.waitForIdle(created.room.id);
+
+            const humanMsg = afterImg.messages.find((m) => m.kind === "human");
+            expect(humanMsg?.text).toBe("");
+            expect(humanMsg?.attachments).toHaveLength(1);
+            const savedAtt = humanMsg!.attachments![0]!;
+            expect(savedAtt.type).toBe("image");
+            expect(savedAtt.name).toBe("ui-bug.png");
+            expect(afterImg.room.lastMessagePreview).toBe("[Image]");
+
+            // File bytes must exist on disk at attachmentsDir/<relativePath> so AssetAccess serves them.
+            const relPath = attachmentRelativePath(savedAtt);
+            expect(relPath).toBeTruthy();
+            const diskBytes = yield* fs.readFile(path.join(attachmentsDir, relPath!));
+            expect(Buffer.from(diskBytes).equals(pngBytes)).toBe(true);
+
+            // Lead's voice call received the persisted ChatImageAttachment AND prompt annotation.
+            expect(speakCalls).toHaveLength(1);
+            expect(speakCalls[0]!.attachments).toEqual([savedAtt]);
+            expect(speakCalls[0]!.userPrompt).toContain("[Attached images: ui-bug.png]");
+
+            // Dispatched hands-on work also receives the room's image attachment.
+            expect(harness.assignedCalls).toHaveLength(1);
+            expect(harness.assignedCalls[0]!.attachments).toEqual([savedAtt]);
+
+            // 2. Follow-up text-only question right after an image still forwards the recent image to the Bot.
+            yield* rooms.sendMessage({
+              roomId: created.room.id,
+              text: "左上角那个按钮偏了多少？",
+            });
+            yield* rooms.waitForIdle(created.room.id);
+            expect(speakCalls).toHaveLength(2);
+            expect(speakCalls[1]!.attachments).toEqual([savedAtt]);
+
+            // 3. Invalid image payload (size mismatch) fails cleanly without appending a broken message.
+            const badExit = yield* rooms
+              .sendMessage({
+                roomId: created.room.id,
+                text: "bad image",
+                attachments: [
+                  {
+                    type: "image",
+                    name: "broken.png",
+                    mimeType: "image/png",
+                    sizeBytes: pngBytes.byteLength + 10,
+                    dataUrl: pngDataUrl,
+                  },
+                ],
+              })
+              .pipe(Effect.exit);
+            expect(badExit._tag).toBe("Failure");
+            const reloaded = yield* rooms.get({ roomId: created.room.id });
+            expect(reloaded?.messages.some((m) => m.text === "bad image")).toBe(false);
+          }).pipe(Effect.provide(harness.layer));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
   );
 });

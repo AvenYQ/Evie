@@ -70,7 +70,13 @@ export function projectBotRoomHistory(
   for (const msg of messages) {
     if (msg.hiddenReason) continue;
     if (msg.kind === "human") {
-      lines.push(`[${ownerName} (User)]: ${msg.text}`);
+      const attachmentNames = (msg.attachments ?? [])
+        .map((attachment) => attachment.name.trim())
+        .filter(Boolean);
+      const attachmentNote =
+        attachmentNames.length > 0 ? `[Attached images: ${attachmentNames.join(", ")}]` : "";
+      const body = [msg.text.trim(), attachmentNote].filter(Boolean).join("\n");
+      lines.push(`[${ownerName} (User)]: ${body}`);
     } else if (msg.kind === "decision") {
       lines.push(`[Pinned Decision]: ${msg.text}`);
     } else if (msg.kind === "system") {

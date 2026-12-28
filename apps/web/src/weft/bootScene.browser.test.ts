@@ -86,7 +86,14 @@ describe("startWeftBootScene", () => {
     expect(Math.abs(mark.top - logo.top)).toBeLessThan(1);
     expect(mark.width).toBe(logo.width);
     expect(getComputedStyle(cover).pointerEvents).toBe("none");
-    expect(scene.robot()).not.toBeNull();
+    const robot = scene.robot();
+    expect(robot).not.toBeNull();
+    expect(robot?.getAttribute("data-weft-boot-style")).toBe("dot-matrix");
+    expect(robot?.querySelector("#wb-dots")).not.toBeNull();
+    expect(robot?.querySelector("#wb-dotmask")).not.toBeNull();
+    expect(robot?.querySelector("#wb-frame-cutout")).not.toBeNull();
+    expect(cover.querySelector("[data-weft-boot-hole]")).not.toBeNull();
+    expect(cover.querySelector("[data-weft-boot-ring]")).not.toBeNull();
   });
 
   it("reuses the preselected html scene so startup stays consistent", () => {
@@ -274,5 +281,15 @@ describe("startWeftBootScene", () => {
     expect(scene.cover()).not.toBeNull();
     scene.stop();
     expect(scene.cover()).toBeNull();
+  });
+
+  it("skips duplicate in-window boot cover when macOS desktop launch stage already handed off", () => {
+    window.__evieDesktopLaunchStageDone = true;
+    try {
+      using scene = mount();
+      expect(scene.cover()).toBeNull();
+    } finally {
+      delete window.__evieDesktopLaunchStageDone;
+    }
   });
 });

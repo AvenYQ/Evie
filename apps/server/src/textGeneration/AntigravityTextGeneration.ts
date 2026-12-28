@@ -1,5 +1,6 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -26,6 +27,8 @@ import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/r
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 import { isAntigravityTextGenerationAvailable } from "../provider/acp/AntigravityConfig.ts";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 export { isAntigravityTextGenerationAvailable };
 
 const ANTIGRAVITY_TIMEOUT_MS = 180_000;
@@ -73,6 +76,36 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+
+  const readImageBlocks = Effect.fn("AntigravityTextGeneration.readImageBlocks")(function* (
+    attachments: TextGenerationOperations.Request<Schema.Top>["attachments"],
+  ) {
+    if (!attachments || attachments.length === 0 || Option.isNone(serverConfigOpt)) {
+      return [];
+    }
+    const blocks: Array<{
+      readonly type: "image";
+      readonly data: string;
+      readonly mimeType: string;
+    }> = [];
+    for (const attachment of attachments) {
+      if (attachment.type !== "image") continue;
+      const attachmentPath = resolveAttachmentPath({
+        attachmentsDir: serverConfigOpt.value.attachmentsDir,
+        attachment,
+      });
+      if (!attachmentPath) continue;
+      const bytes = yield* fs.readFile(attachmentPath).pipe(Effect.orElseSucceed(() => null));
+      if (!bytes) continue;
+      blocks.push({
+        type: "image",
+        data: Buffer.from(bytes).toString("base64"),
+        mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+      });
+    }
+    return blocks;
+  });
   const hasOnlyRuntimeDirectories = Effect.fn(
     "AntigravityTextGeneration.hasOnlyRuntimeDirectories",
   )(function* (cwd: string) {
@@ -252,6 +285,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
+            const imageBlocks = yield* readImageBlocks(input.attachments);
             const prompt = runtime.prompt({
               prompt: [
                 {
@@ -263,6 +297,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                     input.prompt,
                   ].join("\n"),
                 },
+                ...imageBlocks,
               ],
             });
             const result = yield* prompt.pipe(

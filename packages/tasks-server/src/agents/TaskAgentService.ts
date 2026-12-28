@@ -11,6 +11,7 @@ import {
   type TaskPromptSettings,
 } from "@t3tools/tasks-contracts/v1";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { taskAgentRunEndInterruptReason } from "@t3tools/shared/taskAgentRunInterrupt";
@@ -23,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -113,6 +115,15 @@ export type MessageRunResult =
       /** The agent's active run on the task, when that is what refused the message. */
       readonly activeRunId?: TaskAgentRunId;
     };
+
+const decodeTaskAttachments = Schema.decodeUnknownOption(Schema.Array(ChatAttachment));
+
+function extractTaskAttachments(task: Task): ReadonlyArray<ChatAttachment> {
+  if (!task.metadata || typeof task.metadata !== "object") return [];
+  const raw = (task.metadata as Record<string, unknown>).attachments;
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  return Option.getOrElse(decodeTaskAttachments(raw), () => []);
+}
 
 export interface RoomTaskStartedEvent {
   readonly roomId: string;
@@ -2017,7 +2028,7 @@ const make = Effect.gen(function* () {
           runProjectId,
           originProject,
         }),
-        attachments: [],
+        attachments: [...extractTaskAttachments(startedTask)],
         modelSelection,
         mode: "auto",
         createdBy: "agent",

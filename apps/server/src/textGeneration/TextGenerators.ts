@@ -8,15 +8,21 @@ import {
   TextGeneratorError,
   textGeneratorForSelection,
 } from "@t3tools/contracts/settings";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import type * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -24,6 +30,7 @@ import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import {
   TEXT_GENERATOR_DRIVERS,
   type TextGeneratorConnection,
+  type TextGeneratorImageInput,
   TextGeneratorRequestError,
 } from "./textGeneratorDrivers.ts";
 
@@ -61,7 +68,40 @@ export const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const http = yield* HttpClient.HttpClient;
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fileSystemOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
   const modelCache = yield* Ref.make(new Map<ProviderInstanceId, CachedModels>());
+
+  const readRequestImages = Effect.fn("TextGenerators.readRequestImages")(function* (
+    attachments: TextGenerationOperations.Request<Schema.Top>["attachments"],
+  ): Effect.fn.Return<ReadonlyArray<TextGeneratorImageInput>> {
+    if (
+      !attachments ||
+      attachments.length === 0 ||
+      Option.isNone(serverConfigOpt) ||
+      Option.isNone(fileSystemOpt)
+    ) {
+      return [];
+    }
+    const images: TextGeneratorImageInput[] = [];
+    for (const attachment of attachments) {
+      if (attachment.type !== "image") continue;
+      const attachmentPath = resolveAttachmentPath({
+        attachmentsDir: serverConfigOpt.value.attachmentsDir,
+        attachment,
+      });
+      if (!attachmentPath) continue;
+      const bytes = yield* fileSystemOpt.value
+        .readFile(attachmentPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!bytes) continue;
+      images.push({
+        mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+        base64: Buffer.from(bytes).toString("base64"),
+      });
+    }
+    return images;
+  });
   // Settings already drop saved generators under an allow-list; this stops unsaved ones too.
   const allowListed =
     settingsService.managedPolicy?.limits?.providers?.allowedDrivers !== undefined;
@@ -94,7 +134,16 @@ export const make = Effect.gen(function* () {
       const label = generatorLabel(config);
       return connect(config).pipe(
         Effect.flatMap((connection) =>
-          driver.generate(connection, request.modelSelection.model, request.prompt),
+          readRequestImages(request.attachments).pipe(
+            Effect.flatMap((images) =>
+              driver.generate(
+                connection,
+                request.modelSelection.model,
+                request.prompt,
+                images.length > 0 ? images : undefined,
+              ),
+            ),
+          ),
         ),
         Effect.provideService(HttpClient.HttpClient, http),
         Effect.mapError(

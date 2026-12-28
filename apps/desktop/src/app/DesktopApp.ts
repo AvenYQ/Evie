@@ -47,6 +47,7 @@ import * as DesktopTray from "../window/DesktopTray.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as EvieLaunchStage from "../weft/evieLaunchStage.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
@@ -454,6 +455,13 @@ const startup = Effect.gen(function* () {
     Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
   );
   yield* logStartupInfo("app ready");
+  const initialLaunchSettings = yield* desktopSettings.get;
+  EvieLaunchStage.showEvieLaunchStageEarly({
+    persistedBounds: initialLaunchSettings.mainWindowBounds,
+    maximized: initialLaunchSettings.mainWindowMaximized,
+    isPackaged: environment.isPackaged,
+    platform: environment.platform,
+  });
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {
@@ -497,6 +505,7 @@ const scopedProgram = Effect.scoped(
     yield* Effect.addFinalizer(() =>
       // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
       stopAllPoolInstances().pipe(
+        Effect.ensuring(Effect.sync(EvieLaunchStage.dismissEvieLaunchStage)),
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),

@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { BotRoomId, BotRoomSummary } from "@t3tools/tasks-contracts/v1";
+import type { BotRoomDetail, BotRoomId, BotRoomSummary } from "@t3tools/tasks-contracts/v1";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { readTasksWebAccess, subscribeTasksWebAccess } from "../../environmentApi.ts";
@@ -16,11 +16,46 @@ interface RoomStoreEntry {
 
 const RETRY_DELAYS_MS = [1_200, 3_000, 6_000, 12_000, 20_000] as const;
 const FOCUS_REFRESH_STALE_MS = 15_000;
+const MAX_CACHED_ROOM_DETAILS = 24;
 
 const entriesByEnv = new Map<EnvironmentId, RoomStoreEntry>();
+const detailCacheByKey = new Map<string, BotRoomDetail>();
 const snapshotByEnvKey = new Map<string, ReadonlyArray<SidebarBotRoomEntry>>();
 const EMPTY_SIDEBAR_ROOMS: ReadonlyArray<SidebarBotRoomEntry> = [];
 const listeners = new Set<() => void>();
+
+function roomDetailKey(environmentId: EnvironmentId, roomId: BotRoomId): string {
+  return `${environmentId}:${roomId}`;
+}
+
+export function readCachedBotRooms(environmentId: EnvironmentId): ReadonlyArray<BotRoomSummary> {
+  return entriesByEnv.get(environmentId)?.rooms ?? [];
+}
+
+export function readCachedBotRoomSummary(
+  environmentId: EnvironmentId,
+  roomId: BotRoomId,
+): BotRoomSummary | null {
+  return entriesByEnv.get(environmentId)?.rooms.find((room) => room.id === roomId) ?? null;
+}
+
+export function readCachedBotRoomDetail(
+  environmentId: EnvironmentId,
+  roomId: BotRoomId,
+): BotRoomDetail | null {
+  return detailCacheByKey.get(roomDetailKey(environmentId, roomId)) ?? null;
+}
+
+export function cacheBotRoomDetail(environmentId: EnvironmentId, detail: BotRoomDetail): void {
+  const key = roomDetailKey(environmentId, detail.room.id);
+  if (detailCacheByKey.has(key)) {
+    detailCacheByKey.delete(key);
+  } else if (detailCacheByKey.size >= MAX_CACHED_ROOM_DETAILS) {
+    const oldest = detailCacheByKey.keys().next().value;
+    if (oldest !== undefined) detailCacheByKey.delete(oldest);
+  }
+  detailCacheByKey.set(key, detail);
+}
 
 function emit(): void {
   snapshotByEnvKey.clear();
@@ -124,10 +159,15 @@ export function upsertBotRoomInStore(environmentId: EnvironmentId, room: BotRoom
     ? entry.rooms.map((r) => (r.id === room.id ? room : r))
     : [room, ...entry.rooms];
   entry.loaded = true;
+  const cachedDetail = detailCacheByKey.get(roomDetailKey(environmentId, room.id));
+  if (cachedDetail) {
+    detailCacheByKey.set(roomDetailKey(environmentId, room.id), { ...cachedDetail, room });
+  }
   emit();
 }
 
 export function removeBotRoomFromStore(environmentId: EnvironmentId, roomId: BotRoomId): void {
+  detailCacheByKey.delete(roomDetailKey(environmentId, roomId));
   const entry = getOrCreateEntry(environmentId);
   const next = entry.rooms.filter((r) => r.id !== roomId);
   if (next.length === entry.rooms.length) return;
@@ -146,6 +186,7 @@ export function resetBotRoomsStoreForTests(): void {
     clearRetryTimer(entry);
   }
   entriesByEnv.clear();
+  detailCacheByKey.clear();
   emit();
 }
 

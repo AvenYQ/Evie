@@ -257,14 +257,14 @@ export function parseHumanReplyEnvelope(text: string): {
   readonly replySnippet: string | null;
   readonly body: string;
 } {
-  const match = /^> (?:回复|Replying to) ([^:：\n]+)[：:]\s*([^\n]+)\n\n([\s\S]+)$/u.exec(text);
+  const match = /^> (?:回复|Replying to) ([^:：\n]+)[：:]\s*([^\n]+)\n\n([\s\S]*)$/u.exec(text);
   if (!match) {
     return { replyAuthor: null, replySnippet: null, body: text };
   }
   return {
     replyAuthor: match[1]?.trim() ?? null,
     replySnippet: match[2]?.trim() ?? null,
-    body: match[3]?.trim() ?? text,
+    body: match[3]?.trim() ?? "",
   };
 }
 

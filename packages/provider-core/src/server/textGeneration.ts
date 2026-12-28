@@ -114,6 +114,7 @@ export type ReviewGuideGenerationResult = Omit<
 export interface TranscriptionPostProcessingInput {
   cwd: string;
   prompt: string;
+  attachments?: ReadonlyArray<ChatAttachment> | undefined;
   modelSelection: ModelSelection;
 }
 

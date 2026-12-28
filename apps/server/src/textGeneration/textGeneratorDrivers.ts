@@ -22,12 +22,18 @@ export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorR
   { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
+export interface TextGeneratorImageInput {
+  readonly mimeType: string;
+  readonly base64: string;
+}
+
 export interface TextGeneratorDriver {
   readonly kind: TextGeneratorKind;
   readonly generate: (
     connection: TextGeneratorConnection,
     model: string,
     prompt: string,
+    images?: ReadonlyArray<TextGeneratorImageInput> | undefined,
   ) => Effect.Effect<string, TextGeneratorRequestError, HttpClient.HttpClient>;
   readonly listModels: (
     connection: TextGeneratorConnection,
@@ -266,14 +272,33 @@ export function buildOpenAICompatibleChatBody(
   connection: Pick<TextGeneratorConnection, "baseUrl">,
   model: string,
   prompt: string,
+  images?: ReadonlyArray<TextGeneratorImageInput> | undefined,
 ): {
   readonly model: string;
-  readonly messages: ReadonlyArray<{ readonly role: "user"; readonly content: string }>;
+  readonly messages: ReadonlyArray<{
+    readonly role: "user";
+    readonly content:
+      | string
+      | ReadonlyArray<
+          | { readonly type: "text"; readonly text: string }
+          | { readonly type: "image_url"; readonly image_url: { readonly url: string } }
+        >;
+  }>;
   readonly temperature?: number;
   readonly max_tokens?: number;
   readonly reasoning_effort?: "low";
 } {
-  const body = { model, messages: [{ role: "user" as const, content: prompt }] };
+  const content =
+    images && images.length > 0
+      ? [
+          { type: "text" as const, text: prompt },
+          ...images.map((image) => ({
+            type: "image_url" as const,
+            image_url: { url: `data:${image.mimeType};base64,${image.base64}` },
+          })),
+        ]
+      : prompt;
+  const body = { model, messages: [{ role: "user" as const, content }] };
   const google = isGoogleFlashTextModel(connection.baseUrl, model);
   if (!google.isGoogleFlash) {
     return body;
@@ -288,10 +313,12 @@ export function buildOpenAICompatibleChatBody(
 
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
-  generate: (connection, model, prompt) => {
+  generate: (connection, model, prompt, images) => {
     const { label } = connection;
     let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
-      HttpClientRequest.bodyJsonUnsafe(buildOpenAICompatibleChatBody(connection, model, prompt)),
+      HttpClientRequest.bodyJsonUnsafe(
+        buildOpenAICompatibleChatBody(connection, model, prompt, images),
+      ),
     );
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
     return sendJson(label, request, ChatCompletion).pipe(
@@ -347,14 +374,28 @@ const anthropicRequest = (request: HttpClientRequest.HttpClientRequest, apiKey: 
 
 const anthropic: TextGeneratorDriver = {
   kind: "anthropic",
-  generate: (connection, model, prompt) => {
+  generate: (connection, model, prompt, images) => {
     const { label } = connection;
+    const content =
+      images && images.length > 0
+        ? [
+            { type: "text" as const, text: prompt },
+            ...images.map((image) => ({
+              type: "image" as const,
+              source: {
+                type: "base64" as const,
+                media_type: image.mimeType,
+                data: image.base64,
+              },
+            })),
+          ]
+        : prompt;
     const request = anthropicRequest(
       HttpClientRequest.post(endpoint(connection, "/messages")).pipe(
         HttpClientRequest.bodyJsonUnsafe({
           model,
           max_tokens: 8192,
-          messages: [{ role: "user", content: prompt }],
+          messages: [{ role: "user", content }],
         }),
       ),
       connection.apiKey,

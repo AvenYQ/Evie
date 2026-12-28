@@ -279,6 +279,7 @@ export function fromRunner(
           : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: TranscriptionPostProcessingOutput,
         modelSelection: input.modelSelection,
+        attachments: input.attachments,
       });
     });
 

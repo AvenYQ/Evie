@@ -9,6 +9,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Run,
@@ -418,6 +419,7 @@ export class BotService extends Context.Service<
       readonly sourceRoomId?: string | undefined;
       readonly sourceRoomTitle?: string | undefined;
       readonly autoContinue?: boolean | undefined;
+      readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
     }) => Effect.Effect<Task, TaskError>;
     readonly extract: (agentId: TaskAgentId, requestId: string) => Effect.Effect<void, TaskError>;
   }
@@ -1565,6 +1567,9 @@ const make = Effect.gen(function* () {
           ...(input.sourceRoomId ? { sourceRoomId: input.sourceRoomId } : {}),
           ...(input.sourceRoomTitle ? { sourceRoomTitle: input.sourceRoomTitle } : {}),
           ...(input.autoContinue ? { roomAutoContinue: true } : {}),
+          ...(input.attachments && input.attachments.length > 0
+            ? { attachments: [...input.attachments] }
+            : {}),
         },
         tags: [TaskTag.make(`bot:${bot.agent.id}`)],
         notBefore: null,

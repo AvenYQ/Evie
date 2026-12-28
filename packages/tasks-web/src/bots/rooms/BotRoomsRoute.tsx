@@ -20,7 +20,10 @@ import {
 } from "@t3tools/tasks-contracts/v1";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ExternalLinkIcon,
+  ImagePlusIcon,
   Maximize2Icon,
   MessageSquarePlusIcon,
   MessagesSquareIcon,
@@ -34,6 +37,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
@@ -76,11 +80,24 @@ import { BotRoomMessageStream } from "./BotRoomMessageStream.tsx";
 import { BotRoomRosterPanel } from "./BotRoomRosterPanel.tsx";
 import { BotRoomWorkDrawer } from "./BotRoomWorkDrawer.tsx";
 import {
+  cacheBotRoomDetail,
+  readCachedBotRoomDetail,
+  readCachedBotRooms,
+  readCachedBotRoomSummary,
   removeBotRoomFromStore,
   replaceBotRoomsInStore,
   upsertBotRoomInStore,
 } from "./botRoomsStore.ts";
 import { BotRoomsZeroState } from "./BotRoomStage.tsx";
+import {
+  encodeBotRoomImagesForSend,
+  extractClipboardImageFiles,
+  extractDroppedImageFiles,
+  isRoomImageAttachment,
+  prepareBotRoomImageFiles,
+  type BotRoomDraftImage,
+  type BotRoomImageLightboxState,
+} from "./botRoomImages.ts";
 import { buildHumanReplyPayload, type BotRoomReplyTarget } from "./botRoomUtils.ts";
 
 export type BotRoomsRpcClient = typeof evieBotRoomsRpc;
@@ -265,17 +282,31 @@ export function BotRoomsWorkspace({
 }: BotRoomsWorkspaceProps) {
   const isZh = useIsZhLocale();
 
-  const [rooms, setRooms] = useState<ReadonlyArray<BotRoomSummary>>([]);
+  const [rooms, setRooms] = useState<ReadonlyArray<BotRoomSummary>>(() =>
+    readCachedBotRooms(primaryEnvId),
+  );
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  const [fallbackRoomId, setFallbackRoomId] = useState<BotRoomId | null>(null);
+  const [fallbackRoomId, setFallbackRoomId] = useState<BotRoomId | null>(
+    () => readCachedBotRooms(primaryEnvId)[0]?.id ?? null,
+  );
   const [localCreateOverride, setLocalCreateOverride] = useState<boolean | null>(null);
-  const [detail, setDetail] = useState<BotRoomDetail | null>(null);
+  const [detail, setDetail] = useState<BotRoomDetail | null>(() => {
+    const initialRoomId = requestedRoomId ?? readCachedBotRooms(primaryEnvId)[0]?.id ?? null;
+    return initialRoomId ? readCachedBotRoomDetail(primaryEnvId, initialRoomId) : null;
+  });
   const [listTick, setListTick] = useState(0);
   const [detailTick, setDetailTick] = useState(0);
   const [creatingSubmit, setCreatingSubmit] = useState(false);
 
   // Active room UI state
   const [draft, setDraft] = useState("");
+  const [draftImages, setDraftImages] = useState<ReadonlyArray<BotRoomDraftImage>>([]);
+  const [preparingImageCount, setPreparingImageCount] = useState(0);
+  const [imageDragActive, setImageDragActive] = useState(false);
+  const [imageLightbox, setImageLightbox] = useState<BotRoomImageLightboxState | null>(null);
+  const [localPreviewUrlByAttachmentId, setLocalPreviewUrlByAttachmentId] = useState<
+    ReadonlyMap<string, string>
+  >(() => new Map());
   const [sending, setSending] = useState(false);
   const [replyTarget, setReplyTarget] = useState<BotRoomReplyTarget | null>(null);
   const [inspectedRunTarget, setInspectedRunTarget] = useState<{
@@ -317,9 +348,45 @@ export function BotRoomsWorkspace({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const clearedLegacyBudgetIdsRef = useRef<Set<string>>(new Set());
   const prevRouteKeyRef = useRef<string | null>(null);
+  const draftImagesRef = useRef<ReadonlyArray<BotRoomDraftImage>>(draftImages);
+  const localPreviewMapRef = useRef<ReadonlyMap<string, string>>(localPreviewUrlByAttachmentId);
+  const selectedRoomIdRef = useRef<BotRoomId | null>(null);
 
   const creating = localCreateOverride !== null ? localCreateOverride : requestedCreateMode;
   const selectedRoomId = requestedRoomId ?? fallbackRoomId;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps async image prep and unmount cleanup aligned with the latest room and blob URLs
+  useEffect(() => {
+    draftImagesRef.current = draftImages;
+    localPreviewMapRef.current = localPreviewUrlByAttachmentId;
+    selectedRoomIdRef.current = selectedRoomId;
+  }, [draftImages, localPreviewUrlByAttachmentId, selectedRoomId]);
+
+  const revokeDraftImages = useCallback((images: ReadonlyArray<BotRoomDraftImage>) => {
+    for (const image of images) {
+      URL.revokeObjectURL(image.previewUrl);
+    }
+  }, []);
+
+  const clearDraftImages = useCallback(() => {
+    setDraftImages((prev) => {
+      if (prev.length === 0) return prev;
+      revokeDraftImages(prev);
+      return [];
+    });
+  }, [revokeDraftImages]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases object URLs owned by staged or sent image previews on workspace unmount
+  useEffect(() => {
+    return () => {
+      for (const image of draftImagesRef.current) {
+        URL.revokeObjectURL(image.previewUrl);
+      }
+      for (const url of localPreviewMapRef.current.values()) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, []);
 
   // Reset per-room transient state cleanly when switching rooms via main sidebar
   const routeSelectionKey = `${requestedRoomId ?? ""}:${requestedCreateMode ? "1" : "0"}`;
@@ -328,11 +395,15 @@ export function BotRoomsWorkspace({
     if (prevRouteKeyRef.current === routeSelectionKey) return;
     prevRouteKeyRef.current = routeSelectionKey;
     setLocalCreateOverride(null);
+    clearDraftImages();
+    setPreparingImageCount(0);
+    setImageDragActive(false);
+    setImageLightbox(null);
     setReplyTarget(null);
     setInspectedRunTarget(null);
     setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
-  }, [routeSelectionKey]);
+  }, [clearDraftImages, routeSelectionKey]);
 
   const botById = useMemo(
     () => new Map<string, Bot>(bots.map((b) => [b.agent.id as string, b])),
@@ -358,6 +429,10 @@ export function BotRoomsWorkspace({
   const selectRoom = (nextRoomId: BotRoomId | null) => {
     setFallbackRoomId(nextRoomId);
     setLocalCreateOverride(false);
+    clearDraftImages();
+    setPreparingImageCount(0);
+    setImageDragActive(false);
+    setImageLightbox(null);
     setReplyTarget(null);
     setInspectedRunTarget(null);
     setSelectedWorkId(null);
@@ -417,6 +492,7 @@ export function BotRoomsWorkspace({
         if (!active || expectedKey !== detailFetchKey) return;
         setDetail(res);
         if (res) {
+          cacheBotRoomDetail(primaryEnvId, res);
           upsertBotRoomInStore(primaryEnvId, res.room);
         }
         // Silently remove any legacy default USD cap from rooms created prior to unlimited BYO mode.
@@ -459,14 +535,17 @@ export function BotRoomsWorkspace({
         .get(primaryEnvId, { roomId: selectedRoomId, limit: 150 })
         .then((res) => {
           setDetail(res);
-          if (res) upsertBotRoomInStore(primaryEnvId, res.room);
+          if (res) {
+            cacheBotRoomDetail(primaryEnvId, res);
+            upsertBotRoomInStore(primaryEnvId, res.room);
+          }
         })
         .catch(() => {});
     }, intervalMs);
     return () => window.clearInterval(timer);
   }, [detail?.room.runtime.active, primaryEnvId, rpc, selectedRoomId, isRuntimeActive]);
 
-  const focusComposer = () => {
+  const focusComposer = useCallback(() => {
     window.requestAnimationFrame(() => {
       const el = composerRef.current;
       if (!el) return;
@@ -474,7 +553,164 @@ export function BotRoomsWorkspace({
       const end = el.value.length;
       el.setSelectionRange(end, end);
     });
-  };
+  }, []);
+
+  const handleAttachImages = useCallback(
+    (files: ReadonlyArray<File>) => {
+      if (files.length === 0) return;
+      const originRoomId = selectedRoomIdRef.current;
+      setPreparingImageCount((count) => count + files.length);
+      void prepareBotRoomImageFiles(files, draftImagesRef.current.length, isZh)
+        .then(({ images, errors }) => {
+          if (selectedRoomIdRef.current !== originRoomId) {
+            revokeDraftImages(images);
+            return;
+          }
+          if (images.length > 0) {
+            setDraftImages((prev) => [...prev, ...images]);
+          }
+          if (errors.length > 0) {
+            toastManager.add({
+              type: "error",
+              title: errors[0]!,
+              description: errors.length > 1 ? errors.slice(1).join("；") : undefined,
+            });
+          }
+        })
+        .catch(() => {
+          toastManager.add({
+            type: "error",
+            title: zhEn(isZh, "无法读取粘贴的图片", "Could not read pasted image"),
+          });
+        })
+        .finally(() => {
+          setPreparingImageCount((count) => Math.max(0, count - files.length));
+        });
+    },
+    [isZh, revokeDraftImages],
+  );
+
+  const handleRemoveDraftImage = useCallback((imageId: string) => {
+    setDraftImages((prev) => {
+      const target = prev.find((img) => img.id === imageId);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((img) => img.id !== imageId);
+    });
+  }, []);
+
+  const handlePreviewDraftImage = useCallback((imageId: string) => {
+    const current = draftImagesRef.current;
+    const index = current.findIndex((img) => img.id === imageId);
+    if (index < 0) return;
+    setImageLightbox({
+      items: current.map((img) => ({
+        id: img.id,
+        name: img.name,
+        mimeType: img.mimeType,
+        src: img.previewUrl,
+      })),
+      index,
+    });
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets users press Cmd/Ctrl+V anywhere on an active room canvas to paste screenshots straight into the composer
+  useEffect(() => {
+    if (creating || !selectedRoomId) return;
+    const onWindowPaste = (event: ClipboardEvent) => {
+      const target = event.target;
+      if (target === composerRef.current) return;
+      if (target instanceof HTMLElement) {
+        if (
+          target.closest(
+            "input, textarea, select, [contenteditable='true'], [role='dialog'], [role='alertdialog']",
+          )
+        ) {
+          return;
+        }
+      }
+      const extracted = extractClipboardImageFiles(event.clipboardData);
+      if (extracted.kind === "unready") {
+        event.preventDefault();
+        toastManager.add({
+          type: "info",
+          title: zhEn(
+            isZh,
+            "粘贴的图片仍在同步中，请稍后再试",
+            "The pasted image is still copying. Paste again in a moment.",
+          ),
+        });
+        return;
+      }
+      if (extracted.kind === "images") {
+        if (extracted.preventTextPaste) {
+          event.preventDefault();
+        }
+        handleAttachImages(extracted.files);
+        focusComposer();
+      }
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [creating, focusComposer, handleAttachImages, isZh, selectedRoomId]);
+
+  const handleRoomDragEnter = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
+      return;
+    }
+    setImageDragActive(true);
+  }, []);
+
+  const handleRoomDragOver = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setImageDragActive(true);
+  }, []);
+
+  const handleRoomDragLeave = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
+      return;
+    }
+    setImageDragActive(false);
+  }, []);
+
+  const handleRoomDrop = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      setImageDragActive(false);
+      const { files, unreadyImages, skippedNonImages } = extractDroppedImageFiles(
+        event.dataTransfer,
+      );
+      if (files.length > 0) {
+        handleAttachImages(files);
+        focusComposer();
+      } else if (unreadyImages > 0) {
+        toastManager.add({
+          type: "info",
+          title: zhEn(
+            isZh,
+            "拖入的图片仍在同步中，请稍后再试",
+            "The dropped image is still copying. Try again in a moment.",
+          ),
+        });
+      } else if (skippedNonImages > 0) {
+        toastManager.add({
+          type: "info",
+          title: zhEn(
+            isZh,
+            "群聊直接拖入目前仅支持图片；代码或文件可通过左下角回形针挂载上下文",
+            "Drop images directly here, or use the paperclip button to attach files as room context",
+          ),
+        });
+      }
+    },
+    [focusComposer, handleAttachImages, isZh],
+  );
 
   const handleToggleTargetBot = (botId: TaskAgentId) => {
     setSelectedTargetBotIds((prev) =>
@@ -515,6 +751,7 @@ export function BotRoomsWorkspace({
         autoContinue: input.autoContinue,
         budgetUsd: null,
       });
+      cacheBotRoomDetail(primaryEnvId, created);
       upsertBotRoomInStore(primaryEnvId, created.room);
       setDetail(created);
       setRosterOpen(false);
@@ -544,8 +781,16 @@ export function BotRoomsWorkspace({
   };
 
   const handleSend = async () => {
-    if (!selectedRoomId || !draft.trim() || sending) return;
+    if (
+      !selectedRoomId ||
+      sending ||
+      preparingImageCount > 0 ||
+      (!draft.trim() && draftImages.length === 0)
+    ) {
+      return;
+    }
     const rawDraft = draft;
+    const activeImages = draftImages;
     const activeReply = replyTarget;
     const activeTargets = selectedTargetBotIds;
     const payloadText = buildHumanReplyPayload(rawDraft, activeReply, isZh);
@@ -555,15 +800,42 @@ export function BotRoomsWorkspace({
     const mentionedBotIds = combinedTargetIds.size > 0 ? [...combinedTargetIds] : undefined;
 
     setDraft("");
+    setDraftImages([]);
     setReplyTarget(null);
     setSelectedTargetBotIds([]);
     setSending(true);
     try {
+      const uploadedAttachments =
+        activeImages.length > 0 ? await encodeBotRoomImagesForSend(activeImages) : [];
       const next = await rpc.sendMessage(primaryEnvId, {
         roomId: selectedRoomId,
-        text: TrimmedNonEmptyString.make(payloadText),
+        text: payloadText,
         ...(mentionedBotIds ? { mentionedBotIds } : {}),
+        ...(uploadedAttachments.length > 0 ? { attachments: [...uploadedAttachments] } : {}),
       });
+      if (activeImages.length > 0) {
+        const latestHuman = [...next.messages].reverse().find((m) => m.kind === "human");
+        const persistedImages = (latestHuman?.attachments ?? []).filter(isRoomImageAttachment);
+        const claimedUrls = new Set<string>();
+        if (persistedImages.length > 0) {
+          setLocalPreviewUrlByAttachmentId((prev) => {
+            const updated = new Map(prev);
+            for (let idx = 0; idx < persistedImages.length && idx < activeImages.length; idx += 1) {
+              const persisted = persistedImages[idx]!;
+              const draftImage = activeImages[idx]!;
+              updated.set(persisted.id, draftImage.previewUrl);
+              claimedUrls.add(draftImage.previewUrl);
+            }
+            return updated;
+          });
+        }
+        for (const image of activeImages) {
+          if (!claimedUrls.has(image.previewUrl)) {
+            URL.revokeObjectURL(image.previewUrl);
+          }
+        }
+      }
+      cacheBotRoomDetail(primaryEnvId, next);
       setDetail(next);
       upsertBotRoomInStore(primaryEnvId, next.room);
       window.setTimeout(() => {
@@ -572,6 +844,7 @@ export function BotRoomsWorkspace({
       }, 450);
     } catch (err) {
       setDraft(rawDraft);
+      setDraftImages(activeImages);
       setReplyTarget(activeReply);
       setSelectedTargetBotIds(activeTargets);
       toastManager.add({
@@ -792,17 +1065,36 @@ export function BotRoomsWorkspace({
     ? resolveRoomFilePreviewCwd(previewFile.relativePath, defaultRoomCwd)
     : defaultRoomCwd;
 
-  const showingActiveRoom = !creating && detail !== null;
+  const hydratedDetail =
+    detail !== null && (!selectedRoomId || detail.room.id === selectedRoomId)
+      ? detail
+      : selectedRoomId !== null
+        ? readCachedBotRoomDetail(primaryEnvId, selectedRoomId)
+        : null;
+  const cachedRoomSummary =
+    hydratedDetail === null && selectedRoomId !== null
+      ? (readCachedBotRoomSummary(primaryEnvId, selectedRoomId) ??
+        rooms.find((r) => r.id === selectedRoomId) ??
+        null)
+      : null;
+  const activeDetail: BotRoomDetail | null =
+    hydratedDetail ??
+    (cachedRoomSummary !== null ? { room: cachedRoomSummary, messages: [], decisions: [] } : null);
+  const hydratingRoom = hydratedDetail === null && cachedRoomSummary !== null;
+
+  // Never flash the legacy bordered WorkspacePageHeader while opening or hydrating an active room.
+  const showPageHeader =
+    creating || (!selectedRoomId && activeDetail === null && !listLoading && rooms.length === 0);
   const selectedWork = useMemo<BotRoomWork | null>(() => {
-    if (!selectedWorkId || !detail?.works) return null;
-    return detail.works.find((w) => w.id === selectedWorkId) ?? null;
-  }, [detail?.works, selectedWorkId]);
+    if (!selectedWorkId || !activeDetail?.works) return null;
+    return activeDetail.works.find((w) => w.id === selectedWorkId) ?? null;
+  }, [activeDetail?.works, selectedWorkId]);
 
   const handleActOnWork = useCallback(
     (workId: BotRoomWork["id"], action: BotRoomWorkAction) => {
-      if (!detail) return;
+      if (!activeDetail) return;
       void rpc
-        .actOnWork(primaryEnvId, { roomId: detail.room.id, workId, action })
+        .actOnWork(primaryEnvId, { roomId: activeDetail.room.id, workId, action })
         .then(() => refreshDetail())
         .catch((err) => {
           toastManager.add({
@@ -812,7 +1104,7 @@ export function BotRoomsWorkspace({
           });
         });
     },
-    [detail, isZh, primaryEnvId, refreshDetail, rpc],
+    [activeDetail, isZh, primaryEnvId, refreshDetail, rpc],
   );
 
   const openWorkDrawer = useCallback((work: BotRoomWork) => {
@@ -823,11 +1115,13 @@ export function BotRoomsWorkspace({
   }, []);
 
   const inspectedConversation: ActiveBotConversation | null = useMemo(() => {
-    if (!inspectedRunTarget || !detail) return null;
+    if (!inspectedRunTarget || !activeDetail) return null;
     const workerBot = inspectedRunTarget.botId
       ? (botById.get(inspectedRunTarget.botId) ?? null)
       : null;
-    const leadBot = detail.room.leadBotId ? (botById.get(detail.room.leadBotId) ?? null) : null;
+    const leadBot = activeDetail.room.leadBotId
+      ? (botById.get(activeDetail.room.leadBotId) ?? null)
+      : null;
     const hostBot = workerBot ?? leadBot ?? bots[0] ?? null;
     if (!hostBot) return null;
     return {
@@ -836,19 +1130,19 @@ export function BotRoomsWorkspace({
       targetThreadId: inspectedRunTarget.threadId,
       currentBot: hostBot,
       peerBot: null,
-      peerName: detail.room.title,
+      peerName: activeDetail.room.title,
       direction: "incoming",
     };
-  }, [botById, bots, detail, inspectedRunTarget, primaryEnvId]);
+  }, [activeDetail, botById, bots, inspectedRunTarget, primaryEnvId]);
 
   return (
     <div
       data-testid="evie-bot-rooms-page"
       className="relative flex min-h-0 min-w-0 flex-1 flex-col text-foreground"
     >
-      {/* Keep the standard page header only for room creation and zero-rooms showcase.
-          Active group chats float their avatar ensemble directly over the full-height transcript. */}
-      {!showingActiveRoom ? (
+      {/* Keep the standard page header only for room creation and confirmed zero-rooms showcase.
+          Active group chats (including during initial hydration) stay strictly full-bleed. */}
+      {showPageHeader ? (
         <WorkspacePageHeader
           electron={isElectron}
           className="justify-between gap-3 border-b border-border/55"
@@ -892,9 +1186,9 @@ export function BotRoomsWorkspace({
             onCancel={() => setCreateMode(false)}
             onCreate={handleCreateRoom}
           />
-        ) : !detail && rooms.length === 0 ? (
+        ) : !activeDetail && rooms.length === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-            {listLoading ? (
+            {listLoading || selectedRoomId !== null ? (
               <p className="text-xs text-muted-foreground">
                 {zhEn(isZh, "加载群聊中…", "Loading room…")}
               </p>
@@ -908,10 +1202,29 @@ export function BotRoomsWorkspace({
               />
             )}
           </div>
-        ) : detail ? (
+        ) : activeDetail ? (
           <FileLinkOpenerContext value={handleOpenRoomFile}>
             <BrowserPreviewOpenerContext value={handleOpenRoomBrowserPreview}>
-              <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+              <div
+                onDragEnter={handleRoomDragEnter}
+                onDragOver={handleRoomDragOver}
+                onDragLeave={handleRoomDragLeave}
+                onDrop={handleRoomDrop}
+                className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background"
+              >
+                {imageDragActive ? (
+                  <div
+                    data-testid="bot-room-image-drop-overlay"
+                    className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-sm"
+                  >
+                    <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/12 text-primary">
+                      <ImagePlusIcon className="size-5" aria-hidden />
+                    </span>
+                    <p className="text-sm font-medium text-foreground">
+                      {zhEn(isZh, "松开即可将图片添加到群聊", "Drop images to attach to this room")}
+                    </p>
+                  </div>
+                ) : null}
                 {isElectron ? (
                   <div
                     aria-hidden
@@ -926,7 +1239,7 @@ export function BotRoomsWorkspace({
                   />
                 ) : (
                   <BotRoomFloatingStage
-                    detail={detail}
+                    detail={activeDetail}
                     botById={botById}
                     rosterOpen={rosterOpen}
                     activeComputerName={activeComputerName}
@@ -948,10 +1261,13 @@ export function BotRoomsWorkspace({
                 )}
                 <BotRoomMessageStream
                   environmentId={primaryEnvId}
-                  detail={detail}
+                  detail={activeDetail}
                   botById={botById}
                   projectCwdById={projectCwdById}
                   topClearancePx={botStageTopClearancePx(stageAvatarSize)}
+                  hydrating={hydratingRoom}
+                  localPreviewUrlByAttachmentId={localPreviewUrlByAttachmentId}
+                  onExpandImages={setImageLightbox}
                   onSelectTargetBot={handleSelectTargetBot}
                   onPickStarter={handlePickStarter}
                   onReplyMessage={(target) => {
@@ -961,19 +1277,19 @@ export function BotRoomsWorkspace({
                   onPinDecision={(msg) => void handlePinDecision(msg)}
                   onCrystallizeMessage={(msg) =>
                     setCrystallizeSeed({
-                      title: `${detail.room.title} · ${msg.authorName}`,
+                      title: `${activeDetail.room.title} · ${msg.authorName}`,
                       body: msg.text,
                       quote: msg.text.slice(0, 220),
                     })
                   }
                   onDispatchProposal={(messageId) => {
                     void rpc
-                      .dispatchProposal(primaryEnvId, { roomId: detail.room.id, messageId })
+                      .dispatchProposal(primaryEnvId, { roomId: activeDetail.room.id, messageId })
                       .then(() => refreshDetail());
                   }}
                   onDismissProposal={(messageId) => {
                     void rpc
-                      .dismissProposal(primaryEnvId, { roomId: detail.room.id, messageId })
+                      .dismissProposal(primaryEnvId, { roomId: activeDetail.room.id, messageId })
                       .then(() => refreshDetail());
                   }}
                   onActOnWork={handleActOnWork}
@@ -990,16 +1306,21 @@ export function BotRoomsWorkspace({
                 />
 
                 <BotRoomComposer
-                  room={detail.room}
+                  room={activeDetail.room}
                   botById={botById}
                   projects={projects}
                   threads={threads}
                   draft={draft}
+                  draftImages={draftImages}
+                  preparingImageCount={preparingImageCount}
                   sending={sending}
                   replyTarget={replyTarget}
                   selectedTargetBotIds={selectedTargetBotIds}
                   textareaRef={composerRef}
                   onDraftChange={setDraft}
+                  onAttachImages={handleAttachImages}
+                  onRemoveDraftImage={handleRemoveDraftImage}
+                  onPreviewDraftImage={handlePreviewDraftImage}
                   onClearReply={() => setReplyTarget(null)}
                   onToggleTargetBot={handleToggleTargetBot}
                   onSelectAllTargets={handleSelectAllTargets}
@@ -1007,7 +1328,7 @@ export function BotRoomsWorkspace({
                   onRemoveContextRef={handleRemoveContextRef}
                   onSend={() => void handleSend()}
                   onStop={() => {
-                    void rpc.stop(primaryEnvId, detail.room.id).then(() => refreshDetail());
+                    void rpc.stop(primaryEnvId, activeDetail.room.id).then(() => refreshDetail());
                   }}
                   onResume={() => void handleTogglePause()}
                 />
@@ -1091,7 +1412,7 @@ export function BotRoomsWorkspace({
                         <LazyFilePreviewPanel
                           environmentId={previewFile.threadRef.environmentId}
                           cwd={previewFileCwd}
-                          projectName={detail.room.title}
+                          projectName={activeDetail.room.title}
                           projectId={projects[0]?.id}
                           threadRef={previewFile.threadRef}
                           composerDraftTarget={previewFile.threadRef}
@@ -1135,16 +1456,16 @@ export function BotRoomsWorkspace({
                 />
               ) : rosterOpen ? (
                 <BotRoomRosterPanel
-                  key={detail.room.id}
+                  key={activeDetail.room.id}
                   environmentId={primaryEnvId}
-                  detail={detail}
+                  detail={activeDetail}
                   allBots={bots}
                   botById={botById}
                   projects={projects}
                   threads={threads}
                   onClose={() => setRosterOpen(false)}
                   onMentionBot={(botName) => {
-                    const matched = detail.room.members.find((m) => m.name === botName);
+                    const matched = activeDetail.room.members.find((m) => m.name === botName);
                     if (matched) handleSelectTargetBot(matched.botId);
                   }}
                   onUpdateRoom={handleUpdateRoom}
@@ -1185,6 +1506,96 @@ export function BotRoomsWorkspace({
         />
       ) : null}
 
+      {/* Room Image Lightbox */}
+      <Dialog
+        open={imageLightbox !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setImageLightbox(null);
+        }}
+      >
+        <DialogPopup
+          data-testid="bot-room-image-lightbox"
+          className="flex max-h-[90dvh] max-w-5xl flex-col overflow-hidden"
+          closeButtonSize="icon-xs"
+          onKeyDown={(e) => {
+            if (!imageLightbox || imageLightbox.items.length <= 1) return;
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              setImageLightbox((prev) =>
+                prev
+                  ? { ...prev, index: (prev.index - 1 + prev.items.length) % prev.items.length }
+                  : null,
+              );
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              setImageLightbox((prev) =>
+                prev ? { ...prev, index: (prev.index + 1) % prev.items.length } : null,
+              );
+            }
+          }}
+        >
+          {imageLightbox && imageLightbox.items[imageLightbox.index] ? (
+            <>
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/55 px-4 py-2.5 pe-11">
+                <DialogTitle className="min-w-0 truncate text-xs font-medium text-foreground">
+                  {imageLightbox.items[imageLightbox.index]!.name}
+                  {imageLightbox.items.length > 1
+                    ? ` (${imageLightbox.index + 1}/${imageLightbox.items.length})`
+                    : ""}
+                </DialogTitle>
+              </div>
+              <div className="relative flex min-h-0 flex-1 items-center justify-center bg-muted/20 p-4">
+                {imageLightbox.items.length > 1 ? (
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
+                    aria-label={zhEn(isZh, "上一张", "Previous image")}
+                    onClick={() =>
+                      setImageLightbox((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              index: (prev.index - 1 + prev.items.length) % prev.items.length,
+                            }
+                          : null,
+                      )
+                    }
+                    className="absolute left-3 z-10 rounded-full bg-background/90"
+                  >
+                    <ChevronLeftIcon className="size-4" aria-hidden />
+                  </Button>
+                ) : null}
+                <img
+                  src={imageLightbox.items[imageLightbox.index]!.src}
+                  alt={imageLightbox.items[imageLightbox.index]!.name}
+                  className="max-h-[76dvh] max-w-full rounded-xl object-contain shadow-sm"
+                />
+                {imageLightbox.items.length > 1 ? (
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
+                    aria-label={zhEn(isZh, "下一张", "Next image")}
+                    onClick={() =>
+                      setImageLightbox((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              index: (prev.index + 1) % prev.items.length,
+                            }
+                          : null,
+                      )
+                    }
+                    className="absolute right-3 z-10 rounded-full bg-background/90"
+                  >
+                    <ChevronRightIcon className="size-4" aria-hidden />
+                  </Button>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
+
       {/* Optional Expanded Full-Width Preview Modal (triggered via top-right Maximize button in split pane) */}
       <Dialog
         open={previewExpanded && previewFile !== null}
@@ -1218,7 +1629,7 @@ export function BotRoomsWorkspace({
                       dialog
                       environmentId={previewFile.threadRef.environmentId}
                       cwd={previewFileCwd}
-                      projectName={detail?.room.title ?? "Evie"}
+                      projectName={activeDetail?.room.title ?? "Evie"}
                       projectId={projects[0]?.id}
                       threadRef={previewFile.threadRef}
                       composerDraftTarget={previewFile.threadRef}
