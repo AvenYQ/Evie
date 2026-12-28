@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 
+import { isEvieLaunchStageBlockingReveal } from "../weft/evieLaunchStage.ts";
 import {
   activateWindowsForeground,
   isWindowsShellHostedForeground,
@@ -299,7 +300,7 @@ export const make = Effect.gen(function* () {
     reveal: Effect.fn("ElectronWindow.reveal")(function (window) {
       return Effect.tryPromise({
         try: async () => {
-          if (window.isDestroyed()) {
+          if (window.isDestroyed() || isEvieLaunchStageBlockingReveal(window)) {
             return;
           }
 

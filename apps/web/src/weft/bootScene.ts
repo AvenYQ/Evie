@@ -640,7 +640,7 @@ export function startWeftBootScene(
       const maxY = Math.max(centerY, vh - centerY);
       const scaleX = (maxX * 2) / portalCurtain.holeWidth;
       const scaleY = (maxY * 2) / portalCurtain.holeHeight;
-      const portalScale = Math.max(6.5, Math.min(15, Math.hypot(scaleX, scaleY) * 1.18));
+      const portalScale = Math.max(6.5, Math.hypot(scaleX, scaleY) * 1.18);
       const scaleFrames = buildExponentialScaleKeyframes(portalScale);
 
       // 1. Expanding visor cutout hole + hollow ceramic robot chassis share the exact same
@@ -653,8 +653,8 @@ export function startWeftBootScene(
         mark,
         [
           { opacity: 1 },
-          { opacity: 1, offset: 0.68 },
-          { opacity: 0, offset: 0.94 },
+          { opacity: 1, offset: 0.86 },
+          { opacity: 0, offset: 0.98 },
           { opacity: 0 },
         ],
         {

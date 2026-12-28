@@ -1,38 +1,37 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { CheckIcon, ChevronDownIcon, ChevronsUpDownIcon, PlusIcon } from "lucide-react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../components/Sidebar.logic";
 import { SidebarHeaderIconButton } from "../components/sidebar/SidebarThreadHeader";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useNowMinute } from "../hooks/useNowMinute";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useClaimedSidebarThreadKeys } from "../product/sidebarThreadClaims";
 import { useIsScratchProjectGroup } from "../sidebarProjects/sidebarProjectIcons";
 import { cn } from "../lib/utils";
-import { useQuietThreadShells } from "../state/entities";
+import { useDelegatedUnderParent, useQuietThreadShells } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { useWeftMessages } from "./i18n";
 import { SidebarRowTrail } from "./SidebarRowTrail";
 import {
+  filterDeviceActivityDotThreads,
   getDeviceLastRoute,
   isGlobalCrossDevicePathname,
   isSavedDeviceRouteStillValid,
   recordDeviceLastRoute,
+  resolveDeviceActivityDots,
+  resolveDeviceThreadsActivityDot,
   resolveEnvironmentIdFromLocation,
   useActiveSidebarDevice,
   useDeviceSeparatedProjectGroups,
+  type DeviceActivityDot,
   type SidebarSplitDevice,
 } from "./sidebarDeviceSplit";
-
-type DeviceActivityDot = "attention" | "working" | null;
 
 const DEVICE_ACTIVITY_DOT_CLASS = {
   attention: "bg-warning",
@@ -44,19 +43,17 @@ function useDeviceActivityDot(
   enabled: boolean,
 ): DeviceActivityDot {
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const claimedThreadKeys = useClaimedSidebarThreadKeys();
+  const nowIso = useNowMinute();
   if (!enabled || threads.length === 0) return null;
-  const raw = resolveSidebarFolderDot(
-    threads.map((thread) => ({
-      ...thread,
-      lastVisitedAt: resolveThreadLastVisitedAt(
-        thread.lastVisitedAt,
-        localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
-      ),
-    })),
-  );
-  if (raw === "attention" || raw === "failed") return "attention";
-  if (raw === "working") return "working";
-  return null;
+  const visibleThreads = filterDeviceActivityDotThreads({
+    threads,
+    delegatedUnderParent,
+    claimedThreadKeys,
+    nowIso,
+  });
+  return resolveDeviceThreadsActivityDot(visibleThreads, localLastVisitedAtById);
 }
 
 /** Equal-peer sticky device header (multi-device) or in-place "Projects" header (single-device). */
@@ -205,25 +202,6 @@ export function SidebarDeviceGroupHeader(props: {
   );
 }
 
-function resolveDeviceThreadsDot(
-  threads: ReadonlyArray<EnvironmentThreadShell>,
-  localLastVisitedAtById: Readonly<Record<string, string>>,
-): DeviceActivityDot {
-  if (threads.length === 0) return null;
-  const raw = resolveSidebarFolderDot(
-    threads.map((thread) => ({
-      ...thread,
-      lastVisitedAt: resolveThreadLastVisitedAt(
-        thread.lastVisitedAt,
-        localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
-      ),
-    })),
-  );
-  if (raw === "attention" || raw === "failed") return "attention";
-  if (raw === "working") return "working";
-  return null;
-}
-
 /**
  * Single-row footer machine switcher (Option C): renders only when multiple machines exist,
  * opens an upward Raycast-style menu, and surfaces a subtle dot when another machine has live work.
@@ -244,6 +222,9 @@ export function SidebarDeviceSwitcher({
   });
   const { split, activeDevice, selectDevice } = useActiveSidebarDevice();
   const allThreads = useQuietThreadShells();
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const claimedThreadKeys = useClaimedSidebarThreadKeys();
+  const nowIso = useNowMinute();
   const deviceProjectGroups = useDeviceSeparatedProjectGroups();
   const isScratchGroup = useIsScratchProjectGroup();
   const { scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
@@ -329,21 +310,15 @@ export function SidebarDeviceSwitcher({
     openCleanDraftOnDevice(targetDevice);
   };
 
-  const dotByDevice = new Map<string, DeviceActivityDot>();
-  let otherDeviceDot: DeviceActivityDot = null;
-  for (const device of split.allDevices) {
-    const deviceThreads = allThreads.filter(
-      (thread) =>
-        thread.environmentId === device.environmentId && thread.settledOverride !== "settled",
-    );
-    const dot = resolveDeviceThreadsDot(deviceThreads, localLastVisitedAtById);
-    dotByDevice.set(String(device.environmentId), dot);
-    if (device.environmentId !== activeDevice.environmentId && dot !== null) {
-      if (dot === "attention" || otherDeviceDot === null) {
-        otherDeviceDot = dot;
-      }
-    }
-  }
+  const { dotByDevice, otherDeviceDot } = resolveDeviceActivityDots({
+    devices: split.allDevices,
+    activeEnvironmentId: activeDevice.environmentId,
+    threads: allThreads,
+    delegatedUnderParent,
+    claimedThreadKeys,
+    localLastVisitedAtById,
+    nowIso,
+  });
 
   return (
     <Menu>

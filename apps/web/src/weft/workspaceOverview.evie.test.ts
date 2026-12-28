@@ -51,6 +51,7 @@ import {
   isSavedDeviceRouteStillValid,
   recordDeviceLastRoute,
   resetDeviceLastRoutesForTests,
+  resolveDeviceActivityDots,
   resolveDeviceProjectSettingsTarget,
   resolveEnvironmentIdFromLocation,
   resolveSidebarDeviceSplit,
@@ -1722,5 +1723,197 @@ describe("workspaceOverview.logic", () => {
       setEvieAssistTransportForTest(null);
       resetThreadRecapStoreForTests();
     }
+  });
+
+  it("excludes sidebarHidden worker runs, archived, delegated, bot-claimed, settled, and snoozed threads from device switcher dots", () => {
+    const mini = EnvironmentId.make("env-mini-dot");
+    const mbp = EnvironmentId.make("env-mbp-dot");
+    const nowIso = "2026-12-28T09:30:00.000Z";
+
+    const hiddenFailedWorker = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("task-agent-hidden-failed"),
+      projectId: ProjectId.make("p-mini"),
+      title: "Background worker failed",
+      sidebarHidden: true,
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        providerName: "antigravity",
+        status: "failed",
+        activeRunId: null,
+        lastError: "Worker failed",
+        lastErrorClass: null,
+        updatedAt: "2026-12-28T02:06:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-hidden-failed"),
+        status: "failed",
+        requestedAt: "2026-12-28T02:00:00.000Z",
+        startedAt: "2026-12-28T02:00:05.000Z",
+        completedAt: "2026-12-28T02:06:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+    const archivedApproval = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-archived-approval"),
+      projectId: ProjectId.make("p-mini"),
+      title: "Archived approval",
+      hasPendingApprovals: true,
+      archivedAt: "2026-12-27T10:00:00.000Z",
+    });
+    const delegatedChild = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-delegated-child"),
+      projectId: ProjectId.make("p-mini"),
+      title: "Delegated subagent",
+      hasPendingApprovals: true,
+    });
+    const botClaimed = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-bot-claimed"),
+      projectId: ProjectId.make("p-mini"),
+      title: "Bot chat",
+      hasPendingApprovals: true,
+    });
+    const snoozedInput = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-snoozed-input"),
+      projectId: ProjectId.make("p-mini"),
+      title: "Snoozed thread",
+      hasPendingUserInput: true,
+      snoozedUntil: "2026-12-29T09:30:00.000Z",
+      snoozedAt: "2026-12-28T09:00:00.000Z",
+      pendingUserInputAt: "2026-12-28T08:00:00.000Z",
+    });
+    const settledFailed = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-settled-failed"),
+      projectId: ProjectId.make("p-mini"),
+      title: "Settled failure",
+      settledOverride: "settled",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        providerName: "antigravity",
+        status: "failed",
+        activeRunId: null,
+        lastError: "Old error",
+        lastErrorClass: null,
+        updatedAt: "2026-12-28T02:06:00.000Z",
+      },
+    });
+    const visibleWorkingOnMini = makeThreadFixture({
+      environmentId: mini,
+      id: ThreadId.make("t-visible-working"),
+      projectId: ProjectId.make("p-mini"),
+      title: "Live active run",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        providerName: "antigravity",
+        status: "running",
+        activeRunId: RunId.make("run-live"),
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-28T09:29:00.000Z",
+      },
+    });
+    const visibleFailedOnMbp = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("t-mbp-failed"),
+      projectId: ProjectId.make("p-mbp"),
+      title: "Visible failure on MBP",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        providerName: "antigravity",
+        status: "failed",
+        activeRunId: null,
+        lastError: "Build failed",
+        lastErrorClass: null,
+        updatedAt: "2026-12-28T09:10:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-mbp-failed"),
+        status: "failed",
+        requestedAt: "2026-12-28T09:05:00.000Z",
+        startedAt: "2026-12-28T09:05:05.000Z",
+        completedAt: "2026-12-28T09:10:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+
+    const allThreads = [
+      hiddenFailedWorker,
+      archivedApproval,
+      delegatedChild,
+      botClaimed,
+      snoozedInput,
+      settledFailed,
+      visibleWorkingOnMini,
+      visibleFailedOnMbp,
+    ];
+    const delegatedUnderParent = new Set([`${mini}\u0000${delegatedChild.id}`]);
+    const claimedThreadKeys = new Set([`${mini}:${botClaimed.id}`]);
+
+    // Before visiting MBP's visible failed thread: Mini shows blue (working, never yellow from hidden worker),
+    // and MBP shows yellow (unseen visible failure).
+    const beforeVisit = resolveDeviceActivityDots({
+      devices: [{ environmentId: mini }, { environmentId: mbp }],
+      activeEnvironmentId: mini,
+      threads: allThreads,
+      delegatedUnderParent,
+      claimedThreadKeys,
+      localLastVisitedAtById: {},
+      nowIso,
+    });
+    expect(beforeVisit.dotByDevice.get(String(mini))).toBe("working");
+    expect(beforeVisit.dotByDevice.get(String(mbp))).toBe("attention");
+    expect(beforeVisit.otherDeviceDot).toBe("attention");
+
+    // Matches In Progress nav counts identically on the same thread list.
+    const navCounts = computeOverviewNavCounts({
+      threads: allThreads,
+      delegatedUnderParent,
+      claimedThreadKeys,
+      localLastVisitedAtById: {},
+      nowIso,
+    });
+    expect(navCounts.attention).toBe(1);
+    expect(navCounts.working).toBe(1);
+
+    // Once MBP's visible failure is visited, MBP clears to null and Mini stays clean blue (or null without working).
+    const afterVisit = resolveDeviceActivityDots({
+      devices: [{ environmentId: mini }, { environmentId: mbp }],
+      activeEnvironmentId: mbp,
+      threads: allThreads,
+      delegatedUnderParent,
+      claimedThreadKeys,
+      localLastVisitedAtById: {
+        [`${mbp}:${visibleFailedOnMbp.id}`]: "2026-12-28T09:15:00.000Z",
+      },
+      nowIso,
+    });
+    expect(afterVisit.dotByDevice.get(String(mbp))).toBeNull();
+    expect(afterVisit.dotByDevice.get(String(mini))).toBe("working");
+    expect(afterVisit.otherDeviceDot).toBe("working");
+
+    // Without the visible working thread, Mini has zero dot despite all 6 hidden/excluded threads.
+    const hiddenOnly = resolveDeviceActivityDots({
+      devices: [{ environmentId: mini }, { environmentId: mbp }],
+      activeEnvironmentId: mbp,
+      threads: [
+        hiddenFailedWorker,
+        archivedApproval,
+        delegatedChild,
+        botClaimed,
+        snoozedInput,
+        settledFailed,
+      ],
+      delegatedUnderParent,
+      claimedThreadKeys,
+      localLastVisitedAtById: {},
+      nowIso,
+    });
+    expect(hiddenOnly.dotByDevice.get(String(mini))).toBeNull();
+    expect(hiddenOnly.otherDeviceDot).toBeNull();
   });
 });

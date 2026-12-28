@@ -4,6 +4,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DraftId } from "../composerDraftStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   derivePhysicalProjectKey,
   getProjectOrderKey,
@@ -12,10 +15,16 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useMessages } from "gt-react";
 
-import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
+import {
+  filterSidebarV2VisibleThreads,
+  orderItemsByPreferredIds,
+  resolveSidebarFolderDot,
+  resolveThreadLastVisitedAt,
+} from "../components/Sidebar.logic";
 import { useClientSettings } from "../hooks/useSettings";
 import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
 import { filterPublicProjects, useSidebarProjectClaims } from "../product/sidebarProjectClaims";
+import { isSidebarThreadClaimed } from "../product/sidebarThreadClaims";
 import {
   buildPhysicalToLogicalProjectKeyMap,
   buildSidebarProjectSnapshots,
@@ -581,6 +590,97 @@ export function resolveActiveSidebarDevice(
     if (matched) return matched;
   }
   return split.primaryDevice ?? split.allDevices[0] ?? null;
+}
+
+export type DeviceActivityDot = "attention" | "working" | null;
+
+/**
+ * Filters threads through the exact same visibility rules as `In Progress` and `Projects`
+ * (excluding `sidebarHidden` background Bot worker runs, archived threads, delegated subagents,
+ * Bot-claimed chats, settled threads, and snoozed threads) so machine dots never stay stuck on
+ * invisible threads the user cannot see or clear.
+ */
+export function filterDeviceActivityDotThreads(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly claimedThreadKeys: ReadonlySet<string>;
+  readonly nowIso?: string;
+}): ReadonlyArray<EnvironmentThreadShell> {
+  const now = input.nowIso ?? new Date().toISOString();
+  return filterSidebarV2VisibleThreads(input.threads, null, input.delegatedUnderParent).filter(
+    (thread) => {
+      const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+      if (isSidebarThreadClaimed(input.claimedThreadKeys, thread.environmentId, key)) return false;
+      if (thread.settledOverride === "settled") return false;
+      if (effectiveSnoozed(thread, { now })) return false;
+      return true;
+    },
+  );
+}
+
+export function resolveDeviceThreadsActivityDot(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  localLastVisitedAtById: Readonly<Record<string, string>>,
+): DeviceActivityDot {
+  if (threads.length === 0) return null;
+  const raw = resolveSidebarFolderDot(
+    threads.map((thread) => ({
+      ...thread,
+      lastVisitedAt: resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+      ),
+    })),
+  );
+  if (raw === "attention" || raw === "failed") return "attention";
+  if (raw === "working") return "working";
+  return null;
+}
+
+export function resolveDeviceActivityDots(input: {
+  readonly devices: ReadonlyArray<Pick<SidebarSplitDevice, "environmentId">>;
+  readonly activeEnvironmentId: EnvironmentId | null;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly claimedThreadKeys: ReadonlySet<string>;
+  readonly localLastVisitedAtById: Readonly<Record<string, string>>;
+  readonly nowIso?: string;
+}): {
+  readonly dotByDevice: ReadonlyMap<string, DeviceActivityDot>;
+  readonly otherDeviceDot: DeviceActivityDot;
+} {
+  const visibleThreads = filterDeviceActivityDotThreads({
+    threads: input.threads,
+    delegatedUnderParent: input.delegatedUnderParent,
+    claimedThreadKeys: input.claimedThreadKeys,
+    ...(input.nowIso === undefined ? {} : { nowIso: input.nowIso }),
+  });
+
+  const threadsByDevice = new Map<string, EnvironmentThreadShell[]>();
+  for (const thread of visibleThreads) {
+    const envKey = String(thread.environmentId);
+    const list = threadsByDevice.get(envKey);
+    if (list) list.push(thread);
+    else threadsByDevice.set(envKey, [thread]);
+  }
+
+  const dotByDevice = new Map<string, DeviceActivityDot>();
+  let otherDeviceDot: DeviceActivityDot = null;
+  for (const device of input.devices) {
+    const envKey = String(device.environmentId);
+    const dot = resolveDeviceThreadsActivityDot(
+      threadsByDevice.get(envKey) ?? [],
+      input.localLastVisitedAtById,
+    );
+    dotByDevice.set(envKey, dot);
+    if (device.environmentId !== input.activeEnvironmentId && dot !== null) {
+      if (dot === "attention" || otherDeviceDot === null) {
+        otherDeviceDot = dot;
+      }
+    }
+  }
+
+  return { dotByDevice, otherDeviceDot };
 }
 
 export function useActiveSidebarDevice() {

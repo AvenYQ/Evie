@@ -21,6 +21,37 @@ export interface LaunchStageTriggerInput {
   readonly platform: NodeJS.Platform;
 }
 
+export interface LaunchStageRuntime {
+  readonly createStageWindow: (
+    options: Electron.BrowserWindowConstructorOptions,
+  ) => Electron.BrowserWindow;
+  readonly getPrimaryDisplay: () => LaunchStageDisplayLike;
+  readonly getAllDisplays: () => ReadonlyArray<LaunchStageDisplayLike>;
+  readonly getDisplayMatching: (bounds: LaunchStageRect) => LaunchStageDisplayLike;
+  readonly shouldUseDarkColors: () => boolean;
+  readonly prefersReducedMotion: () => boolean;
+}
+
+const DEFAULT_LAUNCH_STAGE_RUNTIME: LaunchStageRuntime = {
+  createStageWindow: (options) => new Electron.BrowserWindow(options),
+  getPrimaryDisplay: () => Electron.screen.getPrimaryDisplay(),
+  getAllDisplays: () => Electron.screen.getAllDisplays(),
+  getDisplayMatching: (bounds) => Electron.screen.getDisplayMatching(bounds),
+  shouldUseDarkColors: () => Electron.nativeTheme?.shouldUseDarkColors ?? false,
+  prefersReducedMotion: () => {
+    try {
+      const sysPrefs = Electron.systemPreferences as unknown as {
+        readonly prefersReducedMotion?: () => boolean;
+      };
+      return sysPrefs?.prefersReducedMotion?.() === true;
+    } catch {
+      return false;
+    }
+  },
+};
+
+let launchStageRuntime: LaunchStageRuntime = DEFAULT_LAUNCH_STAGE_RUNTIME;
+
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 860;
 const FAILSAFE_TIMEOUT_MS = 15_000;
@@ -31,6 +62,8 @@ const VISOR_INNER_PATH =
 let activeStageWindow: Electron.BrowserWindow | null = null;
 let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
 let stageReadyPromise: Promise<boolean> | null = null;
+const revealBlockedWindows = new WeakSet<Electron.BrowserWindow>();
+let activeBlockedMainWindow: Electron.BrowserWindow | null = null;
 
 /** Computes pixel-exact bounds matching the future main window so the visor dive aligns seamlessly. */
 export function resolveLaunchStageRect(input: {
@@ -556,8 +589,9 @@ export function buildLaunchStageHtml(options: {
 
     const vw = Math.max(320, Math.round(window.innerWidth || 1280));
     const vh = Math.max(240, Math.round(window.innerHeight || 860));
-    // Exact clearance scale so the hollow bezel glides cleanly past all 4 edges without huge 20x textures.
-    const portalScale = Math.max(7.2, Math.min(14.5, Math.max(vw / 122, vh / 118) * 1.18));
+    // Guarantee the hollow visor's rounded inner corners clear all 4 viewport corners on every
+    // display size (including 2560x1336 and 4K) before the bezel fades out off-screen.
+    const portalScale = Math.max(7.2, Math.max(vw / 110, vh / 105) * 1.12);
 
     // Swap in pre-baked 3x Retina GPU canvases so zero SVG masks/blurs run on the compositor.
     if (bakedReady) {
@@ -579,13 +613,15 @@ export function buildLaunchStageHtml(options: {
       const u = diveCurve(t);
       const s = startScale * Math.pow(portalScale / startScale, u);
       const dy = startY * Math.max(0, 1 - t * 2.8);
-      const hw = Math.min(vw / 2, 67.0 * s);
-      const hh = Math.min(vh / 2, 64.4 * s);
+      // Tuck clip strictly inside the metallic bezel (inner visor 64.44/61.92, outer bezel 68.4/65.88)
+      // so zero pixels of the workspace ever peek outside the zooming robot frame.
+      const hw = Math.min(vw / 2, 66.2 * s);
+      const hh = Math.min(vh / 2, 63.6 * s);
       const insetX = Math.max(0, vw / 2 - hw);
       const insetY = Math.max(0, vh / 2 - hh);
-      const edgeFill = Math.max(hw / (vw / 2), hh / (vh / 2));
-      const cornerBlend = Math.min(1, Math.max(0, (edgeFill - 0.84) / 0.16));
-      const rawR = Math.min(hw, hh, 34 * s);
+      const edgeFill = Math.min(hw / (vw / 2), hh / (vh / 2));
+      const cornerBlend = Math.min(1, Math.max(0, (edgeFill - 0.85) / 0.15));
+      const rawR = Math.min(hw, hh, 27.5 * s);
       const r = rawR + (12 - rawR) * cornerBlend;
 
       clipFrames.push({
@@ -612,16 +648,27 @@ export function buildLaunchStageHtml(options: {
       });
     }
 
-    portalClip.style.opacity = "1";
+    portalClip.animate(
+      [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1 }],
+      { duration: DIVE_MS, easing: "linear", fill: "both" },
+    );
     if (hasWorkspaceSnapshot) {
-      portalWorkspaceImg.style.opacity = "1";
       portalFallbackFill.style.opacity = "0";
       portalWorkspaceImg.animate(
         [
-          { transform: "translateZ(0) scale(0.958)" },
+          { transform: "translateZ(0) scale(0.86)" },
           { transform: "translateZ(0) scale(1)" },
         ],
         { duration: DIVE_MS, easing: WAKE_EASE, fill: "both" },
+      );
+      portalWorkspaceImg.animate(
+        [
+          { opacity: 0 },
+          { opacity: 0.62, offset: 0.22 },
+          { opacity: 1, offset: 0.52 },
+          { opacity: 1 },
+        ],
+        { duration: DIVE_MS, easing: "linear", fill: "both" },
       );
     } else {
       portalWorkspaceImg.style.opacity = "0";
@@ -645,7 +692,7 @@ export function buildLaunchStageHtml(options: {
     portalAura.animate(
       [
         { opacity: 0.48 },
-        { opacity: 0.22, offset: 0.38 },
+        { opacity: 0.24, offset: 0.38 },
         { opacity: 0, offset: 0.72 },
         { opacity: 0 },
       ],
@@ -655,7 +702,7 @@ export function buildLaunchStageHtml(options: {
     if (bakedReady) {
       diveFrame.animate(bezelFrames, { duration: DIVE_MS, easing: "linear", fill: "both" });
       diveFrame.animate(
-        [{ opacity: 1 }, { opacity: 1, offset: 0.68 }, { opacity: 0, offset: 0.94 }, { opacity: 0 }],
+        [{ opacity: 1 }, { opacity: 1, offset: 0.88 }, { opacity: 0, offset: 0.98 }, { opacity: 0 }],
         { duration: DIVE_MS, easing: "linear", fill: "both" },
       );
 
@@ -663,9 +710,9 @@ export function buildLaunchStageHtml(options: {
       diveScreen.animate(
         [
           { opacity: 1 },
-          { opacity: 0.56, offset: 0.24 },
-          { opacity: 0.1, offset: 0.52 },
-          { opacity: 0, offset: 0.7 },
+          { opacity: 0.78, offset: 0.16 },
+          { opacity: 0.18, offset: 0.46 },
+          { opacity: 0, offset: 0.68 },
           { opacity: 0 },
         ],
         { duration: DIVE_MS, easing: "linear", fill: "both" },
@@ -679,11 +726,17 @@ export function buildLaunchStageHtml(options: {
     } else {
       mark.animate(bezelFrames, { duration: DIVE_MS, easing: "linear", fill: "both" });
       mark.animate(
-        [{ opacity: 1 }, { opacity: 1, offset: 0.68 }, { opacity: 0, offset: 0.94 }, { opacity: 0 }],
+        [{ opacity: 1 }, { opacity: 1, offset: 0.88 }, { opacity: 0, offset: 0.98 }, { opacity: 0 }],
         { duration: DIVE_MS, easing: "linear", fill: "both" },
       );
       screen.animate(
-        [{ opacity: 1 }, { opacity: 0.56, offset: 0.24 }, { opacity: 0, offset: 0.7 }, { opacity: 0 }],
+        [
+          { opacity: 1 },
+          { opacity: 0.78, offset: 0.16 },
+          { opacity: 0.18, offset: 0.46 },
+          { opacity: 0, offset: 0.68 },
+          { opacity: 0 },
+        ],
         { duration: DIVE_MS, easing: "linear", fill: "both" },
       );
       eyes.animate(
@@ -719,11 +772,38 @@ export function buildLaunchStageHtml(options: {
 </html>`;
 }
 
+function releaseEvieLaunchStageRevealBlock(window?: Electron.BrowserWindow | null): void {
+  if (window) {
+    revealBlockedWindows.delete(window);
+    if (activeBlockedMainWindow === window) {
+      activeBlockedMainWindow = null;
+    }
+    return;
+  }
+  if (activeBlockedMainWindow !== null) {
+    revealBlockedWindows.delete(activeBlockedMainWindow);
+    activeBlockedMainWindow = null;
+  }
+}
+
+/**
+ * Returns true while the desktop launch stage owns the screen for `window`, preventing any
+ * concurrent activate / IPC / recovery reveal from flashing the main window behind the robot.
+ */
+export function isEvieLaunchStageBlockingReveal(window: Electron.BrowserWindow): boolean {
+  return (
+    activeStageWindow !== null &&
+    !activeStageWindow.isDestroyed() &&
+    revealBlockedWindows.has(window)
+  );
+}
+
 export function dismissEvieLaunchStage(): void {
   if (failsafeTimer !== null) {
     clearTimeout(failsafeTimer);
     failsafeTimer = null;
   }
+  releaseEvieLaunchStageRevealBlock();
   stageReadyPromise = null;
   const win = activeStageWindow;
   activeStageWindow = null;
@@ -736,8 +816,9 @@ export function dismissEvieLaunchStage(): void {
   }
 }
 
-export function resetEvieLaunchStageForTests(): void {
+export function resetEvieLaunchStageForTests(runtime?: LaunchStageRuntime): void {
   dismissEvieLaunchStage();
+  launchStageRuntime = runtime ?? DEFAULT_LAUNCH_STAGE_RUNTIME;
 }
 
 function canUseDesktopLaunchStage(input: {
@@ -747,15 +828,13 @@ function canUseDesktopLaunchStage(input: {
   if (input.platform !== "darwin") return false;
   const forcePreview = process.env.EVIE_LAUNCH_STAGE === "1";
   if (!input.isPackaged && !forcePreview) return false;
-  if (typeof Electron.BrowserWindow !== "function") return false;
-  try {
-    const sysPrefs = Electron.systemPreferences as unknown as {
-      readonly prefersReducedMotion?: () => boolean;
-    };
-    if (sysPrefs?.prefersReducedMotion?.() === true) return false;
-  } catch {
-    // Proceed when preference query is unavailable.
+  if (
+    launchStageRuntime === DEFAULT_LAUNCH_STAGE_RUNTIME &&
+    typeof Electron.BrowserWindow !== "function"
+  ) {
+    return false;
   }
+  if (launchStageRuntime.prefersReducedMotion()) return false;
   return true;
 }
 
@@ -768,9 +847,9 @@ export function showEvieLaunchStageEarly(input: LaunchStageTriggerInput): void {
   if (!canUseDesktopLaunchStage(input)) return;
 
   try {
-    const dark = Electron.nativeTheme?.shouldUseDarkColors ?? false;
-    const primaryDisplay = Electron.screen.getPrimaryDisplay();
-    const allDisplays = Electron.screen.getAllDisplays();
+    const dark = launchStageRuntime.shouldUseDarkColors();
+    const primaryDisplay = launchStageRuntime.getPrimaryDisplay();
+    const allDisplays = launchStageRuntime.getAllDisplays();
     const rect = resolveLaunchStageRect({
       persistedBounds: input.persistedBounds,
       maximized: input.maximized,
@@ -778,7 +857,7 @@ export function showEvieLaunchStageEarly(input: LaunchStageTriggerInput): void {
       allDisplays,
     });
 
-    const stageWin = new Electron.BrowserWindow({
+    const stageWin = launchStageRuntime.createStageWindow({
       x: rect.x,
       y: rect.y,
       width: rect.width,
@@ -857,12 +936,19 @@ export function attachEvieLaunchStageToMainWindow(
 ): void {
   showEvieLaunchStageEarly(input);
   if (activeStageWindow === null || activeStageWindow.isDestroyed()) return;
+  const alreadyVisible =
+    typeof mainWindow.isVisible === "function" ? mainWindow.isVisible() : false;
+  if (!alreadyVisible) {
+    revealBlockedWindows.add(mainWindow);
+    activeBlockedMainWindow = mainWindow;
+  }
   try {
     mainWindow.webContents.once("dom-ready", () => {
       if (mainWindow.isDestroyed()) return;
       void mainWindow.webContents.executeJavaScript(SUPPRESS_IN_WINDOW_BOOT_JS).catch(() => {});
     });
     mainWindow.once("closed", () => {
+      releaseEvieLaunchStageRevealBlock(mainWindow);
       dismissEvieLaunchStage();
     });
   } catch {
@@ -961,41 +1047,46 @@ function quoteJsString(value: string): string {
   return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll("\n", "")}'`;
 }
 
-function setMainWindowOpacitySafe(window: Electron.BrowserWindow, opacity: number): void {
-  try {
-    if (!window.isDestroyed() && typeof window.setOpacity === "function") {
-      window.setOpacity(opacity);
-    }
-  } catch {
-    // Platform or mock window may not support setOpacity.
-  }
+function boundsEqual(a: LaunchStageRect, b: LaunchStageRect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
-function showMainWindowInactiveSafe(window: Electron.BrowserWindow): boolean {
-  try {
-    if (window.isDestroyed() || typeof window.showInactive !== "function") return false;
-    window.showInactive();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function syncStageBounds(
+/**
+ * Prepares the hidden `mainWindow` for a 1:1 Retina snapshot WITHOUT ever calling `showInactive()`
+ * or `maximize()`. On macOS Electron with `backgroundThrottling: false`, Chromium paints the full
+ * off-window backing store while `isVisible()` remains strictly `false`, guaranteeing the real
+ * main window can never appear behind the floating launch stage before the dive finishes.
+ */
+function prepareHiddenMainWindowForCapture(
   stageWin: Electron.BrowserWindow,
   mainWindow: Electron.BrowserWindow,
   maximized: boolean,
 ): void {
   try {
-    const contentBounds =
-      typeof mainWindow.getContentBounds === "function"
-        ? mainWindow.getContentBounds()
-        : mainWindow.getBounds();
-    const targetRect =
-      maximized && contentBounds.width <= 0
-        ? Electron.screen.getDisplayMatching(mainWindow.getBounds()).workArea
-        : contentBounds;
-    stageWin.setBounds(targetRect);
+    if (mainWindow.isDestroyed()) return;
+    let targetRect: LaunchStageRect;
+    if (maximized) {
+      const workArea = launchStageRuntime.getDisplayMatching(mainWindow.getBounds()).workArea;
+      targetRect = workArea;
+      if (
+        typeof mainWindow.setBounds === "function" &&
+        !boundsEqual(mainWindow.getBounds(), workArea)
+      ) {
+        mainWindow.setBounds(workArea);
+      }
+    } else {
+      targetRect =
+        typeof mainWindow.getContentBounds === "function"
+          ? mainWindow.getContentBounds()
+          : mainWindow.getBounds();
+    }
+    if (
+      !stageWin.isDestroyed() &&
+      typeof stageWin.setBounds === "function" &&
+      (typeof stageWin.getBounds !== "function" || !boundsEqual(stageWin.getBounds(), targetRect))
+    ) {
+      stageWin.setBounds(targetRect);
+    }
   } catch {
     // Keep original launch stage rect if bounds sync fails.
   }
@@ -1020,28 +1111,6 @@ async function captureMainWindowSnapshot(
   }
 }
 
-function prepareInvisibleMainWindowForCapture(
-  stageWin: Electron.BrowserWindow,
-  mainWindow: Electron.BrowserWindow,
-  maximized: boolean,
-): boolean {
-  try {
-    if (mainWindow.isDestroyed() || typeof mainWindow.setOpacity !== "function") {
-      syncStageBounds(stageWin, mainWindow, maximized);
-      return false;
-    }
-    setMainWindowOpacitySafe(mainWindow, 0);
-    if (maximized && typeof mainWindow.maximize === "function") {
-      mainWindow.maximize();
-    }
-    syncStageBounds(stageWin, mainWindow, maximized);
-    return showMainWindowInactiveSafe(mainWindow);
-  } catch {
-    setMainWindowOpacitySafe(mainWindow, 1);
-    return false;
-  }
-}
-
 /**
  * Coordinates the silky, zero-white-flash Visor Portal Dive handoff from the floating desktop
  * robot into the already-painted main BrowserWindow. Falls through directly to `revealMain` when
@@ -1054,10 +1123,12 @@ export function handoffEvieLaunchStageToMain<E, R>(
 ): Effect.Effect<void, E, R> {
   const stageWin = activeStageWindow;
   if (stageWin === null || stageWin.isDestroyed()) {
+    releaseEvieLaunchStageRevealBlock(mainWindow);
     return revealMain;
   }
 
-  let opacityHidden = false;
+  revealBlockedWindows.add(mainWindow);
+  activeBlockedMainWindow = mainWindow;
 
   return Effect.gen(function* () {
     const loaded = yield* Effect.promise(async () => {
@@ -1097,18 +1168,12 @@ export function handoffEvieLaunchStageToMain<E, R>(
       return;
     }
 
-    // Map mainWindow at opacity 0 behind stageWin so Chromium paints its real Retina surface
-    // invisibly, then capture that 1:1 live frame to project directly inside the robot's visor.
-    opacityHidden = yield* Effect.sync(() =>
-      prepareInvisibleMainWindowForCapture(stageWin, mainWindow, maximized),
-    );
-    const workspaceSnapshot = opacityHidden
-      ? yield* Effect.promise(() => captureMainWindowSnapshot(mainWindow))
-      : null;
+    // Align bounds and capture a 1:1 Retina snapshot while mainWindow remains strictly unshown
+    // (`isVisible() === false`), so nothing can ever appear behind the floating robot.
+    yield* Effect.sync(() => prepareHiddenMainWindowForCapture(stageWin, mainWindow, maximized));
+    const workspaceSnapshot = yield* Effect.promise(() => captureMainWindowSnapshot(mainWindow));
 
     if (stageWin.isDestroyed() || mainWindow.isDestroyed()) {
-      setMainWindowOpacitySafe(mainWindow, 1);
-      opacityHidden = false;
       dismissEvieLaunchStage();
       yield* revealMain;
       return;
@@ -1135,8 +1200,8 @@ export function handoffEvieLaunchStageToMain<E, R>(
       }
     });
 
-    setMainWindowOpacitySafe(mainWindow, 1);
-    opacityHidden = false;
+    // Only unlock and reveal mainWindow AFTER the visor dive fills 100% of the viewport cleanly.
+    releaseEvieLaunchStageRevealBlock(mainWindow);
     yield* revealMain;
 
     if (!mainWindow.isDestroyed()) {
@@ -1163,10 +1228,7 @@ export function handoffEvieLaunchStageToMain<E, R>(
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
-        if (opacityHidden) {
-          setMainWindowOpacitySafe(mainWindow, 1);
-          opacityHidden = false;
-        }
+        releaseEvieLaunchStageRevealBlock(mainWindow);
         dismissEvieLaunchStage();
       }),
     ),

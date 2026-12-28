@@ -1013,6 +1013,7 @@ describe("Evie sidebar sections", () => {
 
     vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mbp);
     vi.mocked(useEnvironments).mockReturnValue({
+      isReady: true,
       environments: [
         {
           environmentId: mbp,
@@ -1159,6 +1160,7 @@ describe("Evie sidebar sections", () => {
 
     vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mbp);
     vi.mocked(useEnvironments).mockReturnValue({
+      isReady: true,
       environments: [
         { environmentId: mbp, label: "MacBook", connection: { phase: "connected" } } as never,
         { environmentId: mini, label: "Mac mini", connection: { phase: "connected" } } as never,
@@ -1260,5 +1262,119 @@ describe("Evie sidebar sections", () => {
       });
     expect(hasOpacityFadeIn(paneLi)).toBe(false);
     expect(hasOpacityFadeIn(desktopLi)).toBe(false);
+  });
+
+  it("ignores sidebarHidden failed background worker threads when rendering footer device switcher dots", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => resetSelectedSidebarDeviceIdForTests());
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const mini = EnvironmentId.make("env-mini-hidden-dot");
+    const mbp = EnvironmentId.make("env-mbp-hidden-dot");
+
+    vi.mocked(useEnvironments).mockReturnValue({
+      isReady: true,
+      environments: [
+        {
+          environmentId: mini,
+          label: "Mac mini",
+          displayUrl: null,
+          relayManaged: false,
+          pinned: false,
+          connection: { phase: "connected" },
+          serverConfig: null,
+          entry: { target: { label: "Mac mini" } },
+        },
+        {
+          environmentId: mbp,
+          label: "MacBook Pro",
+          displayUrl: null,
+          relayManaged: false,
+          pinned: false,
+          connection: { phase: "connected" },
+          serverConfig: null,
+          entry: { target: { label: "MacBook Pro" } },
+        },
+      ] as never,
+      presentationById: new Map(),
+    });
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: mini, label: "Mac mini" },
+      { environmentId: mbp, label: "MacBook Pro" },
+    ]);
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(mini);
+    vi.mocked(useEnvironmentMachines).mockReturnValue(
+      new Map<EnvironmentId, EnvironmentMachineKind>([
+        [mini, "mac-mini"],
+        [mbp, "laptop"],
+      ]),
+    );
+
+    const miniProject: Project = {
+      ...makeProject("mini-app", "Mini App"),
+      environmentId: mini,
+    };
+    const mbpProject: Project = {
+      ...makeProject("mbp-app", "MBP App"),
+      environmentId: mbp,
+    };
+    const hiddenFailedWorker = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("task-agent-hidden-err"),
+      projectId: mbpProject.id,
+      title: "Hidden background worker failure",
+      sidebarHidden: true,
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        providerName: "antigravity",
+        status: "failed",
+        activeRunId: null,
+        lastError: "Worker exited",
+        lastErrorClass: null,
+        updatedAt: "2026-12-28T02:06:00.000Z",
+      },
+    });
+    const visibleWorking = makeThreadFixture({
+      environmentId: mbp,
+      id: ThreadId.make("t-mbp-working"),
+      projectId: mbpProject.id,
+      title: "MBP live run",
+      runtime: {
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        providerName: "antigravity",
+        status: "running",
+        activeRunId: null,
+        lastError: null,
+        lastErrorClass: null,
+        updatedAt: "2026-12-28T09:20:00.000Z",
+      },
+    });
+
+    vi.mocked(useProjects).mockReturnValue([miniProject, mbpProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([hiddenFailedWorker, visibleWorking]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+    resetSelectedSidebarDeviceIdForTests();
+    await using screen = await render(
+      <TooltipProvider>
+        <SidebarProvider>
+          <SidebarDeviceSwitcher />
+        </SidebarProvider>
+      </TooltipProvider>,
+    );
+
+    const otherDot = screen.getByTestId("sidebar-footer-other-device-dot");
+    await expect.element(otherDot).toBeInTheDocument();
+    // Must reflect the visible running thread (blue) rather than the hidden failed worker (yellow).
+    expect(otherDot.element().className).toContain("bg-info");
+    expect(otherDot.element().className).not.toContain("bg-warning");
+
+    await userEvent.click(screen.getByTestId("sidebar-footer-device-switcher"));
+    const mbpOption = screen.getByTestId(`sidebar-device-option-${mbp}`);
+    await expect.element(mbpOption).toBeVisible();
+    expect(mbpOption.element().querySelector(".bg-warning")).toBeNull();
+    expect(mbpOption.element().querySelector(".bg-info")).not.toBeNull();
   });
 });

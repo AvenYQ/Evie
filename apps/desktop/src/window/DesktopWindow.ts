@@ -1354,7 +1354,7 @@ export const make = Effect.gen(function* () {
       )
         return;
       firstRevealComplete = true;
-      pendingMainReveals.delete(window);
+      pendingMainReveals.set(window, Effect.void);
       yield* EvieLaunchStage.handoffEvieLaunchStageToMain(
         window,
         persistedSettings.mainWindowMaximized,
@@ -1362,6 +1362,12 @@ export const make = Effect.gen(function* () {
           if (persistedSettings.mainWindowMaximized) window.maximize();
           yield* electronWindow.reveal(window);
         }),
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            pendingMainReveals.delete(window);
+          }),
+        ),
       );
       if (!window.isDestroyed()) {
         window.webContents.setBackgroundThrottling(true);
