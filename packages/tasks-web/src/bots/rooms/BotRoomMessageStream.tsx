@@ -1,7 +1,14 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import type { Bot, BotRoomDetail, BotRoomMessage, TaskAgentId } from "@t3tools/tasks-contracts/v1";
+import type {
+  Bot,
+  BotRoomDetail,
+  BotRoomMessage,
+  BotRoomWork,
+  BotRoomWorkAction,
+  TaskAgentId,
+} from "@t3tools/tasks-contracts/v1";
 import * as Option from "effect/Option";
 import { useGT, useLocale } from "gt-react";
 import {
@@ -11,11 +18,16 @@ import {
   AtSignIcon,
   CheckCircle2Icon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
   ClockIcon,
   CopyIcon,
   CornerUpLeftIcon,
   CrownIcon,
   PinIcon,
+  PlayIcon,
+  RotateCcwIcon,
   SparklesIcon,
   WrenchIcon,
 } from "lucide-react";
@@ -34,6 +46,7 @@ import { formatDialogueTimestamp, shouldShowTimestampDivider } from "../botConve
 import { deriveBotSubagentLiveActivity } from "../botSubagentActivity.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import { BotRoomEmptyRoundtable } from "./BotRoomStage.tsx";
+import { formatWorkGateReason, formatWorkStatusText } from "./BotRoomWorkDrawer.tsx";
 import {
   extractHandoffMentions,
   parseHumanReplyEnvelope,
@@ -354,6 +367,234 @@ function RoomWorkCard({
   );
 }
 
+const LONG_BOT_MSG_CHAR_THRESHOLD = 620;
+const LONG_BOT_MSG_LINE_THRESHOLD = 11;
+
+function CollapsibleBotProse({
+  text,
+  cwd,
+  threadRef,
+  isZh,
+}: {
+  readonly text: string;
+  readonly cwd: string | undefined;
+  readonly threadRef: ReturnType<typeof scopeThreadRef> | undefined;
+  readonly isZh: boolean;
+}) {
+  const isLong =
+    text.length > LONG_BOT_MSG_CHAR_THRESHOLD ||
+    text.split(/\r?\n/u).length > LONG_BOT_MSG_LINE_THRESHOLD;
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div>
+      <div className={cn("relative", isLong && !expanded && "max-h-56 overflow-hidden")}>
+        <ChatMarkdown
+          text={text}
+          cwd={cwd}
+          threadRef={threadRef}
+          isStreaming={false}
+          renderInsights
+          previewMarkdownFences
+          lineBreaks={shouldPreserveAssistantLineBreaks(text)}
+        />
+        {isLong && !expanded ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background via-background/80 to-transparent"
+          />
+        ) : null}
+      </div>
+      {isLong ? (
+        <button
+          type="button"
+          data-testid="bot-room-expand-prose"
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-1 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          {expanded ? (
+            <>
+              <ChevronUpIcon className="size-3" aria-hidden />
+              <span>{zhEn(isZh, "收起", "Show less")}</span>
+            </>
+          ) : (
+            <>
+              <ChevronDownIcon className="size-3" aria-hidden />
+              <span>{zhEn(isZh, "展开全文", "Read full message")}</span>
+            </>
+          )}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function RoomWorkRow({
+  environmentId,
+  work,
+  workerBot,
+  isZh,
+  onOpenDrawer,
+  onActOnWork,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly work: BotRoomWork;
+  readonly workerBot: Bot | undefined;
+  readonly isZh: boolean;
+  readonly onOpenDrawer?: ((work: BotRoomWork) => void) | undefined;
+  readonly onActOnWork?:
+    | ((workId: BotRoomWork["id"], action: BotRoomWorkAction) => void)
+    | undefined;
+}) {
+  const threadRef = work.threadId ? scopeThreadRef(environmentId, work.threadId) : null;
+  const liveShell = useQuietThreadShell(threadRef);
+  const isRunning = work.status === "running" || liveShell?.runtime?.status === "running";
+  const isQueued = !isRunning && work.status === "queued";
+  const isAwaiting = work.status === "awaiting_approval";
+  const isBlocked = work.status === "blocked";
+  const isFailed = work.status === "failed";
+  const isDone = work.status === "done";
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks live elapsed duration once per second only while this room work is running
+  useEffect(() => {
+    if (!isRunning) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRunning]);
+
+  const elapsed = formatWorkElapsed(
+    work.startedAt ?? work.createdAt,
+    isRunning ? null : (work.completedAt ?? null),
+    nowMs,
+    isZh,
+  );
+  const statusLabel = formatWorkStatusText(work.status, isZh);
+  const gateText = isAwaiting ? formatWorkGateReason(work.gateReason, isZh) : null;
+
+  return (
+    <div
+      data-testid={`bot-room-work-row-${work.id}`}
+      data-work-status={work.status}
+      className={cn(
+        "w-full rounded-xl border px-3 py-2 text-xs transition-colors",
+        isRunning
+          ? "border-primary/25 bg-primary/[0.03]"
+          : isAwaiting || isBlocked
+            ? "border-amber-500/30 bg-amber-500/[0.05]"
+            : isFailed
+              ? "border-destructive/30 bg-destructive/[0.04]"
+              : "border-border/50 bg-muted/25",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          data-testid="bot-room-work-row-open"
+          onClick={() => onOpenDrawer?.(work)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+        >
+          <BotAvatar
+            botId={work.targetBotId}
+            appearance={workerBot?.appearance}
+            size={20}
+            state={isRunning ? "working" : isDone ? "done" : "idle"}
+            live={isRunning}
+          />
+          <span className="shrink-0 font-medium text-foreground">{work.targetBotName}</span>
+          <span className="text-muted-foreground/60">·</span>
+          <span className="min-w-0 flex-1 truncate text-foreground/85">{work.title}</span>
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.25 text-[10.5px] font-medium",
+              isRunning
+                ? "bg-primary/14 text-primary"
+                : isQueued
+                  ? "bg-muted text-muted-foreground"
+                  : isDone
+                    ? "bg-emerald-500/14 text-emerald-700 dark:text-emerald-300"
+                    : isAwaiting || isBlocked
+                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      : isFailed
+                        ? "bg-destructive/15 text-destructive"
+                        : "bg-muted text-muted-foreground",
+            )}
+          >
+            {isRunning ? (
+              <Spinner size="xs" />
+            ) : isQueued ? (
+              <ClockIcon className="size-2.5" aria-hidden />
+            ) : isDone ? (
+              <CheckIcon className="size-2.5" aria-hidden />
+            ) : isAwaiting || isBlocked || isFailed ? (
+              <AlertCircleIcon className="size-2.5" aria-hidden />
+            ) : null}
+            <span>{statusLabel}</span>
+            {elapsed && (isRunning || isDone) ? (
+              <span className="opacity-75">· {elapsed}</span>
+            ) : null}
+          </span>
+          {onOpenDrawer ? (
+            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/65" aria-hidden />
+          ) : null}
+        </button>
+
+        {isAwaiting && onActOnWork ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              size="xs"
+              variant="ghost"
+              data-testid={`bot-room-work-dismiss-${work.id}`}
+              onClick={() => onActOnWork(work.id, "dismiss")}
+            >
+              {zhEn(isZh, "先不用", "Skip")}
+            </Button>
+            <Button
+              size="xs"
+              data-testid={`bot-room-work-approve-${work.id}`}
+              onClick={() =>
+                onActOnWork(
+                  work.id,
+                  work.gateReason === "lineage_attempt_limit" ? "continue_lineage" : "approve",
+                )
+              }
+            >
+              <PlayIcon className="mr-1 size-3" aria-hidden />
+              {work.gateReason === "lineage_attempt_limit"
+                ? zhEn(isZh, "继续一轮", "Continue")
+                : zhEn(isZh, "开始", "Start")}
+            </Button>
+          </div>
+        ) : isFailed && onActOnWork ? (
+          <Button
+            size="xs"
+            variant="outline"
+            data-testid={`bot-room-work-retry-${work.id}`}
+            onClick={() => onActOnWork(work.id, "retry")}
+          >
+            <RotateCcwIcon className="mr-1 size-3" aria-hidden />
+            {zhEn(isZh, "重试", "Retry")}
+          </Button>
+        ) : null}
+      </div>
+
+      {gateText ? (
+        <p className="mt-1.5 pl-7 text-[11px] text-muted-foreground">{gateText}</p>
+      ) : null}
+      {isRunning && work.threadId ? (
+        <div className="pl-7">
+          <LiveRoomWorkSteps environmentId={environmentId} threadId={work.threadId} isZh={isZh} />
+        </div>
+      ) : null}
+      {isDone && work.summary ? (
+        <p className="mt-1 line-clamp-1 pl-7 text-[11px] text-muted-foreground">{work.summary}</p>
+      ) : (isFailed || isBlocked) && work.errorText ? (
+        <p className="mt-1 line-clamp-1 pl-7 text-[11px] text-muted-foreground">{work.errorText}</p>
+      ) : null}
+    </div>
+  );
+}
+
 export interface BotRoomMessageStreamProps {
   readonly environmentId: EnvironmentId;
   readonly detail: BotRoomDetail;
@@ -366,6 +607,10 @@ export interface BotRoomMessageStreamProps {
   readonly onCrystallizeMessage: (msg: BotRoomMessage) => void;
   readonly onDispatchProposal: (messageId: BotRoomMessage["id"]) => void;
   readonly onDismissProposal: (messageId: BotRoomMessage["id"]) => void;
+  readonly onActOnWork?:
+    | ((workId: BotRoomWork["id"], action: BotRoomWorkAction) => void)
+    | undefined;
+  readonly onOpenWorkDrawer?: ((work: BotRoomWork) => void) | undefined;
   readonly onInspectWorkCard?: ((msg: BotRoomMessage) => void) | undefined;
   readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }
@@ -382,6 +627,8 @@ export function BotRoomMessageStream({
   onCrystallizeMessage,
   onDispatchProposal,
   onDismissProposal,
+  onActOnWork,
+  onOpenWorkDrawer,
   onInspectWorkCard,
   onOpenThread,
 }: BotRoomMessageStreamProps) {
@@ -392,6 +639,13 @@ export function BotRoomMessageStream({
   const lastScrollKeyRef = useRef<string | null>(null);
 
   const { room, messages } = detail;
+  const workById = useMemo(() => {
+    const map = new Map<string, BotRoomWork>();
+    for (const work of detail.works ?? []) {
+      map.set(work.id, work);
+    }
+    return map;
+  }, [detail.works]);
   const { workCardTaskIds, reportedTaskIds } = useMemo(() => {
     const cards = new Set<string>();
     const reported = new Set<string>();
@@ -420,12 +674,7 @@ export function BotRoomMessageStream({
     }
   }, [room.id, scrollTriggerKey]);
 
-  const thinkingPhaseText =
-    rt.phase === "wrapup"
-      ? zhEn(isZh, "主持人正在汇总本轮决议…", "Summarizing room decisions…")
-      : rt.phase === "relay"
-        ? zhEn(isZh, "被 @ 点名，正在接力回复…", "Responding to @mention…")
-        : zhEn(isZh, "正在首轮独立思考…", "Thinking independently…");
+  const thinkingPhaseText = zhEn(isZh, "正在回复…", "Replying…");
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -460,6 +709,28 @@ export function BotRoomMessageStream({
                     {formatDialogueTimestamp(currMs, locale)}
                   </div>
                 ) : null;
+
+              if (msg.hiddenReason) {
+                return null;
+              }
+
+              if (msg.kind === "work") {
+                const work = msg.workId ? workById.get(msg.workId) : undefined;
+                if (!work) return null;
+                return (
+                  <Fragment key={msg.id}>
+                    {timeDivider}
+                    <RoomWorkRow
+                      environmentId={environmentId}
+                      work={work}
+                      workerBot={botById.get(work.targetBotId)}
+                      isZh={isZh}
+                      onOpenDrawer={onOpenWorkDrawer}
+                      onActOnWork={onActOnWork}
+                    />
+                  </Fragment>
+                );
+              }
 
               if (msg.kind === "system") {
                 return (
@@ -579,22 +850,33 @@ export function BotRoomMessageStream({
                         </span>
                       </div>
                       <p className="text-sm font-medium text-foreground">{prop.title}</p>
-                      <div data-bot-room-compact-markdown="">
-                        <ChatMarkdown
-                          text={prop.task}
-                          cwd={undefined}
-                          isStreaming={false}
-                          lineBreaks
-                          className="text-muted-foreground"
-                        />
-                      </div>
+                      <details className="text-[11px] text-muted-foreground">
+                        <summary className="cursor-pointer select-none hover:text-foreground">
+                          {zhEn(isZh, "查看任务内容", "View task details")}
+                        </summary>
+                        <div data-bot-room-compact-markdown="" className="mt-1.5">
+                          <ChatMarkdown
+                            text={prop.task}
+                            cwd={undefined}
+                            isStreaming={false}
+                            lineBreaks
+                            className="text-muted-foreground"
+                          />
+                        </div>
+                      </details>
                       {prop.status === "pending" && prop.readOnlyFallbackReason ? (
                         <p className="rounded-lg border border-border/60 bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                          {zhEn(
-                            isZh,
-                            "当前模型暂不支持免确认自动只读运行，请点击下方「一键派发执行」手动启动。",
-                            "This model does not support unattended read-only auto-run. Click Dispatch Task below to start it manually.",
-                          )}
+                          {prop.readOnlyFallbackReason.includes("Serial")
+                            ? zhEn(
+                                isZh,
+                                "当时群里有另一项任务在运行，确认后可手动启动。",
+                                "Another task was running at that time; click Start if still needed.",
+                              )
+                            : zhEn(
+                                isZh,
+                                "这项检查需要先确认才能开始。",
+                                "Confirm below to start this check.",
+                              )}
                         </p>
                       ) : null}
                       {prop.status === "pending" ? (
@@ -604,11 +886,11 @@ export function BotRoomMessageStream({
                             variant="ghost"
                             onClick={() => onDismissProposal(msg.id)}
                           >
-                            {zhEn(isZh, "忽略", "Dismiss")}
+                            {zhEn(isZh, "先不用", "Skip")}
                           </Button>
                           <Button size="xs" onClick={() => onDispatchProposal(msg.id)}>
                             <CheckCircle2Icon className="mr-1 size-3" aria-hidden />
-                            {zhEn(isZh, "一键派发执行", "Dispatch Task")}
+                            {zhEn(isZh, "开始", "Start")}
                           </Button>
                         </div>
                       ) : null}
@@ -801,7 +1083,7 @@ export function BotRoomMessageStream({
                               {isLead ? (
                                 <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
                                   <CrownIcon className="size-2.5" aria-hidden />
-                                  {zhEn(isZh, "主持人", "Lead")}
+                                  {zhEn(isZh, "组长", "Lead")}
                                 </span>
                               ) : null}
                             </>
@@ -856,14 +1138,11 @@ export function BotRoomMessageStream({
                       ) : null}
 
                       <div className="min-w-0 text-foreground">
-                        <ChatMarkdown
+                        <CollapsibleBotProse
                           text={msg.text}
                           cwd={msgCwd}
                           threadRef={msgThreadRef}
-                          isStreaming={false}
-                          renderInsights
-                          previewMarkdownFences
-                          lineBreaks={shouldPreserveAssistantLineBreaks(msg.text)}
+                          isZh={isZh}
                         />
                         {isTaskDelivery ? (
                           <DeliveryReceiptCard markdown={msg.text} threadRef={msgThreadRef} />
@@ -991,7 +1270,7 @@ export function BotRoomMessageStream({
                 data-testid="bot-room-queued-strip"
                 className="flex flex-wrap items-center justify-center gap-2 py-1 text-[11px] text-muted-foreground"
               >
-                <span>{zhEn(isZh, "排队接力：", "Up next:")}</span>
+                <span>{zhEn(isZh, "接下来：", "Next:")}</span>
                 {queuedBotIds.map((botId) => {
                   const bot = botById.get(botId);
                   const member = room.members.find((m) => m.botId === botId);

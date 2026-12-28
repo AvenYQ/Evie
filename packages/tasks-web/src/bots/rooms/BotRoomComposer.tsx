@@ -10,7 +10,6 @@ import {
   PaperclipIcon,
   PlayIcon,
   PlusIcon,
-  Repeat2Icon,
   SquareIcon,
   UsersIcon,
   XIcon,
@@ -66,8 +65,6 @@ export interface BotRoomComposerProps {
   readonly onSend: () => void;
   readonly onStop: () => void;
   readonly onResume: () => void;
-  readonly onToggleAutoContinue?: (() => void) | undefined;
-  readonly onToggleLeadFirst?: (() => void) | undefined;
 }
 
 /**
@@ -93,8 +90,6 @@ export function BotRoomComposer({
   onSend,
   onStop,
   onResume,
-  onToggleAutoContinue,
-  onToggleLeadFirst,
 }: BotRoomComposerProps) {
   const isZh = useIsZhLocale();
   const [cursorPos, setCursorPos] = useState(0);
@@ -158,8 +153,8 @@ export function BotRoomComposer({
       label: zhEn(isZh, "全员", "everyone"),
       sublabel: zhEn(
         isZh,
-        `唤醒全部 ${room.members.length} 位 Bot 并发盲答`,
-        `Wake all ${room.members.length} Bots in parallel`,
+        `请群里所有 ${room.members.length} 位成员依次回复`,
+        `Ask all ${room.members.length} Bots to reply in turn`,
       ),
       insertValue: "all",
       isAll: true,
@@ -266,20 +261,11 @@ export function BotRoomComposer({
       .join("、");
 
     const parts: string[] = [];
-    if (rt.fanoutTotal > 0) {
-      parts.push(
-        zhEn(
-          isZh,
-          `${rt.fanoutCompleted}/${rt.fanoutTotal} 已回复`,
-          `${rt.fanoutCompleted}/${rt.fanoutTotal} replied`,
-        ),
-      );
-    }
     if (thinkingNames) {
-      parts.push(zhEn(isZh, `思考中：${thinkingNames}`, `Thinking: ${thinkingNames}`));
+      parts.push(zhEn(isZh, `${thinkingNames} 正在回复…`, `${thinkingNames} replying…`));
     }
     if (nextNames) {
-      parts.push(zhEn(isZh, `接力：${nextNames}`, `Next: ${nextNames}`));
+      parts.push(zhEn(isZh, `接下来：${nextNames}`, `Next: ${nextNames}`));
     }
 
     return (
@@ -709,86 +695,6 @@ export function BotRoomComposer({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              {onToggleLeadFirst && room.members.length >= 2 && room.leadBotId ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        data-testid="bot-room-lead-first-toggle"
-                        aria-pressed={room.leadFirst === true}
-                        onClick={onToggleLeadFirst}
-                        className={cn(
-                          "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                          room.leadFirst === true
-                            ? "border-primary/40 bg-primary/12 text-primary"
-                            : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
-                        )}
-                      />
-                    }
-                  >
-                    <CrownIcon className="size-3" aria-hidden />
-                    <span>
-                      {room.leadFirst === true
-                        ? zhEn(isZh, "单线统筹", "Lead-first")
-                        : zhEn(isZh, "全员盲答", "Broadcast")}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipPopup side="top" className="max-w-60">
-                    {room.leadFirst === true
-                      ? zhEn(
-                          isZh,
-                          "单线统筹已开启：未点名时只由主持人先接单再按需 @ 专才，大幅节省 Token 并避免重复发言。",
-                          "Lead-first routing is on: unmentioned messages go to the Lead Bot first to save tokens; use @all to broadcast.",
-                        )
-                      : zhEn(
-                          isZh,
-                          "全员盲答模式：未点名时唤醒全部成员并发独立发言。点击切回主持人单线统筹。",
-                          "Broadcast mode: unmentioned messages wake all Bots in parallel. Click to switch to Lead-first routing.",
-                        )}
-                  </TooltipPopup>
-                </Tooltip>
-              ) : null}
-              {onToggleAutoContinue ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        data-testid="bot-room-auto-continue-toggle"
-                        aria-pressed={room.autoContinue === true}
-                        onClick={onToggleAutoContinue}
-                        className={cn(
-                          "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                          room.autoContinue === true
-                            ? "border-primary/40 bg-primary/12 text-primary"
-                            : "border-border/55 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
-                        )}
-                      />
-                    }
-                  >
-                    <Repeat2Icon className="size-3" aria-hidden />
-                    <span>
-                      {room.autoContinue === true
-                        ? zhEn(isZh, "全自动接力", "Auto relay")
-                        : zhEn(isZh, "手动下一棒", "Step-by-step")}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipPopup side="top" className="max-w-60">
-                    {room.autoContinue === true
-                      ? zhEn(
-                          isZh,
-                          "已开启全自动：Bot 完成后自动在群里交接并推进后续任务，无需逐棒确认。",
-                          "Autonomous relay is on: bots report back and automatically dispatch the next baton until done.",
-                        )
-                      : zhEn(
-                          isZh,
-                          "默认手动交接：每棒完成后在群里汇报并等你点下一棒；也可在消息里直接交代「你们自己完成所有」。",
-                          "Manual handoff: bots report back and wait for your click on the next baton (or say 'complete everything autonomously').",
-                        )}
-                  </TooltipPopup>
-                </Tooltip>
-              ) : null}
               <button
                 type="button"
                 disabled={!canSend}

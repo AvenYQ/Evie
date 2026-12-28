@@ -18,15 +18,13 @@ export interface BotRoomCreateStudioProps {
     readonly title: string;
     readonly description: string;
     readonly memberBotIds: ReadonlyArray<TaskAgentId>;
-    readonly moderatorWrapUp: boolean;
-    readonly leadFirst: boolean;
+    readonly autoContinue: boolean;
   }) => Promise<void>;
 }
 
 /**
- * GrokBot-inspired Multi-Bot Room creation studio.
- * Supports 1-click scene presets, interactive 3D Bot picker cards with `#1 Lead` ordering,
- * and zero USD budget clutter.
+ * Clean Multi-Bot Room creation studio:
+ * Pick 2-6 Bots, first selected Bot acts as Lead, autonomous dispatch is enabled by default.
  */
 export function BotRoomCreateStudio({
   bots,
@@ -39,8 +37,7 @@ export function BotRoomCreateStudio({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [pickedBotIds, setPickedBotIds] = useState<TaskAgentId[]>([]);
-  const [moderatorWrapUp, setModeratorWrapUp] = useState(false);
-  const [leadFirst, setLeadFirst] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(false);
 
   const toggleBot = (botId: TaskAgentId) => {
     setPickedBotIds((prev) =>
@@ -59,16 +56,16 @@ export function BotRoomCreateStudio({
             {activeComputerName
               ? zhEn(
                   isZh,
-                  `在 ${activeComputerName} 上新建多 Bot 群聊`,
-                  `New Multi-Bot Room on ${activeComputerName}`,
+                  `在 ${activeComputerName} 上新建群聊`,
+                  `New Group Chat on ${activeComputerName}`,
                 )
-              : zhEn(isZh, "新建多 Bot 群聊", "Create Multi-Bot Room")}
+              : zhEn(isZh, "新建多 Bot 群聊", "New Group Chat")}
           </h2>
           <p className="text-xs text-muted-foreground">
             {zhEn(
               isZh,
-              "选 2–6 位不同专长的 Bot 组成讨论室，首位选中的 Bot 默认担任主持人。随时可以继续拉人或移除。",
-              "Pick 2–6 specialized Bots for your room. The first selected Bot acts as Lead; you can add or remove members anytime.",
+              "选 2–6 位 Bot 组队，第一位默认当组长，帮你直接分工推进。随时可以加人或调整。",
+              "Pick 2–6 Bots to team up. The first Bot acts as Lead and delegates automatically.",
             )}
           </p>
         </div>
@@ -90,7 +87,6 @@ export function BotRoomCreateStudio({
                   onClick={() => {
                     setTitle(presetTitle);
                     setDescription(zhEn(isZh, preset.descZh, preset.descEn));
-                    setModeratorWrapUp(preset.moderatorWrapUp);
                   }}
                   className={cn(
                     "cursor-pointer rounded-xl border px-3 py-2 text-left transition-colors",
@@ -113,7 +109,7 @@ export function BotRoomCreateStudio({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block space-y-1.5">
             <span className="font-medium text-foreground/85">
-              {zhEn(isZh, "群名称（留空自动按成员命名）", "Room title (optional)")}
+              {zhEn(isZh, "群名称（留空自动按成员命名）", "Group name (optional)")}
             </span>
             <Input
               value={title}
@@ -123,12 +119,12 @@ export function BotRoomCreateStudio({
           </label>
           <label className="block space-y-1.5">
             <span className="font-medium text-foreground/85">
-              {zhEn(isZh, "讨论目标 / 协作规则", "Topic / room guidelines")}
+              {zhEn(isZh, "这个群做什么（可选）", "What this group works on (optional)")}
             </span>
             <Input
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder={zhEn(isZh, "简短说明这个群要解决什么问题", "Optional shared goal")}
+              placeholder={zhEn(isZh, "一句话说明目标或习惯", "Optional shared goal")}
             />
           </label>
         </div>
@@ -139,8 +135,8 @@ export function BotRoomCreateStudio({
             <span className="font-medium text-foreground/90">
               {zhEn(
                 isZh,
-                `选择群成员 Bot（已选 ${pickedBotIds.length}）`,
-                `Select member Bots (${pickedBotIds.length} selected)`,
+                `选择群成员（已选 ${pickedBotIds.length}）`,
+                `Select Bots (${pickedBotIds.length} selected)`,
               )}
             </span>
             {bots.length > 0 ? (
@@ -230,7 +226,7 @@ export function BotRoomCreateStudio({
                         {isLeadPick ? (
                           <>
                             <CrownIcon className="size-2.5" aria-hidden />
-                            {zhEn(isZh, "主持人", "Lead")}
+                            {zhEn(isZh, "组长", "Lead")}
                           </>
                         ) : (
                           <>
@@ -246,54 +242,28 @@ export function BotRoomCreateStudio({
           )}
         </div>
 
-        {/* Routing & Wrap-Up Options */}
-        <div className="space-y-2">
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border/65 bg-card/65 px-3.5 py-3">
-            <input
-              type="checkbox"
-              data-testid="bot-room-create-lead-first"
-              checked={leadFirst}
-              onChange={(e) => setLeadFirst(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span className="space-y-0.5">
-              <span className="block font-medium text-foreground">
-                {zhEn(
-                  isZh,
-                  "主持人单线统筹（推荐 · 省额度防刷屏）",
-                  "Lead-first routing (Recommended · saves tokens)",
-                )}
-              </span>
-              <span className="block text-[11px] text-muted-foreground">
-                {zhEn(
-                  isZh,
-                  "未点名时默认只由主持人先接单拆解并按需 @ 专才，避免全员并发重复作答；随时可输入 @all 广播全员。",
-                  "Messages without @mentions route to the Lead Bot first so teammates aren't woken unnecessarily; type @all anytime to broadcast.",
-                )}
-              </span>
+        {/* Optional Confirmation Gate (off by default) */}
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border/65 bg-card/65 px-3.5 py-3">
+          <input
+            type="checkbox"
+            data-testid="bot-room-create-require-approval"
+            checked={requireApproval}
+            onChange={(e) => setRequireApproval(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span className="space-y-0.5">
+            <span className="block font-medium text-foreground">
+              {zhEn(isZh, "派活前先问我（默认关闭）", "Ask before starting tasks (off by default)")}
             </span>
-          </label>
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border/65 bg-card/65 px-3.5 py-3">
-            <input
-              type="checkbox"
-              checked={moderatorWrapUp}
-              onChange={(e) => setModeratorWrapUp(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span className="space-y-0.5">
-              <span className="block font-medium text-foreground">
-                {zhEn(isZh, "开启主持人收尾总结", "Enable Moderator wrap-up")}
-              </span>
-              <span className="block text-[11px] text-muted-foreground">
-                {zhEn(
-                  isZh,
-                  "当至少 2 位 Bot 发言完毕后，由第一位选中的主持人自动提炼共识与下一步行动。",
-                  "After 2+ Bots speak, the Lead Bot automatically synthesizes agreements and next steps.",
-                )}
-              </span>
+            <span className="block text-[11px] text-muted-foreground">
+              {zhEn(
+                isZh,
+                "默认由组长直接安排成员开工；勾选后，每次干活前会先等你点一下开始。",
+                "By default the Lead starts teammates automatically; enable this to confirm each task first.",
+              )}
             </span>
-          </label>
-        </div>
+          </span>
+        </label>
 
         {/* Actions */}
         <div className="flex items-center justify-end gap-2 pt-2">
@@ -302,19 +272,20 @@ export function BotRoomCreateStudio({
           </Button>
           <Button
             size="sm"
-            disabled={pickedBotIds.length === 0 || submitting}
             data-testid="bot-room-create-submit"
+            disabled={pickedBotIds.length === 0 || submitting}
             onClick={() =>
               void onCreate({
                 title: title.trim(),
                 description: description.trim(),
                 memberBotIds: pickedBotIds,
-                moderatorWrapUp,
-                leadFirst: pickedBotIds.length >= 2 && leadFirst,
+                autoContinue: !requireApproval,
               })
             }
           >
-            {zhEn(isZh, "创建并进入群聊", "Create & Open Room")}
+            {submitting
+              ? zhEn(isZh, "创建中…", "Creating…")
+              : zhEn(isZh, "开始群聊", "Start Group Chat")}
           </Button>
         </div>
       </div>

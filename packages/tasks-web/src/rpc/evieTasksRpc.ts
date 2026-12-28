@@ -9,12 +9,14 @@ import {
   type BotMemoryAuditInput,
   type BotMemorySearchInput,
   type BotRoomCreateInput,
+  type BotRoomDispatchInput,
   type BotRoomId,
   type BotRoomMemberMutationInput,
   type BotRoomPinDecisionInput,
   type BotRoomProposalActionInput,
   type BotRoomSendMessageInput,
   type BotRoomUpdateInput,
+  type BotRoomWorkActionInput,
   type CrystallizePayload,
   type GatherActiveThreadsInput,
   type PromptAppGetInput,
@@ -197,6 +199,20 @@ export const evieBotRoomsRpc = {
       TasksWebRpcGroup,
       (client) => client[RM.pinDecision](input),
       { method: RM.pinDecision, input },
+    ),
+  dispatch: (environmentId: EnvironmentId, input: BotRoomDispatchInput) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      TasksWebRpcGroup,
+      (client) => client[RM.dispatch](input),
+      { method: RM.dispatch, input },
+    ),
+  actOnWork: (environmentId: EnvironmentId, input: BotRoomWorkActionInput) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      TasksWebRpcGroup,
+      (client) => client[RM.actOnWork](input),
+      { method: RM.actOnWork, input },
     ),
   dispatchProposal: (environmentId: EnvironmentId, input: BotRoomProposalActionInput) =>
     requestExperimentalFeatureRpc(

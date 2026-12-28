@@ -16,6 +16,7 @@ import {
 } from "../BotVoiceService.ts";
 import { makeBotWorkspaceHarness } from "../BotWorkspaceService.testkit.ts";
 import {
+  buildBotRoomSystemPrompt,
   buildDefaultRoomTitle,
   formatRoomSinceOwner,
   parseBotRoomReply,
@@ -32,9 +33,11 @@ import {
   BotRoomService,
   BotRoomServiceLive,
   buildCompactStageHandoffDigest,
+  buildRoomTaskDescription,
   detectRoomAutonomousIntent,
 } from "./BotRoomService.ts";
 import { TaskAgentService, type RoomTaskObserver } from "../../agents/TaskAgentService.ts";
+import { TaskRepository } from "../../persistence/TaskRepository.ts";
 
 function mentionTeam(): MentionCandidate[] {
   return [
@@ -86,10 +89,9 @@ describe("BotRoomMentions (ported from Alma mentions_test.go)", () => {
     }
   });
 
-  it("handles @all without colliding with All Star, excludes speaker, and supports bare names", () => {
+  it("handles @all, excludes speaker, supports short nickname aliases, and resolves proposal targets flexibly", () => {
     const team = [...mentionTeam(), { id: "star", slug: "star", name: "All Star", enabled: true }];
     expect(mentionsAllBots("@all 看下", team)).toBe(true);
-    expect(mentionsAllBots("@all你们看下", team)).toBe(true);
     expect(mentionsAllBots("@All Star 看下", team)).toBe(false);
     expect(extractMentionedBots("@All Star 看下", team).map((b) => b.id)).toEqual(["star"]);
     expect(
@@ -99,34 +101,47 @@ describe("BotRoomMentions (ported from Alma mentions_test.go)", () => {
       }).map((b) => b.id),
     ).toEqual(["chisel"]);
 
-    const bareTeam: MentionCandidate[] = [
-      { id: "a", slug: "arch", name: "磐石", enabled: true },
-      { id: "b", slug: "arch-two", name: "磐石二号", enabled: true },
+    const squad: MentionCandidate[] = [
+      { id: "bot:whale", slug: "whale", name: "项目经理·小鲸鱼", enabled: true },
+      { id: "bot:panda", slug: "panda", name: "材料主笔·小熊猫", enabled: true },
+      { id: "bot:shiba", slug: "shiba", name: "竞品对标·小柴犬", enabled: true },
     ];
-    expect(
-      extractMentionedBots("磐石在吗", bareTeam, { matchBareName: true }).map((b) => b.id),
-    ).toEqual(["a"]);
-    expect(
-      extractMentionedBots("@磐石二号 和磐石", bareTeam, { matchBareName: true }).map((b) => b.id),
-    ).toEqual(["b", "a"]);
+    expect(resolveProposalTargetCandidate("竞品对标·小柴犬", squad)?.id).toBe("bot:shiba");
+    expect(resolveProposalTargetCandidate("@小柴犬", squad)?.id).toBe("bot:shiba");
+    expect(resolveProposalTargetCandidate("bot:panda", squad)?.id).toBe("bot:panda");
+    expect(extractMentionedBots("@小柴犬 看下", squad).map((b) => b.id)).toEqual(["bot:shiba"]);
   });
 });
 
 describe("BotRoomRestatement & BotPerspective", () => {
-  it("detects CJK peer restatement and builds clean room titles & perspective", () => {
+  it("parses evie_dispatch arrays & legacy evie_proposal, flags malformed JSON, and scopes prompts by role", () => {
     expect(
       roomRestates("先做方案一再补测试和灰度发布", "我觉得先做方案一再补测试和灰度发布就行"),
     ).toBe(true);
-    expect(roomRestates("先做方案一再补测试", "完全同意，补充一下安全审计")).toBe(false);
     expect(buildDefaultRoomTitle(["磐石", "鹰眼", "墨子", "鲁班"])).toBe("磐石, 鹰眼 & 2 more");
 
-    const parsed = parseBotRoomReply(
-      '好的我来查一下。\n```evie_proposal\n{"kind":"research","title":"Audit SQLite","task":"Inspect tables"}\n```',
+    const parsedNew = parseBotRoomReply(
+      '好，我安排小熊猫先改稿。\n```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"改 PPT","brief":"修清 7 项问题"}]\n```',
     );
-    expect(parsed.passed).toBe(false);
-    expect(parsed.visibleText).toBe("好的我来查一下。");
-    expect(parsed.proposals).toHaveLength(1);
-    expect(parsed.proposals[0]?.kind).toBe("research");
+    expect(parsedNew.passed).toBe(false);
+    expect(parsedNew.parseError).toBeNull();
+    expect(parsedNew.visibleText).toBe("好，我安排小熊猫先改稿。");
+    expect(parsedNew.dispatches).toHaveLength(1);
+    expect(parsedNew.dispatches[0]?.to).toBe("小熊猫");
+
+    const parsedLegacy = parseBotRoomReply(
+      '查一下。\n```evie_proposal\n{"kind":"research","title":"Audit SQLite","task":"Inspect tables"}\n```',
+    );
+    expect(parsedLegacy.parseError).toBeNull();
+    expect(parsedLegacy.dispatches).toHaveLength(1);
+    expect(parsedLegacy.dispatches[0]?.kind).toBe("research");
+
+    const malformed = parseBotRoomReply(
+      '我来派一下。\n```evie_dispatch\n{"to":"小熊猫","title": broken}\n```',
+    );
+    expect(malformed.parseError).toContain("Invalid JSON");
+    expect(malformed.rawMalformedBlock).toContain("broken");
+    expect(malformed.dispatches).toHaveLength(0);
 
     expect(parseBotRoomReply("(no output)").passed).toBe(true);
     expect(
@@ -198,6 +213,59 @@ describe("BotRoomRestatement & BotPerspective", () => {
         "b1",
       ),
     ).toContain("1. 磐石 (@architect) (you): 我先说架构");
+
+    const projectId = ProjectId.make("proj-prompt");
+    const leadBot = makeBot("bot:lead", "小鲸鱼", "antigravity", projectId);
+    const memberBot = makeBot("bot:writer", "小熊猫", "antigravity", projectId);
+    const members = [
+      {
+        botId: leadBot.agent.id,
+        name: TrimmedNonEmptyString.make("小鲸鱼"),
+        slug: TrimmedNonEmptyString.make("lead"),
+        role: "lead" as const,
+        enabled: true,
+        joinedAt: "2026-12-25T00:00:00.000Z",
+      },
+      {
+        botId: memberBot.agent.id,
+        name: TrimmedNonEmptyString.make("小熊猫"),
+        slug: TrimmedNonEmptyString.make("writer"),
+        role: "member" as const,
+        enabled: true,
+        joinedAt: "2026-12-25T00:00:00.000Z",
+      },
+    ];
+    const leadPrompt = buildBotRoomSystemPrompt({
+      roomTitle: "文档交付组",
+      roomDescription: "",
+      bot: leadBot,
+      botSlug: "lead",
+      members,
+      memories: [],
+      contextDigest: "",
+      dispatchScope: "lead",
+    });
+    const memberPrompt = buildBotRoomSystemPrompt({
+      roomTitle: "文档交付组",
+      roomDescription: "",
+      bot: memberBot,
+      botSlug: "writer",
+      members,
+      memories: [],
+      contextDigest: "",
+      dispatchScope: "none",
+    });
+    expect(leadPrompt).toContain("evie_dispatch");
+    expect(leadPrompt).toContain("Never instruct workers to call `task_create`");
+    expect(memberPrompt).not.toContain("```evie_dispatch");
+    expect(detectRoomAutonomousIntent("你们自己直接完成所有步骤")).toBe("auto");
+    expect(detectRoomAutonomousIntent("每步做完等我确认")).toBe("manual");
+    expect(
+      buildCompactStageHandoffDigest("改稿", "已完成改稿，产物 `/tmp/v2.pptx` 通过校验。"),
+    ).toContain("/tmp/v2.pptx");
+    expect(
+      buildRoomTaskDescription("修 PPT", { roomId: "room-1", modeLabel: "autonomous" }),
+    ).toContain("never call task_create, bot_assign, or t3_thread_send");
   });
 });
 
@@ -235,8 +303,13 @@ function makeBot(id: string, name: string, instanceId: string, projectId: Projec
 
 function makeRoomHarness(options: {
   readonly bots: ReadonlyArray<Bot>;
-  readonly speak: (input: BotVoiceSpeakInput) => Effect.Effect<BotVoiceSpeakResult>;
+  readonly speak: (input: BotVoiceSpeakInput) => Effect.Effect<BotVoiceSpeakResult, TaskError>;
   readonly providers?: ReadonlyArray<{ readonly instanceId: string; readonly driver: string }>;
+  readonly onAssign?: (input: {
+    readonly agentId: TaskAgentId;
+    readonly requestId: string;
+    readonly title: string;
+  }) => Effect.Effect<void, TaskError>;
 }) {
   const projectId = ProjectId.make("proj-room-1");
   const base = makeBotWorkspaceHarness({
@@ -247,10 +320,13 @@ function makeRoomHarness(options: {
 
   const assignedCalls: Array<{
     readonly agentId: TaskAgentId;
+    readonly requestId: string;
     readonly title: string;
+    readonly description: string;
     readonly sourceRoomId?: string | undefined;
     readonly autoContinue?: boolean | undefined;
   }> = [];
+  const taskIdByRequestKey = new Map<string, TaskId>();
   let registeredObserver: RoomTaskObserver | null = null;
 
   const botServiceLayer = Layer.succeed(BotService, {
@@ -258,21 +334,37 @@ function makeRoomHarness(options: {
     memory: () => Effect.succeed([]),
     assign: (input: {
       readonly agentId: TaskAgentId;
+      readonly requestId: string;
       readonly title: string;
+      readonly description: string;
       readonly sourceRoomId?: string | undefined;
       readonly autoContinue?: boolean | undefined;
-    }) => {
-      assignedCalls.push({
-        agentId: input.agentId,
-        title: input.title,
-        sourceRoomId: input.sourceRoomId,
-        autoContinue: input.autoContinue,
-      });
-      return Effect.succeed({
-        id: TaskId.make(`task-${assignedCalls.length}`),
-        status: "To Do",
-      });
-    },
+    }) =>
+      Effect.gen(function* () {
+        if (options.onAssign) {
+          yield* options.onAssign({
+            agentId: input.agentId,
+            requestId: input.requestId,
+            title: input.title,
+          });
+        }
+        const key = `${input.agentId}:${input.requestId}`;
+        const existingId = taskIdByRequestKey.get(key);
+        if (existingId) {
+          return { id: existingId, status: "To Do" };
+        }
+        assignedCalls.push({
+          agentId: input.agentId,
+          requestId: input.requestId,
+          title: input.title,
+          description: input.description,
+          sourceRoomId: input.sourceRoomId,
+          autoContinue: input.autoContinue,
+        });
+        const id = TaskId.make(`task-${assignedCalls.length}`);
+        taskIdByRequestKey.set(key, id);
+        return { id, status: "To Do" };
+      }),
   } as never);
 
   const taskAgentLayer = Layer.succeed(TaskAgentService, {
@@ -303,860 +395,744 @@ function makeRoomHarness(options: {
   };
 }
 
-it.effect(
-  "runs blind parallel Round-1 fan-out, serial @mention relay, budget enforcement, readOnlyGate fallback, and zero upstream threads (PM-415/PM-450)",
-  () =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("proj-room-1");
-      const botA = makeBot("architect", "磐石 🪨", "codex", projectId);
-      const botB = makeBot("reviewer", "鹰眼", "antigravity", projectId);
-      const calls: Array<{ readonly botId: string; readonly prompt: string }> = [];
-      let round1BarrierCount = 0;
-      const bothStarted = yield* Deferred.make<void>();
+describe("BotRoomService Path A' Work Ledger & Gentle Star", () => {
+  it.effect(
+    "reproduces 09:16 incident cleanly: Lead-only default prevents blind collision and @all rejects member dispatch",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+        const penguin = makeBot("bot:penguin", "材料把关·小企鹅", "antigravity", projectId);
 
-      const { layer, assignedCalls } = makeRoomHarness({
-        bots: [botA, botB],
-        providers: [
-          { instanceId: "codex", driver: "codex" },
-          { instanceId: "antigravity", driver: "antigravity" },
-        ],
-        speak: (input) =>
-          Effect.gen(function* () {
-            calls.push({ botId: input.bot.agent.id, prompt: input.userPrompt });
-            if (input.systemPrompt.includes("Round 1")) {
-              round1BarrierCount += 1;
-              if (round1BarrierCount === 2) {
-                yield* Deferred.succeed(bothStarted, undefined);
-              }
-              // Both bots must start concurrently before either finishes!
-              yield* Deferred.await(bothStarted);
-              if (input.bot.agent.id === "architect") {
-                return {
-                  text: [
-                    "架构建议：隔离表存放群聊，请 @鹰眼 补充评审意见。",
-                    "```evie_proposal",
-                    '{"kind":"research","title":"Scan migrations","task":"Check migration ordering"}',
-                    "```",
-                  ].join("\n"),
-                  model: "codex:test",
-                  durationMs: 20,
-                  estimatedCostUsd: 0.01,
-                };
-              }
-              return {
-                text: [
-                  "评审视角：需要测试单连接池和断流恢复。",
-                  "```evie_proposal",
-                  '{"kind":"research","title":"Inspect antigravity safety","task":"Check permissions"}',
-                  "```",
-                ].join("\n"),
-                model: "antigravity:test",
-                durationMs: 20,
-                estimatedCostUsd: 0.01,
-              };
-            }
-            // Round 2 serial relay for 鹰眼 (no further @mention so relay concludes cleanly)
-            return {
-              text: "收到，同意隔离表方案，补充预算保护。",
-              model: "antigravity:test",
-              durationMs: 15,
-              estimatedCostUsd: 0.01,
-            };
-          }),
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const sql = yield* SqlClient.SqlClient;
-
-        const created = yield* rooms.create({
-          title: "架构评审群",
-          memberBotIds: [botA.agent.id, botB.agent.id],
-          leadBotId: botA.agent.id,
-          maxChainTurns: 4,
-          budgetUsd: 1,
-        });
-        expect(created.room.members).toHaveLength(2);
-
-        yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("评审一下多 Bot 群聊方案"),
-        });
-        yield* rooms.waitForIdle(created.room.id);
-
-        const detail = yield* rooms.get({ roomId: created.room.id });
-        expect(detail).not.toBeNull();
-        expect(detail!.room.spentUsd).toBeGreaterThanOrEqual(0.03);
-
-        // Blind Round-1: neither bot saw the other's reply during fan-out
-        expect(calls.length).toBe(3);
-        const proposals = detail!.messages.filter((m) => m.kind === "proposal");
-        expect(proposals).toHaveLength(2);
-
-        // codex research auto-dispatched; antigravity research safely fell back to pending proposal!
-        const codexProp = proposals.find((p) => p.proposal?.targetBotId === botA.agent.id);
-        const agyProp = proposals.find((p) => p.proposal?.targetBotId === botB.agent.id);
-        expect(codexProp?.proposal?.status).toBe("dispatched");
-        expect(codexProp?.proposal?.autoDispatched).toBe(true);
-        expect(agyProp?.proposal?.status).toBe("pending");
-        expect(agyProp?.proposal?.readOnlyFallbackReason).toContain("antigravity");
-        expect(assignedCalls).toHaveLength(1);
-
-        // Human 1-click dispatch works on the pending proposal
-        const dispatched = yield* rooms.dispatchProposal({
-          roomId: created.room.id,
-          messageId: agyProp!.id,
-        });
-        expect(dispatched.proposal?.status).toBe("dispatched");
-        expect(assignedCalls).toHaveLength(2);
-
-        // Verify zero upstream threads table touched (only isolated bot_rooms tables exist here)
-        const tables = yield* sql<{ readonly name: string }>`
-          SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'threads'
-        `;
-        expect(tables).toHaveLength(0);
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "owner interrupt preempts slow/disobedient voice calls within <300ms and drops stale generation output (PM-494)",
-  () =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("proj-room-1");
-      const botA = makeBot("architect", "磐石", "codex", projectId);
-      const firstCallStarted = yield* Deferred.make<void>();
-      const releaseSlowCall = yield* Deferred.make<void>();
-      const staleFinished = yield* Deferred.make<void>();
-
-      const { layer } = makeRoomHarness({
-        bots: [botA],
-        speak: (input) =>
-          Effect.gen(function* () {
-            if (
-              input.userPrompt.includes("第一个问题") &&
-              !input.userPrompt.includes("第二个问题")
-            ) {
-              yield* Deferred.succeed(firstCallStarted, undefined);
-              // Uninterruptible slow call simulates a disobedient HTTP provider ignoring abort!
-              yield* Deferred.await(releaseSlowCall).pipe(Effect.uninterruptible);
-              yield* Deferred.succeed(staleFinished, undefined);
-              return {
-                text: "STALE_GENERATION_SHOULD_BE_DROPPED",
-                model: "codex:test",
-                durationMs: 500,
-                estimatedCostUsd: 0.01,
-              };
-            }
-            return {
-              text: "FRESH_GENERATION_REPLY",
-              model: "codex:test",
-              durationMs: 10,
-              estimatedCostUsd: 0.01,
-            };
-          }),
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const created = yield* rooms.create({
-          title: "打断测试群",
-          memberBotIds: [botA.agent.id],
-        });
-
-        yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("第一个问题"),
-        });
-        // Wait until generation 1 is genuinely mid-flight inside the uninterruptible voice call
-        yield* Deferred.await(firstCallStarted);
-
-        // Owner interrupts immediately with a new message
-        const t0 = performance.now();
-        yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("停一下，改聊第二个问题"),
-        });
-        const elapsedMs = performance.now() - t0;
-        expect(elapsedMs).toBeLessThan(300);
-
-        // Release the disobedient generation-1 call after generation-2 has started
-        yield* Deferred.succeed(releaseSlowCall, undefined);
-        yield* Deferred.await(staleFinished);
-        yield* rooms.waitForIdle(created.room.id);
-
-        const detail = yield* rooms.get({ roomId: created.room.id });
-        const botTexts = detail!.messages.filter((m) => m.kind === "bot").map((m) => m.text);
-        expect(botTexts).toContain("FRESH_GENERATION_REPLY");
-        expect(botTexts).not.toContain("STALE_GENERATION_SHOULD_BE_DROPPED");
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect("counts (no output) passes toward budget and auto-pauses when budget is reached", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("proj-room-1");
-    const botA = makeBot("architect", "磐石", "codex", projectId);
-    const { layer } = makeRoomHarness({
-      bots: [botA],
-      speak: () =>
-        Effect.succeed({
-          text: "(no output)",
-          model: "codex:test",
-          durationMs: 5,
-          estimatedCostUsd: 0.02,
-        }),
-    });
-
-    yield* Effect.gen(function* () {
-      const rooms = yield* BotRoomService;
-      const created = yield* rooms.create({
-        title: "预算保护测试",
-        memberBotIds: [botA.agent.id],
-        budgetUsd: 0.01,
-      });
-
-      yield* rooms.sendMessage({
-        roomId: created.room.id,
-        text: TrimmedNonEmptyString.make("测试预算"),
-      });
-      yield* rooms.waitForIdle(created.room.id);
-
-      const detail = yield* rooms.get({ roomId: created.room.id });
-      expect(detail!.room.spentUsd).toBeGreaterThanOrEqual(0.02);
-      expect(detail!.room.paused).toBe(true);
-      expect(detail!.room.pauseReason).toContain("Budget limit reached");
-
-      // Reverse path: resume clears paused state
-      const resumed = yield* rooms.resume(created.room.id);
-      expect(resumed.paused).toBe(false);
-    }).pipe(Effect.provide(layer));
-  }),
-);
-
-it.effect(
-  "sendMessage returns runtime.active=true immediately and surfaces a visible system notice when all Bots time out or fail",
-  () =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("proj-room-fail");
-      const botA = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
-      const botB = makeBot("penguin", "材料把关·小企鹅", "antigravity", projectId);
-      const gate = yield* Deferred.make<void>();
-      let seenTimeoutMs: number | undefined;
-
-      const { layer } = makeRoomHarness({
-        bots: [botA, botB],
-        speak: (input) =>
-          Effect.gen(function* () {
-            seenTimeoutMs = input.timeoutMs;
-            yield* Deferred.await(gate);
-            return yield* Effect.fail(
-              new TaskError({
-                message: `${input.bot.agent.name} timed out after 180s.`,
-                code: "bot_voice_timeout",
-              }),
-            );
-          }),
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const created = yield* rooms.create({
-          title: "文档交付组",
-          memberBotIds: [botA.agent.id, botB.agent.id],
-        });
-
-        const sent = yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("最新版开关年度规划 ppt 重新打磨一番"),
-        });
-
-        // Immediately active on frame 1 so UI starts polling with zero race window.
-        expect(sent.room.runtime.active).toBe(true);
-        expect(sent.room.runtime.phase).toBe("fanout");
-
-        yield* Deferred.succeed(gate, undefined);
-        yield* rooms.waitForIdle(created.room.id);
-
-        expect(seenTimeoutMs).toBe(180_000);
-
-        const detail = yield* rooms.get({ roomId: created.room.id });
-        expect(detail!.room.runtime.active).toBe(false);
-        const systemMsgs = detail!.messages.filter((m) => m.kind === "system");
-        expect(systemMsgs).toHaveLength(1);
-        expect(systemMsgs[0]?.text).toContain("项目经理·小鲸鱼");
-        expect(systemMsgs[0]?.text).toContain("材料把关·小企鹅");
-        expect(systemMsgs[0]?.text).toContain("timed out after 180s");
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "syncs live work_card progress from Queued -> In Progress -> Completed, posts completion report back into the room, and supports autonomous end-to-end relay",
-  () =>
-    Effect.gen(function* () {
-      expect(detectRoomAutonomousIntent("请你们自己完成所有步骤，不用等我点确认")).toBe("auto");
-      expect(detectRoomAutonomousIntent("下一步做完等我确认再继续")).toBe("manual");
-      expect(detectRoomAutonomousIntent("先把框架梳理一下")).toBeNull();
-
-      const projectId = ProjectId.make("proj-room-loop");
-      const lead = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
-      const writer = makeBot("panda", "材料主笔·小熊猫", "antigravity", projectId);
-      let speakCount = 0;
-
-      const { layer, assignedCalls, getObserver } = makeRoomHarness({
-        bots: [lead, writer],
-        speak: (input) => {
-          speakCount += 1;
-          if (input.bot.agent.id === lead.agent.id && speakCount === 1) {
-            return Effect.succeed({
-              text: [
-                "收到老大，我先让小熊猫执行初稿修改。",
-                "```evie_proposal",
-                JSON.stringify({
-                  kind: "write",
-                  title: "重构年度规划 PPT 第 1-3 页",
-                  task: "按图示化蓝图重构前 3 页。",
-                  targetBotSlug: "panda",
-                }),
-                "```",
-              ].join("\n"),
-              estimatedCostUsd: 0.002,
-            });
-          }
-          return Effect.succeed({ text: "(no output)", estimatedCostUsd: 0.001 });
-        },
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const created = yield* rooms.create({
-          title: "文档交付组",
-          memberBotIds: [lead.agent.id, writer.agent.id],
-          leadBotId: lead.agent.id,
-        });
-        expect(created.room.autoContinue).toBe(false);
-
-        // 1. Autonomous directive in natural language auto-dispatches write proposal & emits live work_card.
-        yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("你们自己完成所有修改，不用等我确认"),
-          mentionedBotIds: [lead.agent.id],
-        });
-        yield* rooms.waitForIdle(created.room.id);
-
-        expect(assignedCalls).toHaveLength(1);
-        expect(assignedCalls[0]?.sourceRoomId).toBe(created.room.id);
-        expect(assignedCalls[0]?.autoContinue).toBe(true);
-
-        const afterDispatch = (yield* rooms.get({ roomId: created.room.id }))!;
-        const humanMsg = afterDispatch.messages.find((m) => m.kind === "human");
-        expect(humanMsg?.mentionedBotIds).toEqual([lead.agent.id]);
-        expect(afterDispatch.room.runtime.activeWorkCount).toBe(1);
-        const queuedCard = afterDispatch.messages.find((m) => m.kind === "work_card");
-        expect(queuedCard?.workStatus).toBe("Queued");
-        expect(queuedCard?.workTitle).toBe("重构年度规划 PPT 第 1-3 页");
-
-        // 2. Observer onTaskStarted binds workThreadId and upgrades card to In Progress.
-        const observer = getObserver();
-        expect(observer).not.toBeNull();
-        const runThreadId = ThreadId.make("thread:room-work-run-1");
-        yield* observer!.onTaskStarted({
-          roomId: created.room.id,
-          task: {
-            id: TaskId.make("task-1"),
-            title: "重构年度规划 PPT 第 1-3 页",
-            status: "In Progress",
-            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
-          } as never,
-          agent: writer.agent,
-          runId: "run-1" as never,
-          runThreadId,
-          startedAt: "2026-12-27T03:00:00.000Z",
-        });
-
-        const whileRunning = (yield* rooms.get({ roomId: created.room.id }))!;
-        const runningCard = whileRunning.messages.find((m) => m.kind === "work_card");
-        expect(runningCard?.workStatus).toBe("In Progress");
-        expect(runningCard?.workThreadId).toBe(runThreadId);
-        expect(whileRunning.room.runtime.activeWorkCount).toBe(1);
-
-        // 3. Observer onTaskCompleted settles work_card, clears activeWorkCount, and posts full unflattened Markdown report right in the room.
-        const richMarkdownReport = [
-          "### 一、三页视觉打样核心变化",
-          "",
-          "- **P12 战略屋**：主屏降密 52.6%，细则进备注。",
-          "- **P18 电气架构**：改 90° 纯水平拓扑图。",
-          "",
-          "### 二、高清对比图",
-          "",
-          "![三页对比图](/tmp/annual-plan-compare.png)",
-        ].join("\n");
-        yield* observer!.onTaskCompleted({
-          roomId: created.room.id,
-          task: {
-            id: TaskId.make("task-1"),
-            title: "重构年度规划 PPT 第 1-3 页",
-            status: "Needs Review",
-            metadata: { sourceRoomId: created.room.id, roomAutoContinue: false },
-          } as never,
-          agentId: writer.agent.id,
-          agentName: writer.agent.name,
-          runId: "run-1" as never,
-          runThreadId,
-          status: "completed",
-          summary: "前 3 页已完成图示化重构，已输出至 ~/Desktop/年度规划-v2.pptx。",
-          fullOutput: richMarkdownReport,
-          completedAt: "2026-12-27T03:02:00.000Z",
-        });
-        yield* rooms.waitForIdle(created.room.id);
-
-        const afterFinish = (yield* rooms.get({ roomId: created.room.id }))!;
-        expect(afterFinish.room.runtime.activeWorkCount).toBe(0);
-        const doneCard = afterFinish.messages.find((m) => m.kind === "work_card");
-        expect(doneCard?.workStatus).toBe("Needs Review");
-        expect(doneCard?.workSummary).toContain("年度规划-v2.pptx");
-        const reportMsg = afterFinish.messages.find(
-          (m) =>
-            m.kind === "bot" &&
-            m.authorBotId === writer.agent.id &&
-            m.workTaskId === TaskId.make("task-1"),
-        );
-        expect(reportMsg).toBeDefined();
-        expect(reportMsg?.workTitle).toBe("重构年度规划 PPT 第 1-3 页");
-        expect(reportMsg?.workThreadId).toBe(runThreadId);
-        // Must preserve full Markdown headings, newlines, lists, and image syntax without flattening or truncation.
-        expect(reportMsg?.text).toContain("### 一、三页视觉打样核心变化\n\n- **P12 战略屋**");
-        expect(reportMsg?.text).toContain("![三页对比图](/tmp/annual-plan-compare.png)");
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "enforces lead-first token-saving routing, single-owner serial auto-dispatch guard, and compact stage handoff digests",
-  () =>
-    Effect.gen(function* () {
-      const digest = buildCompactStageHandoffDigest(
-        "视觉打样",
-        [
-          "# 视觉打样完成",
-          "已完成 P12/P16/P18 三页重构并自检通过。",
-          "- 交互稿：[annual-plan-3page-demo.html](/Users/demo/annual-plan-3page-demo.html)",
-          "- 原图：`assets/v9.png`",
-        ].join("\n"),
-      );
-      expect(digest).toContain('Stage "视觉打样"');
-      expect(digest).toContain("/Users/demo/annual-plan-3page-demo.html");
-      expect(digest).toContain("assets/v9.png");
-      expect(digest.length).toBeLessThanOrEqual(520);
-
-      const projectId = ProjectId.make("proj-room-serial");
-      const lead = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
-      const writer = makeBot("panda", "材料主笔·小熊猫", "antigravity", projectId);
-      const reviewer = makeBot("penguin", "材料把关·小企鹅", "antigravity", projectId);
-      const spokenBy: string[] = [];
-
-      const { layer, assignedCalls } = makeRoomHarness({
-        bots: [lead, writer, reviewer],
-        speak: (input) => {
-          spokenBy.push(input.bot.agent.id);
-          if (input.bot.agent.id === lead.agent.id && spokenBy.length === 1) {
-            return Effect.succeed({
-              text: [
-                "我先安排两步串行推进。",
-                "```evie_proposal",
-                JSON.stringify({
-                  kind: "write",
-                  title: "第一棒：写初稿",
-                  task: "先由小熊猫完成初稿。",
-                  targetBotSlug: "panda",
-                }),
-                "```",
-                "```evie_proposal",
-                JSON.stringify({
-                  kind: "write",
-                  title: "第二棒：终审门禁",
-                  task: "等初稿完成后由小企鹅终审。",
-                  targetBotSlug: "penguin",
-                }),
-                "```",
-              ].join("\n"),
-              estimatedCostUsd: 0.002,
-            });
-          }
-          return Effect.succeed({ text: "收到，待命。", estimatedCostUsd: 0.001 });
-        },
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const created = yield* rooms.create({
-          title: "单线统筹群",
-          memberBotIds: [lead.agent.id, writer.agent.id, reviewer.agent.id],
-          leadBotId: lead.agent.id,
-          leadFirst: true,
-          autoContinue: true,
-        });
-        expect(created.room.leadFirst).toBe(true);
-
-        // Unmentioned message in leadFirst room wakes ONLY Lead in Round 1
-        yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("把年度规划重做一版"),
-        });
-        yield* rooms.waitForIdle(created.room.id);
-
-        expect(spokenBy).toEqual([lead.agent.id]);
-        // Only ONE task auto-dispatched; the 2nd stayed pending due to single-owner serial guard
-        expect(assignedCalls).toHaveLength(1);
-        expect(assignedCalls[0]?.title).toBe("第一棒：写初稿");
-
-        const detail = yield* rooms.get({ roomId: created.room.id });
-        const pendingProposals = (detail?.messages ?? []).filter(
-          (m) => m.kind === "proposal" && m.proposal?.status === "pending",
-        );
-        expect(pendingProposals).toHaveLength(1);
-        expect(pendingProposals[0]?.proposal?.title).toBe("第二棒：终审门禁");
-        expect(pendingProposals[0]?.proposal?.readOnlyFallbackReason).toContain(
-          "Serial single-owner guard",
-        );
-
-        // Explicit @all still broadcasts to everyone even when leadFirst is enabled
-        spokenBy.length = 0;
-        yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("@all 大家各自同步下状态"),
-        });
-        yield* rooms.waitForIdle(created.room.id);
-        expect(new Set(spokenBy)).toEqual(
-          new Set([lead.agent.id, writer.agent.id, reviewer.agent.id]),
-        );
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "relays @mentions after background task completion (PM -> @specialist), resolves cross-bot proposal names/short aliases without duplicate chat wake, and queues busy follow-ups",
-  () =>
-    Effect.gen(function* () {
-      // Short-name alias matching (`·` / `・`) + ambiguity protection + flexible proposal targets.
-      const squad: MentionCandidate[] = [
-        {
-          id: "bot:6bcf3cd8-9060-4980-a333-372be6a6de36",
-          slug: "6bcf3cd8-9060-4980-a333-372be6a6de36",
-          name: "项目经理·小鲸鱼",
-          enabled: true,
-        },
-        {
-          id: "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
-          slug: "f5507abb-b23b-4963-9528-31fde7ad446a",
-          name: "竞品对标·小柴犬",
-          enabled: true,
-        },
-        {
-          id: "bot:61ff1daf-6be9-43ce-a143-998a160abd4f",
-          slug: "61ff1daf-6be9-43ce-a143-998a160abd4f",
-          name: "材料把关·小企鹅",
-          enabled: true,
-        },
-      ];
-      expect(
-        extractMentionedBots("@小柴犬 请核实 8 项竞品疑点，＠小企鹅 待命", squad).map((b) => b.id),
-      ).toEqual([
-        "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
-        "bot:61ff1daf-6be9-43ce-a143-998a160abd4f",
-      ]);
-      expect(resolveProposalTargetCandidate("竞品对标·小柴犬", squad)?.id).toBe(
-        "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
-      );
-      expect(resolveProposalTargetCandidate("@小柴犬", squad)?.id).toBe(
-        "bot:f5507abb-b23b-4963-9528-31fde7ad446a",
-      );
-      expect(
-        resolveProposalTargetCandidate("bot:f5507abb-b23b-4963-9528-31fde7ad446a", squad)?.id,
-      ).toBe("bot:f5507abb-b23b-4963-9528-31fde7ad446a");
-
-      // Ambiguous duplicate suffix is ignored instead of waking the wrong bot.
-      const ambiguous: MentionCandidate[] = [
-        { id: "a", slug: "a", name: "前端·小猫", enabled: true },
-        { id: "b", slug: "b", name: "后端·小猫", enabled: true },
-      ];
-      expect(extractMentionedBots("@小猫 来看看", ambiguous)).toEqual([]);
-      expect(resolveProposalTargetCandidate("小猫", ambiguous)).toBeNull();
-
-      const projectId = ProjectId.make("proj-room-relay-followup");
-      const pm = makeBot("bot:whale-uuid", "项目经理·小鲸鱼", "antigravity", projectId);
-      const reviewer = makeBot("bot:penguin-uuid", "材料把关·小企鹅", "antigravity", projectId);
-      const shiba = makeBot("bot:shiba-uuid", "竞品对标·小柴犬", "antigravity", projectId);
-
-      const spokenCalls: Array<{
-        readonly botId: string;
-        readonly reasoningMode: BotVoiceSpeakInput["reasoningMode"];
-      }> = [];
-      let followUpMode: "mention-only" | "direct-proposal" = "mention-only";
-
-      const { layer, assignedCalls, getObserver } = makeRoomHarness({
-        bots: [pm, reviewer, shiba],
-        speak: (input) => {
-          spokenCalls.push({ botId: input.bot.agent.id, reasoningMode: input.reasoningMode });
-          if (input.bot.agent.id === pm.agent.id) {
-            if (followUpMode === "mention-only") {
+        const spokenBots: string[] = [];
+        const harness = makeRoomHarness({
+          bots: [whale, panda, penguin],
+          speak: (input) => {
+            spokenBots.push(input.bot.agent.id);
+            if (input.bot.agent.id === whale.agent.id) {
               return Effect.succeed({
-                text: "收到终审 FAIL。@竞品对标·小柴犬 请立即发起只读双证核查。",
-                model: "antigravity:gemini-4-neon",
-                durationMs: 15,
-                estimatedCostUsd: 0.002,
+                text: '好，我让小熊猫马上开始改 PPT。\n```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"返修 31 页 PPT","brief":"按终审报告清零 P0"}]\n```',
+                model: "antigravity:neon",
+                durationMs: 12,
+                estimatedCostUsd: 0.001,
+              });
+            }
+            // Even if a rogue non-lead tries to emit evie_dispatch in @all, it must be rejected!
+            return Effect.succeed({
+              text: '我也来给自己派一单。\n```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"重复改 PPT","brief":"重复任务"}]\n```',
+              model: "antigravity:neon",
+              durationMs: 12,
+              estimatedCostUsd: 0.001,
+            });
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "文档交付组",
+            memberBotIds: [whale.agent.id, panda.agent.id, penguin.agent.id],
+            leadBotId: whale.agent.id,
+          });
+          // New rooms default to autoContinue: true (no approval card clutter).
+          expect(created.room.autoContinue).toBe(true);
+
+          // 1. Plain unmentioned message wakes ONLY Lead (zero blind parallel fan-out).
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("把 PPT 改完"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          expect(spokenBots).toEqual([whale.agent.id]);
+          expect(harness.assignedCalls).toHaveLength(1);
+          expect(harness.assignedCalls[0]?.agentId).toBe(panda.agent.id);
+
+          // 2. Even under @all where Writer speaks too, Writer's rogue dispatch is strictly rejected.
+          spokenBots.length = 0;
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("@all 同步一下意见"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          // Lead ran first sequentially, then Panda & Penguin, and ONLY Lead could dispatch.
+          expect(spokenBots).toEqual([whale.agent.id, panda.agent.id, penguin.agent.id]);
+          const detail = yield* rooms.get({ roomId: created.room.id });
+          const titles = (detail?.works ?? []).map((w) => w.title);
+          expect(titles).not.toContain("重复改 PPT");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "Gentle Star self_only: direct @member can self-dispatch, while cross-bot dispatch from member is rejected and bot body @mention never echoes",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+        const penguin = makeBot("bot:penguin", "材料把关·小企鹅", "antigravity", projectId);
+
+        const spokenBots: string[] = [];
+        const harness = makeRoomHarness({
+          bots: [whale, panda, penguin],
+          speak: (input) => {
+            spokenBots.push(input.bot.agent.id);
+            return Effect.succeed({
+              text: '收到，我马上修 P14，@材料把关·小企鹅 稍后留意。\n```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"重绘 P14 图表","brief":"修正比例尺"},{"to":"小企鹅","kind":"research","title":"非法跨派","brief":"不应被接受"}]\n```',
+              model: "antigravity:neon",
+              durationMs: 10,
+              estimatedCostUsd: 0.001,
+            });
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "文档交付组",
+            memberBotIds: [whale.agent.id, panda.agent.id, penguin.agent.id],
+            leadBotId: whale.agent.id,
+          });
+
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("@小熊猫 帮我把 P14 图表改一下"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          // Zero-echo: only Panda spoke (body @小企鹅 NEVER woke Penguin).
+          expect(spokenBots).toEqual([panda.agent.id]);
+          // Gentle Star: self-dispatch succeeded, cross-bot dispatch to Penguin was rejected!
+          expect(harness.assignedCalls).toHaveLength(1);
+          expect(harness.assignedCalls[0]?.agentId).toBe(panda.agent.id);
+          expect(harness.assignedCalls[0]?.title).toBe("重绘 P14 图表");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "global per-Bot FIFO queue: two dispatches to the same Bot queue the second without a gate card and auto-drain on completion",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+
+        let leadTurn = 0;
+        const harness = makeRoomHarness({
+          bots: [whale, panda],
+          speak: () => {
+            leadTurn += 1;
+            if (leadTurn === 1) {
+              return Effect.succeed({
+                text: '安排小熊猫先做第一项，紧接着做第二项。\n```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"第一阶段改稿","brief":"改 P1-P15"},{"to":"小熊猫","kind":"write","title":"第二阶段改稿","brief":"改 P16-P31"}]\n```',
+                model: "antigravity:neon",
+                durationMs: 10,
+                estimatedCostUsd: 0.001,
               });
             }
             return Effect.succeed({
-              text: [
-                "@小柴犬 立刻核查 8 项竞品疑点，我已直接建单派给你。",
-                "```evie_proposal",
-                JSON.stringify({
-                  kind: "research",
-                  title: "双证核查 8 项竞品疑点",
-                  task: "对照终审报告核实 8 项竞品疑点。",
-                  targetBotSlug: "竞品对标·小柴犬",
-                }),
-                "```",
-              ].join("\n"),
-              model: "antigravity:gemini-4-neon",
-              durationMs: 15,
-              estimatedCostUsd: 0.002,
-            });
-          }
-          if (input.bot.agent.id === shiba.agent.id) {
-            return Effect.succeed({
-              text: [
-                "收到，我立刻启动 8 项竞品双证核查！",
-                "```evie_proposal",
-                JSON.stringify({
-                  kind: "research",
-                  title: "小柴犬执行 8 项竞品双证核查",
-                  task: "结合 4K 实拍与手册逐条核实。",
-                }),
-                "```",
-              ].join("\n"),
-              model: "antigravity:gemini-4-neon",
-              durationMs: 15,
-              estimatedCostUsd: 0.002,
-            });
-          }
-          return Effect.succeed({
-            text: "(no output)",
-            model: "antigravity:gemini-4-neon",
-            durationMs: 5,
-            estimatedCostUsd: 0.001,
-          });
-        },
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const created = yield* rooms.create({
-          title: "文档交付组",
-          memberBotIds: [pm.agent.id, reviewer.agent.id, shiba.agent.id],
-          leadBotId: pm.agent.id,
-          autoContinue: true,
-        });
-        // Fast chat defaults to true (neon low in room chat)
-        expect(created.room.fastChat).toBe(true);
-
-        const observer = getObserver();
-        expect(observer).not.toBeNull();
-
-        // Scenario 1 (exact seq 45 -> 46 bug): Penguin finishes -> PM wakes and only @mentions Shiba -> Shiba MUST wake in relay and dispatch its work!
-        yield* observer!.onTaskCompleted({
-          roomId: created.room.id,
-          task: {
-            id: TaskId.make("task-penguin-review"),
-            title: "独立终审 31 页 PPTX",
-            status: "To Verify",
-            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
-          } as never,
-          agentId: reviewer.agent.id,
-          agentName: reviewer.agent.name,
-          runId: "run-penguin-1" as never,
-          runThreadId: ThreadId.make("thread:penguin-1"),
-          status: "completed",
-          summary: "终审 FAIL，8 项竞品疑点待核查",
-          fullOutput: "# 终审结论：FAIL\n所有竞品疑点待核实。",
-          completedAt: "2026-12-27T15:20:44.000Z",
-        });
-        yield* rooms.waitForIdle(created.room.id);
-
-        expect(spokenCalls.map((c) => c.botId)).toEqual([pm.agent.id, shiba.agent.id]);
-        expect(spokenCalls.every((c) => c.reasoningMode === "low")).toBe(true);
-        expect(assignedCalls).toHaveLength(1);
-        expect(assignedCalls[0]?.agentId).toBe(shiba.agent.id);
-        expect(assignedCalls[0]?.title).toBe("小柴犬执行 8 项竞品双证核查");
-
-        // Complete Shiba's task so activeWorkCount drops to 0, switch fastChat off, and verify Scenario 2:
-        // PM delegates directly via evie_proposal targetBotSlug="竞品对标·小柴犬" while also writing "@小柴犬".
-        const updated = yield* rooms.update({ roomId: created.room.id, fastChat: false });
-        expect(updated.fastChat).toBe(false);
-        spokenCalls.length = 0;
-        assignedCalls.length = 0;
-        followUpMode = "direct-proposal";
-
-        yield* observer!.onTaskCompleted({
-          roomId: created.room.id,
-          task: {
-            id: TaskId.make("task-1"),
-            title: "小柴犬执行 8 项竞品双证核查",
-            status: "To Verify",
-            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
-          } as never,
-          agentId: shiba.agent.id,
-          agentName: shiba.agent.name,
-          runId: "run-shiba-1" as never,
-          runThreadId: ThreadId.make("thread:shiba-1"),
-          status: "completed",
-          summary: "第一批核查完毕",
-          fullOutput: "第一批核查完毕。",
-          completedAt: "2026-12-27T15:25:00.000Z",
-        });
-        yield* rooms.waitForIdle(created.room.id);
-
-        // PM resolved targetBotSlug="竞品对标·小柴犬" -> dispatched straight to Shiba, and did NOT trigger a duplicate voice turn for Shiba!
-        expect(spokenCalls).toEqual([{ botId: pm.agent.id, reasoningMode: "preserve" }]);
-        expect(assignedCalls).toHaveLength(1);
-        expect(assignedCalls[0]?.agentId).toBe(shiba.agent.id);
-        expect(assignedCalls[0]?.title).toBe("双证核查 8 项竞品疑点");
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "BotRoomService.recover surfaces a visible system notice when server restart interrupted an in-flight room turn",
-  () =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("proj-room-recover");
-      const pm = makeBot("whale", "项目经理·小鲸鱼", "antigravity", projectId);
-      const { layer } = makeRoomHarness({
-        bots: [pm],
-        speak: () =>
-          Effect.succeed({
-            text: "收到。",
-            model: "antigravity:gemini-4-neon",
-            durationMs: 10,
-            estimatedCostUsd: 0.001,
-          }),
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const sql = yield* SqlClient.SqlClient;
-
-        const created = yield* rooms.create({
-          title: "重启恢复测试群",
-          memberBotIds: [pm.agent.id],
-          leadBotId: pm.agent.id,
-        });
-
-        // Simulate an active turn left in-flight across a server restart
-        yield* sql`
-          UPDATE bot_rooms
-          SET in_flight_since = ${"2026-12-27T15:40:08.072Z"}
-          WHERE id = ${created.room.id}
-        `;
-
-        yield* rooms.recover;
-
-        const detail = yield* rooms.get({ roomId: created.room.id });
-        const sysMsgs = (detail?.messages ?? []).filter((m) => m.kind === "system");
-        expect(sysMsgs).toHaveLength(1);
-        expect(sysMsgs[0]?.text).toContain("Server restarted");
-
-        // Second recover is idempotent (in_flight_since was cleared)
-        yield* rooms.recover;
-        const afterSecond = yield* rooms.get({ roomId: created.room.id });
-        expect((afterSecond?.messages ?? []).filter((m) => m.kind === "system")).toHaveLength(1);
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
-it.effect(
-  "queues task-completion follow-up when another room turn is still in-flight instead of dropping the baton",
-  () =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("proj-room-busy-queue");
-      const pm = makeBot("bot:whale-q", "项目经理·小鲸鱼", "antigravity", projectId);
-      const reviewer = makeBot("bot:penguin-q", "材料把关·小企鹅", "antigravity", projectId);
-      const firstStarted = yield* Deferred.make<void>();
-      const releaseFirst = yield* Deferred.make<void>();
-      const seenPrompts: string[] = [];
-
-      const { layer, getObserver } = makeRoomHarness({
-        bots: [pm, reviewer],
-        speak: (input) =>
-          Effect.gen(function* () {
-            seenPrompts.push(input.systemPrompt);
-            if (seenPrompts.length === 1) {
-              yield* Deferred.succeed(firstStarted, undefined);
-              yield* Deferred.await(releaseFirst);
-              return {
-                text: "好的，我先盯着进度。",
-                model: "antigravity:gemini-4-neon",
-                durationMs: 10,
-                estimatedCostUsd: 0.001,
-              };
-            }
-            return {
-              text: "收到终审结果，马上推进下一棒。",
-              model: "antigravity:gemini-4-neon",
+              text: "两阶段全部改好了。",
+              model: "antigravity:neon",
               durationMs: 10,
               estimatedCostUsd: 0.001,
-            };
-          }),
-      });
-
-      yield* Effect.gen(function* () {
-        const rooms = yield* BotRoomService;
-        const created = yield* rooms.create({
-          title: "并发交棒排队测试",
-          memberBotIds: [pm.agent.id, reviewer.agent.id],
-          leadBotId: pm.agent.id,
-          autoContinue: true,
+            });
+          },
         });
 
-        yield* rooms.sendMessage({
-          roomId: created.room.id,
-          text: TrimmedNonEmptyString.make("先帮我盯着"),
-          mentionedBotIds: [pm.agent.id],
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "排队测试群",
+            memberBotIds: [whale.agent.id, panda.agent.id],
+            leadBotId: whale.agent.id,
+          });
+
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("分两段改完"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          // First task running, second queued (NEVER awaiting_approval / gate card!).
+          expect(harness.assignedCalls).toHaveLength(1);
+          expect(harness.assignedCalls[0]?.title).toBe("第一阶段改稿");
+
+          const mid = yield* rooms.get({ roomId: created.room.id });
+          const works = mid?.works ?? [];
+          const w1 = works.find((w) => w.title === "第一阶段改稿")!;
+          const w2 = works.find((w) => w.title === "第二阶段改稿")!;
+          expect(w1.status).toBe("running");
+          expect(w2.status).toBe("queued");
+          expect(w2.gateReason).toBeNull();
+
+          // Complete task 1 -> automatically drains task 2 without waking Lead prematurely!
+          const observer = harness.getObserver()!;
+          yield* observer.onTaskCompleted({
+            roomId: created.room.id,
+            task: {
+              id: w1.taskId!,
+              title: w1.title,
+              status: "To Verify",
+              metadata: { roomAutoContinue: true },
+            } as never,
+            agentId: panda.agent.id,
+            agentName: panda.agent.name,
+            runThreadId: ThreadId.make("thread:run-1"),
+            status: "completed",
+            summary: "第一段改完",
+            fullOutput: "第一段 P1-P15 已完成。",
+            completedAt: "2026-12-28T01:00:00.000Z",
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          expect(leadTurn).toBe(1);
+          expect(harness.assignedCalls).toHaveLength(2);
+          expect(harness.assignedCalls[1]?.title).toBe("第二阶段改稿");
+
+          const afterFirst = yield* rooms.get({ roomId: created.room.id });
+          const w2Running = (afterFirst?.works ?? []).find((w) => w.id === w2.id)!;
+          expect(w2Running.status).toBe("running");
+
+          // Complete task 2 -> batch settles -> Lead wakes ONCE!
+          yield* observer.onTaskCompleted({
+            roomId: created.room.id,
+            task: {
+              id: w2Running.taskId!,
+              title: w2Running.title,
+              status: "To Verify",
+              metadata: { roomAutoContinue: true },
+            } as never,
+            agentId: panda.agent.id,
+            agentName: panda.agent.name,
+            runThreadId: ThreadId.make("thread:run-2"),
+            status: "completed",
+            summary: "第二段改完",
+            fullOutput: "第二段 P16-P31 已完成。",
+            completedAt: "2026-12-28T01:05:00.000Z",
+          });
+          yield* rooms.waitForIdle(created.room.id);
+          expect(leadTurn).toBe(2);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "parallel multi-Bot fan-out + atomic CAS fan-in barrier wakes Lead strictly once when all workers finish",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+        const shiba = makeBot("bot:shiba", "竞品对标·小柴犬", "antigravity", projectId);
+
+        let leadCalls = 0;
+        let lastLeadWakeNote = "";
+        const harness = makeRoomHarness({
+          bots: [whale, panda, shiba],
+          speak: (input) => {
+            leadCalls += 1;
+            lastLeadWakeNote = input.systemPrompt;
+            if (leadCalls === 1) {
+              return Effect.succeed({
+                text: '让小柴犬查数据和让小熊猫整理框架同时开工。\n```evie_dispatch\n[{"to":"小柴犬","kind":"research","title":"核查竞品数据","brief":"核实8项指标"},{"to":"小熊猫","kind":"write","title":"整理大纲结构","brief":"重排31页目录"}]\n```',
+                model: "antigravity:neon",
+                durationMs: 10,
+                estimatedCostUsd: 0.001,
+              });
+            }
+            return Effect.succeed({
+              text: "两位都交卷了，结果已经齐备。",
+              model: "antigravity:neon",
+              durationMs: 10,
+              estimatedCostUsd: 0.001,
+            });
+          },
         });
-        yield* Deferred.await(firstStarted);
 
-        // Task completes WHILE PM's previous room turn is still in-flight!
-        const observer = getObserver();
-        expect(observer).not.toBeNull();
-        yield* observer!.onTaskCompleted({
-          roomId: created.room.id,
-          task: {
-            id: TaskId.make("task-busy-1"),
-            title: "终审门禁",
-            status: "To Verify",
-            metadata: { sourceRoomId: created.room.id, roomAutoContinue: true },
-          } as never,
-          agentId: reviewer.agent.id,
-          agentName: reviewer.agent.name,
-          runId: "run-busy-1" as never,
-          runThreadId: ThreadId.make("thread:busy-1"),
-          status: "completed",
-          summary: "终审完成",
-          fullOutput: "终审已完成，请经理收口。",
-          completedAt: "2026-12-27T16:00:00.000Z",
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "并行汇聚群",
+            memberBotIds: [whale.agent.id, panda.agent.id, shiba.agent.id],
+            leadBotId: whale.agent.id,
+          });
+
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("并行推进调研和大纲"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          // Both distinct Bots started immediately in parallel!
+          expect(harness.assignedCalls).toHaveLength(2);
+          const detail = yield* rooms.get({ roomId: created.room.id });
+          const works = detail?.works ?? [];
+          expect(works.filter((w) => w.status === "running")).toHaveLength(2);
+          const wShiba = works.find((w) => w.targetBotId === shiba.agent.id)!;
+          const wPanda = works.find((w) => w.targetBotId === panda.agent.id)!;
+
+          const observer = harness.getObserver()!;
+          // First finishes -> Lead must NOT wake yet.
+          yield* observer.onTaskCompleted({
+            roomId: created.room.id,
+            task: { id: wShiba.taskId!, title: wShiba.title, status: "Done" } as never,
+            agentId: shiba.agent.id,
+            agentName: shiba.agent.name,
+            runThreadId: ThreadId.make("thread:shiba"),
+            status: "completed",
+            summary: "8项数据核实完成",
+            fullOutput: "8项双证结论如下...",
+            completedAt: "2026-12-28T01:10:00.000Z",
+          });
+          yield* rooms.waitForIdle(created.room.id);
+          expect(leadCalls).toBe(1);
+
+          // Second finishes -> barrier settles -> Lead wakes strictly ONCE with both results.
+          yield* observer.onTaskCompleted({
+            roomId: created.room.id,
+            task: { id: wPanda.taskId!, title: wPanda.title, status: "Done" } as never,
+            agentId: panda.agent.id,
+            agentName: panda.agent.name,
+            runThreadId: ThreadId.make("thread:panda"),
+            status: "completed",
+            summary: "31页大纲已重排",
+            fullOutput: "新目录结构如下...",
+            completedAt: "2026-12-28T01:11:00.000Z",
+          });
+          yield* rooms.waitForIdle(created.room.id);
+          expect(leadCalls).toBe(2);
+          expect(lastLeadWakeNote).toContain("8项数据核实完成");
+          expect(lastLeadWakeNote).toContain("31页大纲已重排");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "manual approval mode sets typed gateReason, double-approve is idempotent, and assign failure surfaces as failed (never approval) with reversible retry",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+
+        let shouldFailAssign = false;
+        const harness = makeRoomHarness({
+          bots: [whale, panda],
+          onAssign: () =>
+            shouldFailAssign
+              ? Effect.fail(new TaskError({ message: "workspace locked" }))
+              : Effect.void,
+          speak: () =>
+            Effect.succeed({
+              text: '等您确认后让小熊猫改稿。\n```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"手动确认任务","brief":"修改文件"}]\n```',
+              model: "antigravity:neon",
+              durationMs: 10,
+              estimatedCostUsd: 0.001,
+            }),
         });
 
-        // Release the first turn; waitForIdle must drain the queued follow-up too!
-        yield* Deferred.succeed(releaseFirst, undefined);
-        yield* rooms.waitForIdle(created.room.id);
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "手动确认群",
+            memberBotIds: [whale.agent.id, panda.agent.id],
+            leadBotId: whale.agent.id,
+            autoContinue: false,
+          });
 
-        const detail = yield* rooms.get({ roomId: created.room.id });
-        const pmReplies = (detail?.messages ?? [])
-          .filter((m) => m.kind === "bot" && m.authorBotId === pm.agent.id)
-          .map((m) => m.text);
-        expect(pmReplies).toEqual(["好的，我先盯着进度。", "收到终审结果，马上推进下一棒。"]);
-      }).pipe(Effect.provide(layer));
-    }),
-);
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("准备改稿"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          const detail = yield* rooms.get({ roomId: created.room.id });
+          const work = detail?.works?.[0]!;
+          expect(work.status).toBe("awaiting_approval");
+          expect(work.gateReason).toBe("policy_write_requires_approval");
+
+          // Double-click approve -> strictly 1 task assigned (idempotent!).
+          const [a1, a2] = yield* Effect.all(
+            [
+              rooms.actOnWork({ roomId: created.room.id, workId: work.id, action: "approve" }),
+              rooms.actOnWork({ roomId: created.room.id, workId: work.id, action: "approve" }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(a1.status).toBe("running");
+          expect(a2.status).toBe("running");
+          expect(harness.assignedCalls).toHaveLength(1);
+
+          // Cancel -> stopped, then reversible retry!
+          const stopped = yield* rooms.actOnWork({
+            roomId: created.room.id,
+            workId: work.id,
+            action: "cancel",
+          });
+          expect(stopped.status).toBe("stopped");
+
+          // Simulate assign failure on retry -> status is `failed` with gateReason null (NEVER awaiting_approval!).
+          shouldFailAssign = true;
+          const failed = yield* rooms.actOnWork({
+            roomId: created.room.id,
+            workId: work.id,
+            action: "retry",
+          });
+          expect(failed.status).toBe("failed");
+          expect(failed.gateReason).toBeNull();
+          expect(failed.errorText).toContain("workspace locked");
+
+          // Retry again when healthy -> recovers to running.
+          shouldFailAssign = false;
+          const recovered = yield* rooms.actOnWork({
+            roomId: created.room.id,
+            workId: work.id,
+            action: "retry",
+          });
+          expect(recovered.status).toBe("running");
+          expect(harness.assignedCalls).toHaveLength(2);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "malformed evie_dispatch triggers 1 low-reasoning repair retry and posts visible notice if repair still fails",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+
+        let callCount = 0;
+        let repairSucceeds = true;
+        const reasoningModes: Array<string | undefined> = [];
+        const harness = makeRoomHarness({
+          bots: [whale, panda],
+          speak: (input) => {
+            callCount += 1;
+            reasoningModes.push(input.reasoningMode);
+            if (callCount === 1 || callCount === 3) {
+              return Effect.succeed({
+                text: '马上派给小熊猫。\n```evie_dispatch\n[{"to":"小熊猫","title":bad_json}]\n```',
+                model: "antigravity:neon",
+                durationMs: 10,
+                estimatedCostUsd: 0.001,
+              });
+            }
+            if (repairSucceeds) {
+              return Effect.succeed({
+                text: '```evie_dispatch\n[{"to":"小熊猫","kind":"write","title":"修复后的任务","brief":"正常执行"}]\n```',
+                model: "antigravity:neon",
+                durationMs: 8,
+                estimatedCostUsd: 0.001,
+              });
+            }
+            return Effect.succeed({
+              text: "```evie_dispatch\nstill broken\n```",
+              model: "antigravity:neon",
+              durationMs: 8,
+              estimatedCostUsd: 0.001,
+            });
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "修复测试群",
+            memberBotIds: [whale.agent.id, panda.agent.id],
+            leadBotId: whale.agent.id,
+          });
+
+          // Round 1: malformed -> repaired in 1 low-reasoning retry -> dispatched!
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("派个活"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+          expect(callCount).toBe(2);
+          expect(reasoningModes).toEqual(["low", "low"]);
+          expect(harness.assignedCalls).toHaveLength(1);
+          expect(harness.assignedCalls[0]?.title).toBe("修复后的任务");
+
+          // Round 2: malformed -> repair also fails -> visible system notice (never silently swallowed).
+          repairSucceeds = false;
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("再派一个"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+          const detail = yield* rooms.get({ roomId: created.room.id });
+          const sysNotices = (detail?.messages ?? []).filter((m) => m.kind === "system");
+          expect(sysNotices.some((m) => m.text.includes("格式出了岔子"))).toBe(true);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "enforces per-lineage rework attempt cap (3 rounds) with reversible continue_lineage action",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+
+        const harness = makeRoomHarness({
+          bots: [whale, panda],
+          speak: () =>
+            Effect.succeed({
+              text: "ok",
+              model: "antigravity:neon",
+              durationMs: 5,
+              estimatedCostUsd: 0.001,
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "返修限次群",
+            memberBotIds: [whale.agent.id, panda.agent.id],
+            leadBotId: whale.agent.id,
+          });
+
+          const w1 = yield* rooms.dispatch({
+            roomId: created.room.id,
+            targetBotId: panda.agent.id,
+            title: TrimmedNonEmptyString.make("返修第1轮"),
+            brief: TrimmedNonEmptyString.make("修初版"),
+            bypassApproval: false,
+          });
+          expect(w1.attempt).toBe(1);
+          expect(w1.status).toBe("running");
+          yield* rooms.actOnWork({ roomId: created.room.id, workId: w1.id, action: "cancel" });
+
+          const w2 = yield* rooms.dispatch({
+            roomId: created.room.id,
+            targetBotId: panda.agent.id,
+            title: TrimmedNonEmptyString.make("返修第2轮"),
+            brief: TrimmedNonEmptyString.make("再修"),
+            followUpOf: w1.id,
+            bypassApproval: false,
+          });
+          expect(w2.attempt).toBe(2);
+          yield* rooms.actOnWork({ roomId: created.room.id, workId: w2.id, action: "cancel" });
+
+          const w3 = yield* rooms.dispatch({
+            roomId: created.room.id,
+            targetBotId: panda.agent.id,
+            title: TrimmedNonEmptyString.make("返修第3轮"),
+            brief: TrimmedNonEmptyString.make("三修"),
+            followUpOf: w2.id,
+            bypassApproval: false,
+          });
+          expect(w3.attempt).toBe(3);
+          yield* rooms.actOnWork({ roomId: created.room.id, workId: w3.id, action: "cancel" });
+
+          // Attempt 4 pauses with typed gateReason = "lineage_attempt_limit".
+          const w4 = yield* rooms.dispatch({
+            roomId: created.room.id,
+            targetBotId: panda.agent.id,
+            title: TrimmedNonEmptyString.make("返修第4轮"),
+            brief: TrimmedNonEmptyString.make("四修"),
+            followUpOf: w3.id,
+            bypassApproval: false,
+          });
+          expect(w4.attempt).toBe(4);
+          expect(w4.status).toBe("awaiting_approval");
+          expect(w4.gateReason).toBe("lineage_attempt_limit");
+
+          // Reversible continue_lineage resets attempt budget and starts running immediately.
+          const resumed = yield* rooms.actOnWork({
+            roomId: created.room.id,
+            workId: w4.id,
+            action: "continue_lineage",
+          });
+          expect(resumed.status).toBe("running");
+          expect(resumed.attempt).toBe(1);
+          expect(resumed.gateReason).toBeNull();
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "ledger-driven recover reconciles finished mid-batch tasks, drains queued work, and settles open batch strictly once",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const panda = makeBot("bot:panda", "材料主笔·小熊猫", "antigravity", projectId);
+
+        let leadWakes = 0;
+        const harness = makeRoomHarness({
+          bots: [whale, panda],
+          speak: () => {
+            leadWakes += 1;
+            return Effect.succeed({
+              text: "重启后已确认小熊猫交卷。",
+              model: "antigravity:neon",
+              durationMs: 10,
+              estimatedCostUsd: 0.001,
+            });
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const sql = yield* SqlClient.SqlClient;
+          const repo = yield* TaskRepository;
+          const created = yield* rooms.create({
+            title: "重启恢复群",
+            memberBotIds: [whale.agent.id, panda.agent.id],
+            leadBotId: whale.agent.id,
+          });
+
+          const taskId = TaskId.make("task-finished-during-restart");
+          yield* repo.upsert({
+            id: taskId,
+            projectId,
+            title: "重启期间完成的任务",
+            description: "desc",
+            status: "Done",
+            output: "交付已完成，所有校验通过。",
+            priority: null,
+            createdBy: "user",
+            assigneeAgentRunId: null,
+            sourceThreadId: null,
+            sourceRunId: null,
+            metadata: { sourceRoomId: created.room.id },
+            tags: [],
+            notBefore: null,
+            createdAt: "2026-12-28T01:00:00.000Z",
+            updatedAt: "2026-12-28T01:02:00.000Z",
+            audience: "agent",
+            kind: "task",
+          });
+
+          const batchId = "rbatch-restart-1";
+          yield* sql`
+            INSERT INTO bot_room_batches (id, room_id, lead_bot_id, source_message_id, status, created_at, settled_at)
+            VALUES (${batchId}, ${created.room.id}, ${whale.agent.id}, 'rmsg-1', 'open', '2026-12-28T01:00:00.000Z', NULL)
+          `;
+          yield* sql`
+            INSERT INTO bot_room_works (
+              id, room_id, batch_id, dispatch_key, target_bot_id, target_bot_name,
+              requested_by_bot_id, requested_by_name, kind, title, brief, status, gate_reason,
+              task_id, thread_id, summary, output, error_text, follow_up_of, attempt,
+              started_at, completed_at, created_at, updated_at
+            ) VALUES (
+              'rwork-restart-1', ${created.room.id}, ${batchId}, 'd-restart-1',
+              ${panda.agent.id}, ${panda.agent.name}, ${whale.agent.id}, ${whale.agent.name},
+              'write', '重启期间完成的任务', 'brief', 'running', NULL,
+              ${taskId}, NULL, NULL, NULL, NULL, NULL, 1,
+              '2026-12-28T01:00:00.000Z', NULL, '2026-12-28T01:00:00.000Z', '2026-12-28T01:00:00.000Z'
+            )
+          `;
+
+          // Recover twice concurrently/back-to-back -> batch settles strictly ONCE.
+          yield* rooms.recover;
+          yield* rooms.waitForIdle(created.room.id);
+          yield* rooms.recover;
+          yield* rooms.waitForIdle(created.room.id);
+
+          expect(leadWakes).toBe(1);
+          const detail = yield* rooms.get({ roomId: created.room.id });
+          const work = (detail?.works ?? []).find((w) => w.id === "rwork-restart-1")!;
+          expect(work.status).toBe("done");
+          expect(work.summary).toContain("交付已完成");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "retries transient voice timeout once and supports fastChat low/preserve reasoning toggle + owner preemption",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const whale = makeBot("bot:whale", "项目经理·小鲸鱼", "antigravity", projectId);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+
+        let attempt = 0;
+        const modes: Array<string | undefined> = [];
+        const harness = makeRoomHarness({
+          bots: [whale],
+          speak: (input) => {
+            attempt += 1;
+            modes.push(input.reasoningMode);
+            if (attempt === 1) {
+              return Effect.fail(
+                new TaskError({ message: "timed out after 180s.", code: "bot_voice_timeout" }),
+              );
+            }
+            if (attempt === 2) {
+              return Effect.succeed({
+                text: "重试成功！",
+                model: "antigravity:neon",
+                durationMs: 10,
+                estimatedCostUsd: 0.001,
+              });
+            }
+            if (attempt === 3) {
+              return Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as({
+                  text: "should be preempted",
+                  model: "antigravity:neon",
+                  durationMs: 50,
+                  estimatedCostUsd: 0.001,
+                }),
+              );
+            }
+            return Effect.succeed({
+              text: "收到新指令。",
+              model: "antigravity:neon",
+              durationMs: 10,
+              estimatedCostUsd: 0.001,
+            });
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const created = yield* rooms.create({
+            title: "重试与打断群",
+            memberBotIds: [whale.agent.id],
+            leadBotId: whale.agent.id,
+          });
+
+          // Transient timeout recovers automatically on retry (both in low reasoning mode).
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("你好"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+          expect(attempt).toBe(2);
+          expect(modes).toEqual(["low", "low"]);
+
+          // Turn fastChat OFF -> uses preserve mode, and owner message preempts in-flight turn.
+          yield* rooms.update({ roomId: created.room.id, fastChat: false });
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("慢速深思"),
+          });
+          yield* Deferred.await(started);
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("先停，换个方向"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          expect(modes[2]).toBe("preserve");
+          expect(modes[3]).toBe("preserve");
+          const detail = yield* rooms.get({ roomId: created.room.id });
+          expect(detail?.messages.some((m) => m.text === "should be preempted")).toBe(false);
+          expect(detail?.messages.some((m) => m.text === "收到新指令。")).toBe(true);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+});

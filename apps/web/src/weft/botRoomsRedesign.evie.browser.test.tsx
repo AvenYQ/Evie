@@ -153,6 +153,12 @@ function makeMockRpc(overrides: Partial<BotRoomsRpcClient>): BotRoomsRpcClient {
       text: "Pinned",
       createdAt: "2026-12-26T06:01:00.000Z",
     })),
+    dispatch: vi.fn(async () => {
+      throw new Error("unexpected");
+    }),
+    actOnWork: vi.fn(async () => {
+      throw new Error("unexpected");
+    }),
     dispatchProposal: vi.fn(async () => {
       throw new Error("unexpected");
     }),
@@ -851,5 +857,172 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       fastChat: true,
     });
     await expect.element(fastChatToggle).toBeChecked();
+  });
+
+  it("renders single-line RoomWorkRow with slide-over WorkDrawer, clean composer without jargon pills, and collapses long Bot replies", async () => {
+    resetBotRoomsStoreForTests();
+    const room = makeRoomSummary({ autoContinue: true, fastChat: true });
+    const workId = TrimmedNonEmptyString.make("rwork-ui-1");
+    const gatedWorkId = TrimmedNonEmptyString.make("rwork-ui-2");
+    const actSpy = vi.fn(async () => detail.works![1]!);
+    const updateSpy = vi.fn(async () => ({ ...room, autoContinue: false }));
+    const longBotReply = Array.from(
+      { length: 14 },
+      (_, idx) => `第 ${idx + 1} 条补充说明：这是一段较长的汇报内容，用于验证超长发言自动折叠。`,
+    ).join("\n");
+
+    const detail: BotRoomDetail = {
+      room,
+      decisions: [],
+      works: [
+        {
+          id: workId,
+          roomId: room.id,
+          batchId: TrimmedNonEmptyString.make("rbatch-1"),
+          targetBotId: BOT_PANDA.agent.id,
+          targetBotName: TrimmedNonEmptyString.make(BOT_PANDA.agent.name),
+          requestedByBotId: BOT_WHALE.agent.id,
+          requestedByName: BOT_WHALE.agent.name,
+          kind: "write",
+          title: TrimmedNonEmptyString.make("返修 31 页 PPT"),
+          brief: "基于终审意见清零全部 7 项 P0 并导出 v2。",
+          status: "done",
+          gateReason: null,
+          taskId: null,
+          threadId: ThreadId.make("thread:panda-v2"),
+          summary: "已清零 7 项 P0 并生成 v2 文件。",
+          output: "### 完整交付结果\n\n- 7 项 P0 全部清零\n- 已通过校验",
+          errorText: null,
+          followUpOf: null,
+          attempt: 1,
+          startedAt: "2026-12-28T01:15:00.000Z",
+          completedAt: "2026-12-28T01:18:00.000Z",
+          createdAt: "2026-12-28T01:15:00.000Z",
+          updatedAt: "2026-12-28T01:18:00.000Z",
+        },
+        {
+          id: gatedWorkId,
+          roomId: room.id,
+          batchId: null,
+          targetBotId: BOT_PENGUIN.agent.id,
+          targetBotName: TrimmedNonEmptyString.make(BOT_PENGUIN.agent.name),
+          requestedByBotId: BOT_WHALE.agent.id,
+          requestedByName: BOT_WHALE.agent.name,
+          kind: "write",
+          title: TrimmedNonEmptyString.make("第 4 轮返修复审"),
+          brief: "再次核验图表",
+          status: "awaiting_approval",
+          gateReason: "lineage_attempt_limit",
+          taskId: null,
+          threadId: null,
+          summary: null,
+          output: null,
+          errorText: null,
+          followUpOf: workId,
+          attempt: 4,
+          startedAt: null,
+          completedAt: null,
+          createdAt: "2026-12-28T01:19:00.000Z",
+          updatedAt: "2026-12-28T01:19:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          id: TrimmedNonEmptyString.make("msg-lead-1"),
+          roomId: room.id,
+          seq: 1,
+          kind: "bot",
+          authorBotId: BOT_WHALE.agent.id,
+          authorName: BOT_WHALE.agent.name,
+          authorSlug: "whale",
+          text: longBotReply,
+          createdAt: "2026-12-28T01:14:55.000Z",
+        },
+        {
+          id: TrimmedNonEmptyString.make("msg-work-row-1"),
+          roomId: room.id,
+          seq: 2,
+          kind: "work",
+          authorBotId: BOT_PANDA.agent.id,
+          authorName: BOT_PANDA.agent.name,
+          authorSlug: "panda",
+          text: "返修 31 页 PPT",
+          workId,
+          createdAt: "2026-12-28T01:15:00.000Z",
+        },
+        {
+          id: TrimmedNonEmptyString.make("msg-work-row-2"),
+          roomId: room.id,
+          seq: 3,
+          kind: "work",
+          authorBotId: BOT_PENGUIN.agent.id,
+          authorName: BOT_PENGUIN.agent.name,
+          authorSlug: "penguin",
+          text: "第 4 轮返修复审",
+          workId: gatedWorkId,
+          createdAt: "2026-12-28T01:19:00.000Z",
+        },
+      ],
+    };
+
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [room]),
+      get: vi.fn(async () => detail),
+      update: updateSpy,
+      actOnWork: actSpy,
+    });
+
+    await using screen = await render(
+      <BotRoomsWorkspace
+        primaryEnvId={ENV_ID}
+        activeComputerName="Mac mini"
+        computers={[]}
+        bots={[BOT_PENGUIN, BOT_PANDA, BOT_WHALE]}
+        projects={[{ id: PROJECT_ID, title: "Evie" }]}
+        threads={[]}
+        rpc={rpc}
+        onSelectEnvironment={() => {}}
+      />,
+    );
+
+    // Composer stays clean: zero jargon toggle pills.
+    expect(screen.container.querySelector('[data-testid="bot-room-lead-first-toggle"]')).toBeNull();
+    expect(
+      screen.container.querySelector('[data-testid="bot-room-auto-continue-toggle"]'),
+    ).toBeNull();
+
+    // Never renders misleading hardcoded read-only refusal text.
+    expect(document.body.textContent).not.toContain("当前模型暂不支持免确认自动只读运行");
+
+    // Long Bot message collapses cleanly behind Read full / 展开全文 button.
+    const expandBtn = screen.getByTestId("bot-room-expand-prose");
+    await expect.element(expandBtn).toBeVisible();
+
+    // Clicking single-line WorkRow opens BotRoomWorkDrawer with full output and brief.
+    const row1 = screen.getByTestId(`bot-room-work-row-${workId}`);
+    await expect.element(row1).toBeVisible();
+    await userEvent.click(row1.element().querySelector('[data-testid="bot-room-work-row-open"]')!);
+    const drawer = screen.getByTestId("bot-room-work-drawer");
+    await expect.element(drawer).toBeVisible();
+    expect(drawer.element().textContent).toContain("7 项 P0 全部清零");
+
+    // Clicking continue on lineage-limited work calls actOnWork("continue_lineage").
+    await userEvent.click(screen.getByTestId(`bot-room-work-approve-${gatedWorkId}`));
+    expect(actSpy).toHaveBeenCalledWith(ENV_ID, {
+      roomId: room.id,
+      workId: gatedWorkId,
+      action: "continue_lineage",
+    });
+
+    // Room Details shows plain-language Ask-before-starting toggle (off by default).
+    await userEvent.click(screen.getByTestId("bot-room-header-pill"));
+    const approvalToggle = screen.getByTestId("bot-room-roster-require-approval");
+    await expect.element(approvalToggle).toBeVisible();
+    expect((approvalToggle.element() as HTMLInputElement).checked).toBe(false);
+    await userEvent.click(approvalToggle);
+    expect(updateSpy).toHaveBeenCalledWith(ENV_ID, {
+      roomId: room.id,
+      autoContinue: false,
+    });
   });
 });

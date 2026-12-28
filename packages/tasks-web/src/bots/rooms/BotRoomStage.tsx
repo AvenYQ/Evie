@@ -86,7 +86,7 @@ export function BotRoomEmptyRoundtable({
                 />
                 {isLead ? (
                   <span
-                    aria-label={zhEn(isZh, "群主持人", "Room Lead")}
+                    aria-label={zhEn(isZh, "群组长", "Room Lead")}
                     className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full border border-border/70 bg-background text-amber-500 shadow-2xs"
                   >
                     <CrownIcon aria-hidden className="size-2.5" />
@@ -112,8 +112,8 @@ export function BotRoomEmptyRoundtable({
             ? room.description.trim()
             : zhEn(
                 isZh,
-                "发一条消息即可唤醒全员首轮并发独立作答；输入 @ 点名特定 Bot 接力，讨论中随时发新消息立即打断。",
-                "Send a prompt to wake everyone in parallel, type @ to direct a specific Bot, or send again anytime to steer.",
+                "直接说出你的目标，组长会自动分工推进；想找特定成员聊或干活，输入 @ 点名即可。",
+                "Share your goal and the Lead will coordinate the team, or @mention any Bot directly.",
               )}
         </p>
         {room.contextRefs.length > 0 ? (
@@ -223,8 +223,8 @@ export function BotRoomsZeroState({
         <p className="text-xs leading-relaxed text-muted-foreground">
           {zhEn(
             isZh,
-            "把不同专长的 Bot 拉进同一个群：首轮并发各抒己见，支持 @ 点名接力与针对某条回复追问，涉及代码改动时再由你一键确认派发。",
-            "Bring specialized Bots into one room: parallel round-1 perspectives, @mention relay, targeted replies, and approval-gated task dispatch.",
+            "把不同专长的 Bot 拉进同一个群：像和真人团队聊天一样交代目标，组长直接分工推进并汇报结果。",
+            "Bring specialized Bots into one group chat: share your goal naturally and let the Lead coordinate, dispatch, and report back.",
           )}
         </p>
       </div>

@@ -1,5 +1,11 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { Bot, BotRoomDetail, BotRoomMessage, TaskAgentId } from "@t3tools/tasks-contracts/v1";
+import type {
+  Bot,
+  BotRoomDetail,
+  BotRoomMessage,
+  BotRoomWork,
+  TaskAgentId,
+} from "@t3tools/tasks-contracts/v1";
 import {
   ArrowUpRightIcon,
   AtSignIcon,
@@ -32,6 +38,7 @@ import {
   useBotOrganization,
 } from "../botOrganization.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
+import { formatWorkStatusText } from "./BotRoomWorkDrawer.tsx";
 
 export interface BotRoomRosterPanelProps {
   readonly environmentId?: EnvironmentId | undefined;
@@ -57,6 +64,7 @@ export interface BotRoomRosterPanelProps {
     readonly fastChat?: boolean;
   }) => Promise<void>;
   readonly onInspectWorkCard?: ((msg: BotRoomMessage) => void) | undefined;
+  readonly onOpenWorkDrawer?: ((work: BotRoomWork) => void) | undefined;
   readonly onAddMember: (botId: TaskAgentId) => Promise<void>;
   readonly onRemoveMember: (botId: TaskAgentId) => Promise<void>;
   readonly onAddContextRef: (kind: "project" | "file" | "thread", value: string) => Promise<void>;
@@ -82,6 +90,7 @@ export function BotRoomRosterPanel({
   onMentionBot,
   onUpdateRoom,
   onInspectWorkCard,
+  onOpenWorkDrawer,
   onAddMember,
   onRemoveMember,
   onAddContextRef,
@@ -94,7 +103,9 @@ export function BotRoomRosterPanel({
   const { room, messages, decisions } = detail;
   const roomPinKey = environmentId ? botRoomOrderKey(environmentId, room.id) : null;
   const isRoomPinned = roomPinKey !== null && organization.pinnedKeys.includes(roomPinKey);
-  const roomWorkCards = messages.filter((msg) => msg.kind === "work_card").toReversed();
+  const roomWorks = detail.works ?? [];
+  const legacyWorkCards =
+    roomWorks.length > 0 ? [] : messages.filter((msg) => msg.kind === "work_card").toReversed();
 
   const [titleDraft, setTitleDraft] = useState<string>(room.title);
   const [descDraft, setDescDraft] = useState<string>(room.description);
@@ -148,17 +159,54 @@ export function BotRoomRosterPanel({
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
         {/* Room Tasks Progress List */}
-        {roomWorkCards.length > 0 ? (
+        {roomWorks.length > 0 || legacyWorkCards.length > 0 ? (
           <section className="space-y-2" data-testid="bot-room-roster-tasks">
             <div className="text-[11px] font-medium text-muted-foreground">
               {zhEn(
                 isZh,
-                `本群任务 (${roomWorkCards.length})`,
-                `Room Tasks (${roomWorkCards.length})`,
+                `本群任务 (${roomWorks.length + legacyWorkCards.length})`,
+                `Room Tasks (${roomWorks.length + legacyWorkCards.length})`,
               )}
             </div>
             <ul className="space-y-1.5">
-              {roomWorkCards.map((card) => {
+              {roomWorks.map((work) => {
+                const isLive = work.status === "running";
+                const isWarn =
+                  work.status === "blocked" ||
+                  work.status === "failed" ||
+                  work.status === "awaiting_approval";
+                const worker = botById.get(work.targetBotId);
+                return (
+                  <li key={work.id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenWorkDrawer?.(work)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/55 bg-background/70 px-2.5 py-2 text-left transition-colors hover:bg-accent/50"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <BotAvatar
+                          botId={work.targetBotId}
+                          appearance={worker?.appearance}
+                          size={20}
+                          state={isLive ? "working" : isWarn ? "idle" : "done"}
+                          live={isLive}
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-foreground">{work.title}</div>
+                          <div className="truncate text-[10.5px] text-muted-foreground">
+                            {work.targetBotName} · {formatWorkStatusText(work.status, isZh)}
+                          </div>
+                        </div>
+                      </div>
+                      <ArrowUpRightIcon
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                    </button>
+                  </li>
+                );
+              })}
+              {legacyWorkCards.map((card) => {
                 const st = (card.workStatus ?? "").trim().toLowerCase();
                 const isLive = st === "in progress" || st === "running" || st === "queued";
                 const isWarn = st === "blocked" || st === "needs you" || st === "failed";
@@ -185,13 +233,13 @@ export function BotRoomRosterPanel({
                         <div className="truncate text-[10.5px] text-muted-foreground">
                           {card.authorName} ·{" "}
                           {st === "in progress" || st === "running"
-                            ? zhEn(isZh, "执行中", "Working")
+                            ? zhEn(isZh, "进行中", "Working")
                             : st === "queued"
-                              ? zhEn(isZh, "已入队", "Queued")
+                              ? zhEn(isZh, "排队中", "Queued")
                               : st === "blocked" || st === "needs you"
-                                ? zhEn(isZh, "需你确认", "Needs You")
+                                ? zhEn(isZh, "卡住了", "Needs You")
                                 : st === "failed"
-                                  ? zhEn(isZh, "失败", "Failed")
+                                  ? zhEn(isZh, "没跑成功", "Failed")
                                   : zhEn(isZh, "已完成", "Done")}
                         </div>
                       </div>
@@ -244,50 +292,35 @@ export function BotRoomRosterPanel({
           ) : null}
 
           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
-            <span className="text-[11.5px] text-foreground/90">
-              {zhEn(isZh, "主持人收尾总结", "Moderator wrap-up")}
+            <span className="min-w-0">
+              <span className="block text-[11.5px] text-foreground/90">
+                {zhEn(isZh, "派活前先问我", "Ask before starting tasks")}
+              </span>
+              <span className="block text-[10.5px] text-muted-foreground">
+                {zhEn(
+                  isZh,
+                  "关闭时组长直接安排成员开工，开启后每次干活前会先等你点确认",
+                  "Off by default so the Lead starts teammates automatically; turn on to confirm first",
+                )}
+              </span>
             </span>
             <input
               type="checkbox"
-              checked={room.moderatorWrapUp}
-              onChange={(e) => void onUpdateRoom({ moderatorWrapUp: e.target.checked })}
-            />
-          </label>
-          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
-            <span className="text-[11.5px] text-foreground/90">
-              {zhEn(isZh, "主持人单线统筹（省额度）", "Lead-first routing (saves tokens)")}
-            </span>
-            <input
-              type="checkbox"
-              data-testid="bot-room-roster-lead-first"
-              checked={room.leadFirst === true}
-              onChange={(e) => void onUpdateRoom({ leadFirst: e.target.checked })}
-            />
-          </label>
-          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
-            <span className="text-[11.5px] text-foreground/90">
-              {zhEn(isZh, "全自动接力完成（免手动确认下一棒）", "Auto-relay tasks to completion")}
-            </span>
-            <input
-              type="checkbox"
-              checked={room.autoContinue === true}
-              onChange={(e) => void onUpdateRoom({ autoContinue: e.target.checked })}
+              data-testid="bot-room-roster-require-approval"
+              checked={room.autoContinue === false}
+              onChange={(e) => void onUpdateRoom({ autoContinue: !e.target.checked })}
             />
           </label>
           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2">
             <span className="min-w-0">
               <span className="block text-[11.5px] text-foreground/90">
-                {zhEn(
-                  isZh,
-                  "群聊快聊模式（交流浅推理，干活拉满）",
-                  "Fast room chat (low to talk, xhigh to work)",
-                )}
+                {zhEn(isZh, "群聊快速回复", "Quick chat replies")}
               </span>
               <span className="block text-[10.5px] text-muted-foreground">
                 {zhEn(
                   isZh,
-                  "群里口头沟通使用 low 档快速响应，派发任务执行时自动拉满 xhigh",
-                  "Uses low reasoning for quick room replies; dispatched work runs at xhigh",
+                  "聊天时快速响应，真正动手干活时自动切到最高深度",
+                  "Fast replies when talking; full depth automatically when executing work",
                 )}
               </span>
             </span>
@@ -390,10 +423,12 @@ export function BotRoomRosterPanel({
                       </div>
                       <span className="block truncate text-[10.5px] text-muted-foreground">
                         {isThinking
-                          ? zhEn(isZh, "正在思考…", "Thinking…")
+                          ? zhEn(isZh, "正在回复…", "Replying…")
                           : isQueued
-                            ? zhEn(isZh, "排队接力中", "Queued next")
-                            : `@${member.slug}`}
+                            ? zhEn(isZh, "接下来回复", "Next up")
+                            : isLead
+                              ? zhEn(isZh, "组长", "Lead")
+                              : `@${member.slug}`}
                       </span>
                     </div>
                   </div>
@@ -409,7 +444,7 @@ export function BotRoomRosterPanel({
                     {!isLead ? (
                       <button
                         type="button"
-                        aria-label={zhEn(isZh, "设为主持人", "Make Room Lead")}
+                        aria-label={zhEn(isZh, "设为组长", "Make Room Lead")}
                         onClick={() => void onUpdateRoom({ leadBotId: member.botId })}
                         className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-amber-500"
                       >

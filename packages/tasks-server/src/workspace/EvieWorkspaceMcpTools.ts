@@ -106,10 +106,27 @@ export const EvieWorkspaceToolkit = Toolkit.make(
     .addDependency(ThreadManagementService),
   Tool.make("bot_room_send", {
     description:
-      "Post a message into an Evie Multi-Bot Room to trigger the hybrid parallel fan-out + @mention relay discussion.",
+      "Post a message into an Evie Multi-Bot Room (routes to the Lead Bot by default, or to explicitly @mentioned members).",
     parameters: Schema.Struct({
       roomId: shortText,
       text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8000)),
+    }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService),
+  Tool.make("bot_room_dispatch", {
+    description:
+      "Dispatch a concrete work item directly to a member Bot inside an Evie Multi-Bot Room (idempotent, globally serialized per Bot with automatic FIFO queuing).",
+    parameters: Schema.Struct({
+      roomId: shortText,
+      targetBotId: shortText,
+      title: shortText,
+      brief: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20000)),
+      kind: Schema.optional(Schema.Literals(["write", "research"])),
+      followUpOf: Schema.optional(Schema.NullOr(shortText)),
+      bypassApproval: Schema.optional(Schema.Boolean),
     }),
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
@@ -208,6 +225,25 @@ const handlers = McpToolAccess.toLayer(
           botRooms.sendMessage({
             roomId: BotRoomId.make(input.roomId),
             text: TrimmedNonEmptyString.make(input.text),
+          }),
+        ),
+      ),
+      bot_room_dispatch: McpToolAccess.writes((input) =>
+        toResult(
+          botRooms.dispatch({
+            roomId: BotRoomId.make(input.roomId),
+            targetBotId: TaskAgentId.make(input.targetBotId),
+            title: TrimmedNonEmptyString.make(input.title),
+            brief: TrimmedNonEmptyString.make(input.brief),
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.followUpOf !== undefined
+              ? {
+                  followUpOf: input.followUpOf
+                    ? TrimmedNonEmptyString.make(input.followUpOf)
+                    : null,
+                }
+              : {}),
+            ...(input.bypassApproval !== undefined ? { bypassApproval: input.bypassApproval } : {}),
           }),
         ),
       ),

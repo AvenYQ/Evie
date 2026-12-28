@@ -26,6 +26,8 @@ export const BOT_ROOMS_RPC_METHODS = {
   pause: `${BOT_ROOMS_RPC_NAMESPACE}.pause`,
   resume: `${BOT_ROOMS_RPC_NAMESPACE}.resume`,
   pinDecision: `${BOT_ROOMS_RPC_NAMESPACE}.pinDecision`,
+  dispatch: `${BOT_ROOMS_RPC_NAMESPACE}.dispatch`,
+  actOnWork: `${BOT_ROOMS_RPC_NAMESPACE}.actOnWork`,
   dispatchProposal: `${BOT_ROOMS_RPC_NAMESPACE}.dispatchProposal`,
   dismissProposal: `${BOT_ROOMS_RPC_NAMESPACE}.dismissProposal`,
 } as const;
@@ -85,11 +87,67 @@ export const BotRoomActionProposal = Schema.Struct({
 });
 export type BotRoomActionProposal = typeof BotRoomActionProposal.Type;
 
+export const BotRoomWorkStatus = Schema.Literals([
+  "awaiting_approval",
+  "queued",
+  "running",
+  "done",
+  "blocked",
+  "failed",
+  "stopped",
+  "dismissed",
+]);
+export type BotRoomWorkStatus = typeof BotRoomWorkStatus.Type;
+
+export const BotRoomWorkGateReason = Schema.Literals([
+  "policy_write_requires_approval",
+  "driver_readonly_unsupported",
+  "lineage_attempt_limit",
+]);
+export type BotRoomWorkGateReason = typeof BotRoomWorkGateReason.Type;
+
+export const BotRoomWorkAction = Schema.Literals([
+  "approve",
+  "dismiss",
+  "cancel",
+  "retry",
+  "continue_lineage",
+]);
+export type BotRoomWorkAction = typeof BotRoomWorkAction.Type;
+
+export const BotRoomWork = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  roomId: BotRoomId,
+  batchId: Schema.NullOr(TrimmedNonEmptyString),
+  targetBotId: TaskAgentId,
+  targetBotName: TrimmedNonEmptyString,
+  requestedByBotId: Schema.NullOr(TaskAgentId),
+  requestedByName: Schema.NullOr(Schema.String),
+  kind: BotRoomProposalKind,
+  title: TrimmedNonEmptyString,
+  brief: Schema.String,
+  status: BotRoomWorkStatus,
+  gateReason: Schema.NullOr(BotRoomWorkGateReason),
+  taskId: Schema.NullOr(TaskId),
+  threadId: Schema.NullOr(ThreadId),
+  summary: Schema.NullOr(Schema.String),
+  output: Schema.NullOr(Schema.String),
+  errorText: Schema.NullOr(Schema.String),
+  followUpOf: Schema.NullOr(TrimmedNonEmptyString),
+  attempt: Schema.Number,
+  startedAt: Schema.NullOr(IsoDateTime),
+  completedAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotRoomWork = typeof BotRoomWork.Type;
+
 export const BotRoomMessageKind = Schema.Literals([
   "human",
   "bot",
   "system",
   "decision",
+  "work",
   "proposal",
   "work_card",
 ]);
@@ -105,6 +163,7 @@ export const BotRoomMessage = Schema.Struct({
   authorSlug: Schema.NullOr(Schema.String),
   text: Schema.String,
   mentionedBotIds: Schema.optional(Schema.Array(TaskAgentId)),
+  workId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   proposal: Schema.optional(Schema.NullOr(BotRoomActionProposal)),
   workThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   workTaskId: Schema.optional(Schema.NullOr(TaskId)),
@@ -138,9 +197,7 @@ export const BotRoomSummary = Schema.Struct({
   leadBotId: Schema.NullOr(TaskAgentId),
   moderatorWrapUp: Schema.Boolean,
   autoContinue: Schema.optional(Schema.Boolean),
-  /** When true, messages without explicit @mentions route to the Lead Bot first (saving tokens). */
   leadFirst: Schema.optional(Schema.Boolean),
-  /** When true (default), room discussion uses shallow reasoning (`low`) for fast replies while dispatched work tasks run at full depth (`xhigh`). */
   fastChat: Schema.optional(Schema.Boolean),
   contextRefs: Schema.Array(BotRoomContextRef),
   maxChainTurns: Schema.Number,
@@ -160,6 +217,7 @@ export const BotRoomDetail = Schema.Struct({
   room: BotRoomSummary,
   messages: Schema.Array(BotRoomMessage),
   decisions: Schema.Array(BotRoomMessage),
+  works: Schema.optional(Schema.Array(BotRoomWork)),
 });
 export type BotRoomDetail = typeof BotRoomDetail.Type;
 
@@ -212,6 +270,24 @@ export const BotRoomPinDecisionInput = Schema.Struct({
   text: TrimmedNonEmptyString,
 });
 export type BotRoomPinDecisionInput = typeof BotRoomPinDecisionInput.Type;
+
+export const BotRoomDispatchInput = Schema.Struct({
+  roomId: BotRoomId,
+  targetBotId: TaskAgentId,
+  title: TrimmedNonEmptyString,
+  brief: TrimmedNonEmptyString,
+  kind: Schema.optional(BotRoomProposalKind),
+  followUpOf: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  bypassApproval: Schema.optional(Schema.Boolean),
+});
+export type BotRoomDispatchInput = typeof BotRoomDispatchInput.Type;
+
+export const BotRoomWorkActionInput = Schema.Struct({
+  roomId: BotRoomId,
+  workId: TrimmedNonEmptyString,
+  action: BotRoomWorkAction,
+});
+export type BotRoomWorkActionInput = typeof BotRoomWorkActionInput.Type;
 
 export const BotRoomProposalActionInput = Schema.Struct({
   roomId: BotRoomId,
@@ -279,6 +355,16 @@ export const BotRoomsRpcGroup = RpcGroup.make(
   Rpc.make(BOT_ROOMS_RPC_METHODS.pinDecision, {
     payload: BotRoomPinDecisionInput,
     success: BotRoomMessage,
+    error: TaskError,
+  }),
+  Rpc.make(BOT_ROOMS_RPC_METHODS.dispatch, {
+    payload: BotRoomDispatchInput,
+    success: BotRoomWork,
+    error: TaskError,
+  }),
+  Rpc.make(BOT_ROOMS_RPC_METHODS.actOnWork, {
+    payload: BotRoomWorkActionInput,
+    success: BotRoomWork,
     error: TaskError,
   }),
   Rpc.make(BOT_ROOMS_RPC_METHODS.dispatchProposal, {

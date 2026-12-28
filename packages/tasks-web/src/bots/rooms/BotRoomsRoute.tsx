@@ -14,6 +14,8 @@ import {
   type BotRoomDetail,
   type BotRoomMessage,
   type BotRoomSummary,
+  type BotRoomWork,
+  type BotRoomWorkAction,
   type TaskAgentId,
 } from "@t3tools/tasks-contracts/v1";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -75,6 +77,7 @@ import { BotRoomComposer } from "./BotRoomComposer.tsx";
 import { BotRoomCreateStudio } from "./BotRoomCreateStudio.tsx";
 import { BotRoomMessageStream } from "./BotRoomMessageStream.tsx";
 import { BotRoomRosterPanel } from "./BotRoomRosterPanel.tsx";
+import { BotRoomWorkDrawer } from "./BotRoomWorkDrawer.tsx";
 import {
   removeBotRoomFromStore,
   replaceBotRoomsInStore,
@@ -278,7 +281,11 @@ export function BotRoomsWorkspace({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [replyTarget, setReplyTarget] = useState<BotRoomReplyTarget | null>(null);
-  const [inspectedWorkCard, setInspectedWorkCard] = useState<BotRoomMessage | null>(null);
+  const [inspectedRunTarget, setInspectedRunTarget] = useState<{
+    readonly threadId: ThreadId;
+    readonly botId: TaskAgentId | null;
+  } | null>(null);
+  const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
   const [selectedTargetBotIds, setSelectedTargetBotIds] = useState<ReadonlyArray<TaskAgentId>>([]);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [decisionsExpanded, setDecisionsExpanded] = useState(false);
@@ -325,7 +332,8 @@ export function BotRoomsWorkspace({
     prevRouteKeyRef.current = routeSelectionKey;
     setLocalCreateOverride(null);
     setReplyTarget(null);
-    setInspectedWorkCard(null);
+    setInspectedRunTarget(null);
+    setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
     setDecisionsExpanded(false);
   }, [routeSelectionKey]);
@@ -355,7 +363,8 @@ export function BotRoomsWorkspace({
     setFallbackRoomId(nextRoomId);
     setLocalCreateOverride(false);
     setReplyTarget(null);
-    setInspectedWorkCard(null);
+    setInspectedRunTarget(null);
+    setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
     setDecisionsExpanded(false);
     onNavigateRoom?.(nextRoomId);
@@ -498,8 +507,7 @@ export function BotRoomsWorkspace({
     readonly title: string;
     readonly description: string;
     readonly memberBotIds: ReadonlyArray<TaskAgentId>;
-    readonly moderatorWrapUp: boolean;
-    readonly leadFirst?: boolean | undefined;
+    readonly autoContinue: boolean;
   }) => {
     if (input.memberBotIds.length === 0 || creatingSubmit) return;
     setCreatingSubmit(true);
@@ -509,8 +517,7 @@ export function BotRoomsWorkspace({
         ...(input.description ? { description: input.description } : {}),
         memberBotIds: [...input.memberBotIds],
         leadBotId: input.memberBotIds[0] ?? null,
-        moderatorWrapUp: input.moderatorWrapUp,
-        ...(input.leadFirst !== undefined ? { leadFirst: input.leadFirst } : {}),
+        autoContinue: input.autoContinue,
         budgetUsd: null,
       });
       upsertBotRoomInStore(primaryEnvId, created.room);
@@ -537,8 +544,7 @@ export function BotRoomsWorkspace({
       title: "",
       description: "",
       memberBotIds: picked,
-      moderatorWrapUp: false,
-      leadFirst: picked.length >= 2,
+      autoContinue: true,
     });
   };
 
@@ -792,10 +798,39 @@ export function BotRoomsWorkspace({
     : defaultRoomCwd;
 
   const showingActiveRoom = !creating && detail !== null;
+  const selectedWork = useMemo<BotRoomWork | null>(() => {
+    if (!selectedWorkId || !detail?.works) return null;
+    return detail.works.find((w) => w.id === selectedWorkId) ?? null;
+  }, [detail?.works, selectedWorkId]);
+
+  const handleActOnWork = useCallback(
+    (workId: BotRoomWork["id"], action: BotRoomWorkAction) => {
+      if (!detail) return;
+      void rpc
+        .actOnWork(primaryEnvId, { roomId: detail.room.id, workId, action })
+        .then(() => refreshDetail())
+        .catch((err) => {
+          toastManager.add({
+            type: "error",
+            title: zhEn(isZh, "操作失败", "Action failed"),
+            description: err instanceof Error ? err.message : undefined,
+          });
+        });
+    },
+    [detail, isZh, primaryEnvId, refreshDetail, rpc],
+  );
+
+  const openWorkDrawer = useCallback((work: BotRoomWork) => {
+    setRosterOpen(false);
+    setPreviewFile(null);
+    setPreviewBrowser(null);
+    setSelectedWorkId(work.id);
+  }, []);
+
   const inspectedConversation: ActiveBotConversation | null = useMemo(() => {
-    if (!inspectedWorkCard || !detail || !inspectedWorkCard.workThreadId) return null;
-    const workerBot = inspectedWorkCard.authorBotId
-      ? (botById.get(inspectedWorkCard.authorBotId) ?? null)
+    if (!inspectedRunTarget || !detail) return null;
+    const workerBot = inspectedRunTarget.botId
+      ? (botById.get(inspectedRunTarget.botId) ?? null)
       : null;
     const leadBot = detail.room.leadBotId ? (botById.get(detail.room.leadBotId) ?? null) : null;
     const hostBot = workerBot ?? leadBot ?? bots[0] ?? null;
@@ -803,13 +838,13 @@ export function BotRoomsWorkspace({
     return {
       environmentId: primaryEnvId,
       hostThreadId: hostBot.threadId,
-      targetThreadId: inspectedWorkCard.workThreadId,
+      targetThreadId: inspectedRunTarget.threadId,
       currentBot: hostBot,
       peerBot: null,
       peerName: detail.room.title,
       direction: "incoming",
     };
-  }, [botById, bots, detail, inspectedWorkCard, primaryEnvId]);
+  }, [botById, bots, detail, inspectedRunTarget, primaryEnvId]);
 
   return (
     <div
@@ -841,9 +876,12 @@ export function BotRoomsWorkspace({
                       onClick={() => {
                         setRosterOpen((prev) => {
                           const next = !prev;
-                          if (next && !previewExpanded) {
-                            setPreviewFile(null);
-                            setPreviewBrowser(null);
+                          if (next) {
+                            setSelectedWorkId(null);
+                            if (!previewExpanded) {
+                              setPreviewFile(null);
+                              setPreviewBrowser(null);
+                            }
                           }
                           return next;
                         });
@@ -1009,7 +1047,7 @@ export function BotRoomsWorkspace({
                 {inspectedConversation ? (
                   <BotConversationOverlay
                     conversation={inspectedConversation}
-                    onClose={() => setInspectedWorkCard(null)}
+                    onClose={() => setInspectedRunTarget(null)}
                   />
                 ) : null}
                 <BotRoomMessageStream
@@ -1041,8 +1079,15 @@ export function BotRoomsWorkspace({
                       .dismissProposal(primaryEnvId, { roomId: detail.room.id, messageId })
                       .then(() => refreshDetail());
                   }}
+                  onActOnWork={handleActOnWork}
+                  onOpenWorkDrawer={openWorkDrawer}
                   onInspectWorkCard={(card) => {
-                    if (card.workThreadId) setInspectedWorkCard(card);
+                    if (card.workThreadId) {
+                      setInspectedRunTarget({
+                        threadId: card.workThreadId,
+                        botId: card.authorBotId,
+                      });
+                    }
                   }}
                   onOpenThread={onOpenThread}
                 />
@@ -1068,12 +1113,6 @@ export function BotRoomsWorkspace({
                     void rpc.stop(primaryEnvId, detail.room.id).then(() => refreshDetail());
                   }}
                   onResume={() => void handleTogglePause()}
-                  onToggleAutoContinue={() =>
-                    void handleUpdateRoom({ autoContinue: detail.room.autoContinue !== true })
-                  }
-                  onToggleLeadFirst={() =>
-                    void handleUpdateRoom({ leadFirst: detail.room.leadFirst !== true })
-                  }
                 />
               </div>
 
@@ -1185,6 +1224,18 @@ export function BotRoomsWorkspace({
                     ) : null}
                   </div>
                 </aside>
+              ) : selectedWork ? (
+                <BotRoomWorkDrawer
+                  environmentId={primaryEnvId}
+                  work={selectedWork}
+                  workerBot={botById.get(selectedWork.targetBotId)}
+                  projectCwdById={projectCwdById}
+                  onClose={() => setSelectedWorkId(null)}
+                  onActOnWork={handleActOnWork}
+                  onInspectThread={(threadId, work) =>
+                    setInspectedRunTarget({ threadId, botId: work.targetBotId })
+                  }
+                />
               ) : rosterOpen ? (
                 <BotRoomRosterPanel
                   key={detail.room.id}
@@ -1200,8 +1251,14 @@ export function BotRoomsWorkspace({
                     if (matched) handleSelectTargetBot(matched.botId);
                   }}
                   onUpdateRoom={handleUpdateRoom}
+                  onOpenWorkDrawer={openWorkDrawer}
                   onInspectWorkCard={(card) => {
-                    if (card.workThreadId) setInspectedWorkCard(card);
+                    if (card.workThreadId) {
+                      setInspectedRunTarget({
+                        threadId: card.workThreadId,
+                        botId: card.authorBotId,
+                      });
+                    }
                   }}
                   onAddMember={handleAddMember}
                   onRemoveMember={handleRemoveMember}

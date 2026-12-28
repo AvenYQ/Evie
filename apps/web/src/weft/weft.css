@@ -1351,10 +1351,10 @@ html[data-weft] :is(code, pre, kbd, .font-mono) {
 html[data-weft] .chat-markdown[data-chat-prose] {
   font-family: var(--font-sans);
   font-size: 0.875rem;
-  line-height: 1.7;
+  line-height: 1.72;
   font-weight: 450;
   letter-spacing: 0;
-  max-width: min(100%, 44ic);
+  max-width: 100%;
 }
 
 html[data-weft] .composer-tiptap {
@@ -1363,6 +1363,37 @@ html[data-weft] .composer-tiptap {
 
 html[data-weft] .chat-markdown[data-chat-prose] :is(p, ul, ol) {
   margin-block: 0.85em;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] :is(p, li) {
+  text-wrap: wrap;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] ol {
+  --list-gutter: max(1.15rem, var(--list-marker-sans, 0px));
+  padding-inline-start: var(--list-gutter, 1.15rem);
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] ul {
+  --list-gutter: 1.05rem;
+  padding-inline-start: 1.05rem;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] li > :is(ul, ol) {
+  margin-block: 0.45em 0.35em;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] li > ul {
+  --list-gutter: 0.95rem;
+  padding-inline-start: 0.95rem;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] li + li {
+  margin-top: 0.42rem;
+}
+
+html[data-weft] .chat-markdown[data-chat-prose] li::marker {
+  color: color-mix(in srgb, currentcolor 48%, transparent);
 }
 
 html[data-weft] .chat-markdown[data-chat-prose] > :first-child {
@@ -1375,10 +1406,11 @@ html[data-weft] .chat-markdown[data-chat-prose] > :last-child {
 
 /* Restrained chat heading hierarchy built proportionally on 14px body prose. */
 html[data-weft] .chat-markdown[data-chat-prose] :is(h1, h2, h3, h4, h5, h6) {
-  margin: 1.25em 0 0.45em;
+  margin: 1.35em 0 0.5em;
   font-weight: 600;
   line-height: 1.38;
   letter-spacing: -0.012em;
+  text-wrap: wrap;
 }
 
 html[data-weft] .chat-markdown[data-chat-prose] h1 {
@@ -1401,9 +1433,15 @@ html[data-weft] .chat-markdown[data-chat-prose] :is(h4, h5, h6) {
 html[data-weft] .chat-markdown :not(pre) > code {
   border-color: transparent;
   border-radius: 5px;
-  padding: 0.1em 0.36em;
-  font-size: 0.9em;
-  background: color-mix(in srgb, var(--contrast-foreground) 6.5%, transparent);
+  padding: 0.05em 0.25em;
+  font-size: 0.85em;
+  background: color-mix(in srgb, var(--contrast-foreground) 4.8%, transparent);
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+html[data-weft].dark .chat-markdown :not(pre) > code {
+  background: color-mix(in srgb, var(--contrast-foreground) 7.5%, transparent);
 }
 
 /* Calm, cohesive Raycast-style matte code block card with quiet sans language header. */
