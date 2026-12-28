@@ -200,21 +200,36 @@ export function BotRoomComposer({
         `请群里所有 ${room.members.length} 位成员依次回复`,
         `Ask all ${room.members.length} Bots to reply in turn`,
       ),
-      insertValue: "all",
+      insertValue: zhEn(isZh, "全员", "everyone"),
       isAll: true,
       isLead: false,
     };
     const memberOptions: MentionOption[] = room.members
       .filter((member) => member.enabled)
-      .map((member) => ({
-        id: member.botId,
-        label: member.name,
-        sublabel: `@${member.slug}`,
-        insertValue: member.name,
-        isAll: false,
-        isLead: room.leadBotId === member.botId || member.role === "lead",
-        bot: botById.get(member.botId),
-      }));
+      .map((member) => {
+        const bot = botById.get(member.botId);
+        const isLead = room.leadBotId ? room.leadBotId === member.botId : member.role === "lead";
+        const cleanSlug = member.slug.trim();
+        const isOpaqueSlug =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{12,}$/i.test(
+            cleanSlug,
+          );
+        const rolePreview = bot?.agent.config.instructions?.trim().split(/\r?\n/u)[0]?.trim() ?? "";
+        const sublabel =
+          cleanSlug.length > 0 && !isOpaqueSlug
+            ? `@${cleanSlug}`
+            : rolePreview ||
+              (isLead ? zhEn(isZh, "群组长", "Room Lead") : zhEn(isZh, "群成员", "Member"));
+        return {
+          id: member.botId,
+          label: member.name,
+          sublabel,
+          insertValue: member.name,
+          isAll: false,
+          isLead,
+          bot,
+        };
+      });
 
     const combined = [allOption, ...memberOptions];
     if (!q) return combined;

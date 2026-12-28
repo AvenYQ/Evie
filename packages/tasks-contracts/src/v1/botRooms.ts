@@ -173,6 +173,7 @@ export const BotRoomMessage = Schema.Struct({
   workId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   proposal: Schema.optional(Schema.NullOr(BotRoomActionProposal)),
   workThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  workStepCount: Schema.optional(Schema.NullOr(Schema.Number)),
   workTaskId: Schema.optional(Schema.NullOr(TaskId)),
   workStatus: Schema.optional(Schema.NullOr(Schema.String)),
   workTitle: Schema.optional(Schema.NullOr(Schema.String)),
@@ -185,6 +186,13 @@ export const BotRoomMessage = Schema.Struct({
 });
 export type BotRoomMessage = typeof BotRoomMessage.Type;
 
+export const BotRoomActiveTurn = Schema.Struct({
+  botId: TaskAgentId,
+  threadId: ThreadId,
+  startedAt: IsoDateTime,
+});
+export type BotRoomActiveTurn = typeof BotRoomActiveTurn.Type;
+
 export const BotRoomRuntimeState = Schema.Struct({
   active: Schema.Boolean,
   phase: Schema.Literals(["idle", "fanout", "relay", "wrapup"]),
@@ -194,6 +202,7 @@ export const BotRoomRuntimeState = Schema.Struct({
   fanoutTotal: Schema.Number,
   chainTurns: Schema.Number,
   activeWorkCount: Schema.optional(Schema.Number),
+  activeTurns: Schema.optional(Schema.Array(BotRoomActiveTurn)),
 });
 export type BotRoomRuntimeState = typeof BotRoomRuntimeState.Type;
 

@@ -107,8 +107,19 @@ function runesEqualPrefix(rest: ReadonlyArray<string>, prefix: ReadonlyArray<str
   return true;
 }
 
+const HUMAN_REPLY_QUOTE_HEADER_RE = /^> (?:回复|Replying to) [^\n]+(?:\n\n|$)/u;
+const ALL_MENTION_VARIANTS = ["all", "everyone", "全员", "所有人"] as const;
+
+/** Strips synthetic `> 回复 Author: ...` / `> Replying to Author: ...` quote prefix before parsing inline mentions. */
+export function stripHumanReplyQuoteHeader(text: string): string {
+  return text.replace(HUMAN_REPLY_QUOTE_HEADER_RE, "");
+}
+
 function buildLabels(candidates: ReadonlyArray<MentionCandidate>): MentionLabel[] {
-  const labels: MentionLabel[] = [{ runes: ["a", "l", "l"], botIndex: -1 }];
+  const labels: MentionLabel[] = ALL_MENTION_VARIANTS.map((word) => ({
+    runes: Array.from(word),
+    botIndex: -1,
+  }));
   const aliasCounts = new Map<string, number>();
   const aliases = candidates.map((candidate) => {
     const foldedName = foldMention(candidate.name.trim()).join("");

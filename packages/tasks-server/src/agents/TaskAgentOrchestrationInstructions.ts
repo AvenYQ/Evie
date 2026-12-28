@@ -7,17 +7,19 @@ import {
   namesOrchestrationTool,
   registerOrchestrationInstructionsResolver,
 } from "../../../../apps/server/src/extensionApi.ts";
+import { isRoomTurnThreadId } from "../bots/rooms/BotPerspective.ts";
 import { TaskRepository, type TaskRepositoryShape } from "../persistence/index.ts";
 
 /**
  * Whether a thread's agent gets the chat-oriented orchestration block
- * (delegation, thread launch, scheduling). A task-agent run gets it only when
- * its agent's tool list names one of those tools; an agent without a tool
- * list keeps it, and so does every thread that no run used.
+ * (delegation, thread launch, scheduling). Group-chat turn threads (`room-turn-*`)
+ * never get it so room Bots speak and execute directly in the room instead of
+ * spawning external threads or tickets.
  */
 export const taskAgentOrchestrationInstructions = Effect.fn(
   "TaskAgentOrchestrationInstructions.taskAgentOrchestrationInstructions",
 )(function* (repository: TaskRepositoryShape, threadId: ThreadId) {
+  if (isRoomTurnThreadId(threadId)) return false;
   const run = yield* repository.findLatestAgentRunByThreadId({ threadId });
   if (Option.isNone(run)) return undefined;
   const agent = yield* repository.getAgentById({ id: run.value.agentId });

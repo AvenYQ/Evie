@@ -4,7 +4,6 @@ import { useState } from "react";
 
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../../apps/web/src/components/ui/input.tsx";
-import { Switch } from "../../../../../apps/web/src/components/ui/switch.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
@@ -38,7 +37,6 @@ export function BotRoomCreateStudio({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [pickedBotIds, setPickedBotIds] = useState<TaskAgentId[]>([]);
-  const [requireApproval, setRequireApproval] = useState(false);
 
   const toggleBot = (botId: TaskAgentId) => {
     setPickedBotIds((prev) =>
@@ -65,8 +63,8 @@ export function BotRoomCreateStudio({
           <p className="text-[11.5px] text-muted-foreground">
             {zhEn(
               isZh,
-              "选 2–6 位 Bot 组队，第一位默认当组长，帮你直接分工推进。随时可以加人或调整。",
-              "Pick 2–6 Bots to team up. The first Bot acts as Lead and delegates automatically.",
+              "选 2–6 位 Bot 组队，第一位默认当组长，直接对话或 @ 点名接力协作。",
+              "Pick 2–6 Bots to team up. The first Bot acts as Lead, and teammates collaborate directly in chat or via @mentions.",
             )}
           </p>
         </div>
@@ -247,29 +245,6 @@ export function BotRoomCreateStudio({
           )}
         </div>
 
-        {/* Optional Confirmation Gate (off by default) */}
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border/65 bg-card/65 px-3.5 py-3">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="text-[13px] font-medium text-foreground">
-              {zhEn(isZh, "派活前先问我（默认关闭）", "Ask before starting tasks (off by default)")}
-            </div>
-            <div className="text-[11.5px] text-muted-foreground">
-              {zhEn(
-                isZh,
-                "默认由组长直接安排成员开工；开启后，每次干活前会先等你点一下开始。",
-                "By default the Lead starts teammates automatically; enable this to confirm each task first.",
-              )}
-            </div>
-          </div>
-          <Switch
-            size="sm"
-            data-testid="bot-room-create-require-approval"
-            aria-label={zhEn(isZh, "派活前先问我", "Ask before starting tasks")}
-            checked={requireApproval}
-            onCheckedChange={setRequireApproval}
-          />
-        </div>
-
         {/* Actions */}
         <div className="flex items-center justify-end gap-2 pt-2">
           <Button size="sm" variant="ghost" onClick={onCancel}>
@@ -284,7 +259,7 @@ export function BotRoomCreateStudio({
                 title: title.trim(),
                 description: description.trim(),
                 memberBotIds: pickedBotIds,
-                autoContinue: !requireApproval,
+                autoContinue: true,
               })
             }
           >

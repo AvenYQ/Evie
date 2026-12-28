@@ -17,6 +17,7 @@ import {
 import { agentRunModes, broaderRunMode } from "../agents/runModes.ts";
 import { BotService } from "./BotService.ts";
 import { BotToolkit } from "./BotToolDefinitions.ts";
+import { isRoomTurnThreadId } from "./rooms/BotPerspective.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
 
 const handlers = McpToolAccess.toLayer(
@@ -302,18 +303,64 @@ const memoryTools = new Set([
   "bot_propose_memory",
 ]);
 
+const roomTurnBlockedTools = new Set([
+  "task_create",
+  "task_create_batch",
+  "task_update",
+  "task_unarchive",
+  "task_archive",
+  "task_delete",
+  "task_reorder",
+  "task_event_append",
+  "task_context",
+  "task_search",
+  "task_get",
+  "task_gather_threads",
+  "agent_run_message",
+  "agent_create",
+  "agent_update",
+  "agent_delete",
+  "agent_preset_apply",
+  "bot_create",
+  "bot_update",
+  "bot_assign",
+  "bot_delegate",
+  "bot_cancel_delegate",
+  "bot_mention",
+  "bot_room_send",
+  "bot_room_dispatch",
+  "delegate_task",
+  "schedule_task",
+  "delete_scheduled_task",
+  "run_scheduled_task_now",
+  "t3_workflow",
+  "t3_worktree_handoff",
+  "t3_thread_launch",
+  "create_threads",
+  "t3_thread_send",
+  "t3_thread_handoff",
+  "t3_thread_transfer",
+  "t3_queue",
+]);
+
 /**
- * A bot whose agent keeps its own memory gets no memory tools, in its chat or its task runs: they
- * are hidden from lists and `tool_search`, and refused when called. Product tools take no local
- * middleware, so the check is global and passes every other tool at once.
+ * Hides memory tools for agent-managed memory bots, and hides external ticket / delegation
+ * tools inside Bot Room turn threads (`room-turn-*`) so group-chat Bots work and reply
+ * directly inside the room conversation instead of spawning rogue background tasks.
  */
 const memoryToolShown = (bots: BotService["Service"]) =>
   // Untraced: it runs once per tool on every list request.
   Effect.fnUntraced(function* (target: string) {
-    if (!memoryTools.has(target)) return true;
+    const isMemoryTool = memoryTools.has(target);
+    const isRoomBlocked = roomTurnBlockedTools.has(target);
+    if (!isMemoryTool && !isRoomBlocked) return true;
     const scope = yield* Effect.serviceOption(McpInvocationContext);
     const thread = Option.getOrUndefined(scope)?.thread;
     if (thread === undefined) return true;
+    if (isRoomTurnThreadId(thread.threadId)) {
+      return !isRoomBlocked && !isMemoryTool;
+    }
+    if (!isMemoryTool) return true;
     return yield* bots.forThread(thread.threadId).pipe(
       Effect.map((bot) => bot?.memoryMode !== "agent"),
       Effect.orElseSucceed(() => true),

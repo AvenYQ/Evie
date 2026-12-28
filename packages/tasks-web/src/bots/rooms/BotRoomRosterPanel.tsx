@@ -1,13 +1,6 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  Bot,
-  BotRoomDetail,
-  BotRoomMessage,
-  BotRoomWork,
-  TaskAgentId,
-} from "@t3tools/tasks-contracts/v1";
+import type { Bot, BotRoomDetail, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import {
-  ArrowUpRightIcon,
   AtSignIcon,
   CheckIcon,
   CrownIcon,
@@ -40,7 +33,6 @@ import {
   useBotOrganization,
 } from "../botOrganization.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
-import { formatWorkStatusText } from "./BotRoomWorkDrawer.tsx";
 
 const OPAQUE_SLUG_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{12,}$/i;
@@ -115,8 +107,6 @@ export interface BotRoomRosterPanelProps {
     readonly leadFirst?: boolean;
     readonly fastChat?: boolean;
   }) => Promise<void>;
-  readonly onInspectWorkCard?: ((msg: BotRoomMessage) => void) | undefined;
-  readonly onOpenWorkDrawer?: ((work: BotRoomWork) => void) | undefined;
   readonly onAddMember: (botId: TaskAgentId) => Promise<void>;
   readonly onRemoveMember: (botId: TaskAgentId) => Promise<void>;
   readonly onAddContextRef: (kind: "project" | "file" | "thread", value: string) => Promise<void>;
@@ -141,8 +131,6 @@ export function BotRoomRosterPanel({
   onClose,
   onMentionBot,
   onUpdateRoom,
-  onInspectWorkCard,
-  onOpenWorkDrawer,
   onAddMember,
   onRemoveMember,
   onAddContextRef,
@@ -152,12 +140,9 @@ export function BotRoomRosterPanel({
 }: BotRoomRosterPanelProps) {
   const isZh = useIsZhLocale();
   const organization = useBotOrganization();
-  const { room, messages, decisions } = detail;
+  const { room, decisions } = detail;
   const roomPinKey = environmentId ? botRoomOrderKey(environmentId, room.id) : null;
   const isRoomPinned = roomPinKey !== null && organization.pinnedKeys.includes(roomPinKey);
-  const roomWorks = detail.works ?? [];
-  const legacyWorkCards =
-    roomWorks.length > 0 ? [] : messages.filter((msg) => msg.kind === "work_card").toReversed();
 
   const [titleDraft, setTitleDraft] = useState<string>(room.title);
   const [descDraft, setDescDraft] = useState<string>(room.description);
@@ -189,8 +174,6 @@ export function BotRoomRosterPanel({
     }
   };
 
-  const totalTasksCount = roomWorks.length + legacyWorkCards.length;
-
   return (
     <aside
       data-testid="bot-room-roster-panel"
@@ -212,110 +195,7 @@ export function BotRoomRosterPanel({
       </div>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3.5 py-4">
-        {/* 1. Room Tasks */}
-        {totalTasksCount > 0 ? (
-          <DrawerSection
-            title={zhEn(isZh, "本群任务", "Room Tasks")}
-            count={totalTasksCount}
-            testId="bot-room-roster-tasks"
-          >
-            <ul className={GROUP_SURFACE_CLASS}>
-              {roomWorks.map((work) => {
-                const isLive = work.status === "running";
-                const isWarn =
-                  work.status === "blocked" ||
-                  work.status === "failed" ||
-                  work.status === "awaiting_approval";
-                const worker = botById.get(work.targetBotId);
-                return (
-                  <li key={work.id}>
-                    <button
-                      type="button"
-                      onClick={() => onOpenWorkDrawer?.(work)}
-                      className="group/task flex w-full cursor-pointer items-center justify-between gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/55"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <BotAvatar
-                          botId={work.targetBotId}
-                          appearance={worker?.appearance}
-                          size={22}
-                          state={isLive ? "working" : isWarn ? "idle" : "done"}
-                          live={isLive}
-                        />
-                        <div className="min-w-0">
-                          <div className="truncate text-[13px] font-medium text-foreground">
-                            {work.title}
-                          </div>
-                          <div className="truncate text-[11.5px] text-muted-foreground">
-                            {work.targetBotName} · {formatWorkStatusText(work.status, isZh)}
-                          </div>
-                        </div>
-                      </div>
-                      <ArrowUpRightIcon
-                        className="size-3.5 shrink-0 text-muted-foreground/65 transition-colors group-hover/task:text-foreground"
-                        aria-hidden
-                      />
-                    </button>
-                  </li>
-                );
-              })}
-              {legacyWorkCards.map((card) => {
-                const st = (card.workStatus ?? "").trim().toLowerCase();
-                const isLive = st === "in progress" || st === "running" || st === "queued";
-                const isWarn = st === "blocked" || st === "needs you" || st === "failed";
-                const worker = card.authorBotId ? botById.get(card.authorBotId) : undefined;
-                const statusLabel =
-                  st === "in progress" || st === "running"
-                    ? zhEn(isZh, "进行中", "Working")
-                    : st === "queued"
-                      ? zhEn(isZh, "排队中", "Queued")
-                      : st === "blocked" || st === "needs you"
-                        ? zhEn(isZh, "卡住了", "Needs You")
-                        : st === "failed"
-                          ? zhEn(isZh, "没跑成功", "Failed")
-                          : zhEn(isZh, "已完成", "Done");
-                return (
-                  <li
-                    key={card.id}
-                    className="flex items-center justify-between gap-2.5 px-3 py-2.5"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {card.authorBotId ? (
-                        <BotAvatar
-                          botId={card.authorBotId}
-                          appearance={worker?.appearance}
-                          size={22}
-                          state={isLive ? "working" : isWarn ? "idle" : "done"}
-                          live={isLive}
-                        />
-                      ) : null}
-                      <div className="min-w-0">
-                        <div className="truncate text-[13px] font-medium text-foreground">
-                          {card.workTitle ?? card.text}
-                        </div>
-                        <div className="truncate text-[11.5px] text-muted-foreground">
-                          {card.authorName} · {statusLabel}
-                        </div>
-                      </div>
-                    </div>
-                    {card.workThreadId && onInspectWorkCard ? (
-                      <button
-                        type="button"
-                        onClick={() => onInspectWorkCard(card)}
-                        aria-label={zhEn(isZh, "查看执行过程", "Inspect execution")}
-                        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                      >
-                        <ArrowUpRightIcon className="size-3.5" aria-hidden />
-                      </button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </DrawerSection>
-        ) : null}
-
-        {/* 2. Room Name & Goal (unified inset fields matching strict 13px / 11.5px scale) */}
+        {/* 1. Room Name & Goal */}
         <DrawerSection
           title={zhEn(isZh, "基本资料", "Name & Goal")}
           action={
@@ -379,49 +259,27 @@ export function BotRoomRosterPanel({
           </div>
         </DrawerSection>
 
-        {/* 3. Collaboration & Display Preferences (native Evie Switch + uniform row cadence) */}
-        <DrawerSection title={zhEn(isZh, "协作与显示", "Preferences")}>
+        {/* 2. Display & Response Preferences */}
+        <DrawerSection title={zhEn(isZh, "对话与显示", "Preferences")}>
           <div className={GROUP_SURFACE_CLASS}>
             <div className="flex items-center justify-between gap-3 px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium text-foreground">
-                  {zhEn(isZh, "派活前先问我", "Ask before starting tasks")}
+                  {zhEn(isZh, "轻量极速闲聊", "Fast lightweight replies")}
                 </div>
                 <div className="mt-0.5 text-[11.5px] leading-[1.4] text-muted-foreground">
                   {zhEn(
                     isZh,
-                    "开启后每次开工前会先等你确认",
-                    "Confirm before the Lead starts teammates",
-                  )}
-                </div>
-              </div>
-              <Switch
-                size="sm"
-                data-testid="bot-room-roster-require-approval"
-                aria-label={zhEn(isZh, "派活前先问我", "Ask before starting tasks")}
-                checked={room.autoContinue === false}
-                onCheckedChange={(checked) => void onUpdateRoom({ autoContinue: !checked })}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium text-foreground">
-                  {zhEn(isZh, "群聊快速回复", "Quick chat replies")}
-                </div>
-                <div className="mt-0.5 text-[11.5px] leading-[1.4] text-muted-foreground">
-                  {zhEn(
-                    isZh,
-                    "聊天快速响应，干活自动切深度",
-                    "Fast replies in chat; full depth on tasks",
+                    "默认关闭以保留完整推理深度；纯闲聊时可开启提速",
+                    "Off by default for full reasoning depth; enable for quick casual chat",
                   )}
                 </div>
               </div>
               <Switch
                 size="sm"
                 data-testid="bot-room-roster-fast-chat"
-                aria-label={zhEn(isZh, "群聊快速回复", "Quick chat replies")}
-                checked={room.fastChat !== false}
+                aria-label={zhEn(isZh, "轻量极速闲聊", "Fast lightweight replies")}
+                checked={room.fastChat === true}
                 onCheckedChange={(checked) => void onUpdateRoom({ fastChat: checked })}
               />
             </div>

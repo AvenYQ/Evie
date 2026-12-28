@@ -101,6 +101,21 @@ describe("botRoomUtils", () => {
     expect(parsed.replyAuthor).toBe("材料把关·小企鹅");
     expect(parsed.replySnippet).toBe("这里有两个明显的边界风险");
     expect(parsed.body).toBe("能展开讲下第二点风险吗？");
+
+    const attachmentOnlyPayload = buildHumanReplyPayload(
+      "",
+      {
+        messageId: "m-2",
+        botId: TaskAgentId.make("penguin"),
+        authorName: "材料把关·小企鹅",
+        snippet: "请对照 @材料主笔·小熊猫 的表格",
+      },
+      true,
+    );
+    const parsedEmptyBody = parseHumanReplyEnvelope(attachmentOnlyPayload.trim());
+    expect(parsedEmptyBody.replyAuthor).toBe("材料把关·小企鹅");
+    expect(parsedEmptyBody.replySnippet).toBe("请对照 @材料主笔·小熊猫 的表格");
+    expect(parsedEmptyBody.body).toBe("");
   });
 
   it("formats relative room timestamps cleanly", () => {

@@ -4,10 +4,9 @@ import type { ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import type {
   Bot,
+  BotRoomActiveTurn,
   BotRoomDetail,
   BotRoomMessage,
-  BotRoomWork,
-  BotRoomWorkAction,
   TaskAgentId,
 } from "@t3tools/tasks-contracts/v1";
 import * as Option from "effect/Option";
@@ -15,42 +14,42 @@ import { useGT, useLocale } from "gt-react";
 import {
   AlertCircleIcon,
   ArrowRightIcon,
-  ArrowUpRightIcon,
   AtSignIcon,
-  CheckCircle2Icon,
+  BrainIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
-  ClockIcon,
   CopyIcon,
   CornerUpLeftIcon,
   CrownIcon,
   FileIcon,
+  FileTextIcon,
   PinIcon,
-  PlayIcon,
-  RotateCcwIcon,
+  SearchIcon,
   SparklesIcon,
+  TerminalIcon,
   WrenchIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { useAssetUrls } from "../../../../../apps/web/src/assets/assetUrls.ts";
 import ChatMarkdown from "../../../../../apps/web/src/components/ChatMarkdown.tsx";
 import { AttachmentImage } from "../../../../../apps/web/src/components/media/AttachmentImage.tsx";
-import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Spinner } from "../../../../../apps/web/src/components/ui/spinner.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
-import { useQuietThreadShell } from "../../../../../apps/web/src/state/entities.ts";
 import { useEnvironmentThread } from "../../../../../apps/web/src/state/threads.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { cleanTimelinePreviewText } from "../BotTimelineExchangeCard.tsx";
-import { DeliveryReceiptCard } from "../HonestReceiptBadge.tsx";
 import { formatDialogueTimestamp, shouldShowTimestampDivider } from "../botConversationMessages.ts";
-import { deriveBotSubagentLiveActivity } from "../botSubagentActivity.ts";
+import {
+  deriveBotSubagentLiveActivity,
+  summarizeTurnItem,
+  type BotSubagentActivityKind,
+  type BotSubagentActivityStep,
+} from "../botSubagentActivity.ts";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
 import { BotRoomEmptyRoundtable } from "./BotRoomStage.tsx";
-import { formatWorkGateReason, formatWorkStatusText } from "./BotRoomWorkDrawer.tsx";
 import {
   formatRoomFileSize,
   isRoomFileAttachment,
@@ -65,6 +64,14 @@ import {
   type BotRoomReplyTarget,
 } from "./botRoomUtils.ts";
 
+const LEGACY_CARD_KINDS = new Set(["work", "proposal", "work_card"]);
+const LEGACY_FENCE_STRIP_RE =
+  /(?:~~~|```)(?:evie_dispatch|evie_proposal|task_agent_result)\s*\n[\s\S]*?(?:~~~|```)/gi;
+
+function sanitizeRoomBotProse(raw: string): string {
+  return raw.replace(LEGACY_FENCE_STRIP_RE, "").trim();
+}
+
 function shortBotMentionLabel(name: string): string {
   const trimmed = name.trim();
   const dotIdx = Math.max(trimmed.lastIndexOf("·"), trimmed.lastIndexOf("・"));
@@ -78,6 +85,376 @@ function parseIsoMs(iso: string | null | undefined): number | null {
   if (!iso) return null;
   const parsed = Date.parse(iso);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function formatTurnElapsed(
+  startedAt: string | null | undefined,
+  completedAt: string | null | undefined,
+  nowMs: number,
+  isZh: boolean,
+): string | null {
+  const startMs = parseIsoMs(startedAt);
+  if (startMs === null) return null;
+  const endMs = parseIsoMs(completedAt) ?? nowMs;
+  const secs = Math.max(0, Math.round((endMs - startMs) / 1000));
+  if (secs < 1) return null;
+  if (secs < 60) return isZh ? `${secs} 秒` : `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return isZh
+    ? rem > 0
+      ? `${mins} 分 ${rem} 秒`
+      : `${mins} 分`
+    : rem > 0
+      ? `${mins}m ${rem}s`
+      : `${mins}m`;
+}
+
+function formatSettledTurnElapsed(
+  startedAt: string | null | undefined,
+  completedAt: string | null | undefined,
+  isZh: boolean,
+): string | null {
+  const endMs = parseIsoMs(completedAt);
+  if (endMs === null) return null;
+  return formatTurnElapsed(startedAt, completedAt, endMs, isZh);
+}
+
+function ActivityStepIcon({ kind }: { readonly kind: BotSubagentActivityKind }) {
+  switch (kind) {
+    case "command":
+      return <TerminalIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    case "file":
+      return <FileTextIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    case "search":
+      return <SearchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    case "reasoning":
+      return <BrainIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+    default:
+      return <WrenchIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
+  }
+}
+
+function InlineStepsList({ steps }: { readonly steps: ReadonlyArray<BotSubagentActivityStep> }) {
+  return (
+    <ul
+      data-testid="bot-room-turn-steps"
+      className="mt-1.5 mb-2 max-w-xl space-y-1 border-l-2 border-border/60 pl-3 text-[11.5px] text-muted-foreground"
+    >
+      {steps.map((step) => (
+        <li key={step.id} className="flex items-center gap-1.5 min-w-0 leading-snug">
+          <ActivityStepIcon kind={step.kind} />
+          <span className="min-w-0 flex-1 truncate text-foreground/80">{step.label}</span>
+          {step.status === "running" ? (
+            <Spinner size="xs" />
+          ) : step.status === "failed" ? (
+            <AlertCircleIcon aria-hidden className="size-3 shrink-0 text-destructive" />
+          ) : (
+            <CheckIcon
+              aria-hidden
+              className="size-3 shrink-0 text-emerald-600/75 dark:text-emerald-400/75"
+            />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SettledBotTurnStepsLoader({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const threadState = useEnvironmentThread(environmentId, threadId);
+  const projection = Option.getOrNull(threadState.data);
+
+  const steps = useMemo<ReadonlyArray<BotSubagentActivityStep>>(() => {
+    if (!projection) return [];
+    const sorted = [...projection.turnItems].toSorted((a, b) => a.ordinal - b.ordinal);
+    const out: BotSubagentActivityStep[] = [];
+    for (const item of sorted) {
+      const step = summarizeTurnItem(item, gt);
+      if (step !== null) out.push(step);
+    }
+    return out;
+  }, [gt, projection]);
+
+  if (steps.length === 0) return null;
+  return <InlineStepsList steps={steps} />;
+}
+
+function LegacySettledBotTurnActivity({
+  environmentId,
+  threadId,
+  startedAt,
+  completedAt,
+  isZh,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly startedAt?: string | null | undefined;
+  readonly completedAt?: string | null | undefined;
+  readonly isZh: boolean;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const threadState = useEnvironmentThread(environmentId, threadId);
+  const projection = Option.getOrNull(threadState.data);
+
+  const steps = useMemo<ReadonlyArray<BotSubagentActivityStep>>(() => {
+    if (!projection) return [];
+    const sorted = [...projection.turnItems].toSorted((a, b) => a.ordinal - b.ordinal);
+    const out: BotSubagentActivityStep[] = [];
+    for (const item of sorted) {
+      const step = summarizeTurnItem(item, gt);
+      if (step !== null) out.push(step);
+    }
+    return out;
+  }, [gt, projection]);
+
+  if (steps.length === 0) return null;
+
+  const elapsed = formatSettledTurnElapsed(startedAt, completedAt, isZh);
+  const summaryLabel = zhEn(
+    isZh,
+    `已执行 ${steps.length} 步${elapsed ? ` · ${elapsed}` : ""}`,
+    `Worked ${steps.length} ${steps.length === 1 ? "step" : "steps"}${elapsed ? ` · ${elapsed}` : ""}`,
+  );
+
+  return (
+    <div className="mb-1.5">
+      <button
+        type="button"
+        data-testid="bot-room-settled-activity-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 pr-1.5 text-[11.5px] text-muted-foreground/80 transition-colors hover:text-foreground"
+      >
+        {expanded ? (
+          <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
+        ) : (
+          <ChevronRightIcon className="size-3 shrink-0" aria-hidden />
+        )}
+        <span className="tabular-nums">{summaryLabel}</span>
+      </button>
+      {expanded ? <InlineStepsList steps={steps} /> : null}
+    </div>
+  );
+}
+
+/**
+ * Whisper-quiet 1-line inline tool disclosure shown above a settled Bot reply ONLY when
+ * the Bot actually executed tool/file/command steps during that turn (0 steps -> renders null).
+ * When `stepCount` is persisted in metadata, renders immediately on frame 0 without opening any
+ * WebSocket thread subscription until the user clicks to expand.
+ */
+function SettledBotTurnActivity({
+  environmentId,
+  threadId,
+  stepCount,
+  startedAt,
+  completedAt,
+  isZh,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly stepCount?: number | null | undefined;
+  readonly startedAt?: string | null | undefined;
+  readonly completedAt?: string | null | undefined;
+  readonly isZh: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (stepCount === 0) return null;
+  if (stepCount == null) {
+    return (
+      <LegacySettledBotTurnActivity
+        environmentId={environmentId}
+        threadId={threadId}
+        startedAt={startedAt}
+        completedAt={completedAt}
+        isZh={isZh}
+      />
+    );
+  }
+
+  const elapsed = formatSettledTurnElapsed(startedAt, completedAt, isZh);
+  const summaryLabel = zhEn(
+    isZh,
+    `已执行 ${stepCount} 步${elapsed ? ` · ${elapsed}` : ""}`,
+    `Worked ${stepCount} ${stepCount === 1 ? "step" : "steps"}${elapsed ? ` · ${elapsed}` : ""}`,
+  );
+
+  return (
+    <div className="mb-1.5">
+      <button
+        type="button"
+        data-testid="bot-room-settled-activity-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 pr-1.5 text-[11.5px] text-muted-foreground/80 transition-colors hover:text-foreground"
+      >
+        {expanded ? (
+          <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
+        ) : (
+          <ChevronRightIcon className="size-3 shrink-0" aria-hidden />
+        )}
+        <span className="tabular-nums">{summaryLabel}</span>
+      </button>
+      {expanded ? (
+        <SettledBotTurnStepsLoader environmentId={environmentId} threadId={threadId} />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Live in-stream Bot message rendered while a Bot is actively working on its turn:
+ * streams real-time tool steps and live Markdown prose directly in the conversation lane.
+ */
+function LiveBotTurnMessage({
+  environmentId,
+  botId,
+  bot,
+  name,
+  isLead,
+  accent,
+  activeTurn,
+  cwd,
+  isZh,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: TaskAgentId;
+  readonly bot: Bot | undefined;
+  readonly name: string;
+  readonly isLead: boolean;
+  readonly accent: string;
+  readonly activeTurn: BotRoomActiveTurn | undefined;
+  readonly cwd: string | undefined;
+  readonly isZh: boolean;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks live elapsed duration once per second only while this Bot turn is actively running
+  useEffect(() => {
+    if (!activeTurn) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeTurn]);
+
+  const threadState = useEnvironmentThread(
+    environmentId,
+    activeTurn?.threadId ?? bot?.threadId ?? ("room-turn-idle" as ThreadId),
+  );
+  const projection = activeTurn ? Option.getOrNull(threadState.data) : null;
+  const activity = useMemo(() => deriveBotSubagentLiveActivity(projection, gt), [gt, projection]);
+  const elapsed = activeTurn ? formatTurnElapsed(activeTurn.startedAt, null, nowMs, isZh) : null;
+  const streamingText = activity.latestAssistantText
+    ? sanitizeRoomBotProse(activity.latestAssistantText)
+    : "";
+  const threadRef = activeTurn ? scopeThreadRef(environmentId, activeTurn.threadId) : undefined;
+
+  const statusText = activity.currentAction
+    ? activity.currentAction
+    : zhEn(isZh, "正在思考…", "Thinking…");
+  const metaSuffix = [
+    activity.stepCount > 0
+      ? zhEn(isZh, `${activity.stepCount} 步`, `${activity.stepCount} steps`)
+      : null,
+    elapsed,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <div
+      data-testid="bot-room-thinking-bubble"
+      data-bot-id={botId}
+      className="flex items-start gap-3"
+    >
+      <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center">
+        <BotAvatar botId={botId} appearance={bot?.appearance} size={26} state="thinking" live />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col items-start">
+        <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs">
+          <span
+            className="font-medium"
+            style={{
+              color: `color-mix(in srgb, ${accent} 78%, var(--foreground))`,
+            }}
+          >
+            {name}
+          </span>
+          {isLead ? (
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+              <CrownIcon className="size-2.5" aria-hidden />
+              {zhEn(isZh, "组长", "Lead")}
+            </span>
+          ) : null}
+        </div>
+
+        {activity.recentSteps.length > 0 ? (
+          <div className="w-full">
+            <button
+              type="button"
+              data-testid="bot-room-live-activity-toggle"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Spinner size="xs" />
+              <span className="truncate">{statusText}</span>
+              {metaSuffix ? (
+                <span className="shrink-0 tabular-nums opacity-75">· {metaSuffix}</span>
+              ) : null}
+              {expanded ? (
+                <ChevronDownIcon className="size-3 shrink-0 opacity-70" aria-hidden />
+              ) : (
+                <ChevronRightIcon className="size-3 shrink-0 opacity-70" aria-hidden />
+              )}
+            </button>
+            {expanded ? <InlineStepsList steps={activity.recentSteps} /> : null}
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-2 py-0.5 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1" aria-hidden>
+              <span className="size-1.5 animate-pulse rounded-full bg-primary/80" />
+              <span
+                className="size-1.5 animate-pulse rounded-full bg-primary/55"
+                style={{ animationDelay: "160ms" }}
+              />
+              <span
+                className="size-1.5 animate-pulse rounded-full bg-primary/35"
+                style={{ animationDelay: "320ms" }}
+              />
+            </span>
+            <span>{statusText}</span>
+            {elapsed ? <span className="tabular-nums opacity-75">· {elapsed}</span> : null}
+          </div>
+        )}
+
+        {streamingText ? (
+          <div className="mt-1.5 min-w-0 w-full text-foreground">
+            <ChatMarkdown
+              text={streamingText}
+              cwd={cwd}
+              threadRef={threadRef}
+              isStreaming
+              renderInsights
+              previewMarkdownFences
+              lineBreaks={shouldPreserveAssistantLineBreaks(streamingText)}
+            />
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function CopyMessageButton({ text, isZh }: { readonly text: string; readonly isZh: boolean }) {
@@ -103,283 +480,8 @@ function CopyMessageButton({ text, isZh }: { readonly text: string; readonly isZ
   );
 }
 
-function formatWorkElapsed(
-  startedAt: string | null | undefined,
-  completedAt: string | null | undefined,
-  nowMs: number,
-  isZh: boolean,
-): string | null {
-  const startMs = parseIsoMs(startedAt);
-  if (startMs === null) return null;
-  const endMs = parseIsoMs(completedAt) ?? nowMs;
-  const secs = Math.max(0, Math.round((endMs - startMs) / 1000));
-  if (secs < 60) return isZh ? `${secs} 秒` : `${secs}s`;
-  const mins = Math.floor(secs / 60);
-  const rem = secs % 60;
-  return isZh
-    ? rem > 0
-      ? `${mins} 分 ${rem} 秒`
-      : `${mins} 分`
-    : rem > 0
-      ? `${mins}m ${rem}s`
-      : `${mins}m`;
-}
-
-function LiveRoomWorkSteps({
-  environmentId,
-  threadId,
-  isZh,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly isZh: boolean;
-}) {
-  const gt = useGT();
-  const threadState = useEnvironmentThread(environmentId, threadId);
-  const projection = Option.getOrNull(threadState.data);
-  const activity = useMemo(() => deriveBotSubagentLiveActivity(projection, gt), [gt, projection]);
-
-  if (!activity.currentAction && activity.recentSteps.length === 0) return null;
-
-  const tailSteps = activity.recentSteps.slice(-2);
-
-  return (
-    <div
-      data-testid="bot-room-work-card-live-steps"
-      className="mt-2 space-y-1 border-t border-border/45 pt-2 text-[11.5px] text-muted-foreground"
-    >
-      {tailSteps.length > 0 ? (
-        tailSteps.map((step) => (
-          <div key={step.id} className="flex items-center gap-1.5 min-w-0">
-            <span className="shrink-0">
-              {step.status === "running" ? (
-                <Spinner size="xs" />
-              ) : step.status === "failed" ? (
-                <AlertCircleIcon className="size-3 text-destructive" aria-hidden />
-              ) : (
-                <CheckIcon
-                  className="size-3 text-emerald-600/80 dark:text-emerald-400/80"
-                  aria-hidden
-                />
-              )}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-foreground/80">{step.label}</span>
-          </div>
-        ))
-      ) : activity.currentAction ? (
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Spinner size="xs" />
-          <span className="min-w-0 flex-1 truncate text-foreground/80">
-            {activity.currentAction}
-          </span>
-        </div>
-      ) : null}
-      {activity.stepCount > 2 ? (
-        <div className="text-[10.5px] tabular-nums text-muted-foreground/75">
-          {zhEn(isZh, `已执行 ${activity.stepCount} 步`, `${activity.stepCount} steps so far`)}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function RoomWorkCard({
-  environmentId,
-  msg,
-  workerBot,
-  isZh,
-  hasCompletionReport,
-  onInspect,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly msg: BotRoomMessage;
-  readonly workerBot: Bot | undefined;
-  readonly isZh: boolean;
-  readonly hasCompletionReport: boolean;
-  readonly onInspect?: ((msg: BotRoomMessage) => void) | undefined;
-}) {
-  const threadRef = msg.workThreadId ? scopeThreadRef(environmentId, msg.workThreadId) : null;
-  const liveShell = useQuietThreadShell(threadRef);
-  const rawStatus = (msg.workStatus ?? "").trim().toLowerCase();
-  const isShellRunning = liveShell?.runtime?.status === "running";
-  const isQueued = !isShellRunning && (rawStatus === "queued" || rawStatus === "to do");
-  const isRunning = isShellRunning || rawStatus === "in progress" || rawStatus === "running";
-  const isBlocked = rawStatus === "blocked" || rawStatus === "needs you";
-  const isFailed = rawStatus === "failed";
-  const isStopped = rawStatus === "stopped" || rawStatus === "cancelled";
-  const isDone = !isQueued && !isRunning && !isBlocked && !isFailed && !isStopped;
-
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks live elapsed duration once per second only while this room task is actively running
-  useEffect(() => {
-    if (!isRunning) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isRunning]);
-
-  const elapsed = formatWorkElapsed(
-    msg.workStartedAt ?? msg.createdAt,
-    isRunning ? null : (msg.workCompletedAt ?? null),
-    nowMs,
-    isZh,
-  );
-  const title = msg.workTitle?.trim() || msg.text;
-  const statusLabel = isQueued
-    ? zhEn(isZh, "已入队，等待开工", "Queued")
-    : isRunning
-      ? zhEn(isZh, "执行中", "Working")
-      : isBlocked
-        ? zhEn(isZh, "需你确认", "Needs You")
-        : isFailed
-          ? zhEn(isZh, "执行失败", "Failed")
-          : isStopped
-            ? zhEn(isZh, "已停止", "Stopped")
-            : zhEn(isZh, "已完成", "Completed");
-
-  const avatarState = isRunning ? "working" : isDone ? "done" : "idle";
-  const canInspect = Boolean(msg.workThreadId && onInspect);
-
-  // Once the full completion report is posted directly in the room, settle this card into a quiet 1-line ribbon.
-  if (isDone && hasCompletionReport) {
-    return (
-      <div
-        data-testid="bot-room-work-card"
-        data-work-status="completed"
-        data-work-settled="true"
-        className="flex w-full items-center justify-between gap-2 rounded-xl border border-border/50 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <CheckIcon
-            className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-            aria-hidden
-          />
-          <span className="truncate">
-            <span className="font-medium text-foreground/85">{msg.authorName}</span>
-            {" · "}
-            {title}
-            {elapsed ? ` · ${elapsed}` : ""}
-          </span>
-        </div>
-        {canInspect ? (
-          <button
-            type="button"
-            data-testid="bot-room-work-card-inspect"
-            onClick={() => onInspect?.(msg)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <span>{zhEn(isZh, "查看过程", "Inspect")}</span>
-            <ArrowUpRightIcon className="size-3" aria-hidden />
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      data-testid="bot-room-work-card"
-      data-work-status={
-        isRunning
-          ? "running"
-          : isQueued
-            ? "queued"
-            : isBlocked
-              ? "blocked"
-              : isFailed
-                ? "failed"
-                : isStopped
-                  ? "stopped"
-                  : "completed"
-      }
-      className={cn(
-        "w-full rounded-2xl border px-3.5 py-2.5 text-xs transition-colors",
-        isRunning
-          ? "border-primary/30 bg-primary/[0.04]"
-          : isBlocked
-            ? "border-amber-500/35 bg-amber-500/[0.06]"
-            : isFailed
-              ? "border-destructive/35 bg-destructive/[0.05]"
-              : "border-border/65 bg-card/75",
-      )}
-    >
-      <div className="flex items-center justify-between gap-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          {msg.authorBotId ? (
-            <BotAvatar
-              botId={msg.authorBotId}
-              appearance={workerBot?.appearance}
-              size={22}
-              state={avatarState}
-              live={isRunning}
-            />
-          ) : (
-            <WrenchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          )}
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate font-medium text-foreground">{msg.authorName}</span>
-              <span
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.25 text-[10.5px] font-medium",
-                  isRunning
-                    ? "bg-primary/14 text-primary"
-                    : isQueued
-                      ? "bg-muted text-muted-foreground"
-                      : isBlocked
-                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                        : isFailed
-                          ? "bg-destructive/15 text-destructive"
-                          : isStopped
-                            ? "bg-muted text-muted-foreground"
-                            : "bg-emerald-500/14 text-emerald-700 dark:text-emerald-300",
-                )}
-              >
-                {isRunning ? (
-                  <Spinner size="xs" />
-                ) : isQueued ? (
-                  <ClockIcon className="size-2.5" aria-hidden />
-                ) : isBlocked || isFailed ? (
-                  <AlertCircleIcon className="size-2.5" aria-hidden />
-                ) : isDone ? (
-                  <CheckIcon className="size-2.5" aria-hidden />
-                ) : null}
-                <span>{statusLabel}</span>
-                {elapsed ? <span className="opacity-75">· {elapsed}</span> : null}
-              </span>
-            </div>
-            <p className="truncate text-[12px] text-foreground/85">{title}</p>
-          </div>
-        </div>
-        {canInspect ? (
-          <button
-            type="button"
-            data-testid="bot-room-work-card-inspect"
-            onClick={() => onInspect?.(msg)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/75 bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
-          >
-            <span>{zhEn(isZh, "查看过程", "Inspect")}</span>
-            <ArrowUpRightIcon className="size-3" aria-hidden />
-          </button>
-        ) : null}
-      </div>
-      {isRunning && msg.workThreadId ? (
-        <LiveRoomWorkSteps environmentId={environmentId} threadId={msg.workThreadId} isZh={isZh} />
-      ) : null}
-      {msg.workError && (isBlocked || isFailed) ? (
-        <p className="mt-2 line-clamp-2 rounded-lg bg-background/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-          {msg.workError}
-        </p>
-      ) : msg.workSummary && isDone ? (
-        <p className="mt-2 line-clamp-2 text-[11.5px] leading-relaxed text-muted-foreground">
-          {msg.workSummary}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-const LONG_BOT_MSG_CHAR_THRESHOLD = 620;
-const LONG_BOT_MSG_LINE_THRESHOLD = 11;
+const LONG_BOT_MSG_CHAR_THRESHOLD = 3800;
+const LONG_BOT_MSG_LINE_THRESHOLD = 72;
 
 function CollapsibleBotProse({
   text,
@@ -399,7 +501,7 @@ function CollapsibleBotProse({
 
   return (
     <div>
-      <div className={cn("relative", isLong && !expanded && "max-h-56 overflow-hidden")}>
+      <div className={cn("relative", isLong && !expanded && "max-h-[34rem] overflow-hidden")}>
         <ChatMarkdown
           text={text}
           cwd={cwd}
@@ -412,7 +514,7 @@ function CollapsibleBotProse({
         {isLong && !expanded ? (
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background via-background/80 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-background via-background/85 to-transparent"
           />
         ) : null}
       </div>
@@ -421,7 +523,7 @@ function CollapsibleBotProse({
           type="button"
           data-testid="bot-room-expand-prose"
           onClick={() => setExpanded((v) => !v)}
-          className="mt-1 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="mt-1 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           {expanded ? (
             <>
@@ -435,172 +537,6 @@ function CollapsibleBotProse({
             </>
           )}
         </button>
-      ) : null}
-    </div>
-  );
-}
-
-function RoomWorkRow({
-  environmentId,
-  work,
-  workerBot,
-  isZh,
-  onOpenDrawer,
-  onActOnWork,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly work: BotRoomWork;
-  readonly workerBot: Bot | undefined;
-  readonly isZh: boolean;
-  readonly onOpenDrawer?: ((work: BotRoomWork) => void) | undefined;
-  readonly onActOnWork?:
-    | ((workId: BotRoomWork["id"], action: BotRoomWorkAction) => void)
-    | undefined;
-}) {
-  const threadRef = work.threadId ? scopeThreadRef(environmentId, work.threadId) : null;
-  const liveShell = useQuietThreadShell(threadRef);
-  const isRunning = work.status === "running" || liveShell?.runtime?.status === "running";
-  const isQueued = !isRunning && work.status === "queued";
-  const isAwaiting = work.status === "awaiting_approval";
-  const isBlocked = work.status === "blocked";
-  const isFailed = work.status === "failed";
-  const isDone = work.status === "done";
-
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks live elapsed duration once per second only while this room work is running
-  useEffect(() => {
-    if (!isRunning) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isRunning]);
-
-  const elapsed = formatWorkElapsed(
-    work.startedAt ?? work.createdAt,
-    isRunning ? null : (work.completedAt ?? null),
-    nowMs,
-    isZh,
-  );
-  const statusLabel = formatWorkStatusText(work.status, isZh);
-  const gateText = isAwaiting ? formatWorkGateReason(work.gateReason, isZh) : null;
-
-  return (
-    <div
-      data-testid={`bot-room-work-row-${work.id}`}
-      data-work-status={work.status}
-      className={cn(
-        "w-full rounded-xl border px-3 py-2 text-xs transition-colors",
-        isRunning
-          ? "border-primary/25 bg-primary/[0.03]"
-          : isAwaiting || isBlocked
-            ? "border-amber-500/30 bg-amber-500/[0.05]"
-            : isFailed
-              ? "border-destructive/30 bg-destructive/[0.04]"
-              : "border-border/50 bg-muted/25",
-      )}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          data-testid="bot-room-work-row-open"
-          onClick={() => onOpenDrawer?.(work)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-        >
-          <BotAvatar
-            botId={work.targetBotId}
-            appearance={workerBot?.appearance}
-            size={20}
-            state={isRunning ? "working" : isDone ? "done" : "idle"}
-            live={isRunning}
-          />
-          <span className="shrink-0 font-medium text-foreground">{work.targetBotName}</span>
-          <span className="text-muted-foreground/60">·</span>
-          <span className="min-w-0 flex-1 truncate text-foreground/85">{work.title}</span>
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.25 text-[10.5px] font-medium",
-              isRunning
-                ? "bg-primary/14 text-primary"
-                : isQueued
-                  ? "bg-muted text-muted-foreground"
-                  : isDone
-                    ? "bg-emerald-500/14 text-emerald-700 dark:text-emerald-300"
-                    : isAwaiting || isBlocked
-                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      : isFailed
-                        ? "bg-destructive/15 text-destructive"
-                        : "bg-muted text-muted-foreground",
-            )}
-          >
-            {isRunning ? (
-              <Spinner size="xs" />
-            ) : isQueued ? (
-              <ClockIcon className="size-2.5" aria-hidden />
-            ) : isDone ? (
-              <CheckIcon className="size-2.5" aria-hidden />
-            ) : isAwaiting || isBlocked || isFailed ? (
-              <AlertCircleIcon className="size-2.5" aria-hidden />
-            ) : null}
-            <span>{statusLabel}</span>
-            {elapsed && (isRunning || isDone) ? (
-              <span className="opacity-75">· {elapsed}</span>
-            ) : null}
-          </span>
-          {onOpenDrawer ? (
-            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/65" aria-hidden />
-          ) : null}
-        </button>
-
-        {isAwaiting && onActOnWork ? (
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              size="xs"
-              variant="ghost"
-              data-testid={`bot-room-work-dismiss-${work.id}`}
-              onClick={() => onActOnWork(work.id, "dismiss")}
-            >
-              {zhEn(isZh, "先不用", "Skip")}
-            </Button>
-            <Button
-              size="xs"
-              data-testid={`bot-room-work-approve-${work.id}`}
-              onClick={() =>
-                onActOnWork(
-                  work.id,
-                  work.gateReason === "lineage_attempt_limit" ? "continue_lineage" : "approve",
-                )
-              }
-            >
-              <PlayIcon className="mr-1 size-3" aria-hidden />
-              {work.gateReason === "lineage_attempt_limit"
-                ? zhEn(isZh, "继续一轮", "Continue")
-                : zhEn(isZh, "开始", "Start")}
-            </Button>
-          </div>
-        ) : isFailed && onActOnWork ? (
-          <Button
-            size="xs"
-            variant="outline"
-            data-testid={`bot-room-work-retry-${work.id}`}
-            onClick={() => onActOnWork(work.id, "retry")}
-          >
-            <RotateCcwIcon className="mr-1 size-3" aria-hidden />
-            {zhEn(isZh, "重试", "Retry")}
-          </Button>
-        ) : null}
-      </div>
-
-      {gateText ? (
-        <p className="mt-1.5 pl-7 text-[11px] text-muted-foreground">{gateText}</p>
-      ) : null}
-      {isRunning && work.threadId ? (
-        <div className="pl-7">
-          <LiveRoomWorkSteps environmentId={environmentId} threadId={work.threadId} isZh={isZh} />
-        </div>
-      ) : null}
-      {isDone && work.summary ? (
-        <p className="mt-1 line-clamp-1 pl-7 text-[11px] text-muted-foreground">{work.summary}</p>
-      ) : (isFailed || isBlocked) && work.errorText ? (
-        <p className="mt-1 line-clamp-1 pl-7 text-[11px] text-muted-foreground">{work.errorText}</p>
       ) : null}
     </div>
   );
@@ -790,14 +726,6 @@ export interface BotRoomMessageStreamProps {
   readonly onReplyMessage: (target: BotRoomReplyTarget) => void;
   readonly onPinDecision: (msg: BotRoomMessage) => void;
   readonly onCrystallizeMessage: (msg: BotRoomMessage) => void;
-  readonly onDispatchProposal: (messageId: BotRoomMessage["id"]) => void;
-  readonly onDismissProposal: (messageId: BotRoomMessage["id"]) => void;
-  readonly onActOnWork?:
-    | ((workId: BotRoomWork["id"], action: BotRoomWorkAction) => void)
-    | undefined;
-  readonly onOpenWorkDrawer?: ((work: BotRoomWork) => void) | undefined;
-  readonly onInspectWorkCard?: ((msg: BotRoomMessage) => void) | undefined;
-  readonly onOpenThread?: ((threadId: ThreadId) => void) | undefined;
 }
 
 export function BotRoomMessageStream({
@@ -814,66 +742,154 @@ export function BotRoomMessageStream({
   onReplyMessage,
   onPinDecision,
   onCrystallizeMessage,
-  onDispatchProposal,
-  onDismissProposal,
-  onActOnWork,
-  onOpenWorkDrawer,
-  onInspectWorkCard,
-  onOpenThread,
 }: BotRoomMessageStreamProps) {
   const isZh = useIsZhLocale();
   const locale = useLocale();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const laneRef = useRef<HTMLDivElement | null>(null);
   const lastRoomIdRef = useRef<string | null>(null);
   const lastScrollKeyRef = useRef<string | null>(null);
+  const lastHumanMessageIdRef = useRef<string | null>(null);
+  const lastAutoScrollAtRef = useRef<number>(0);
+  const lastClientHeightRef = useRef<number>(0);
+  const wasNearBottomRef = useRef(true);
 
-  const { room, messages } = detail;
-  const workById = useMemo(() => {
-    const map = new Map<string, BotRoomWork>();
-    for (const work of detail.works ?? []) {
-      map.set(work.id, work);
+  const { room } = detail;
+  const boundRoomProjectCwd = useMemo(() => {
+    if (!projectCwdById) return undefined;
+    for (const ref of room.contextRefs) {
+      if (ref.kind === "project") {
+        const cwd = projectCwdById.get(ref.id as ProjectId);
+        if (cwd) return cwd;
+      }
+    }
+    return undefined;
+  }, [projectCwdById, room.contextRefs]);
+
+  const visibleMessages = useMemo(
+    () => detail.messages.filter((msg) => !msg.hiddenReason && !LEGACY_CARD_KINDS.has(msg.kind)),
+    [detail.messages],
+  );
+
+  const latestHumanMessageId = useMemo(() => {
+    for (let idx = visibleMessages.length - 1; idx >= 0; idx -= 1) {
+      if (visibleMessages[idx]!.kind === "human") {
+        return visibleMessages[idx]!.id;
+      }
+    }
+    return null;
+  }, [visibleMessages]);
+
+  const rt = room.runtime;
+  const rtActiveRef = useRef(rt.active);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes latest active turn status to the persistent ResizeObserver callback without re-subscribing
+  useEffect(() => {
+    rtActiveRef.current = rt.active;
+  }, [rt.active]);
+  const activeTurnByBotId = useMemo(() => {
+    const map = new Map<string, BotRoomActiveTurn>();
+    for (const turn of rt.activeTurns ?? []) {
+      map.set(turn.botId, turn);
     }
     return map;
-  }, [detail.works]);
-  const { workCardTaskIds, reportedTaskIds } = useMemo(() => {
-    const cards = new Set<string>();
-    const reported = new Set<string>();
-    for (const message of messages) {
-      if (!message.workTaskId) continue;
-      if (message.kind === "work_card") cards.add(message.workTaskId);
-      if (message.kind === "bot") reported.add(message.workTaskId);
+  }, [rt.activeTurns]);
+
+  const liveBotIds = useMemo(() => {
+    if (!rt.active) return [] as TaskAgentId[];
+    const ids = new Set<TaskAgentId>(rt.thinkingBotIds);
+    for (const turn of rt.activeTurns ?? []) {
+      ids.add(turn.botId);
     }
-    return { workCardTaskIds: cards, reportedTaskIds: reported };
-  }, [messages]);
-  const rt = room.runtime;
-  const thinkingBotIds = rt.active ? rt.thinkingBotIds : [];
+    return [...ids];
+  }, [rt.active, rt.activeTurns, rt.thinkingBotIds]);
+
   const queuedBotIds = rt.active ? rt.queuedBotIds : [];
-  const scrollTriggerKey = `${room.id}:${messages.length}:${thinkingBotIds.length}:${queuedBotIds.length}`;
+  const hasTranscriptLane = visibleMessages.length > 0 || rt.active;
+  const scrollTriggerKey = `${room.id}:${visibleMessages.length}:${liveBotIds.length}:${queuedBotIds.length}`;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-scrolls the transcript to bottom on room switch and when new messages or live thinking bubbles arrive near bottom
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-scrolls the transcript to bottom on room open, new user messages, and new Bot replies when pinned near bottom
   useEffect(() => {
+    if (hydrating) return;
     const el = scrollRef.current;
-    if (!el || lastScrollKeyRef.current === scrollTriggerKey) return;
-    lastScrollKeyRef.current = scrollTriggerKey;
+    if (!el) return;
     const isRoomSwitch = lastRoomIdRef.current !== room.id;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (isRoomSwitch || distanceFromBottom < 140) {
-      el.scrollTop = el.scrollHeight;
-      lastRoomIdRef.current = room.id;
+    const isNewHumanMessage =
+      !isRoomSwitch &&
+      latestHumanMessageId !== null &&
+      latestHumanMessageId !== lastHumanMessageIdRef.current;
+    if (!isRoomSwitch && !isNewHumanMessage && lastScrollKeyRef.current === scrollTriggerKey) {
+      return;
     }
-  }, [room.id, scrollTriggerKey]);
+    lastRoomIdRef.current = room.id;
+    lastScrollKeyRef.current = scrollTriggerKey;
+    lastHumanMessageIdRef.current = latestHumanMessageId;
+    if (isRoomSwitch || isNewHumanMessage || wasNearBottomRef.current) {
+      wasNearBottomRef.current = true;
+      lastAutoScrollAtRef.current = performance.now();
+      el.scrollTop = el.scrollHeight;
+      lastClientHeightRef.current = el.clientHeight;
+    }
+  }, [hydrating, latestHumanMessageId, room.id, scrollTriggerKey]);
 
-  const thinkingPhaseText = zhEn(isZh, "正在回复…", "Replying…");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps viewport pinned to bottom across async Markdown/step layout after turn settlement and when composer height changes
+  useEffect(() => {
+    if (hydrating) return;
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    lastClientHeightRef.current = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const currEl = scrollRef.current;
+      if (!currEl) return;
+      const prevClientHeight = lastClientHeightRef.current;
+      const nextClientHeight = currEl.clientHeight;
+      lastClientHeightRef.current = nextClientHeight;
+      const containerResized = prevClientHeight > 0 && nextClientHeight !== prevClientHeight;
+      const settlingNewMessage = performance.now() - lastAutoScrollAtRef.current < 1800;
+      if (
+        wasNearBottomRef.current &&
+        (rtActiveRef.current || settlingNewMessage || containerResized)
+      ) {
+        currEl.scrollTop = currEl.scrollHeight;
+      }
+    });
+    observer.observe(el);
+    const lane = hasTranscriptLane ? laneRef.current : null;
+    if (lane) observer.observe(lane);
+    return () => observer.disconnect();
+  }, [hasTranscriptLane, hydrating]);
+
+  const stageClearanceFadeStart = Math.max(24, topClearancePx - 28);
+  const stageClearanceFadeMid = Math.max(stageClearanceFadeStart + 8, topClearancePx - 12);
+  const stageClearanceFadeEnd = topClearancePx + 4;
+  const stageScrollMask = `linear-gradient(to bottom, transparent 0px, transparent ${stageClearanceFadeStart}px, rgb(0 0 0 / 28%) ${stageClearanceFadeMid}px, rgb(0 0 0 / 78%) ${topClearancePx - 2}px, black ${stageClearanceFadeEnd}px), linear-gradient(black, black)`;
+  const scrollStreamStyle: CSSProperties = {
+    paddingTop: topClearancePx,
+    WebkitMaskImage: stageScrollMask,
+    maskImage: stageScrollMask,
+    WebkitMaskPosition: "top left, top right",
+    maskPosition: "top left, top right",
+    WebkitMaskRepeat: "no-repeat",
+    maskRepeat: "no-repeat",
+    WebkitMaskSize:
+      "calc(100% - var(--app-scrollbar-width, 10px)) 100%, var(--app-scrollbar-width, 10px) 100%",
+    maskSize:
+      "calc(100% - var(--app-scrollbar-width, 10px)) 100%, var(--app-scrollbar-width, 10px) 100%",
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div
         ref={scrollRef}
         data-testid="bot-room-message-stream"
-        style={{ paddingTop: topClearancePx }}
-        className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 pb-8 sm:px-8"
+        style={scrollStreamStyle}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          lastClientHeightRef.current = el.clientHeight;
+          wasNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+        }}
+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 pb-8 sm:px-8"
       >
-        {hydrating ? null : messages.length === 0 && !rt.active ? (
+        {hydrating ? null : visibleMessages.length === 0 && !rt.active ? (
           <BotRoomEmptyRoundtable
             room={room}
             botById={botById}
@@ -881,9 +897,9 @@ export function BotRoomMessageStream({
             onPickStarter={onPickStarter}
           />
         ) : (
-          <div className="chat-content-lane flex flex-col gap-5">
-            {messages.map((msg, index) => {
-              const previous = index > 0 ? messages[index - 1]! : null;
+          <div ref={laneRef} className="chat-content-lane flex flex-col gap-5">
+            {visibleMessages.map((msg, index) => {
+              const previous = index > 0 ? visibleMessages[index - 1]! : null;
               const prevMs = parseIsoMs(previous?.createdAt);
               const currMs = parseIsoMs(msg.createdAt);
               const showTimeDivider = shouldShowTimestampDivider(prevMs, currMs);
@@ -894,28 +910,6 @@ export function BotRoomMessageStream({
                     {formatDialogueTimestamp(currMs, locale)}
                   </div>
                 ) : null;
-
-              if (msg.hiddenReason) {
-                return null;
-              }
-
-              if (msg.kind === "work") {
-                const work = msg.workId ? workById.get(msg.workId) : undefined;
-                if (!work) return null;
-                return (
-                  <Fragment key={msg.id}>
-                    {timeDivider}
-                    <RoomWorkRow
-                      environmentId={environmentId}
-                      work={work}
-                      workerBot={botById.get(work.targetBotId)}
-                      isZh={isZh}
-                      onOpenDrawer={onOpenWorkDrawer}
-                      onActOnWork={onActOnWork}
-                    />
-                  </Fragment>
-                );
-              }
 
               if (msg.kind === "system") {
                 return (
@@ -954,156 +948,6 @@ export function BotRoomMessageStream({
                         />
                       </div>
                     </div>
-                  </Fragment>
-                );
-              }
-
-              if (msg.kind === "proposal" && msg.proposal) {
-                const prop = msg.proposal;
-                // Once dispatched into a live work_card, avoid duplicating the same task in two stacked boxes.
-                if (
-                  prop.status !== "pending" &&
-                  prop.dispatchedTaskId &&
-                  workCardTaskIds.has(prop.dispatchedTaskId)
-                ) {
-                  return null;
-                }
-                if (prop.status === "dismissed") {
-                  return (
-                    <Fragment key={msg.id}>
-                      {timeDivider}
-                      <div
-                        data-testid={`bot-room-proposal-${prop.proposalId}`}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-border/45 bg-muted/25 px-3 py-1.5 text-xs text-muted-foreground"
-                      >
-                        <span className="truncate">
-                          {prop.targetBotName} · {prop.title}
-                        </span>
-                        <span className="shrink-0 text-[11px]">
-                          {zhEn(isZh, "已忽略", "Dismissed")}
-                        </span>
-                      </div>
-                    </Fragment>
-                  );
-                }
-                const targetBot = botById.get(prop.targetBotId);
-                const statusBadgeLabel =
-                  prop.status === "pending"
-                    ? zhEn(isZh, "待确认", "Pending")
-                    : prop.status === "dispatched"
-                      ? zhEn(isZh, "已派发", "Dispatched")
-                      : prop.status === "completed"
-                        ? zhEn(isZh, "已完成", "Completed")
-                        : zhEn(isZh, "失败", "Failed");
-                return (
-                  <Fragment key={msg.id}>
-                    {timeDivider}
-                    <div
-                      data-testid={`bot-room-proposal-${prop.proposalId}`}
-                      className="w-full space-y-2.5 rounded-2xl border border-border/75 bg-card/85 p-4 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <BotAvatar
-                            botId={prop.targetBotId}
-                            appearance={targetBot?.appearance}
-                            size={24}
-                            state={prop.status === "dispatched" ? "working" : "idle"}
-                          />
-                          <div className="min-w-0">
-                            <span className="block truncate font-semibold text-foreground">
-                              {prop.targetBotName}
-                            </span>
-                            <span className="text-[10.5px] text-muted-foreground">
-                              {prop.kind === "write"
-                                ? zhEn(isZh, "代码/文件变更建议", "Write Action Proposal")
-                                : zhEn(isZh, "只读深度调研建议", "Research Proposal")}
-                            </span>
-                          </div>
-                        </div>
-                        <span
-                          className={cn(
-                            "shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium",
-                            prop.status === "pending"
-                              ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                              : prop.status === "dispatched" || prop.status === "completed"
-                                ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                                : "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          {statusBadgeLabel}
-                        </span>
-                      </div>
-                      <p className="text-sm font-medium text-foreground">{prop.title}</p>
-                      <details className="text-[11px] text-muted-foreground">
-                        <summary className="cursor-pointer select-none hover:text-foreground">
-                          {zhEn(isZh, "查看任务内容", "View task details")}
-                        </summary>
-                        <div data-bot-room-compact-markdown="" className="mt-1.5">
-                          <ChatMarkdown
-                            text={prop.task}
-                            cwd={undefined}
-                            isStreaming={false}
-                            lineBreaks
-                            className="text-muted-foreground"
-                          />
-                        </div>
-                      </details>
-                      {prop.status === "pending" && prop.readOnlyFallbackReason ? (
-                        <p className="rounded-lg border border-border/60 bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                          {prop.readOnlyFallbackReason.includes("Serial")
-                            ? zhEn(
-                                isZh,
-                                "当时群里有另一项任务在运行，确认后可手动启动。",
-                                "Another task was running at that time; click Start if still needed.",
-                              )
-                            : zhEn(
-                                isZh,
-                                "这项检查需要先确认才能开始。",
-                                "Confirm below to start this check.",
-                              )}
-                        </p>
-                      ) : null}
-                      {prop.status === "pending" ? (
-                        <div className="flex items-center justify-end gap-1.5 pt-1">
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            onClick={() => onDismissProposal(msg.id)}
-                          >
-                            {zhEn(isZh, "先不用", "Skip")}
-                          </Button>
-                          <Button size="xs" onClick={() => onDispatchProposal(msg.id)}>
-                            <CheckCircle2Icon className="mr-1 size-3" aria-hidden />
-                            {zhEn(isZh, "开始", "Start")}
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
-                  </Fragment>
-                );
-              }
-
-              if (msg.kind === "work_card") {
-                const workerBot = msg.authorBotId ? botById.get(msg.authorBotId) : undefined;
-                return (
-                  <Fragment key={msg.id}>
-                    {timeDivider}
-                    <RoomWorkCard
-                      environmentId={environmentId}
-                      msg={msg}
-                      workerBot={workerBot}
-                      isZh={isZh}
-                      hasCompletionReport={Boolean(
-                        msg.workTaskId && reportedTaskIds.has(msg.workTaskId),
-                      )}
-                      onInspect={
-                        onInspectWorkCard ??
-                        (msg.workThreadId && onOpenThread
-                          ? () => onOpenThread(msg.workThreadId!)
-                          : undefined)
-                      }
-                    />
                   </Fragment>
                 );
               }
@@ -1212,7 +1056,10 @@ export function BotRoomMessageStream({
                 );
               }
 
-              // Frameless editorial Bot prose unified 1:1 with Evie regular chat typography
+              // Pure editorial Bot dialogue unified 1:1 with Evie regular chat typography (zero card soup)
+              const cleanProse = sanitizeRoomBotProse(msg.text);
+              if (!cleanProse) return null;
+
               const bot = msg.authorBotId ? botById.get(msg.authorBotId) : undefined;
               const isLead = msg.authorBotId !== null && room.leadBotId === msg.authorBotId;
               const accent = resolveMemberAccent(msg.authorBotId ?? msg.authorName, bot);
@@ -1220,26 +1067,14 @@ export function BotRoomMessageStream({
                 !showTimeDivider &&
                 previous?.kind === "bot" &&
                 previous.authorBotId === msg.authorBotId;
-              const handoffs = extractHandoffMentions(msg.text, room.members, msg.authorBotId);
+              const handoffs = extractHandoffMentions(cleanProse, room.members, msg.authorBotId);
               const msgThreadId = msg.workThreadId ?? bot?.threadId ?? null;
               const msgThreadRef = msgThreadId
                 ? scopeThreadRef(environmentId, msgThreadId)
                 : undefined;
-              const msgCwd = bot?.projectId ? projectCwdById?.get(bot.projectId) : undefined;
-              const isTaskDelivery = Boolean(msg.workTaskId);
-              const deliveryStatusLower = (msg.workStatus ?? "").trim().toLowerCase();
-              const deliveryBadgeLabel = isTaskDelivery
-                ? deliveryStatusLower === "blocked" || deliveryStatusLower === "needs you"
-                  ? zhEn(isZh, "需你确认", "Needs You")
-                  : deliveryStatusLower === "failed"
-                    ? zhEn(isZh, "执行失败", "Failed")
-                    : deliveryStatusLower === "stopped" || deliveryStatusLower === "cancelled"
-                      ? zhEn(isZh, "已停止", "Stopped")
-                      : zhEn(isZh, "任务交付", "Delivered")
-                : null;
-              const canInspectDelivery = Boolean(
-                msg.workThreadId && (onInspectWorkCard || onOpenThread),
-              );
+              const msgCwd =
+                boundRoomProjectCwd ??
+                (bot?.projectId ? projectCwdById?.get(bot.projectId) : undefined);
 
               return (
                 <Fragment key={msg.id}>
@@ -1276,7 +1111,7 @@ export function BotRoomMessageStream({
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      {!sameSpeakerAsPrev || isTaskDelivery ? (
+                      {!sameSpeakerAsPrev || handoffs.length > 0 ? (
                         <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs">
                           {!sameSpeakerAsPrev ? (
                             <>
@@ -1296,37 +1131,6 @@ export function BotRoomMessageStream({
                               ) : null}
                             </>
                           ) : null}
-                          {deliveryBadgeLabel ? (
-                            <span
-                              className={cn(
-                                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
-                                deliveryStatusLower === "blocked" ||
-                                  deliveryStatusLower === "needs you"
-                                  ? "bg-amber-500/14 text-amber-700 dark:text-amber-300"
-                                  : deliveryStatusLower === "failed"
-                                    ? "bg-destructive/14 text-destructive"
-                                    : "bg-emerald-500/14 text-emerald-700 dark:text-emerald-300",
-                              )}
-                            >
-                              {deliveryBadgeLabel}
-                              {msg.workTitle ? ` · ${msg.workTitle}` : ""}
-                            </span>
-                          ) : null}
-                          {canInspectDelivery ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onInspectWorkCard) onInspectWorkCard(msg);
-                                else if (msg.workThreadId && onOpenThread) {
-                                  onOpenThread(msg.workThreadId);
-                                }
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-0.5 rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                            >
-                              <span>{zhEn(isZh, "查看过程", "Inspect")}</span>
-                              <ArrowUpRightIcon className="size-2.5" aria-hidden />
-                            </button>
-                          ) : null}
                           {handoffs.length > 0 ? (
                             <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                               <ArrowRightIcon className="size-3 opacity-65" aria-hidden />
@@ -1345,16 +1149,24 @@ export function BotRoomMessageStream({
                         </div>
                       ) : null}
 
+                      {msg.workThreadId && msg.workStepCount !== 0 ? (
+                        <SettledBotTurnActivity
+                          environmentId={environmentId}
+                          threadId={msg.workThreadId}
+                          stepCount={msg.workStepCount}
+                          startedAt={msg.workStartedAt}
+                          completedAt={msg.workCompletedAt}
+                          isZh={isZh}
+                        />
+                      ) : null}
+
                       <div className="min-w-0 text-foreground">
                         <CollapsibleBotProse
-                          text={msg.text}
+                          text={cleanProse}
                           cwd={msgCwd}
                           threadRef={msgThreadRef}
                           isZh={isZh}
                         />
-                        {isTaskDelivery ? (
-                          <DeliveryReceiptCard markdown={msg.text} threadRef={msgThreadRef} />
-                        ) : null}
                       </div>
 
                       {/* Subtle hover action bar aligned to prose rail */}
@@ -1368,7 +1180,8 @@ export function BotRoomMessageStream({
                               botId: msg.authorBotId,
                               authorName: msg.authorName,
                               snippet:
-                                cleanTimelinePreviewText(msg.text, 120) ?? msg.text.slice(0, 120),
+                                cleanTimelinePreviewText(cleanProse, 120) ??
+                                cleanProse.slice(0, 120),
                             })
                           }
                           className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -1402,7 +1215,7 @@ export function BotRoomMessageStream({
                           <SparklesIcon className="size-3" aria-hidden />
                           <span>{zhEn(isZh, "沉淀资产", "Crystallize")}</span>
                         </button>
-                        <CopyMessageButton text={msg.text} isZh={isZh} />
+                        <CopyMessageButton text={cleanProse} isZh={isZh} />
                       </div>
                     </div>
                   </div>
@@ -1410,8 +1223,8 @@ export function BotRoomMessageStream({
               );
             })}
 
-            {/* Live Multi-Bot Thinking Bubbles (GrokBot live presence inside transcript) */}
-            {rt.active && thinkingBotIds.length === 0 ? (
+            {/* Live Active Bot Turn Messages (inline real-time steps + streaming Markdown) */}
+            {rt.active && liveBotIds.length === 0 ? (
               <div
                 data-testid="bot-room-waking-indicator"
                 className="flex items-center justify-center py-1"
@@ -1423,52 +1236,29 @@ export function BotRoomMessageStream({
               </div>
             ) : null}
 
-            {thinkingBotIds.map((botId) => {
+            {liveBotIds.map((botId) => {
               const bot = botById.get(botId);
               const member = room.members.find((m) => m.botId === botId);
               const name = bot?.agent.name ?? member?.name ?? botId;
+              const isLead = room.leadBotId === botId;
               const accent = resolveMemberAccent(botId, bot);
+              const activeTurn = activeTurnByBotId.get(botId);
+              const botCwd =
+                boundRoomProjectCwd ??
+                (bot?.projectId ? projectCwdById?.get(bot.projectId) : undefined);
               return (
-                <div
-                  key={`thinking:${botId}`}
-                  data-testid="bot-room-thinking-bubble"
-                  data-bot-id={botId}
-                  className="flex items-start gap-3"
-                >
-                  <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center">
-                    <BotAvatar
-                      botId={botId}
-                      appearance={bot?.appearance}
-                      size={26}
-                      state="thinking"
-                      live
-                    />
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col items-start">
-                    <span
-                      className="mb-1 text-xs font-medium"
-                      style={{
-                        color: `color-mix(in srgb, ${accent} 78%, var(--foreground))`,
-                      }}
-                    >
-                      {name}
-                    </span>
-                    <div className="inline-flex items-center gap-2 py-0.5 text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-1" aria-hidden>
-                        <span className="size-1.5 animate-pulse rounded-full bg-primary/80" />
-                        <span
-                          className="size-1.5 animate-pulse rounded-full bg-primary/55"
-                          style={{ animationDelay: "160ms" }}
-                        />
-                        <span
-                          className="size-1.5 animate-pulse rounded-full bg-primary/35"
-                          style={{ animationDelay: "320ms" }}
-                        />
-                      </span>
-                      <span>{thinkingPhaseText}</span>
-                    </div>
-                  </div>
-                </div>
+                <LiveBotTurnMessage
+                  key={`live:${botId}`}
+                  environmentId={environmentId}
+                  botId={botId}
+                  bot={bot}
+                  name={name}
+                  isLead={isLead}
+                  accent={accent}
+                  activeTurn={activeTurn}
+                  cwd={botCwd}
+                  isZh={isZh}
+                />
               );
             })}
 

@@ -14,8 +14,6 @@ import {
   type BotRoomDetail,
   type BotRoomMessage,
   type BotRoomSummary,
-  type BotRoomWork,
-  type BotRoomWorkAction,
   type TaskAgentId,
 } from "@t3tools/tasks-contracts/v1";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -67,8 +65,6 @@ import { useProjects, useQuietThreadShells } from "../../../../../apps/web/src/s
 import type { SidebarComputer } from "../../../../../apps/web/src/sidebarComputers/useSidebarComputers.ts";
 import { ComputerSwitcherPill, useActiveFeatureEnvironment } from "../ActiveComputerSwitcher.tsx";
 import { botStageTopClearancePx, useBotStageAvatarSize } from "../BotChatStageHeader.tsx";
-import { BotConversationOverlay } from "../BotConversationOverlay.tsx";
-import type { ActiveBotConversation } from "../botConversationStore.ts";
 import { useBots } from "../botData.tsx";
 import { CrystallizeDialog } from "../../crystallize/CrystallizeDialog.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
@@ -78,7 +74,6 @@ import { BotRoomCreateStudio } from "./BotRoomCreateStudio.tsx";
 import { BotRoomFloatingStage } from "./BotRoomFloatingStage.tsx";
 import { BotRoomMessageStream } from "./BotRoomMessageStream.tsx";
 import { BotRoomRosterPanel } from "./BotRoomRosterPanel.tsx";
-import { BotRoomWorkDrawer } from "./BotRoomWorkDrawer.tsx";
 import {
   cacheBotRoomDetail,
   readCachedBotRoomDetail,
@@ -104,7 +99,11 @@ import {
   type BotRoomFileUploadFn,
   type BotRoomImageLightboxState,
 } from "./botRoomImages.ts";
-import { buildHumanReplyPayload, type BotRoomReplyTarget } from "./botRoomUtils.ts";
+import {
+  buildHumanReplyPayload,
+  extractHandoffMentions,
+  type BotRoomReplyTarget,
+} from "./botRoomUtils.ts";
 
 export type BotRoomsRpcClient = typeof evieBotRoomsRpc;
 
@@ -219,7 +218,9 @@ function BotRoomsConnected({
     (p) => p.environmentId === primaryEnvId && p.archivedAt == null && !p.isScratch,
   );
   const threads = useQuietThreadShells()
-    .filter((t) => t.environmentId === primaryEnvId && t.archivedAt == null)
+    .filter(
+      (t) => t.environmentId === primaryEnvId && t.archivedAt == null && t.sidebarHidden !== true,
+    )
     .slice(0, 20);
 
   return (
@@ -286,7 +287,6 @@ export function BotRoomsWorkspace({
   onSelectEnvironment,
   onNavigateRoom,
   onNavigateCreate,
-  onOpenThread,
 }: BotRoomsWorkspaceProps) {
   const isZh = useIsZhLocale();
 
@@ -318,11 +318,6 @@ export function BotRoomsWorkspace({
   >(() => new Map());
   const [sending, setSending] = useState(false);
   const [replyTarget, setReplyTarget] = useState<BotRoomReplyTarget | null>(null);
-  const [inspectedRunTarget, setInspectedRunTarget] = useState<{
-    readonly threadId: ThreadId;
-    readonly botId: TaskAgentId | null;
-  } | null>(null);
-  const [selectedWorkId, setSelectedWorkId] = useState<string | null>(null);
   const [selectedTargetBotIds, setSelectedTargetBotIds] = useState<ReadonlyArray<TaskAgentId>>([]);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [stageAvatarSize] = useBotStageAvatarSize();
@@ -442,8 +437,6 @@ export function BotRoomsWorkspace({
     setImageDragActive(false);
     setImageLightbox(null);
     setReplyTarget(null);
-    setInspectedRunTarget(null);
-    setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
   }, [clearDraftFiles, clearDraftImages, routeSelectionKey]);
 
@@ -477,8 +470,6 @@ export function BotRoomsWorkspace({
     setImageDragActive(false);
     setImageLightbox(null);
     setReplyTarget(null);
-    setInspectedRunTarget(null);
-    setSelectedWorkId(null);
     setSelectedTargetBotIds([]);
     onNavigateRoom?.(nextRoomId);
   };
@@ -959,8 +950,22 @@ export function BotRoomsWorkspace({
     const activeTargets = selectedTargetBotIds;
     const payloadText = buildHumanReplyPayload(rawDraft, activeReply, isZh);
 
+    const explicitInlineMentions = extractHandoffMentions(
+      rawDraft,
+      detail?.room.members ?? [],
+      null,
+    );
+    const rawMentionsAll =
+      /(?:^|[^A-Za-z0-9._+-])[@＠](?:all|everyone|全员|所有人)(?![A-Za-z0-9_])/iu.test(rawDraft);
     const combinedTargetIds = new Set<TaskAgentId>(activeTargets);
-    if (activeReply?.botId) combinedTargetIds.add(activeReply.botId);
+    if (
+      activeReply?.botId &&
+      combinedTargetIds.size === 0 &&
+      explicitInlineMentions.length === 0 &&
+      !rawMentionsAll
+    ) {
+      combinedTargetIds.add(activeReply.botId);
+    }
     const mentionedBotIds = combinedTargetIds.size > 0 ? [...combinedTargetIds] : undefined;
 
     setDraft("");
@@ -1328,55 +1333,6 @@ export function BotRoomsWorkspace({
   // Never flash the legacy bordered WorkspacePageHeader while opening or hydrating an active room.
   const showPageHeader =
     creating || (!selectedRoomId && activeDetail === null && !listLoading && rooms.length === 0);
-  const selectedWork = useMemo<BotRoomWork | null>(() => {
-    if (!selectedWorkId || !activeDetail?.works) return null;
-    return activeDetail.works.find((w) => w.id === selectedWorkId) ?? null;
-  }, [activeDetail?.works, selectedWorkId]);
-
-  const handleActOnWork = useCallback(
-    (workId: BotRoomWork["id"], action: BotRoomWorkAction) => {
-      if (!activeDetail) return;
-      void rpc
-        .actOnWork(primaryEnvId, { roomId: activeDetail.room.id, workId, action })
-        .then(() => refreshDetail())
-        .catch((err) => {
-          toastManager.add({
-            type: "error",
-            title: zhEn(isZh, "操作失败", "Action failed"),
-            description: err instanceof Error ? err.message : undefined,
-          });
-        });
-    },
-    [activeDetail, isZh, primaryEnvId, refreshDetail, rpc],
-  );
-
-  const openWorkDrawer = useCallback((work: BotRoomWork) => {
-    setRosterOpen(false);
-    setPreviewFile(null);
-    setPreviewBrowser(null);
-    setSelectedWorkId(work.id);
-  }, []);
-
-  const inspectedConversation: ActiveBotConversation | null = useMemo(() => {
-    if (!inspectedRunTarget || !activeDetail) return null;
-    const workerBot = inspectedRunTarget.botId
-      ? (botById.get(inspectedRunTarget.botId) ?? null)
-      : null;
-    const leadBot = activeDetail.room.leadBotId
-      ? (botById.get(activeDetail.room.leadBotId) ?? null)
-      : null;
-    const hostBot = workerBot ?? leadBot ?? bots[0] ?? null;
-    if (!hostBot) return null;
-    return {
-      environmentId: primaryEnvId,
-      hostThreadId: hostBot.threadId,
-      targetThreadId: inspectedRunTarget.threadId,
-      currentBot: hostBot,
-      peerBot: null,
-      peerName: activeDetail.room.title,
-      direction: "incoming",
-    };
-  }, [activeDetail, botById, bots, inspectedRunTarget, primaryEnvId]);
 
   return (
     <div
@@ -1480,33 +1436,23 @@ export function BotRoomsWorkspace({
                     className="drag-region absolute inset-x-0 top-0 z-15 h-[22px]"
                   />
                 ) : null}
-                {inspectedConversation ? (
-                  <BotConversationOverlay
-                    conversation={inspectedConversation}
-                    onClose={() => setInspectedRunTarget(null)}
-                  />
-                ) : (
-                  <BotRoomFloatingStage
-                    detail={activeDetail}
-                    botById={botById}
-                    rosterOpen={rosterOpen}
-                    activeComputerName={activeComputerName}
-                    multiComputer={computers.length > 1}
-                    onToggleRoster={() => {
-                      setRosterOpen((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          setSelectedWorkId(null);
-                          if (!previewExpanded) {
-                            setPreviewFile(null);
-                            setPreviewBrowser(null);
-                          }
-                        }
-                        return next;
-                      });
-                    }}
-                  />
-                )}
+                <BotRoomFloatingStage
+                  detail={activeDetail}
+                  botById={botById}
+                  rosterOpen={rosterOpen}
+                  activeComputerName={activeComputerName}
+                  multiComputer={computers.length > 1}
+                  onToggleRoster={() => {
+                    setRosterOpen((prev) => {
+                      const next = !prev;
+                      if (next && !previewExpanded) {
+                        setPreviewFile(null);
+                        setPreviewBrowser(null);
+                      }
+                      return next;
+                    });
+                  }}
+                />
                 <BotRoomMessageStream
                   environmentId={primaryEnvId}
                   detail={activeDetail}
@@ -1530,27 +1476,6 @@ export function BotRoomsWorkspace({
                       quote: msg.text.slice(0, 220),
                     })
                   }
-                  onDispatchProposal={(messageId) => {
-                    void rpc
-                      .dispatchProposal(primaryEnvId, { roomId: activeDetail.room.id, messageId })
-                      .then(() => refreshDetail());
-                  }}
-                  onDismissProposal={(messageId) => {
-                    void rpc
-                      .dismissProposal(primaryEnvId, { roomId: activeDetail.room.id, messageId })
-                      .then(() => refreshDetail());
-                  }}
-                  onActOnWork={handleActOnWork}
-                  onOpenWorkDrawer={openWorkDrawer}
-                  onInspectWorkCard={(card) => {
-                    if (card.workThreadId) {
-                      setInspectedRunTarget({
-                        threadId: card.workThreadId,
-                        botId: card.authorBotId,
-                      });
-                    }
-                  }}
-                  onOpenThread={onOpenThread}
                 />
 
                 <BotRoomComposer
@@ -1695,18 +1620,6 @@ export function BotRoomsWorkspace({
                     ) : null}
                   </div>
                 </aside>
-              ) : selectedWork ? (
-                <BotRoomWorkDrawer
-                  environmentId={primaryEnvId}
-                  work={selectedWork}
-                  workerBot={botById.get(selectedWork.targetBotId)}
-                  projectCwdById={projectCwdById}
-                  onClose={() => setSelectedWorkId(null)}
-                  onActOnWork={handleActOnWork}
-                  onInspectThread={(threadId, work) =>
-                    setInspectedRunTarget({ threadId, botId: work.targetBotId })
-                  }
-                />
               ) : rosterOpen ? (
                 <BotRoomRosterPanel
                   key={activeDetail.room.id}
@@ -1722,15 +1635,6 @@ export function BotRoomsWorkspace({
                     if (matched) handleSelectTargetBot(matched.botId);
                   }}
                   onUpdateRoom={handleUpdateRoom}
-                  onOpenWorkDrawer={openWorkDrawer}
-                  onInspectWorkCard={(card) => {
-                    if (card.workThreadId) {
-                      setInspectedRunTarget({
-                        threadId: card.workThreadId,
-                        botId: card.authorBotId,
-                      });
-                    }
-                  }}
                   onAddMember={handleAddMember}
                   onRemoveMember={handleRemoveMember}
                   onAddContextRef={handleAddContextRef}

@@ -62,13 +62,13 @@ export const BOT_ROOM_STARTERS: ReadonlyArray<BotRoomStarterPrompt> = [
   {
     id: "split-work",
     icon: "split",
-    titleZh: "拆解分工落地",
-    titleEn: "Split & delegate",
-    subtitleZh: "明确步骤与负责人，按需生成派发卡",
-    subtitleEn: "Break into clear steps & action cards",
-    promptZh: "帮我把这件事拆成可执行步骤，明确各位的分工；需要动手改动的部分请给出行动建议卡：",
+    titleZh: "拆解分工接力",
+    titleEn: "Split & collaborate",
+    subtitleZh: "明确步骤与分工，直接在群里接力完成",
+    subtitleEn: "Clarify owners and execute step-by-step in chat",
+    promptZh: "帮我把这件事拆成清晰的执行步骤，明确各位的分工，并直接在群里接力推进：",
     promptEn:
-      "Break this down into executable steps with clear owners, and propose action cards for concrete work: ",
+      "Break this down into clear steps with owners and collaborate directly in chat to complete it: ",
   },
   {
     id: "cross-check",
@@ -257,7 +257,9 @@ export function parseHumanReplyEnvelope(text: string): {
   readonly replySnippet: string | null;
   readonly body: string;
 } {
-  const match = /^> (?:回复|Replying to) ([^:：\n]+)[：:]\s*([^\n]+)\n\n([\s\S]*)$/u.exec(text);
+  const match = /^> (?:回复|Replying to) ([^:：\n]+)[：:]\s*([^\n]+)(?:\n\n([\s\S]*)|$)/u.exec(
+    text,
+  );
   if (!match) {
     return { replyAuthor: null, replySnippet: null, body: text };
   }
@@ -279,7 +281,7 @@ export function buildHumanReplyPayload(
   const header = isZh
     ? `> 回复 ${replyTarget.authorName}：${cleanSnippet}`
     : `> Replying to ${replyTarget.authorName}: ${cleanSnippet}`;
-  return `${header}\n\n${trimmed}`;
+  return trimmed.length > 0 ? `${header}\n\n${trimmed}` : header;
 }
 
 export const MAX_ROOM_FLOATING_AVATARS = 3;

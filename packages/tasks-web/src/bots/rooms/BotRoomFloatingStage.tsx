@@ -97,9 +97,9 @@ export function BotRoomFloatingStage({
   const { room } = detail;
   const thinkingBotIds = room.runtime.active ? room.runtime.thinkingBotIds : [];
   const queuedBotIds = room.runtime.active ? room.runtime.queuedBotIds : [];
-  const runningWorkBotIds = (detail.works ?? [])
-    .filter((work) => work.status === "running")
-    .map((work) => work.targetBotId);
+  const runningWorkBotIds = room.runtime.active
+    ? (room.runtime.activeTurns ?? []).map((turn) => turn.botId)
+    : [];
   const recentSpeakerBotId = findRecentBotSpeakerId(detail);
 
   const selection = selectRoomStageMembers(room.members, {

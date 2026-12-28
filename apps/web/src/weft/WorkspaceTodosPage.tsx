@@ -264,7 +264,7 @@ export default function WorkspaceTodosPage() {
   }, []);
 
   const recentExtractableThreads = threads
-    .filter((thread) => thread.archivedAt == null)
+    .filter((thread) => thread.archivedAt == null && thread.sidebarHidden !== true)
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 20);
 

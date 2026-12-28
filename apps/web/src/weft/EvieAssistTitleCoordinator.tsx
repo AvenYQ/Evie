@@ -29,7 +29,7 @@ export function EvieAssistTitleCoordinator() {
   const uiLanguage = useClientSettings((s) => s.language);
   const enabled = config.autoTranslateNewThreadTitle;
   const allShells = useQuietThreadShells();
-  const shells = enabled ? allShells : [];
+  const shells = enabled ? allShells.filter((shell) => shell.sidebarHidden !== true) : [];
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });

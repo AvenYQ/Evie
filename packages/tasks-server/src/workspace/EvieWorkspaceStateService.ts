@@ -32,6 +32,7 @@ import {
   ThreadManagementService,
 } from "../../../../apps/server/src/extensionApi.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
+import { isRoomTurnThreadId } from "../bots/rooms/BotPerspective.ts";
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -341,6 +342,16 @@ const make = Effect.gen(function* () {
     for (const entry of activeThreads) {
       if (taskIds.length >= limit) break;
       const threadId = entry.id;
+      if (isRoomTurnThreadId(threadId)) {
+        continue;
+      }
+      const shell =
+        typeof threads.getThreadShell === "function"
+          ? yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null))
+          : null;
+      if (shell?.sidebarHidden === true) {
+        continue;
+      }
       if (trackedThreadIds.has(threadId)) {
         skippedCount += 1;
         continue;

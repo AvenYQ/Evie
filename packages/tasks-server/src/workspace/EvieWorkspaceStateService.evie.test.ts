@@ -30,6 +30,11 @@ function makeWorkspaceLayer() {
           projectId,
           title: "Add Kanban Board",
         },
+        {
+          id: ThreadId.make("room-turn-hidden-1"),
+          projectId,
+          title: "文档交付组 · 首席幕僚",
+        },
       ]),
   } as never);
 

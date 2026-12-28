@@ -401,6 +401,11 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     await expect.element(screen.getByTestId("bot-room-create-studio")).toBeVisible();
     expect(document.body.textContent).not.toContain("USD");
     expect(document.body.textContent).not.toContain("预算上限");
+    expect(
+      screen.container.querySelector('[data-testid="bot-room-create-require-approval"]'),
+    ).toBeNull();
+    expect(document.body.textContent).not.toContain("派活前先问我");
+    expect(document.body.textContent).not.toContain("Ask before starting tasks");
   });
 
   it("renders first-class SidebarBotRoomRow in the main sidebar with live status and direct click navigation", async () => {
@@ -692,11 +697,11 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     }
   });
 
-  it("renders full structured Markdown headings/lists in Bot delivery reports and collapses settled work cards without duplicate proposal boxes", async () => {
+  it("enforces 100% pure-dialogue stream: omits all legacy proposal/work_card/work banners, delivery badges, and inspect buttons while rendering full structured Markdown reports", async () => {
     resetBotRoomsStoreForTests();
     const room = makeRoomSummary();
     const taskId = "task-ppt-demo" as BotRoomDetail["messages"][number]["workTaskId"];
-    const workThreadId = ThreadId.make("thread:room-ppt-run");
+    const workThreadId = ThreadId.make("room-turn-ppt-run");
     const detail: BotRoomDetail = {
       room,
       decisions: [],
@@ -719,9 +724,8 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
             title: TrimmedNonEmptyString.make("拉取开关年度规划打样"),
             task: TrimmedNonEmptyString.make("输出三页对比图与交付清单"),
             projectId: PROJECT_ID,
-            status: "completed",
-            dispatchedTaskId: taskId!,
-            autoDispatched: true,
+            status: "pending",
+            autoDispatched: false,
             readOnlyFallbackReason: null,
           },
           createdAt: "2026-12-27T01:50:00.000Z",
@@ -739,32 +743,41 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
           workTitle: "拉取开关年度规划打样",
           workThreadId,
           workStatus: "Completed",
-          workStartedAt: "2026-12-27T01:50:00.000Z",
-          workCompletedAt: "2026-12-27T01:51:20.000Z",
-          workSummary: "已完成三页视觉打样。",
           createdAt: "2026-12-27T01:50:00.000Z",
+        },
+        {
+          id: TrimmedNonEmptyString.make("msg-work-row-legacy"),
+          roomId: room.id,
+          seq: 3,
+          kind: "work",
+          authorBotId: BOT_PENGUIN.agent.id,
+          authorName: BOT_PENGUIN.agent.name,
+          authorSlug: "penguin",
+          text: "专项复查v3版口号与数字排比套话",
+          workId: TrimmedNonEmptyString.make("rwork-1"),
+          createdAt: "2026-12-27T01:50:30.000Z",
         },
         {
           id: TrimmedNonEmptyString.make("msg-delivery-1"),
           roomId: room.id,
-          seq: 3,
+          seq: 4,
           kind: "bot",
-          authorBotId: BOT_WHALE.agent.id,
-          authorName: BOT_WHALE.agent.name,
-          authorSlug: "whale",
+          authorBotId: BOT_PENGUIN.agent.id,
+          authorName: BOT_PENGUIN.agent.name,
+          authorSlug: "penguin",
           workTaskId: taskId,
-          workTitle: "拉取开关年度规划打样",
+          workTitle: "专项复查v3版口号与数字排比套话",
           workThreadId,
           workStatus: "Completed",
           text: [
-            "### 一、三页视觉打样核心变化",
+            "### 一、专项复查核心结论（FAIL）",
             "",
-            "- **P12 战略屋**：主屏降密 52.6%",
-            "- **P18 电气架构**：改 90° 纯水平拓扑图",
+            "- **P02 开篇总纲**：已将排比口号替换为具体平台化复用率指标",
+            "- **P18 电气架构**：改为朴素工程拓扑表述",
             "",
-            "### 二、核验结论",
+            "### 二、逐页核验结论",
             "",
-            "全部零缺字、零折弯交叉。",
+            "共 28 行结构化审查意见直接完整展示，无需点进任何二次弹窗。",
           ].join("\n"),
           createdAt: "2026-12-27T01:51:20.000Z",
         },
@@ -786,21 +799,27 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
         rpc={rpc}
         onSelectEnvironment={() => {}}
       />,
+      { locale: "zh" },
     );
 
     await expect.element(screen.getByTestId("bot-room-bot-message")).toBeVisible();
-    // Superseded completed proposal box is omitted (zero triple-stack card clutter).
+    // Zero card soup: no proposal boxes, no work_cards, no grey work banners, no 任务交付 badge, no 查看过程 button!
     expect(
       screen.container.querySelector('[data-testid="bot-room-proposal-prop-ppt-1"]'),
     ).toBeNull();
-    // Settled work card collapses to quiet 1-line ribbon with Inspect button.
-    const workCard = screen.getByTestId("bot-room-work-card").element();
-    expect(workCard.getAttribute("data-work-settled")).toBe("true");
-    // Delivery report renders real structured Markdown headings & lists, never flattened raw `###`.
+    expect(screen.container.querySelector('[data-testid="bot-room-work-card"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid^="bot-room-work-row-"]')).toBeNull();
+    expect(screen.container.querySelector('[data-testid="evie-delivery-receipt"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("任务交付");
+    expect(document.body.textContent).not.toContain("查看过程");
+    expect(document.body.textContent).not.toContain("代码/文件变更建议");
+
+    // Full Markdown report renders real headings & lists directly in dialogue without premature collapse.
     const botMsg = screen.getByTestId("bot-room-bot-message").element();
     expect(botMsg.querySelectorAll("h3, h4, h5").length).toBeGreaterThanOrEqual(2);
     expect(botMsg.querySelectorAll("li").length).toBe(2);
     expect(botMsg.textContent).not.toContain("###");
+    expect(screen.container.querySelector('[data-testid="bot-room-expand-prose"]')).toBeNull();
   });
 
   it("places fast-chat shallow-reasoning toggle in Room Details settings (never in composer) and round-trips it cleanly", async () => {
@@ -861,108 +880,28 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     await expect.element(fastChatToggle).toBeChecked();
   });
 
-  it("renders single-line RoomWorkRow with slide-over WorkDrawer, clean composer without jargon pills, and collapses long Bot replies", async () => {
+  it("keeps composer & Room Details free of task-ticket clutter while offering reversible expand/collapse on ultra-long (>72 line) prose", async () => {
     resetBotRoomsStoreForTests();
-    const room = makeRoomSummary({ autoContinue: true, fastChat: true });
-    const workId = TrimmedNonEmptyString.make("rwork-ui-1");
-    const gatedWorkId = TrimmedNonEmptyString.make("rwork-ui-2");
-    const actSpy = vi.fn(async () => detail.works![1]!);
-    const updateSpy = vi.fn(async () => ({ ...room, autoContinue: false }));
-    const longBotReply = Array.from(
-      { length: 14 },
-      (_, idx) => `第 ${idx + 1} 条补充说明：这是一段较长的汇报内容，用于验证超长发言自动折叠。`,
+    const room = makeRoomSummary({ fastChat: false });
+    const ultraLongBotReply = Array.from(
+      { length: 80 },
+      (_, idx) => `第 ${idx + 1} 页逐页工程核查明细：所有口号化表述均已替换为实测参数与公差口径。`,
     ).join("\n");
 
     const detail: BotRoomDetail = {
       room,
       decisions: [],
-      works: [
-        {
-          id: workId,
-          roomId: room.id,
-          batchId: TrimmedNonEmptyString.make("rbatch-1"),
-          targetBotId: BOT_PANDA.agent.id,
-          targetBotName: TrimmedNonEmptyString.make(BOT_PANDA.agent.name),
-          requestedByBotId: BOT_WHALE.agent.id,
-          requestedByName: BOT_WHALE.agent.name,
-          kind: "write",
-          title: TrimmedNonEmptyString.make("返修 31 页 PPT"),
-          brief: "基于终审意见清零全部 7 项 P0 并导出 v2。",
-          status: "done",
-          gateReason: null,
-          taskId: null,
-          threadId: ThreadId.make("thread:panda-v2"),
-          summary: "已清零 7 项 P0 并生成 v2 文件。",
-          output: "### 完整交付结果\n\n- 7 项 P0 全部清零\n- 已通过校验",
-          errorText: null,
-          followUpOf: null,
-          attempt: 1,
-          startedAt: "2026-12-28T01:15:00.000Z",
-          completedAt: "2026-12-28T01:18:00.000Z",
-          createdAt: "2026-12-28T01:15:00.000Z",
-          updatedAt: "2026-12-28T01:18:00.000Z",
-        },
-        {
-          id: gatedWorkId,
-          roomId: room.id,
-          batchId: null,
-          targetBotId: BOT_PENGUIN.agent.id,
-          targetBotName: TrimmedNonEmptyString.make(BOT_PENGUIN.agent.name),
-          requestedByBotId: BOT_WHALE.agent.id,
-          requestedByName: BOT_WHALE.agent.name,
-          kind: "write",
-          title: TrimmedNonEmptyString.make("第 4 轮返修复审"),
-          brief: "再次核验图表",
-          status: "awaiting_approval",
-          gateReason: "lineage_attempt_limit",
-          taskId: null,
-          threadId: null,
-          summary: null,
-          output: null,
-          errorText: null,
-          followUpOf: workId,
-          attempt: 4,
-          startedAt: null,
-          completedAt: null,
-          createdAt: "2026-12-28T01:19:00.000Z",
-          updatedAt: "2026-12-28T01:19:00.000Z",
-        },
-      ],
       messages: [
         {
           id: TrimmedNonEmptyString.make("msg-lead-1"),
           roomId: room.id,
           seq: 1,
           kind: "bot",
-          authorBotId: BOT_WHALE.agent.id,
-          authorName: BOT_WHALE.agent.name,
-          authorSlug: "whale",
-          text: longBotReply,
-          createdAt: "2026-12-28T01:14:55.000Z",
-        },
-        {
-          id: TrimmedNonEmptyString.make("msg-work-row-1"),
-          roomId: room.id,
-          seq: 2,
-          kind: "work",
-          authorBotId: BOT_PANDA.agent.id,
-          authorName: BOT_PANDA.agent.name,
-          authorSlug: "panda",
-          text: "返修 31 页 PPT",
-          workId,
-          createdAt: "2026-12-28T01:15:00.000Z",
-        },
-        {
-          id: TrimmedNonEmptyString.make("msg-work-row-2"),
-          roomId: room.id,
-          seq: 3,
-          kind: "work",
           authorBotId: BOT_PENGUIN.agent.id,
           authorName: BOT_PENGUIN.agent.name,
           authorSlug: "penguin",
-          text: "第 4 轮返修复审",
-          workId: gatedWorkId,
-          createdAt: "2026-12-28T01:19:00.000Z",
+          text: ultraLongBotReply,
+          createdAt: "2026-12-28T01:14:55.000Z",
         },
       ],
     };
@@ -970,8 +909,6 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     const rpc = makeMockRpc({
       list: vi.fn(async () => [room]),
       get: vi.fn(async () => detail),
-      update: updateSpy,
-      actOnWork: actSpy,
     });
 
     await using screen = await render(
@@ -985,6 +922,7 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
         rpc={rpc}
         onSelectEnvironment={() => {}}
       />,
+      { locale: "zh" },
     );
 
     // Composer stays clean: zero jargon toggle pills.
@@ -993,39 +931,23 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       screen.container.querySelector('[data-testid="bot-room-auto-continue-toggle"]'),
     ).toBeNull();
 
-    // Never renders misleading hardcoded read-only refusal text.
-    expect(document.body.textContent).not.toContain("当前模型暂不支持免确认自动只读运行");
-
-    // Long Bot message collapses cleanly behind Read full / 展开全文 button.
+    // Ultra-long (>72 line) Bot message folds gracefully with reversible 展开全文 / 收起 toggle.
     const expandBtn = screen.getByTestId("bot-room-expand-prose");
     await expect.element(expandBtn).toBeVisible();
+    expect(expandBtn.element().textContent).toContain("展开全文");
+    await userEvent.click(expandBtn);
+    expect(expandBtn.element().textContent).toContain("收起");
+    await userEvent.click(expandBtn);
+    expect(expandBtn.element().textContent).toContain("展开全文");
 
-    // Clicking single-line WorkRow opens BotRoomWorkDrawer with full output and brief.
-    const row1 = screen.getByTestId(`bot-room-work-row-${workId}`);
-    await expect.element(row1).toBeVisible();
-    await userEvent.click(row1.element().querySelector('[data-testid="bot-room-work-row-open"]')!);
-    const drawer = screen.getByTestId("bot-room-work-drawer");
-    await expect.element(drawer).toBeVisible();
-    expect(drawer.element().textContent).toContain("7 项 P0 全部清零");
-
-    // Clicking continue on lineage-limited work calls actOnWork("continue_lineage").
-    await userEvent.click(screen.getByTestId(`bot-room-work-approve-${gatedWorkId}`));
-    expect(actSpy).toHaveBeenCalledWith(ENV_ID, {
-      roomId: room.id,
-      workId: gatedWorkId,
-      action: "continue_lineage",
-    });
-
-    // Room Details shows plain-language Ask-before-starting toggle (off by default).
+    // Room Details omits retired "本群任务" and "派活前先问我" clutter.
     await userEvent.click(screen.getByTestId("bot-room-header-pill"));
-    const approvalToggle = screen.getByTestId("bot-room-roster-require-approval");
-    await expect.element(approvalToggle).toBeVisible();
-    await expect.element(approvalToggle).not.toBeChecked();
-    await userEvent.click(approvalToggle);
-    expect(updateSpy).toHaveBeenCalledWith(ENV_ID, {
-      roomId: room.id,
-      autoContinue: false,
-    });
+    const roster = screen.getByTestId("bot-room-roster-panel");
+    await expect.element(roster).toBeVisible();
+    expect(
+      screen.container.querySelector('[data-testid="bot-room-roster-require-approval"]'),
+    ).toBeNull();
+    expect(screen.container.querySelector('[data-testid="bot-room-roster-tasks"]')).toBeNull();
   });
 
   it("floats a compact max-3 dynamic avatar ensemble with frosted name capsule over full-bleed messages and converges avatar size to Room Details", async () => {
@@ -1665,13 +1587,9 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     await userEvent.click(screen.getByTestId("bot-room-header-pill"));
     const drawer = screen.getByTestId("bot-room-roster-panel").element() as HTMLElement;
 
-    // 1. Native Switch controls instead of raw browser checkboxes.
-    expect(drawer.querySelectorAll('[data-slot="switch"]').length).toBe(2);
-    expect(
-      drawer
-        .querySelector('[data-testid="bot-room-roster-require-approval"]')
-        ?.getAttribute("role"),
-    ).toBe("switch");
+    // 1. Native Switch control instead of raw browser checkbox (only fastChat remains; retired task-approval switch is gone).
+    expect(drawer.querySelectorAll('[data-slot="switch"]').length).toBe(1);
+    expect(drawer.querySelector('[data-testid="bot-room-roster-require-approval"]')).toBeNull();
     expect(
       drawer.querySelector('[data-testid="bot-room-roster-fast-chat"]')?.getAttribute("role"),
     ).toBe("switch");
@@ -1684,8 +1602,12 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     expect(getComputedStyle(descInput).fontSize).toBe("13px");
     expect(getComputedStyle(pinBtn).fontSize).toBe("13px");
 
-    // 3. Raw UUID slugs never leak into member rows.
+    // 3. Raw UUID slugs never leak into member rows or the @ mention dropdown.
     expect(drawer.textContent).not.toContain("61ff1daf-6be9");
     expect(drawer.textContent).toContain("群成员");
+
+    await userEvent.type(screen.getByTestId("bot-room-composer"), "@");
+    const mentionMenu = screen.getByTestId("bot-room-mention-menu").element() as HTMLElement;
+    expect(mentionMenu.textContent).not.toContain("61ff1daf-6be9");
   });
 });

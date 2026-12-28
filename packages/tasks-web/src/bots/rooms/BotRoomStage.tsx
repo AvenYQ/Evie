@@ -61,7 +61,7 @@ export function BotRoomEmptyRoundtable({
       <div className="flex flex-wrap items-end justify-center gap-3.5">
         {room.members.map((member) => {
           const bot = botById.get(member.botId);
-          const isLead = room.leadBotId === member.botId || member.role === "lead";
+          const isLead = room.leadBotId ? room.leadBotId === member.botId : member.role === "lead";
           const accent = resolveMemberAccent(member.botId, bot);
           return (
             <button
