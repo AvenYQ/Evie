@@ -35,6 +35,7 @@ import {
   type Bot,
   type BotAppearance,
   type BotAvatarEngineId,
+  type BotAvatarExpressionId,
   type BotDelegateCompletionPolicy,
   type BotWriteInput,
 } from "@t3tools/tasks-contracts/v1";
@@ -110,12 +111,18 @@ import { useSidebarProjectSnapshots } from "../ui/useWorkspaceData.ts";
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
 import { BotAvatar, BotShapePreview } from "./avatar/BotAvatar.tsx";
 import {
-  BOT_AVATAR_ENGINES,
+  BOT_AVATAR_EXPRESSIONS,
   BOT_AVATAR_SWATCHES,
+  BOT_STUDIO_MATERIAL_TABS,
   hexToLegacyColor,
+  materialTabForEngine,
   resolveBotAvatarConfig,
-  shapesForEngine,
+  resolveMaterialTabSwitch,
+  shapeGroupsForMaterialTab,
+  type BotAvatarState,
+  type BotStudioMaterialTabId,
 } from "./avatar/avatarCatalog.ts";
+import { useIsZhLocale, zhEn } from "../evieLocale.ts";
 import { useAutosave } from "./botAutosave.ts";
 import {
   BOT_BLUEPRINT_CATEGORIES,
@@ -317,6 +324,11 @@ function BotStudioForm({
   const [avatarEngine, setAvatarEngine] = useState<BotAvatarEngineId>(initialResolvedAvatar.engine);
   const [avatarIcon, setAvatarIcon] = useState<string>(initialResolvedAvatar.icon);
   const [avatarColor, setAvatarColor] = useState<string>(initialResolvedAvatar.color);
+  const [avatarExpression, setAvatarExpression] = useState<BotAvatarExpressionId>(
+    initialResolvedAvatar.expression,
+  );
+  const [previewState, setPreviewState] = useState<BotAvatarState>("idle");
+  const isZh = useIsZhLocale();
   const [activeBlueprintId, setActiveBlueprintId] = useState<string | null>(null);
   const [marketCategory, setMarketCategory] = useState<"all" | BotBlueprintCategory>("all");
   const [marketQuery, setMarketQuery] = useState("");
@@ -422,8 +434,9 @@ function BotStudioForm({
       avatarEngine,
       avatarIcon,
       avatarColor,
+      avatarExpression,
     };
-  }, [bot?.appearance, id, avatarColor, avatarEngine, avatarIcon]);
+  }, [bot?.appearance, id, avatarColor, avatarEngine, avatarExpression, avatarIcon]);
 
   const draft: BotWriteInput | null =
     effectiveName !== "" &&
@@ -484,6 +497,7 @@ function BotStudioForm({
     avatarEngine,
     avatarIcon,
     avatarColor,
+    avatarExpression,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces autosave while typing text fields.
   useEffect(() => {
@@ -701,6 +715,7 @@ function BotStudioForm({
       avatarEngine: blueprint.engine,
       avatarIcon: blueprint.icon,
       avatarColor: blueprint.color,
+      ...(blueprint.expression ? { avatarExpression: blueprint.expression } : {}),
     };
     saveAndOpen({
       id,
@@ -726,6 +741,8 @@ function BotStudioForm({
     setAvatarEngine(blueprint.engine);
     setAvatarIcon(blueprint.icon);
     setAvatarColor(blueprint.color);
+    setAvatarExpression(blueprint.expression ?? "natural");
+    setPreviewState("idle");
     if (!workspaceTouched) {
       const smartDefault = resolveDefaultProjectIdForBlueprint(blueprint, projectOptions);
       if (smartDefault !== null) setExplicitProjectId(smartDefault);
@@ -735,24 +752,31 @@ function BotStudioForm({
     }
   };
 
-  const handleEngineChange = (nextEngine: BotAvatarEngineId) => {
-    setAvatarEngine(nextEngine);
-    const available = shapesForEngine(nextEngine);
-    if (!available.some((shape) => shape.id === avatarIcon)) {
-      setAvatarIcon(available[0]?.id ?? "cloud");
-    }
+  const activeMaterialTab = materialTabForEngine(avatarEngine);
+  const shapeGroups = shapeGroupsForMaterialTab(activeMaterialTab);
+
+  const handleMaterialTabChange = (nextTab: BotStudioMaterialTabId) => {
+    const resolved = resolveMaterialTabSwitch(nextTab, avatarIcon);
+    setAvatarEngine(resolved.engine);
+    setAvatarIcon(resolved.icon);
   };
 
   const randomizeAvatar = () => {
-    const engines = BOT_AVATAR_ENGINES;
-    const nextEngine = engines[Math.floor(Math.random() * engines.length)]!.id;
-    const shapes = shapesForEngine(nextEngine);
-    const nextShape = shapes[Math.floor(Math.random() * shapes.length)]!.id;
+    const tabs = BOT_STUDIO_MATERIAL_TABS;
+    const nextTab = tabs[Math.floor(Math.random() * tabs.length)]!;
+    const groups = shapeGroupsForMaterialTab(nextTab.id);
+    const allShapes = groups.flatMap((group) =>
+      group.shapes.map((shape) => ({ engine: shape.engine ?? group.engine, id: shape.id })),
+    );
+    const picked = allShapes[Math.floor(Math.random() * allShapes.length)]!;
     const nextSwatch =
       BOT_AVATAR_SWATCHES[Math.floor(Math.random() * BOT_AVATAR_SWATCHES.length)]!.hex;
-    setAvatarEngine(nextEngine);
-    setAvatarIcon(nextShape);
+    const nextExpression =
+      BOT_AVATAR_EXPRESSIONS[Math.floor(Math.random() * BOT_AVATAR_EXPRESSIONS.length)]!.id;
+    setAvatarEngine(picked.engine);
+    setAvatarIcon(picked.id);
     setAvatarColor(nextSwatch);
+    setAvatarExpression(nextExpression);
   };
 
   const backgroundNotices = (
@@ -789,7 +813,6 @@ function BotStudioForm({
 
   const isPinned = bot ? organization.pinnedKeys.includes(botKey) : pinOnCreate;
   const assignedGroupId = bot ? botGroupIdOf(organization, botKey) : groupOnCreate;
-  const shapes = shapesForEngine(avatarEngine);
 
   return (
     <WorkspaceViewLayout
@@ -1057,10 +1080,54 @@ function BotStudioForm({
                 botId={id}
                 appearance={appearance}
                 size={144}
-                state="idle"
+                state={previewState}
                 live
                 interactive
+                brushable
               />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground/75">
+                {avatarEngine === "bloub-plush"
+                  ? zhEn(isZh, "拖拽可撸毛 · 点击试试互动", "Drag to brush fur · Click to interact")
+                  : zhEn(isZh, "点击头像试试互动", "Click avatar to interact")}
+              </span>
+              <span aria-hidden className="text-[10px] text-muted-foreground/35">
+                ·
+              </span>
+              <div
+                role="radiogroup"
+                aria-label={zhEn(isZh, "预览状态", "Preview state")}
+                className="inline-flex items-center gap-0.5 rounded-full bg-muted/55 p-0.5"
+              >
+                {(
+                  [
+                    ["idle", zhEn(isZh, "待机", "Idle")],
+                    ["thinking", zhEn(isZh, "思考", "Think")],
+                    ["working", zhEn(isZh, "工作", "Work")],
+                    ["done", zhEn(isZh, "完成", "Done")],
+                    ["blocked", zhEn(isZh, "卡住", "Blocked")],
+                  ] as const
+                ).map(([stateId, stateLabel]) => (
+                  <button
+                    key={stateId}
+                    type="button"
+                    role="radio"
+                    aria-checked={previewState === stateId}
+                    data-testid={`studio-preview-state-${stateId}`}
+                    onClick={() => setPreviewState(stateId)}
+                    className={cn(
+                      "cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors",
+                      previewState === stateId
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {stateLabel}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Direct Inline Editable Hero Name & Role */}
@@ -1085,25 +1152,25 @@ function BotStudioForm({
           </section>
         </div>
 
-        {/* Visual Avatar Customizer: Segmented Style Bar + Color Orbs + Real SVG Shape Gallery */}
-        <section className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-card/45 p-4">
+        {/* Visual Avatar Customizer: 4 Curated Materials + Color Orbs + Resting Expression + Real SVG Shape Gallery */}
+        <section className="flex flex-col gap-3.5 rounded-2xl border border-border/60 bg-card/45 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div
               role="radiogroup"
               aria-label={gt`Avatar style`}
               className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-0.5"
             >
-              {BOT_AVATAR_ENGINES.map((engine) => {
-                const selected = avatarEngine === engine.id;
+              {BOT_STUDIO_MATERIAL_TABS.map((tab) => {
+                const selected = activeMaterialTab === tab.id;
                 return (
                   <button
-                    key={engine.id}
+                    key={tab.id}
                     type="button"
                     role="radio"
                     aria-checked={selected}
                     disabled={!editable}
-                    data-testid={`studio-engine-${engine.id}`}
-                    onClick={() => handleEngineChange(engine.id)}
+                    data-testid={`studio-material-${tab.id}`}
+                    onClick={() => handleMaterialTabChange(tab.id)}
                     className={cn(
                       "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
                       selected
@@ -1111,7 +1178,7 @@ function BotStudioForm({
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {engine.label}
+                    {tab.label}
                   </button>
                 );
               })}
@@ -1155,77 +1222,109 @@ function BotStudioForm({
             </div>
           </div>
 
+          {/* Resting Personality Expression Strip (universal across all 4 materials) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-0.5 text-[11px] font-medium text-muted-foreground">
+              {zhEn(isZh, "常驻表情", "Expression")}
+            </span>
+            <div
+              role="radiogroup"
+              aria-label={zhEn(isZh, "常驻表情", "Resting expression")}
+              className="flex flex-wrap items-center gap-1"
+            >
+              {BOT_AVATAR_EXPRESSIONS.map((item) => {
+                const selected = avatarExpression === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={!editable}
+                    data-testid={`studio-expression-${item.id}`}
+                    onClick={() => {
+                      setAvatarExpression(item.id);
+                      setPreviewState("idle");
+                    }}
+                    className={cn(
+                      "cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-all duration-150",
+                      selected
+                        ? "bg-foreground text-background shadow-2xs"
+                        : "bg-muted/55 text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Real Visual Silhouette Shape Gallery */}
-          {(() => {
-            const originalShapes = shapes.filter((shape) => shape.original);
-            const classicShapes = shapes.filter((shape) => !shape.original);
-            const renderShapeGrid = (list: typeof shapes) => (
-              <div
-                className={cn(
-                  "grid grid-cols-6 gap-1.5",
-                  list.length <= 12 ? "sm:grid-cols-6" : "sm:grid-cols-9",
-                )}
-              >
-                {list.map((shape) => {
-                  const selected = avatarIcon === shape.id;
-                  return (
-                    <Tooltip key={shape.id}>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            aria-label={shape.label}
-                            disabled={!editable}
-                            data-testid={`studio-shape-${shape.id}`}
-                            onClick={() => setAvatarIcon(shape.id)}
-                            className={cn(
-                              "flex h-12 w-full cursor-pointer items-center justify-center rounded-xl transition-all duration-150",
-                              selected
-                                ? "bg-accent shadow-2xs ring-1 ring-inset ring-foreground/25"
-                                : "bg-background/50 opacity-85 hover:scale-105 hover:bg-accent/55 hover:opacity-100",
-                            )}
+          <div role="radiogroup" aria-label={gt`Shape`} className="flex flex-col gap-3">
+            {shapeGroups.map((group) => (
+              <div key={group.id} className="flex flex-col gap-1.5">
+                {shapeGroups.length > 1 ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      {group.label}
+                    </span>
+                    {group.hint ? (
+                      <span className="rounded-full bg-muted/75 px-1.5 py-0.25 text-[10px] text-muted-foreground">
+                        {group.hint}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div
+                  className={cn(
+                    "grid grid-cols-6 gap-1.5",
+                    group.shapes.length <= 12 ? "sm:grid-cols-6" : "sm:grid-cols-7",
+                  )}
+                >
+                  {group.shapes.map((shape) => {
+                    const shapeEngine = shape.engine ?? group.engine;
+                    const selected = avatarEngine === shapeEngine && avatarIcon === shape.id;
+                    return (
+                      <Tooltip key={`${shapeEngine}:${shape.id}`}>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              aria-label={shape.label}
+                              disabled={!editable}
+                              data-testid={`studio-shape-${shape.id}`}
+                              onClick={() => {
+                                setAvatarEngine(shapeEngine);
+                                setAvatarIcon(shape.id);
+                              }}
+                              className={cn(
+                                "flex h-12 w-full cursor-pointer items-center justify-center rounded-xl transition-all duration-150",
+                                selected
+                                  ? "bg-accent shadow-2xs ring-1 ring-inset ring-foreground/25"
+                                  : "bg-background/50 opacity-85 hover:scale-105 hover:bg-accent/55 hover:opacity-100",
+                              )}
+                            />
+                          }
+                        >
+                          <BotShapePreview
+                            engine={shapeEngine}
+                            icon={shape.id}
+                            color={avatarColor}
+                            expression={avatarExpression}
+                            size={32}
                           />
-                        }
-                      >
-                        <BotShapePreview
-                          engine={avatarEngine}
-                          icon={shape.id}
-                          color={avatarColor}
-                          size={32}
-                        />
-                      </TooltipTrigger>
-                      <TooltipPopup side="bottom">{shape.label}</TooltipPopup>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            );
-            if (originalShapes.length === 0) {
-              return (
-                <div role="radiogroup" aria-label={gt`Shape`}>
-                  {renderShapeGrid(shapes)}
-                </div>
-              );
-            }
-            return (
-              <div role="radiogroup" aria-label={gt`Shape`} className="flex flex-col gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    {gt`Evie Originals`}
-                  </span>
-                  {renderShapeGrid(originalShapes)}
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    {gt`Classic`}
-                  </span>
-                  {renderShapeGrid(classicShapes)}
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom">{shape.label}</TooltipPopup>
+                      </Tooltip>
+                    );
+                  })}
                 </div>
               </div>
-            );
-          })()}
+            ))}
+          </div>
         </section>
 
         {/* Editorial SOUL Writing Surface (Freeform or 3-Part Charter) */}
@@ -1940,6 +2039,7 @@ export function BotMarketplaceSection({
                 engine={heroBlueprint.engine}
                 icon={heroBlueprint.icon}
                 color={heroBlueprint.color}
+                expression={heroBlueprint.expression}
                 size={42}
               />
             </div>
@@ -2055,6 +2155,7 @@ export function BotMarketplaceSection({
                       engine={blueprint.engine}
                       icon={blueprint.icon}
                       color={blueprint.color}
+                      expression={blueprint.expression}
                       size={28}
                     />
                   </div>

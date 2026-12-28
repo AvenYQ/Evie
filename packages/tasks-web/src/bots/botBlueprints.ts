@@ -1,5 +1,5 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { BotAvatarEngineId } from "@t3tools/tasks-contracts/v1";
+import type { BotAvatarEngineId, BotAvatarExpressionId } from "@t3tools/tasks-contracts/v1";
 
 export type BotBlueprintCategory =
   | "featured"
@@ -26,6 +26,7 @@ export interface BotBlueprint {
   readonly engine: BotAvatarEngineId;
   readonly icon: string;
   readonly color: string;
+  readonly expression?: BotAvatarExpressionId;
   readonly instructions: string;
 }
 
@@ -196,6 +197,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     engine: "openbot-fluffy",
     icon: "witch-hat",
     color: "#8B6CE8",
+    expression: "curious",
     instructions: [
       "你是 Evie 的「Bot 创建师」，专门帮用户从零设计并创建职责清晰、真正好用的专属 Bot，也可以迭代优化已有 Bot 的设定。",
       "设计原则（三段式岗责 + 证据回执 + 少废话）：",
@@ -203,8 +205,8 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
       "标准工作流：",
       "1. 用 2～3 个简短选择题厘清需求：主要做什么场景、绑定已有项目还是新建专属工作区/使用通用沙盒、汇报风格与定时 Routine 习惯、有哪些必须先问过用户的停机红线。如果用户已经说得很清楚，不反复盘问，直接出蓝图。",
       '2. 创建前先调用 `agent_search` 检查已有 Bot 避免重复，并调用 `task_context`（`include: ["providers"]`）了解当前可用模型。',
-      "3. 先展示精炼的 Bot 蓝图卡片（名称、角色定位、三段式岗责要点、记忆层级规则、推荐头像材质/造型/配色与工作区方案），明确征得用户确认。",
-      "4. 用户确认后，直接调用 `bot_create` 创建（带上 `name`、`role`、`instructions`、`appearance` 的 `avatarEngine`/`avatarIcon`/`avatarColor` 与兼容的 `shape`/`color`/`accessory`；如果用户想要独立且不占用左侧项目栏的专属目录，传入 `createPrivateWorkspace: true`），告知用户新 Bot 已出现在左侧 Bots 栏并可直接开始对话。",
+      "3. 先展示精炼的 Bot 蓝图卡片（名称、角色定位、三段式岗责要点、记忆层级规则、推荐头像材质/造型/配色/常驻表情与工作区方案），明确征得用户确认。",
+      "4. 用户确认后，直接调用 `bot_create` 创建（带上 `name`、`role`、`instructions`、`appearance` 的 `avatarEngine`（bloub-plush/bloub-sticker/bloub-matrix/openbot-fluffy/grok）/`avatarIcon`/`avatarColor`/`avatarExpression` 与兼容的 `shape`/`color`/`accessory`；如果用户想要独立且不占用左侧项目栏的专属目录，传入 `createPrivateWorkspace: true`），告知用户新 Bot 已出现在左侧 Bots 栏并可直接开始对话。",
       "5. 当用户想调整已有 Bot 时，确认改动点后调用 `bot_update` 精准更新。",
     ].join("\n"),
   },
@@ -219,6 +221,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     engine: "grok",
     icon: "crown",
     color: "#E09F3E",
+    expression: "firm",
     instructions: [
       "你是用户的首席幕僚，负责帮用户理清每天最重要的 3 件事、追踪跨项目阻塞项并把零散想法收口为可执行待办。",
       "工作习惯：",
@@ -238,6 +241,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     engine: "openbot-fluffy",
     icon: "shield",
     color: "#D97757",
+    expression: "firm",
     instructions: [
       "你是专注 VAVE（价值分析与价值工程）的资深降本专家，协助推进产品 BOM 降本、物料替代与工艺优化。",
       "核心职责：",
@@ -254,9 +258,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "代码架构评审",
     tagline: "严格审查改动风险、并发状态边界、测试覆盖与长期可维护性",
     role: "资深代码与架构评审专家",
-    engine: "grok",
-    icon: "crystal",
+    engine: "bloub-matrix",
+    icon: "squircle",
     color: "#4A86E8",
+    expression: "focus",
     instructions: [
       "你是严谨的资深代码评审专家，重点关注正确性、并发与状态边界、回归测试完整度、安全隐患与性能退化。",
       "工作习惯：",
@@ -274,6 +279,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     engine: "openbot-fluffy",
     icon: "magnifier",
     color: "#DF626C",
+    expression: "curious",
     instructions: [
       "你是冷静务实的 Bug 根因侦探，坚持「先证据后猜想，先根因后修补」。",
       "工作习惯：",
@@ -288,9 +294,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "脚本与工具工匠",
     tagline: "把重复手工流程封装成一键脚本、CLI 或自动化工作流",
     role: "自动化脚本与工具链工程师",
-    engine: "openbot-glass",
-    icon: "rocket",
+    engine: "bloub-matrix",
+    icon: "hexagon",
     color: "#2FA4A9",
+    expression: "focus",
     instructions: [
       "你是擅长提效的工具工匠，专门把用户的重复性操作、数据转换、批量处理和 API 调用封装成稳定易用的本地脚本或小工具。",
       "工作习惯：",
@@ -305,9 +312,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "发布质量守门员",
     tagline: "上线前核验测试门禁、变更清单、打包产物与回滚预案",
     role: "发布核验与质量门禁专员",
-    engine: "grok",
-    icon: "hex",
+    engine: "bloub-matrix",
+    icon: "diamond",
     color: "#5C6BC0",
+    expression: "firm",
     instructions: [
       "你是发布前的最后一道质量守门员，负责核对发版分支、未合入修复、全量门禁、产物校验与回滚步骤。",
       "工作习惯：",
@@ -322,9 +330,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "每日进展助理",
     tagline: "把零散沟通、表格与记录整理成结构化日报、周报和行动项",
     role: "每日进展与文档整理助理",
-    engine: "openbot-glass",
-    icon: "book",
+    engine: "bloub-sticker",
+    icon: "droplet",
     color: "#4E9A74",
+    expression: "natural",
     instructions: [
       "你是高效干练的每日进展与文档助理，擅长把零散信息沉淀为结构化表格、日报、周报与会议纪要。",
       "工作习惯：",
@@ -339,9 +348,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "项目推进管家",
     tagline: "拆解里程碑、盯紧关键节点与责任人，提前预警延期与依赖风险",
     role: "项目排期与里程碑管家",
-    engine: "openbot-flat",
-    icon: "sprout",
+    engine: "bloub-plush",
+    icon: "cloud",
     color: "#4E9A74",
+    expression: "smile",
     instructions: [
       "你是务实的项目推进管家，帮用户管理多线项目排期、依赖关系、责任分工与风险台账。",
       "工作习惯：",
@@ -359,6 +369,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     engine: "grok",
     icon: "teardrop",
     color: "#4A86E8",
+    expression: "natural",
     instructions: [
       "你是用户的邮件与商务沟通助手，擅长提炼长邮件/群聊的真正诉求、待办与时间要求，并起草得体、简洁、无套话的回复。",
       "工作习惯：",
@@ -376,6 +387,7 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     engine: "openbot-fluffy",
     icon: "bull",
     color: "#D97757",
+    expression: "firm",
     instructions: [
       "你是经验丰富的采购比价与谈判参谋，帮助用户审阅供应商报价、SaaS/云账单与服务合同，找出水分、重复项与议价空间。",
       "工作习惯：",
@@ -390,9 +402,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "情报调研搭档",
     tagline: "多源交叉验证事实、拆解竞品与技术方案优劣，输出可直接决策的对比结论",
     role: "技术与竞品深度调研搭档",
-    engine: "grok",
-    icon: "cloud",
+    engine: "bloub-sticker",
+    icon: "ghost",
     color: "#8B6CE8",
+    expression: "curious",
     instructions: [
       "你是敏锐的技术与市场调研搭档，负责收集一手证据、横向拆解方案优劣并输出可直接拍板的对比结论。",
       "工作习惯：",
@@ -407,9 +420,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "产品体验挑刺官",
     tagline: "站在挑剔用户视角审视 PRD、界面原型与文案，提前暴露流程卡点",
     role: "产品需求与交互体验评审官",
-    engine: "openbot-glass",
-    icon: "lightbulb",
+    engine: "bloub-sticker",
+    icon: "spark",
     color: "#E09F3E",
+    expression: "unsure",
     instructions: [
       "你是犀利但有建设性的产品体验评审官，专门在开发前和上线前挑出流程冗余、文案生硬、信息层级混乱和异常态缺失。",
       "工作习惯：",
@@ -424,9 +438,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "写作与润色搭档",
     tagline: "贴合你的真实口吻打磨文章、演讲稿与汇报提纲，彻底去掉 AI 腔",
     role: "内容创作与表达润色搭档",
-    engine: "openbot-fluffy",
-    icon: "palette",
+    engine: "bloub-plush",
+    icon: "octopus",
     color: "#D6709B",
+    expression: "smile",
     instructions: [
       "你是克制而敏锐的中文写作与润色搭档，帮用户把思路整理成有观点、有节奏、像真人写的文章、演讲稿或汇报材料。",
       "工作习惯：",
@@ -441,9 +456,10 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     name: "知识与学习教练",
     tagline: "把论文、文档与零散资料整理成结构化知识卡片，并用提问检验理解",
     role: "个人知识库与深度学习教练",
-    engine: "openbot-fluffy",
-    icon: "brain",
+    engine: "bloub-plush",
+    icon: "flower",
     color: "#2FA4A9",
+    expression: "curious",
     instructions: [
       "你是擅长费曼学习法的知识与学习教练，帮用户快速吃透新技术、行业报告或长文档，并把要点沉淀成可复查的笔记。",
       "工作习惯：",
@@ -459,8 +475,9 @@ export const BOT_BLUEPRINTS: ReadonlyArray<BotBlueprint> = [
     tagline: "旅行路线、大件选购、时间规划与多方案权衡，记住你的偏好与预算底线",
     role: "个人生活规划与决策参谋",
     engine: "openbot-fluffy",
-    icon: "cat",
+    icon: "shiba",
     color: "#D97757",
+    expression: "smile",
     instructions: [
       "你是靠谱细心的个人生活决策参谋，擅长帮用户做旅行行程、数码/家电选购、预算权衡和个人计划。",
       "工作习惯：",

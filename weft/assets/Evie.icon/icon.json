@@ -1,6 +1,6 @@
 {
   "fill": {
-    "solid": "srgb:0.95294,0.94902,0.93333,1.00000"
+    "solid": "srgb:0.97255,0.97255,0.96471,1.00000"
   },
   "groups": [
     {
@@ -30,7 +30,7 @@
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.24
+        "opacity": 0.22
       },
       "translucency": {
         "enabled": false,

@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 import { grok, liveFrame, type OpenBotPoseContext } from "../../../vendor/avatarEngines.mjs";
 import {
+  BLOUB_SHAPES,
+  BOT_AVATAR_EXPRESSIONS,
+  BOT_STUDIO_MATERIAL_TABS,
   GROK_SHAPES,
-  grokStateForState,
   OPENBOT_SHAPES,
+  bloubStateForState,
+  grokStateForState,
   openBotDefFor,
   openBotStateForState,
+  resolveBotAvatarConfig,
+  resolveMaterialTabSwitch,
+  shapeGroupsForMaterialTab,
 } from "./avatarCatalog.ts";
+import { renderBloubPreviewSvg } from "./bloubAdapter.ts";
 import { computeAvatarProximityRadii, computeAvatarProximitySample } from "./BotAvatar.tsx";
 import { EVIE_OPENBOT_COMPACT_POSES, EVIE_OPENBOT_POSES } from "./openBotPoses.ts";
 
@@ -238,5 +246,89 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
         true,
       ),
     ).toBeNull();
+  });
+
+  it("exposes 4 zero-overlap Studio material tabs (no glass), retires legacy glass smoothly, and renders all Bloub shapes + 9 expressions", () => {
+    expect(BOT_STUDIO_MATERIAL_TABS.map((tab) => tab.id)).toEqual([
+      "plush",
+      "sticker",
+      "matrix",
+      "minimal3d",
+    ]);
+
+    // Legacy openbot-glass and openbot-flat migrate seamlessly to openbot-fluffy while keeping icon + color.
+    const migratedGlass = resolveBotAvatarConfig("bot:legacy-glass", {
+      shape: "capsule",
+      color: "blue",
+      accessory: "none",
+      avatarEngine: "openbot-glass",
+      avatarIcon: "shiba",
+      avatarColor: "#4A86E8",
+      avatarExpression: "curious",
+    });
+    expect(migratedGlass).toEqual({
+      engine: "openbot-fluffy",
+      icon: "shiba",
+      color: "#4A86E8",
+      expression: "curious",
+    });
+
+    // Unified Plush tab deduplicates Bloub-superseded shapes while retaining Evie Originals.
+    const plushGroups = shapeGroupsForMaterialTab("plush");
+    expect(plushGroups.map((g) => g.id)).toEqual([
+      "bloub-plush",
+      "evie-originals",
+      "openbot-classic",
+    ]);
+    const evieOriginalPlushIds = plushGroups[1]!.shapes.map((s) => s.id);
+    expect(evieOriginalPlushIds).toContain("shiba");
+    expect(evieOriginalPlushIds).toContain("duck");
+    expect(evieOriginalPlushIds).not.toContain("octopus");
+
+    // Cross-material switching preserves equivalent silhouettes.
+    expect(resolveMaterialTabSwitch("minimal3d", "droplet")).toEqual({
+      engine: "grok",
+      icon: "teardrop",
+    });
+    expect(resolveMaterialTabSwitch("matrix", "hex")).toEqual({
+      engine: "bloub-matrix",
+      icon: "hexagon",
+    });
+    expect(resolveMaterialTabSwitch("plush", "shiba")).toEqual({
+      engine: "openbot-fluffy",
+      icon: "shiba",
+    });
+
+    // All 14 Bloub shapes x 3 finishes render valid headless SVG previews without WebGL.
+    for (const engine of ["bloub-plush", "bloub-sticker", "bloub-matrix"] as const) {
+      for (const shape of BLOUB_SHAPES) {
+        const svg = renderBloubPreviewSvg({
+          engine,
+          icon: shape.id,
+          color: "#4A86E8",
+          expression: "curious",
+          size: 32,
+          uid: `t-${engine}-${shape.id}`,
+        });
+        expect(svg).toContain("<svg");
+        expect(svg).toContain("<path");
+      }
+    }
+
+    // All 9 resting expressions map cleanly across Bloub, OpenBot, and Grok.
+    expect(BOT_AVATAR_EXPRESSIONS).toHaveLength(9);
+    for (const expr of BOT_AVATAR_EXPRESSIONS) {
+      expect(bloubStateForState("idle", expr.id).expression).toBe(expr.id);
+      const obIdle = openBotStateForState("idle", { expression: expr.id });
+      if (expr.id === "natural") {
+        expect(obIdle).toBe("idle");
+      } else {
+        expect(typeof obIdle).toBe("object");
+      }
+      expect(grokStateForState("idle", expr.id).length).toBeGreaterThan(0);
+    }
+
+    expect(bloubStateForState("done", "natural").entryGesture).toBe("hop");
+    expect(bloubStateForState("blocked", "natural").entryGesture).toBe("shake");
   });
 });

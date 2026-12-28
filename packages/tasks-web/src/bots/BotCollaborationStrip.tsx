@@ -23,6 +23,7 @@ import {
 import { useEnvironmentThread } from "../../../../apps/web/src/state/threads.ts";
 import { formatDayAwareTimestamp } from "../../../../apps/web/src/timestampFormat.ts";
 import { BotAvatar } from "./avatar/BotAvatar.tsx";
+import { BotChatStageHeader } from "./BotChatStageHeader.tsx";
 import { useBotCollaborations, type BotCollaborationItem } from "./botCollaborations.ts";
 import { BotConversationOverlay } from "./BotConversationOverlay.tsx";
 import {
@@ -434,18 +435,21 @@ export function BotSubagentLiveStripView({
 
 /**
  * Mounted in `ChatView` via `TASKS_WEB_FEATURE.chatSubheader`.
- * Only hosts the in-place `BotConversationOverlay` when open — NEVER renders a pinned top strip
- * above the scrollable timeline.
+ * On Bot chats, renders the integrated Muse-style Bot avatar & status stage directly above
+ * the timeline (or hosts the in-place `BotConversationOverlay` when inspecting a peer dialogue).
+ * On ordinary threads, renders nothing.
  */
 export function BotCollaborationStrip({
   environmentId,
   threadId,
 }: ExperimentalWebThreadAccessoryProps) {
   const activeConversation = useActiveBotConversation(environmentId, threadId);
-  if (activeConversation === null) return null;
-  return (
-    <BotConversationOverlay conversation={activeConversation} onClose={closeBotConversation} />
-  );
+  if (activeConversation !== null) {
+    return (
+      <BotConversationOverlay conversation={activeConversation} onClose={closeBotConversation} />
+    );
+  }
+  return <BotChatStageHeader environmentId={environmentId} threadId={threadId} />;
 }
 
 /**

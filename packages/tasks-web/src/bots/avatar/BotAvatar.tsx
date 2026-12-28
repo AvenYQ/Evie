@@ -5,12 +5,19 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { BotAppearance, BotAvatarEngineId } from "@t3tools/tasks-contracts/v1";
+import type {
+  BotAppearance,
+  BotAvatarEngineId,
+  BotAvatarExpressionId,
+} from "@t3tools/tasks-contracts/v1";
+import type { MountedAvatar as BloubMountedAvatar } from "@meowsora/bloub-core/player";
 import {
   fluffy,
-  glass,
   grok,
   liveFrame,
   mountAvatar,
@@ -22,13 +29,24 @@ import {
 } from "../../../vendor/avatarEngines.mjs";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import {
+  bloubStateForState,
   grokShapeFor,
   grokStateForState,
+  isBloubEngine,
   openBotDefFor,
   openBotStateForState,
   resolveBotAvatarConfig,
+  type ActiveBotAvatarEngineId,
+  type BotAvatarGesture,
   type BotAvatarState,
 } from "./avatarCatalog.ts";
+import {
+  BLOUB_CLICK_GESTURES,
+  buildBloubAvatarOptions,
+  createBloubPlayer,
+  renderBloubPreviewSvg,
+  useDocumentAvatarTheme,
+} from "./bloubAdapter.ts";
 
 export type AvatarProximityPhase = "idle" | "active" | "settling";
 
@@ -84,7 +102,7 @@ const GROK_STATIC_SVG_PLACEHOLDER_ID = "__EVIE_GK_PREVIEW__";
 const GROK_STATIC_SVG_CACHE = new Map<string, string>();
 const MAX_GROK_STATIC_SVG_CACHE = 160;
 
-type OpenBotEngineId = "openbot-fluffy" | "openbot-glass" | "openbot-flat";
+type OpenBotEngineId = "openbot-fluffy";
 
 interface CachedOpenBotSprite {
   readonly src: string;
@@ -99,6 +117,7 @@ interface OpenBotBakeJob {
   readonly engine: OpenBotEngineId;
   readonly icon: string;
   readonly color: string;
+  readonly expression: BotAvatarExpressionId;
   readonly state: BotAvatarState;
   readonly size: number;
 }
@@ -426,10 +445,11 @@ export function resetBotAvatarProximityForTests() {
 function renderCachedGrokPreviewSvg(
   shape: string,
   color: string,
+  state: string,
   size: number,
   targetId: string,
 ): string | null {
-  const key = `${shape}|${color}|${size}`;
+  const key = `${shape}|${color}|${state}|${size}`;
   let template = GROK_STATIC_SVG_CACHE.get(key);
   if (template === undefined) {
     try {
@@ -437,7 +457,7 @@ function renderCachedGrokPreviewSvg(
         id: GROK_STATIC_SVG_PLACEHOLDER_ID,
         shape,
         color,
-        state: "idle",
+        state,
         size,
         fill: 0.76,
         isStatic: true,
@@ -486,16 +506,19 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function openBotMaterialFor(engine: OpenBotEngineId): OpenBotMaterial {
-  if (engine === "openbot-flat" || !hasWebGl2()) return "flat";
-  return engine === "openbot-fluffy" ? fluffy : glass;
+function openBotMaterialFor(_engine: OpenBotEngineId): OpenBotMaterial {
+  if (!hasWebGl2()) return "flat";
+  return fluffy;
 }
 
 function bakeOpenBotStaticSprite(job: OpenBotBakeJob): CachedOpenBotSprite | null {
   if (typeof document === "undefined") return null;
   try {
     const def = openBotDefFor(job.icon);
-    const obState = openBotStateForState(job.state, { size: job.size });
+    const obState = openBotStateForState(job.state, {
+      size: job.size,
+      expression: job.expression,
+    });
     const material = openBotMaterialFor(job.engine);
     const frame = liveFrame(def, {
       color: job.color,
@@ -574,18 +597,20 @@ const NOOP_UNSUBSCRIBE = () => {};
 
 function useOpenBotStaticSprite(
   enabled: boolean,
-  engine: BotAvatarEngineId,
+  engine: ActiveBotAvatarEngineId,
   icon: string,
   color: string,
+  expression: BotAvatarExpressionId,
   state: BotAvatarState,
   size: number,
 ): CachedOpenBotSprite | null | undefined {
   const dpr =
     typeof window !== "undefined" ? Math.round((window.devicePixelRatio || 1) * 100) : 100;
-  const openBotEngine: OpenBotEngineId | null = enabled && engine !== "grok" ? engine : null;
+  const openBotEngine: OpenBotEngineId | null =
+    enabled && engine === "openbot-fluffy" ? engine : null;
   const key =
     openBotEngine !== null
-      ? `${openBotEngine}|${icon}|${color}|${state}|${size}|${dpr}|${hasWebGl2() ? "gl" : "2d"}`
+      ? `${openBotEngine}|${icon}|${color}|${expression}|${state}|${size}|${dpr}|${hasWebGl2() ? "gl" : "2d"}`
       : null;
 
   const subscribe = useCallback(
@@ -599,7 +624,15 @@ function useOpenBotStaticSprite(
       listeners.add(listener);
       if (!OPENBOT_STATIC_SPRITE_CACHE.has(key) && !OPENBOT_QUEUED_KEYS.has(key)) {
         OPENBOT_QUEUED_KEYS.add(key);
-        OPENBOT_BAKE_QUEUE.push({ key, engine: openBotEngine, icon, color, state, size });
+        OPENBOT_BAKE_QUEUE.push({
+          key,
+          engine: openBotEngine,
+          icon,
+          color,
+          expression,
+          state,
+          size,
+        });
         scheduleOpenBotBakeFlush();
       }
       return () => {
@@ -609,7 +642,7 @@ function useOpenBotStaticSprite(
         if (active.size === 0) OPENBOT_SPRITE_LISTENERS.delete(key);
       };
     },
-    [key, openBotEngine, icon, color, state, size],
+    [key, openBotEngine, icon, color, expression, state, size],
   );
 
   const read = useCallback(
@@ -735,15 +768,24 @@ export interface BotAvatarProps {
   readonly appearance: BotAppearance | null | undefined;
   readonly size?: number;
   readonly state?: BotAvatarState;
-  /** Always-on live engine. When false, idles as a cached 3D sprite and wakes quietly on pointer proximity or non-idle state. */
+  /** Always-on live engine. When false, idles as a cached static sprite/poster and wakes quietly on pointer proximity or non-idle state. */
   readonly live?: boolean;
   /** Enables calm, restrained proximity cursor interaction: eyes and gentle head tilt follow nearby pointer motion without jumping. */
   readonly interactive?: boolean;
+  /** Enables interactive fur combing/pressing on Bloub plush avatars. Defaults to true when interactive and size >= 64. */
+  readonly brushable?: boolean;
+  /** Optional imperative one-shot gesture (e.g. "hop", "nod", "wink", "shake"). Bump `gestureNonce` to replay. */
+  readonly gesture?: BotAvatarGesture | null;
+  readonly gestureNonce?: number;
   readonly className?: string;
 }
 
+const RAPID_CLICK_WINDOW_MS = 950;
+const DRAG_CLICK_THRESHOLD_PX = 6;
+
 /**
- * Dual-engine animated Bot avatar backed by MIT `open-bot-avatar` (WebGL2 fluffy/glass/flat)
+ * Multi-engine animated Bot avatar backed by MIT `@meowsora/bloub-core` (shared-device WebGL2
+ * plush/sticker/matrix), `open-bot-avatar` (WebGL2 volumetric fluffy fur for Evie Originals),
  * and `grok-bot-avatar-engine` (3D-projected SVG bodies + cut-out eyes).
  */
 export function BotAvatar({
@@ -753,6 +795,9 @@ export function BotAvatar({
   state = "idle",
   live = false,
   interactive = false,
+  brushable,
+  gesture = null,
+  gestureNonce = 0,
   className,
 }: BotAvatarProps) {
   const reactId = useId();
@@ -762,16 +807,68 @@ export function BotAvatar({
   const staticUnderlayRef = useRef<HTMLDivElement | null>(null);
   const grokControllerRef = useRef<GrokAvatarController | null>(null);
   const openBotMountedRef = useRef<OpenBotMountedAvatar | null>(null);
+  const bloubPlayerRef = useRef<BloubMountedAvatar | null>(null);
   const latestProximitySampleRef = useRef<AvatarProximitySample | null>(null);
+  const pointerInsideRef = useRef(false);
+  const pointerDownPosRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const clickIndexRef = useRef(0);
+  const rapidClickTimesRef = useRef<Array<number>>([]);
+  const prevStateRef = useRef<BotAvatarState>(state);
 
   const config = resolveBotAvatarConfig(botId, appearance);
+  const isBloub = isBloubEngine(config.engine);
+  const theme = useDocumentAvatarTheme();
   const reducedMotion = prefersReducedMotion();
+  const effectiveBrushable =
+    isBloub &&
+    config.engine === "bloub-plush" &&
+    !reducedMotion &&
+    (brushable ?? (interactive && size >= 64));
+  const [bloubUnavailable, setBloubUnavailable] = useState(false);
+
   const proximityEnabled = interactive && !reducedMotion;
   const needsProximityWake = !live && state === "idle";
+
+  const latestBloubConfigRef = useRef({
+    engine: config.engine,
+    icon: config.icon,
+    color: config.color,
+    expression: config.expression,
+    state,
+    size,
+    theme,
+    shouldAnimate: false,
+    interactive,
+    brushable: effectiveBrushable,
+  });
 
   const getRootElement = useCallback(() => rootRef.current, []);
   const handleProximitySample = useCallback((sample: AvatarProximitySample | null) => {
     latestProximitySampleRef.current = sample;
+    if (bloubPlayerRef.current) {
+      const current = latestBloubConfigRef.current;
+      if (isBloubEngine(current.engine)) {
+        try {
+          bloubPlayerRef.current.update(
+            buildBloubAvatarOptions({
+              engine: current.engine,
+              icon: current.icon,
+              color: current.color,
+              expression: current.expression,
+              state: current.state,
+              size: current.size,
+              theme: current.theme,
+              paused: !current.shouldAnimate && sample === null,
+              follow: current.interactive,
+              brushable: current.brushable,
+              gazeOffset: pointerInsideRef.current ? null : (sample?.openBotLookAt ?? null),
+            }),
+          );
+        } catch {
+          // Ignore gaze updates during player teardown.
+        }
+      }
+    }
     if (grokControllerRef.current) {
       try {
         grokControllerRef.current.gaze(sample?.grokGaze ?? null);
@@ -800,32 +897,212 @@ export function BotAvatar({
   );
   const proximityAwake = proximityPhase !== "idle";
   const shouldAnimate = !reducedMotion && (live || proximityAwake || state !== "idle");
-  // Keep the offscreen-baked 3D static sprite mounted as an underlay whenever size <= 36 &&
-  // state === "idle" so waking/settling WebGL2 canvases hand off with zero blank frames.
-  const useCachedStatic = !shouldAnimate && size <= 36;
-  const keepStaticUnderlay = useCachedStatic || (size <= 36 && state === "idle");
+
+  // Bloub shares one OffscreenCanvas WebGL2 device and renders paused posters with 0 rAF,
+  // so static PNG sprite baking is only needed for non-Bloub small idle avatars.
+  const useCachedStatic = !isBloub && !shouldAnimate && size <= 36;
+  const keepStaticUnderlay = !isBloub && (useCachedStatic || (size <= 36 && state === "idle"));
   const cachedStaticSprite = useOpenBotStaticSprite(
     keepStaticUnderlay,
     config.engine,
     config.icon,
     config.color,
+    config.expression,
     state,
     size,
   );
+  const useBloubFallbackSvg = isBloub && (!hasWebGl2() || bloubUnavailable);
+
   // Static mode repaints directly per state; animated engines mount into the latest state ref
   // and blend subsequent state and proximity gaze updates in place without tearing down canvases.
   const latestStateRef = useRef(state);
+  const latestExpressionRef = useRef(config.expression);
   const latestProximityEnabledRef = useRef(proximityEnabled);
   const staticStateKey: BotAvatarState | "live" = shouldAnimate ? "live" : state;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest prop refs current before the imperative mount effect reads them
-  useEffect(() => {
-    latestStateRef.current = state;
-    latestProximityEnabledRef.current = proximityEnabled;
-  }, [state, proximityEnabled]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative WebGL2/SVG avatar engines synchronously before paint and hands off from the static underlay only after live pixels are drawn
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest prop refs current before imperative mount/update effects read them
   useLayoutEffect(() => {
+    latestStateRef.current = state;
+    latestExpressionRef.current = config.expression;
+    latestProximityEnabledRef.current = proximityEnabled;
+    latestBloubConfigRef.current = {
+      engine: config.engine,
+      icon: config.icon,
+      color: config.color,
+      expression: config.expression,
+      state,
+      size,
+      theme,
+      shouldAnimate,
+      interactive,
+      brushable: effectiveBrushable,
+    };
+  }, [
+    state,
+    config.engine,
+    config.icon,
+    config.color,
+    config.expression,
+    size,
+    theme,
+    shouldAnimate,
+    interactive,
+    effectiveBrushable,
+    proximityEnabled,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts Bloub shared-device WebGL2 canvas once per Bloub activation and keeps it across seamless option updates
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host || !isBloub || useBloubFallbackSvg) {
+      if (bloubPlayerRef.current) {
+        try {
+          bloubPlayerRef.current.destroy();
+        } catch {
+          // Ignore teardown errors.
+        }
+        bloubPlayerRef.current = null;
+      }
+      return;
+    }
+
+    host.style.opacity = "1";
+    host.replaceChildren();
+    grokControllerRef.current = null;
+    openBotMountedRef.current = null;
+
+    const current = latestBloubConfigRef.current;
+    if (!isBloubEngine(current.engine)) return;
+
+    const canvas = document.createElement("canvas");
+    canvas.style.display = "block";
+    canvas.style.width = `${current.size}px`;
+    canvas.style.height = `${current.size}px`;
+    host.append(canvas);
+
+    try {
+      const player = createBloubPlayer(canvas, {
+        engine: current.engine,
+        icon: current.icon,
+        color: current.color,
+        expression: current.expression,
+        state: current.state,
+        size: current.size,
+        theme: current.theme,
+        paused: !current.shouldAnimate,
+        follow: current.interactive,
+        brushable: current.brushable,
+        gazeOffset:
+          latestProximityEnabledRef.current && !pointerInsideRef.current
+            ? (latestProximitySampleRef.current?.openBotLookAt ?? null)
+            : null,
+        onRenderStatus: (status) => {
+          if (status === "unavailable" || status === "error") {
+            setBloubUnavailable(true);
+          }
+        },
+      });
+      bloubPlayerRef.current = player;
+      return () => {
+        bloubPlayerRef.current = null;
+        try {
+          player.destroy();
+        } catch {
+          // Ignore cleanup errors on detached nodes.
+        }
+        host.replaceChildren();
+      };
+    } catch {
+      host.replaceChildren();
+      queueMicrotask(() => setBloubUnavailable(true));
+      return;
+    }
+  }, [isBloub, useBloubFallbackSvg]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates mounted Bloub avatar options in place without tearing down its WebGL2 binding
+  useEffect(() => {
+    if (!isBloub || useBloubFallbackSvg || !bloubPlayerRef.current) return;
+    if (!isBloubEngine(config.engine)) return;
+    try {
+      bloubPlayerRef.current.update(
+        buildBloubAvatarOptions({
+          engine: config.engine,
+          icon: config.icon,
+          color: config.color,
+          expression: config.expression,
+          state,
+          size,
+          theme,
+          paused: !shouldAnimate,
+          follow: interactive,
+          brushable: effectiveBrushable,
+          gazeOffset:
+            proximityEnabled && !pointerInsideRef.current
+              ? (latestProximitySampleRef.current?.openBotLookAt ?? null)
+              : null,
+        }),
+      );
+    } catch {
+      // Ignore update errors during teardown.
+    }
+  }, [
+    isBloub,
+    useBloubFallbackSvg,
+    config.engine,
+    config.icon,
+    config.color,
+    config.expression,
+    state,
+    size,
+    theme,
+    shouldAnimate,
+    interactive,
+    effectiveBrushable,
+    proximityEnabled,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers natural one-shot Bloub entry gestures when transitioning into done or blocked states
+  useEffect(() => {
+    const previous = prevStateRef.current;
+    prevStateRef.current = state;
+    if (previous === state || !shouldAnimate || !isBloub || !bloubPlayerRef.current) return;
+    const { entryGesture } = bloubStateForState(state, config.expression);
+    if (entryGesture) {
+      try {
+        bloubPlayerRef.current.play(entryGesture);
+      } catch {
+        // Ignore gesture playback errors during teardown.
+      }
+    }
+  }, [state, shouldAnimate, isBloub, config.expression]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- plays caller-requested imperative gestures on Bloub / Grok controllers
+  useEffect(() => {
+    if (!gesture || gestureNonce <= 0 || reducedMotion) return;
+    if (bloubPlayerRef.current) {
+      try {
+        bloubPlayerRef.current.play(gesture);
+      } catch {
+        // Ignore gesture errors during teardown.
+      }
+      return;
+    }
+    if (grokControllerRef.current) {
+      try {
+        if (gesture === "wink") {
+          grokControllerRef.current.blink();
+        } else {
+          grokControllerRef.current.poke(gesture === "shake" ? "shake" : "bounce");
+        }
+      } catch {
+        // Ignore gesture errors during teardown.
+      }
+    }
+  }, [gesture, gestureNonce, reducedMotion]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts imperative OpenBot/Grok engines synchronously before paint and hands off from the static underlay only after live pixels are drawn
+  useLayoutEffect(() => {
+    if (isBloub) return;
     const host = hostRef.current;
     const underlay = staticUnderlayRef.current;
     if (!host) return;
@@ -864,11 +1141,12 @@ export function BotAvatar({
     grokControllerRef.current = null;
     openBotMountedRef.current = null;
     const mountState = staticStateKey === "live" ? latestStateRef.current : staticStateKey;
+    const mountExpression = latestExpressionRef.current;
     const mountSample = latestProximityEnabledRef.current ? latestProximitySampleRef.current : null;
 
     if (config.engine === "grok") {
       const shape = grokShapeFor(config.icon);
-      const grokState = grokStateForState(mountState);
+      const grokState = grokStateForState(mountState, mountExpression);
       const pinnedHex = grok.pinnedColor(shape);
       const color = (pinnedHex ? grok.colorValue(pinnedHex) : null) ?? config.color;
       if (!shouldAnimate) {
@@ -935,8 +1213,8 @@ export function BotAvatar({
     }
 
     const def = openBotDefFor(config.icon);
-    const obState = openBotStateForState(mountState, { size });
-    const material = openBotMaterialFor(config.engine);
+    const obState = openBotStateForState(mountState, { size, expression: mountExpression });
+    const material = openBotMaterialFor("openbot-fluffy");
 
     if (!shouldAnimate) {
       try {
@@ -1028,6 +1306,7 @@ export function BotAvatar({
       return;
     }
   }, [
+    isBloub,
     config.engine,
     config.icon,
     config.color,
@@ -1039,15 +1318,15 @@ export function BotAvatar({
     safeId,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blends live engine task-state transitions smoothly in place without recreating WebGL2/SVG canvases
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- blends live OpenBot/Grok task-state and expression transitions smoothly in place without recreating canvases
   useEffect(() => {
-    if (!shouldAnimate || useCachedStatic) return;
+    if (isBloub || !shouldAnimate || useCachedStatic) return;
     const activeSample = proximityEnabled ? latestProximitySampleRef.current : null;
     if (config.engine === "grok") {
       const controller = grokControllerRef.current;
       if (!controller) return;
       try {
-        controller.setState(grokStateForState(state));
+        controller.setState(grokStateForState(state, config.expression));
         controller.gaze(activeSample?.grokGaze ?? null);
       } catch {
         // Ignore state sync errors during controller teardown.
@@ -1056,21 +1335,100 @@ export function BotAvatar({
     }
     try {
       openBotMountedRef.current?.update({
-        state: openBotStateForState(state, { size }),
+        state: openBotStateForState(state, { size, expression: config.expression }),
         lookAt: activeSample?.openBotLookAt ?? null,
       });
     } catch {
       // Ignore state sync errors during canvas teardown.
     }
-  }, [config.engine, shouldAnimate, useCachedStatic, state, proximityEnabled, size]);
+  }, [
+    isBloub,
+    config.engine,
+    config.expression,
+    shouldAnimate,
+    useCachedStatic,
+    state,
+    proximityEnabled,
+    size,
+  ]);
 
-  const handleInteractiveClick = () => {
+  const handlePointerEnter = () => {
+    pointerInsideRef.current = true;
+  };
+
+  const handlePointerLeave = () => {
+    pointerInsideRef.current = false;
+    pointerDownPosRef.current = null;
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
     if (!interactive) return;
+    pointerDownPosRef.current = { x: event.clientX, y: event.clientY };
+  };
+
+  const handleInteractiveClick = (event: ReactMouseEvent<HTMLSpanElement>) => {
+    if (!interactive) return;
+    const down = pointerDownPosRef.current;
+    pointerDownPosRef.current = null;
+    // Do not fire a click gesture at the end of a plush fur-brushing drag stroke.
+    if (
+      down &&
+      Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_CLICK_THRESHOLD_PX
+    ) {
+      return;
+    }
+
+    if (bloubPlayerRef.current) {
+      const now = Date.now();
+      rapidClickTimesRef.current = [
+        ...rapidClickTimesRef.current.filter((t) => now - t < RAPID_CLICK_WINDOW_MS),
+        now,
+      ];
+      try {
+        if (rapidClickTimesRef.current.length >= 3) {
+          rapidClickTimesRef.current = [];
+          bloubPlayerRef.current.play("startle");
+        } else {
+          const nextGesture =
+            BLOUB_CLICK_GESTURES[clickIndexRef.current % BLOUB_CLICK_GESTURES.length]!;
+          clickIndexRef.current += 1;
+          bloubPlayerRef.current.play(nextGesture);
+        }
+      } catch {
+        // Ignore gesture errors during teardown.
+      }
+      return;
+    }
+
     if (grokControllerRef.current) {
       try {
-        grokControllerRef.current.blink();
+        const step = clickIndexRef.current % 3;
+        clickIndexRef.current += 1;
+        if (step === 0) {
+          grokControllerRef.current.blink();
+        } else {
+          grokControllerRef.current.poke("bounce");
+        }
       } catch {
-        // Ignore blink errors if controller is mid-teardown.
+        // Ignore blink/poke errors if controller is mid-teardown.
+      }
+      return;
+    }
+
+    if (openBotMountedRef.current) {
+      try {
+        // Brief joyful bounce feedback when poking an OpenBot fluffy avatar.
+        openBotMountedRef.current.update({ state: openBotStateForState("done", { size }) });
+        window.setTimeout(() => {
+          openBotMountedRef.current?.update({
+            state: openBotStateForState(latestStateRef.current, {
+              size,
+              expression: latestExpressionRef.current,
+            }),
+          });
+        }, 650);
+      } catch {
+        // Ignore reaction errors during teardown.
       }
     }
   };
@@ -1081,93 +1439,148 @@ export function BotAvatar({
       data-evie-bot-avatar=""
       data-avatar-engine={config.engine}
       data-avatar-icon={config.icon}
+      data-avatar-expression={config.expression}
       data-avatar-state={state}
       data-avatar-live={shouldAnimate ? "true" : "false"}
       data-avatar-interactive={interactive ? "true" : "false"}
+      data-avatar-brushable={effectiveBrushable ? "true" : undefined}
       data-avatar-proximity={proximityPhase}
+      onPointerEnter={interactive ? handlePointerEnter : undefined}
+      onPointerLeave={interactive ? handlePointerLeave : undefined}
+      onPointerDown={interactive ? handlePointerDown : undefined}
       onClick={interactive ? handleInteractiveClick : undefined}
       style={{ width: size, height: size, display: "inline-flex" }}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center select-none",
-        interactive && "cursor-pointer",
+        interactive &&
+          (effectiveBrushable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"),
         className,
       )}
     >
-      {keepStaticUnderlay ? (
-        <div
-          ref={staticUnderlayRef}
-          aria-hidden="true"
-          data-evie-static-underlay="true"
-          className="pointer-events-none absolute inset-0 size-full overflow-visible"
-        >
-          {cachedStaticSprite ? (
+      {useBloubFallbackSvg ? (
+        <BotShapePreview
+          engine={config.engine}
+          icon={config.icon}
+          color={config.color}
+          expression={config.expression}
+          size={size}
+        />
+      ) : (
+        <>
+          {keepStaticUnderlay ? (
             <div
-              key="static-sprite"
+              ref={staticUnderlayRef}
               aria-hidden="true"
-              data-evie-static-sprite="true"
-              className="pointer-events-none relative size-full overflow-visible"
+              data-evie-static-underlay="true"
+              className="pointer-events-none absolute inset-0 size-full overflow-visible"
             >
-              <img
-                src={cachedStaticSprite.src}
-                alt=""
-                decoding="sync"
-                draggable={false}
-                style={{
-                  position: "absolute",
-                  left: cachedStaticSprite.left,
-                  top: cachedStaticSprite.top,
-                  width: cachedStaticSprite.width,
-                  height: cachedStaticSprite.height,
-                  maxWidth: "none",
-                }}
-              />
+              {cachedStaticSprite ? (
+                <div
+                  key="static-sprite"
+                  aria-hidden="true"
+                  data-evie-static-sprite="true"
+                  className="pointer-events-none relative size-full overflow-visible"
+                >
+                  <img
+                    src={cachedStaticSprite.src}
+                    alt=""
+                    decoding="sync"
+                    draggable={false}
+                    style={{
+                      position: "absolute",
+                      left: cachedStaticSprite.left,
+                      top: cachedStaticSprite.top,
+                      width: cachedStaticSprite.width,
+                      height: cachedStaticSprite.height,
+                      maxWidth: "none",
+                    }}
+                  />
+                </div>
+              ) : (
+                <BotShapePreview
+                  key="shape-preview"
+                  engine={config.engine}
+                  icon={config.icon}
+                  color={config.color}
+                  expression={config.expression}
+                  size={size}
+                />
+              )}
             </div>
-          ) : (
-            <BotShapePreview
-              key="shape-preview"
-              engine={config.engine}
-              icon={config.icon}
-              color={config.color}
-              size={size}
-            />
-          )}
-        </div>
-      ) : null}
-      <div
-        key="live-host"
-        ref={hostRef}
-        aria-hidden="true"
-        className="relative z-1 size-full overflow-visible [&>canvas]:block [&>canvas]:size-full [&>svg]:block [&>svg]:size-full"
-      />
+          ) : null}
+          <div
+            key="live-host"
+            ref={hostRef}
+            aria-hidden="true"
+            className="relative z-1 size-full overflow-visible [&>canvas]:block [&>canvas]:size-full [&>svg]:block [&>svg]:size-full"
+          />
+        </>
+      )}
     </span>
   );
 }
 
 /**
- * Lightweight pure-SVG shape thumbnail used in the Bot Studio visual shape picker.
- * Renders real silhouettes with eyes instantly without allocating WebGL2 canvases.
+ * Lightweight pure-SVG shape thumbnail used in the Bot Studio visual shape picker and
+ * non-WebGL fallbacks. Renders real silhouettes with eyes instantly without allocating WebGL2 canvases.
  */
 export function BotShapePreview({
   engine,
   icon,
   color,
+  expression = "natural",
   size = 34,
 }: {
   readonly engine: BotAvatarEngineId;
   readonly icon: string;
   readonly color: string;
-  readonly size?: number;
+  readonly expression?: BotAvatarExpressionId | undefined;
+  readonly size?: number | undefined;
 }) {
   const reactId = useId();
   const safeId = reactId.replaceAll(/[^a-zA-Z0-9_-]/g, "");
+
+  const bloubMarkup = useMemo(() => {
+    if (!isBloubEngine(engine)) return null;
+    try {
+      return renderBloubPreviewSvg({
+        engine,
+        icon,
+        color,
+        expression,
+        size,
+        uid: safeId,
+      });
+    } catch {
+      return null;
+    }
+  }, [engine, icon, color, expression, size, safeId]);
 
   const grokMarkup = useMemo(() => {
     if (engine !== "grok") return null;
     const shape = grokShapeFor(icon);
     const pinnedHex = grok.pinnedColor(shape);
     const resolvedColor = (pinnedHex ? grok.colorValue(pinnedHex) : null) ?? color;
-    return renderCachedGrokPreviewSvg(shape, resolvedColor, size, `evie-shape-${safeId}`);
-  }, [engine, icon, color, size, safeId]);
+    const grokState = grokStateForState("idle", expression);
+    return renderCachedGrokPreviewSvg(
+      shape,
+      resolvedColor,
+      grokState,
+      size,
+      `evie-shape-${safeId}`,
+    );
+  }, [engine, icon, color, expression, size, safeId]);
+
+  if (bloubMarkup !== null) {
+    return (
+      <span
+        aria-hidden="true"
+        style={{ width: size, height: size, display: "inline-flex" }}
+        className="inline-flex shrink-0 items-center justify-center [&>svg]:block [&>svg]:size-full"
+        dangerouslySetInnerHTML={{ __html: bloubMarkup }}
+      />
+    );
+  }
 
   if (engine === "grok" && grokMarkup !== null) {
     return (
@@ -1196,29 +1609,12 @@ export function BotShapePreview({
     >
       <defs>
         <linearGradient id={`evie-ob-grad-${safeId}`} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop
-            offset="0%"
-            stopColor="#ffffff"
-            stopOpacity={engine === "openbot-glass" ? 0.42 : 0.22}
-          />
-          <stop
-            offset="100%"
-            stopColor="#000000"
-            stopOpacity={engine === "openbot-fluffy" ? 0.14 : 0.08}
-          />
+          <stop offset="0%" stopColor="#ffffff" stopOpacity={0.22} />
+          <stop offset="100%" stopColor="#000000" stopOpacity={0.14} />
         </linearGradient>
       </defs>
       <path d={def.body.path} fill={color} fillRule="nonzero" />
       <path d={def.body.path} fill={`url(#evie-ob-grad-${safeId})`} fillRule="nonzero" />
-      {engine === "openbot-glass" ? (
-        <path
-          d={def.body.path}
-          fill="none"
-          stroke="#ffffff"
-          strokeOpacity="0.45"
-          strokeWidth="2.2"
-        />
-      ) : null}
       <ellipse cx={def.eyes.x - halfGap} cy={def.eyes.y} rx={eyeRx} ry={eyeRy} fill="#151518" />
       <ellipse cx={def.eyes.x + halfGap} cy={def.eyes.y} rx={eyeRx} ry={eyeRy} fill="#151518" />
       <circle

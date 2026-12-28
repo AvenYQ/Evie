@@ -2579,4 +2579,83 @@ describe("Evie Bot-to-Bot cross-project task dispatch", () => {
         }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
       }),
   );
+
+  it.live(
+    "round-trips Bloub avatarEngine + avatarExpression and preserves expression across partial updates",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Ref.make<ReadonlyArray<StartedTurn>>([]);
+        const heldByThread = yield* Ref.make<Map<ThreadId, Deferred.Deferred<void>>>(new Map());
+        return yield* Effect.gen(function* () {
+          const bots = yield* BotService;
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const createdAt = IsoDateTime.make(timestamp);
+          yield* projects.apply({
+            sequence: 1,
+            eventId: EventId.make("evt:proj:bloub-home"),
+            aggregateKind: "project",
+            aggregateId: botHomeProject,
+            occurredAt: createdAt,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId: botHomeProject,
+              title: "Bot Home",
+              workspaceRoot: "/tmp/evie-bloub-home",
+              defaultModelSelection: botModel,
+              scripts: [],
+              trackedFolders: [],
+              createdAt,
+              updatedAt: createdAt,
+            },
+          });
+          const saved = yield* bots.save({
+            id: TaskAgentId.make("bot:bloub-matrix-exp"),
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "Matrix Reviewer",
+            config: {
+              instructions: "Focus on review.",
+              modelSelection: botModel,
+              role: "Reviewer",
+            },
+            appearance: {
+              shape: "squircle",
+              color: "blue",
+              accessory: "none",
+              avatarEngine: "bloub-matrix",
+              avatarIcon: "squircle",
+              avatarColor: "#4A86E8",
+              avatarExpression: "focus",
+            },
+          });
+          assert.equal(saved.appearance?.avatarEngine, "bloub-matrix");
+          assert.equal(saved.appearance?.avatarIcon, "squircle");
+          assert.equal(saved.appearance?.avatarExpression, "focus");
+
+          // Older client partial update omitting avatarExpression keeps the stored expression.
+          const updated = yield* bots.save({
+            id: saved.agent.id,
+            projectId: botHomeProject,
+            allowedProjectIds: [botHomeProject],
+            name: "Matrix Reviewer v2",
+            config: {
+              instructions: "Focus on review.",
+              modelSelection: botModel,
+              role: "Reviewer",
+            },
+            appearance: {
+              shape: "squircle",
+              color: "blue",
+              accessory: "none",
+            },
+          });
+          assert.equal(updated.appearance?.avatarEngine, "bloub-matrix");
+          assert.equal(updated.appearance?.avatarExpression, "focus");
+        }).pipe(Effect.scoped, Effect.provide(makeTestLayer(started, heldByThread)));
+      }),
+  );
 });

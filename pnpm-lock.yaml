@@ -3147,6 +3147,9 @@ importers:
       '@dnd-kit/core':
         specifier: ^6.3.1
         version: 6.3.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      '@meowsora/bloub-core':
+        specifier: 3.0.0
+        version: 3.0.0
       '@milkdown/core':
         specifier: 7.20.0
         version: 7.20.0(supports-color@8.1.1)
@@ -6076,6 +6079,9 @@ packages:
 
   '@material/material-color-utilities@0.3.0':
     resolution: {integrity: sha512-ztmtTd6xwnuh2/xu+Vb01btgV8SQWYCaK56CkRK8gEkWe5TuDyBcYJ0wgkMRn+2VcE9KUmhvkz+N9GHrqw/C0g==}
+
+  '@meowsora/bloub-core@3.0.0':
+    resolution: {integrity: sha512-TP3iEYQo9RI2lr8fhr98MeTf8/esjrrDtJeECtku4eJugrACChkrPBpryKbyCe85Y1r8r1CnwbeYorDwhNPm+g==}
 
   '@mermaid-js/parser@2.0.1':
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
@@ -19485,6 +19491,8 @@ snapshots:
       - supports-color
 
   '@material/material-color-utilities@0.3.0': {}
+
+  '@meowsora/bloub-core@3.0.0': {}
 
   '@mermaid-js/parser@2.0.1':
     dependencies:

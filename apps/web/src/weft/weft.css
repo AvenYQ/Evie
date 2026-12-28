@@ -1128,6 +1128,27 @@ html
   display: none;
 }
 
+/* Muse-inspired integrated Bot chat layout: when BotChatStageHeader is active inside the
+   conversation surface, collapse the narrow topbar strip (0px on web; slim 22px drag-safe
+   channel on Electron) so the enlarged Bot avatar and messages share one unified surface.
+   Ordinary chats (!isBotChat) never mount data-bot-stage-header and stay completely untouched. */
+[data-chat-column]:has([data-bot-stage-header="true"]) > [data-chat-header] {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  border-bottom-color: transparent !important;
+  overflow: hidden !important;
+}
+[data-chat-column]:has([data-bot-stage-header="true"]) > [data-chat-header].drag-region {
+  height: 22px !important;
+  min-height: 22px !important;
+}
+[data-chat-column]:has([data-bot-stage-header="true"]) > [data-chat-header] > * {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Hide the host composer while inspecting an in-place Bot-to-Bot conversation overlay. */
 [data-chat-canvas]:has([data-bot-conversation-overlay="true"]) [data-chat-composer-overlay="true"] {
   display: none;

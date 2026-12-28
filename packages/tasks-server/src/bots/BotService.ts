@@ -25,6 +25,7 @@ import {
   BotAppearance,
   BotAppearanceStyle,
   BotAvatarEngineId,
+  BotAvatarExpressionId,
   BotCancelDelegateInput,
   type BotCancelDelegateResult,
   type BotConsultInput,
@@ -119,6 +120,7 @@ const decodeAppearance = Schema.decodeUnknownEffect(
         avatarEngine: Schema.optional(Schema.String),
         avatarIcon: Schema.optional(Schema.String),
         avatarColor: Schema.optional(Schema.String),
+        avatarExpression: Schema.optional(Schema.String),
       }),
     ),
   ),
@@ -127,6 +129,7 @@ const isAccessory = Schema.is(BotAppearance.fields.accessory);
 const isPortrait = Schema.is(BotPortraitId);
 const isStyle = Schema.is(BotAppearanceStyle);
 const isAvatarEngine = Schema.is(BotAvatarEngineId);
+const isAvatarExpression = Schema.is(BotAvatarExpressionId);
 const isAvatarColor = (value: unknown): value is string =>
   typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
 const normalizedAvatarIcon = (value: unknown): string | undefined => {
@@ -513,6 +516,9 @@ const make = Effect.gen(function* () {
           ? { avatarIcon: normalizedAvatarIcon(appearance.avatarIcon) }
           : {}),
         ...(isAvatarColor(appearance.avatarColor) ? { avatarColor: appearance.avatarColor } : {}),
+        ...(isAvatarExpression(appearance.avatarExpression)
+          ? { avatarExpression: appearance.avatarExpression }
+          : {}),
       },
       memoryMode: memoryModeOf(row),
       threadId: ThreadId.make(row.threadId),
@@ -1045,6 +1051,9 @@ const make = Effect.gen(function* () {
               : {}),
             ...(previous?.appearance?.avatarColor
               ? { avatarColor: previous.appearance.avatarColor }
+              : {}),
+            ...(previous?.appearance?.avatarExpression
+              ? { avatarExpression: previous.appearance.avatarExpression }
               : {}),
             ...input.appearance,
           };

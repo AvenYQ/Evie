@@ -1,7 +1,9 @@
+import type { BotAvatarExpressionId } from "@t3tools/tasks-contracts/v1";
 import type {
   OpenBotCustomState,
   OpenBotPoseContext,
   OpenBotPoseResult,
+  OpenBotStateInput,
 } from "../../../vendor/avatarEngines.mjs";
 import type { BotAvatarState } from "./avatarCatalog.ts";
 
@@ -196,4 +198,229 @@ export function resolveOpenBotTaskPose(
   return compactScaleForSize(size) >= 0.4
     ? EVIE_OPENBOT_COMPACT_POSES[state]
     : EVIE_OPENBOT_POSES[state];
+}
+
+type NonNaturalExpressionId = Exclude<BotAvatarExpressionId, "natural">;
+
+function buildOpenBotIdleExpressions(): Readonly<
+  Record<NonNaturalExpressionId, OpenBotCustomState>
+> {
+  return {
+    focus: {
+      id: "evie-expr-focus",
+      pose(ctx) {
+        const { seed, t, reducedMotion, live, sway, wave, base } = ctx;
+        const breath = 0.5 * (1 - Math.cos((TAU * t) / 4.2));
+        return {
+          ...base,
+          yaw: base.yaw + 0.05 * sway * wave(6.2),
+          pitch: base.pitch - 0.05,
+          roll: 0,
+          lift: -0.6 * breath * live,
+          sy: 1 + 0.012 * breath * live,
+          sx: 1 - 0.008 * breath * live,
+          gazeX: 0,
+          gazeY: 0.06,
+          squintL: 0.28,
+          squintR: 0.28,
+          blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.7),
+          eyes: { arc: 0, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+    curious: {
+      id: "evie-expr-curious",
+      pose(ctx) {
+        const { seed, t, reducedMotion, live, sway, wave, base } = ctx;
+        const breath = 0.5 * (1 - Math.cos((TAU * t) / 3.8));
+        return {
+          ...base,
+          yaw: base.yaw + 0.1 + 0.06 * sway * wave(5.4),
+          pitch: base.pitch + 0.08,
+          roll: -7.5 + 1.8 * wave(4.2) * live,
+          lift: -1.1 * breath * live,
+          sy: 1 + 0.018 * breath * live,
+          sx: 1 - 0.01 * breath * live,
+          gazeX: 0.22 + 0.18 * wave(5.2) * live,
+          gazeY: -0.26,
+          squintL: 0,
+          squintR: 0.36,
+          blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.8),
+          eyes: { arc: 0, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+    unsure: {
+      id: "evie-expr-unsure",
+      pose(ctx) {
+        const { seed, t, reducedMotion, live, sway, wave, base } = ctx;
+        return {
+          ...base,
+          yaw: base.yaw - 0.08 + 0.05 * sway * wave(5.8),
+          pitch: base.pitch - 0.02,
+          roll: 6.2 + 1.4 * wave(4.8) * live,
+          lift: 0,
+          sy: 0.99,
+          sx: 1.01,
+          gazeX: -0.24 + 0.14 * wave(5.0) * live,
+          gazeY: 0.04,
+          squintL: 0.44,
+          squintR: 0.06,
+          blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.75),
+          eyes: { arc: 0, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+    smile: {
+      id: "evie-expr-smile",
+      pose(ctx) {
+        const { t, live, sway, wave, base } = ctx;
+        const breath = 0.5 * (1 - Math.cos((TAU * t) / 3.4));
+        return {
+          ...base,
+          yaw: base.yaw + 0.06 * sway * wave(5.0),
+          pitch: base.pitch + 0.05,
+          roll: 2.4 * wave(4.4) * live,
+          lift: -1.4 * breath * live,
+          sy: 1 + 0.02 * breath * live,
+          sx: 1 - 0.012 * breath * live,
+          gazeX: 0,
+          gazeY: -0.08,
+          squintL: 0,
+          squintR: 0,
+          blink: 0,
+          eyes: { arc: 0.92, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+    surprise: {
+      id: "evie-expr-surprise",
+      pose(ctx) {
+        const { seed, t, reducedMotion, live, sway, wave, base } = ctx;
+        const pulse = 0.5 * (1 - Math.cos((TAU * t) / 3.6));
+        return {
+          ...base,
+          yaw: base.yaw + 0.04 * sway * wave(5.0),
+          pitch: base.pitch + 0.07,
+          roll: 0,
+          lift: -1.8 * pulse * live,
+          sy: 1.045 + 0.014 * pulse * live,
+          sx: 0.97,
+          gazeX: 0,
+          gazeY: -0.14,
+          squintL: 0,
+          squintR: 0,
+          blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.5),
+          eyes: { arc: 0, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+    concern: {
+      id: "evie-expr-concern",
+      pose(ctx) {
+        const { seed, t, reducedMotion, live, sway, wave, base } = ctx;
+        return {
+          ...base,
+          yaw: base.yaw + 0.05 * sway * wave(5.6),
+          pitch: base.pitch - 0.09,
+          roll: -4.2 + 1.2 * wave(4.6) * live,
+          lift: 0.5 * live,
+          sy: 0.975,
+          sx: 1.02,
+          gazeX: 0,
+          gazeY: 0.28,
+          squintL: 0.22,
+          squintR: 0.22,
+          blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.65),
+          eyes: { arc: 0, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+    firm: {
+      id: "evie-expr-firm",
+      pose(ctx) {
+        const { seed, t, reducedMotion, live, sway, wave, base } = ctx;
+        const breath = 0.5 * (1 - Math.cos((TAU * t) / 4.6));
+        return {
+          ...base,
+          yaw: base.yaw + 0.03 * sway * wave(6.6),
+          pitch: base.pitch - 0.07,
+          roll: 0,
+          lift: -0.4 * breath * live,
+          sy: 0.99,
+          sx: 1.025,
+          gazeX: 0,
+          gazeY: -0.02,
+          squintL: 0.36,
+          squintR: 0.36,
+          blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.6),
+          eyes: { arc: 0, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+    drowsy: {
+      id: "evie-expr-drowsy",
+      pose(ctx) {
+        const { seed, t, reducedMotion, live, sway, wave, base } = ctx;
+        const slowBreath = 0.5 * (1 - Math.cos((TAU * t) / 5.4));
+        return {
+          ...base,
+          yaw: base.yaw - 0.05 + 0.04 * sway * wave(7.0),
+          pitch: base.pitch - 0.1,
+          roll: 5.5 + 1.6 * wave(5.4) * live,
+          lift: 0.9 * (1 - slowBreath) * live,
+          sy: 0.96 + 0.02 * slowBreath * live,
+          sx: 1.03 - 0.012 * slowBreath * live,
+          gazeX: -0.1,
+          gazeY: 0.24,
+          squintL: 0.56,
+          squintR: 0.56,
+          blink: reducedMotion ? 0 : naturalBlink(seed, t * 0.45),
+          eyes: { arc: 0, slit: 0 },
+          ribbons: 0,
+          cage: 0,
+          sweep: 0,
+          marks: [],
+        };
+      },
+    },
+  };
+}
+
+const EVIE_OPENBOT_IDLE_EXPRESSIONS = buildOpenBotIdleExpressions();
+
+export function resolveOpenBotIdleExpressionPose(
+  expression: BotAvatarExpressionId,
+  _size?: number,
+): OpenBotStateInput {
+  if (expression === "natural") return "idle";
+  return EVIE_OPENBOT_IDLE_EXPRESSIONS[expression];
 }

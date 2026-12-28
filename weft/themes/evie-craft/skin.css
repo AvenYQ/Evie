@@ -239,6 +239,27 @@
   padding-top: var(--cf-gap) !important;
 }
 
+/* Align the recessed L0 well seamlessly around the integrated Bot chat stage when no right-panel
+   tabbar occupies the top L1 housing strip. */
+[data-slot="sidebar-inset"]:has([data-bot-stage-header="true"]):not(
+    :has([data-right-panel-tabbar])
+  ) {
+  --cf-well-top: var(--cf-gap);
+  padding-top: var(--cf-gap) !important;
+}
+[data-slot="sidebar-inset"]:has([data-bot-stage-header="true"]):has(
+    [data-chat-header].drag-region
+  ):not(:has([data-right-panel-tabbar])) {
+  --cf-well-top: 22px;
+  padding-top: 0 !important;
+}
+[data-slot="sidebar-inset"]:has([data-bot-stage-header="true"]):has([data-right-panel-tabbar])
+  [data-chat-column]
+  > [data-chat-header] {
+  height: var(--workspace-topbar-height) !important;
+  min-height: var(--workspace-topbar-height) !important;
+}
+
 /* Unify every topbar strip with the sidebar housing and drop any redundant bottom divider. */
 [data-chat-workspace-layout],
 [data-slot="sidebar-inset"] > div.bg-background,

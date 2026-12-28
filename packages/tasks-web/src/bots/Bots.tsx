@@ -171,6 +171,15 @@ import {
 } from "./botSubagentRuns.ts";
 import { BotTimelineExchangeCard } from "./BotTimelineExchangeCard.tsx";
 import {
+  BOT_STAGE_DEFAULT_SIZE,
+  BOT_STAGE_MAX_SIZE,
+  BOT_STAGE_MIN_SIZE,
+  BOT_STAGE_SIZE_PRESETS,
+  BotChatStageHeader,
+  BotChatStageView,
+  resetBotStageSizeForTests,
+} from "./BotChatStageHeader.tsx";
+import {
   BotConversationOverlay,
   BotConversationOverlayView,
   BotDialogueStream,
@@ -205,7 +214,13 @@ import {
 } from "./botTaskSeen.ts";
 
 export {
+  BOT_STAGE_DEFAULT_SIZE,
+  BOT_STAGE_MAX_SIZE,
+  BOT_STAGE_MIN_SIZE,
+  BOT_STAGE_SIZE_PRESETS,
   BotAvatar,
+  BotChatStageHeader,
+  BotChatStageView,
   BotCollaborationStripView,
   BotSubagentLiveStripView,
   BotTimelineExchangeCard,
@@ -214,6 +229,7 @@ export {
   BotConversationOverlayView,
   BotDialogueStream,
   BotHeaderPill,
+  resetBotStageSizeForTests,
   BotMentionNotificationCard,
   BotSubagentAvatar,
   BotSubagentFooter,
@@ -2841,7 +2857,7 @@ function BotHeaderPill({
         data-bot-chat-header-trigger="true"
         data-testid="bot-chat-header-dual-pill"
         onClick={onCloseConversation}
-        className="inline-flex h-8 max-w-lg cursor-pointer items-center gap-2 rounded-full border border-border/60 bg-card/80 px-3.5 text-xs font-medium text-foreground shadow-sm backdrop-blur-xl outline-none transition-colors duration-150 hover:border-border hover:bg-accent/65 focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex h-8 max-w-lg cursor-pointer items-center gap-2 rounded-full border border-border/70 bg-card px-3.5 text-xs font-medium text-foreground shadow-sm outline-none transition-colors duration-150 hover:border-border hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {leftBot ? (

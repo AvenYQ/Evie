@@ -228,7 +228,7 @@ export function BotConversationOverlayView({
         />
         {children}
       </div>
-      <div className="flex shrink-0 items-center justify-center border-t border-border/35 bg-background/90 px-4 py-3 backdrop-blur-md">
+      <div className="flex shrink-0 items-center justify-center border-t border-border/45 bg-background px-4 py-3">
         <button
           type="button"
           data-testid="bot-conversation-close"

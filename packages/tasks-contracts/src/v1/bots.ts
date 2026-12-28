@@ -75,6 +75,10 @@ export const defaultBotPortrait = (id: string): BotPortraitId => {
 export const BotAppearanceStyle = Schema.Literals(["portrait", "character"]);
 
 export const botAvatarEngineIds = [
+  "bloub-plush",
+  "bloub-sticker",
+  "bloub-matrix",
+  "bloub-flat",
   "openbot-fluffy",
   "openbot-glass",
   "openbot-flat",
@@ -83,17 +87,33 @@ export const botAvatarEngineIds = [
 export const BotAvatarEngineId = Schema.Literals(botAvatarEngineIds);
 export type BotAvatarEngineId = typeof BotAvatarEngineId.Type;
 
+export const botAvatarExpressionIds = [
+  "natural",
+  "focus",
+  "curious",
+  "unsure",
+  "smile",
+  "surprise",
+  "concern",
+  "firm",
+  "drowsy",
+] as const;
+export const BotAvatarExpressionId = Schema.Literals(botAvatarExpressionIds);
+export type BotAvatarExpressionId = typeof BotAvatarExpressionId.Type;
+
 export const BotAppearance = Schema.Struct({
   /** Which face the UI draws. Missing draws the portrait; both configs stay either way. */
   style: Schema.optional(BotAppearanceStyle),
   /** The picked portrait. Missing draws `defaultBotPortrait`. */
   portrait: Schema.optional(BotPortraitId),
-  /** Dual-engine animated avatar renderer (Evie). Missing derives a deterministic default from id. */
+  /** Animated avatar renderer engine (Evie / Bloub / Grok). Missing derives a deterministic default from id. */
   avatarEngine: Schema.optional(BotAvatarEngineId),
-  /** Engine-specific shape/icon id (e.g. "cat", "bunny", "cloud", "teardrop"). */
+  /** Engine-specific shape/icon id (e.g. "cloud", "octopus", "ghost", "shiba", "cat"). */
   avatarIcon: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   /** Custom hex color (e.g. "#D97757") for animated avatar engines. */
   avatarColor: Schema.optional(TrimmedNonEmptyString.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/))),
+  /** Resting personality expression shared across all avatar engines. Defaults to "natural". */
+  avatarExpression: Schema.optional(BotAvatarExpressionId),
   // The shape character, drawn when `style` is "character"; older clients always draw it.
   shape: Schema.Literals([
     "drop",

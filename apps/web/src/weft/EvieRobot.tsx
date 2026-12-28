@@ -1,4 +1,4 @@
-// oxlint-disable shadcn/no-raw-colors -- Evie Visor brand SVG artwork uses fixed ceramic, obsidian, and cyan hardware palette.
+// oxlint-disable shadcn/no-raw-colors -- Evie Dot-Matrix Visor brand SVG artwork uses fixed ceramic, dark slate metallic, and LED blue hardware palette.
 import { useEffect, useId, useRef, useState } from "react";
 import type { EvieDress } from "./evieEasterEggs";
 import "./evie-robot.css";
@@ -78,11 +78,7 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-/**
- * Pure-vector Eye Paths rendered inside the 100x100 Evie Visor coordinate space.
- * Visor spans x=14..86, y=24..76 (center 50, 50).
- * Left eye center ~(37, 50.5), Right eye center ~(63, 50.5).
- */
+/** Eye paths in the 100x100 Dot-Matrix Visor space (screen x=14..86, y=18..82). */
 function renderEyeShape(
   side: "left" | "right",
   expression: EvieRobotExpression,
@@ -90,19 +86,18 @@ function renderEyeShape(
   accentFillUrl: string,
 ) {
   const isLeft = side === "left";
-  const cx = isLeft ? 37.5 : 62.5;
+  const cx = isLeft ? 39 : 61;
   const cy = 50.5;
 
   switch (expression) {
     case "happy": {
-      // Silky upturned crescent smile arcs (^ ^)
-      const d = isLeft ? "M 29.8 53.6 Q 37.5 43.2 45.2 53.6" : "M 54.8 53.6 Q 62.5 43.2 70.2 53.6";
+      const d = isLeft ? "M 31 54.5 Q 39 42.2 47 54.5" : "M 53 54.5 Q 61 42.2 69 54.5";
       return (
         <path
           d={d}
           fill="none"
           stroke={fillUrl}
-          strokeWidth="4.4"
+          strokeWidth="5.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -112,10 +107,10 @@ function renderEyeShape(
       if (isLeft) {
         return (
           <path
-            d="M 29.8 53.6 Q 37.5 43.2 45.2 53.6"
+            d="M 31 54.5 Q 39 42.2 47 54.5"
             fill="none"
             stroke={fillUrl}
-            strokeWidth="4.4"
+            strokeWidth="5.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -123,44 +118,30 @@ function renderEyeShape(
       }
       return (
         <rect
-          x="54.8"
-          y="48.8"
-          width="15.4"
-          height="3.8"
-          rx="1.9"
+          x="53.2"
+          y="48.2"
+          width="15.6"
+          height="4.6"
+          rx="2.3"
           fill={fillUrl}
-          transform="rotate(-5 62.5 50.7)"
+          transform="rotate(-5 61 50.5)"
         />
       );
     }
     case "curious": {
       if (isLeft) {
-        // Left eye: bright wide curious oval
-        return <ellipse cx={cx} cy={cy - 0.5} rx="7.6" ry="8.4" fill={fillUrl} />;
+        return <rect x={cx - 6.8} y={cy - 13.5} width="13.6" height="27" rx="6.8" fill={fillUrl} />;
       }
-      // Right eye: gently squinted intrigued arch
-      return (
-        <path
-          d="M 55.2 52.8 C 55.6 46.8 59 44.8 63 45.2 C 66.8 45.6 69.8 47.6 69.8 52 C 69.8 54 68.4 54.8 66.6 54.4 C 63.6 53.8 59.8 53.8 57 54.4 C 55.8 54.8 55 54 55.2 52.8 Z"
-          fill={fillUrl}
-        />
-      );
+      return <rect x={cx - 6.2} y={cy - 7.5} width="12.4" height="15" rx="6.2" fill={fillUrl} />;
     }
     case "surprised": {
-      // Wide bright rounded O O eyes with crisp inner glint
-      return (
-        <g>
-          <ellipse cx={cx} cy={cy} rx="7.8" ry="9.2" fill={fillUrl} />
-          <circle cx={cx - 2.1} cy={cy - 2.6} r="2.1" fill="#ffffff" fillOpacity="0.88" />
-        </g>
-      );
+      return <ellipse cx={cx} cy={cy} rx="8.2" ry="12.8" fill={fillUrl} />;
     }
     case "love": {
-      // Luminous radiant heart eyes (♥ ♥)
-      const tx = cx - 12;
-      const ty = cy - 11.5;
+      const tx = cx - 12.6;
+      const ty = cy - 12.4;
       return (
-        <g transform={`translate(${tx} ${ty}) scale(0.95)`}>
+        <g transform={`translate(${tx} ${ty}) scale(1.05)`}>
           <path
             d="M 12 20.5 C 12 20.5 3.6 15.2 3.6 9.4 C 3.6 6.2 6.1 4 9 4 C 10.7 4 11.7 4.9 12 5.8 C 12.3 4.9 13.3 4 15 4 C 17.9 4 20.4 6.2 20.4 9.4 C 20.4 15.2 12 20.5 12 20.5 Z"
             fill={accentFillUrl}
@@ -169,63 +150,54 @@ function renderEyeShape(
       );
     }
     case "thinking": {
-      // Analytical focused sleek horizontal-rounded visor capsules
       return (
         <rect
-          x={cx - 7.8}
-          y={cy - 3.6}
-          width="15.6"
-          height="7.2"
-          rx="3.6"
+          x={cx - 8}
+          y={cy - 4.4}
+          width="16"
+          height="8.8"
+          rx="4.4"
           fill={fillUrl}
-          transform={isLeft ? "rotate(-4 37.5 50.5)" : "rotate(4 62.5 50.5)"}
+          transform={isLeft ? "rotate(-4 39 50.5)" : "rotate(4 61 50.5)"}
         />
       );
     }
     case "working": {
-      // Energetic determined focused gaze
-      const d = isLeft
-        ? "M 29.6 46.8 L 45.2 48.2 C 45.6 53.8 42.4 56.6 37.2 56.4 C 32.2 56.2 29.2 52.8 29.6 46.8 Z"
-        : "M 70.4 46.8 L 54.8 48.2 C 54.4 53.8 57.6 56.6 62.8 56.4 C 67.8 56.2 70.8 52.8 70.4 46.8 Z";
-      return <path d={d} fill={fillUrl} />;
-    }
-    case "attentive": {
-      // Brightened wide listening gaze gently arched
-      const d = isLeft
-        ? "M 29.6 52.6 C 29.8 44.8 33.4 41.8 37.8 42 C 42.2 42.2 45.4 45.4 45.4 52 C 45.4 55 43.8 56.4 41.8 55.8 C 39.2 55 35.8 55 33 55.8 C 31 56.4 29.5 55 29.6 52.6 Z"
-        : "M 70.4 52.6 C 70.2 44.8 66.6 41.8 62.2 42 C 57.8 42.2 54.6 45.4 54.6 52 C 54.6 55 56.2 56.4 58.2 55.8 C 60.8 55 64.2 55 67 55.8 C 69 56.4 70.5 55 70.4 52.6 Z";
-      return <path d={d} fill={fillUrl} />;
-    }
-    case "sleepy": {
-      // Serene half-lidded dreamy horizontal arcs
       return (
         <rect
-          x={cx - 7.6}
-          y={cy + 0.5}
-          width="15.2"
-          height="4.4"
-          rx="2.2"
+          x={cx - 6.6}
+          y={cy - 9.5}
+          width="13.2"
+          height="19"
+          rx="5.4"
           fill={fillUrl}
-          fillOpacity="0.88"
+          transform={isLeft ? "rotate(4 39 50.5)" : "rotate(-4 61 50.5)"}
+        />
+      );
+    }
+    case "attentive": {
+      return <rect x={cx - 6.8} y={cy - 13.8} width="13.6" height="27.6" rx="6.8" fill={fillUrl} />;
+    }
+    case "sleepy": {
+      return (
+        <rect
+          x={cx - 7.8}
+          y={cy + 0.6}
+          width="15.6"
+          height="5.2"
+          rx="2.6"
+          fill={fillUrl}
+          fillOpacity="0.9"
         />
       );
     }
     case "blink": {
-      return <rect x={cx - 8} y={cy - 1.4} width="16" height="2.8" rx="1.4" fill={fillUrl} />;
+      return <rect x={cx - 8.2} y={cy - 1.8} width="16.4" height="3.6" rx="1.8" fill={fillUrl} />;
     }
     case "calm":
     default: {
-      // Signature Evie Visor serene arched eyes (exact optical match to Evie app icon!)
-      const d = isLeft
-        ? "M 28.8 52.4 C 29 45.8 33 42.6 38.2 42.8 C 43 43 45.8 46 45.8 51.8 C 45.8 54.6 44.2 55.8 42.2 55.3 C 39.4 54.6 35.6 54.6 32.4 55.6 C 30.2 56.2 28.6 54.8 28.8 52.4 Z"
-        : "M 71.2 52.4 C 71 45.8 67 42.6 61.8 42.8 C 57 43 54.2 46 54.2 51.8 C 54.2 54.6 55.8 55.8 57.8 55.3 C 60.6 54.6 64.4 54.6 67.6 55.6 C 69.8 56.2 71.4 54.8 71.2 52.4 Z";
-      return (
-        <path
-          d={d}
-          fill={fillUrl}
-          transform={isLeft ? "rotate(-6 37.5 49.5)" : "rotate(6 62.5 49.5)"}
-        />
-      );
+      // Signature Evie Dot-Matrix vertical rounded capsule eyes (optical match to Evie app icon).
+      return <rect x={cx - 6.4} y={cy - 12.6} width="12.8" height="25.2" rx="6.4" fill={fillUrl} />;
     }
   }
 }
@@ -344,7 +316,7 @@ export function EvieRobot({
       const nx = Math.tanh(dx / 110);
       const ny = Math.tanh(dy / 110);
 
-      // 3-layer hardware parallax: chassis tilts, visor shifts inside chamfer, eyes track farthest
+      // 3-layer hardware parallax: chassis tilts, visor shifts inside chamfer, LED eyes track farthest
       const tiltY = nx * 11 * weight;
       const tiltX = -ny * 9.5 * weight;
       const faceX = nx * 3.2 * weight;
@@ -417,7 +389,6 @@ export function EvieRobot({
     reactionTimerRef.current = window.setTimeout(() => {
       reactionTimerRef.current = null;
       setReaction(null);
-      // Follow up with a crisp single natural settle-blink once back to calm
       if (!prefersReducedMotion()) {
         setBlinking(true);
         if (blinkTimerRef.current !== null) window.clearTimeout(blinkTimerRef.current);
@@ -448,7 +419,6 @@ export function EvieRobot({
 
   const handlePointerEnter = () => {
     if (!interactive || prefersReducedMotion() || reaction !== null || waking) return;
-    // Play a quick single natural blink when the pointer lands directly on Evie
     setBlinking(true);
     if (blinkTimerRef.current !== null) window.clearTimeout(blinkTimerRef.current);
     blinkTimerRef.current = window.setTimeout(() => {
@@ -481,7 +451,6 @@ export function EvieRobot({
   const sheenGradId = `ev-sheen-${uid}`;
   const bezelGradId = `ev-bezel-${uid}`;
   const visorGradId = `ev-visor-${uid}`;
-  const domeGradId = `ev-dome-${uid}`;
   const eyeGradId = `ev-eye-${uid}`;
   const loveGradId = `ev-love-${uid}`;
   const ambientGradId = `ev-amb-${uid}`;
@@ -489,14 +458,21 @@ export function EvieRobot({
   const tileClipId = `ev-clip-tile-${uid}`;
   const visorClipId = `ev-clip-visor-${uid}`;
   const eyeGlowId = `ev-glow-${uid}`;
+  const dotGridPatternId = `ev-dots-${uid}`;
+  const dotMaskPatternId = `ev-dotmask-pat-${uid}`;
+  const dotMaskId = `ev-dotmask-${uid}`;
 
-  // Exact Apple continuous squircle on 0..100 grid (margin 4px for shadow / tilt breathing room)
+  // White ceramic continuous squircle chassis on 0..100 grid (margin 4px for shadow / tilt room).
   const sqPath =
     "M28,4 L72,4 C90,4 96,10 96,28 L96,72 C96,90 90,96 72,96 L28,96 C10,96 4,90 4,72 L4,28 C4,10 10,4 28,4 Z";
+  // Enlarged concentric dark matrix visor (~82.5% width x 79.6% height of chassis) with balanced white frame.
   const visorOuterPath =
-    "M35,23.5 L65,23.5 C80,23.5 87.5,31 87.5,50 C87.5,69 80,76.5 65,76.5 L35,76.5 C20,76.5 12.5,69 12.5,50 C12.5,31 20,23.5 35,23.5 Z";
+    "M32.8,13.4 L67.2,13.4 C82,13.4 88,19.4 88,34.2 L88,65.8 C88,80.6 82,86.6 67.2,86.6 L32.8,86.6 C18,86.6 12,80.6 12,65.8 L12,34.2 C12,19.4 18,13.4 32.8,13.4 Z";
   const visorInnerPath =
-    "M35.5,25.6 L64.5,25.6 C78.5,25.6 85.4,32.5 85.4,50 C85.4,67.5 78.5,74.4 64.5,74.4 L35.5,74.4 C21.5,74.4 14.6,67.5 14.6,50 C14.6,32.5 21.5,25.6 35.5,25.6 Z";
+    "M33.6,15.6 L66.4,15.6 C79.8,15.6 85.8,21.4 85.8,35 L85.8,65 C85.8,78.6 79.8,84.4 66.4,84.4 L33.6,84.4 C20.2,84.4 14.2,78.6 14.2,65 L14.2,35 C14.2,21.4 20.2,15.6 33.6,15.6 Z";
+
+  const accentGlowColor =
+    derivedExpression === "love" ? "#ff6ea8" : isFriday ? "#ffb84d" : "#4b92ff";
 
   return (
     <span
@@ -525,88 +501,107 @@ export function EvieRobot({
               <path d={visorInnerPath} />
             </clipPath>
             {!compact ? (
-              <filter id={eyeGlowId} x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur in="SourceAlpha" stdDeviation="2.4" result="gb" />
-                <feFlood
-                  floodColor={
-                    derivedExpression === "love" ? "#ff6ea8" : isFriday ? "#ffb84d" : "#2cc8ff"
-                  }
-                  floodOpacity="0.72"
-                  result="gc"
-                />
-                <feComposite in="gc" in2="gb" operator="in" result="glow" />
-                <feMerge>
-                  <feMergeNode in="glow" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
+              <>
+                <filter id={eyeGlowId} x="-50%" y="-50%" width="200%" height="200%">
+                  <feGaussianBlur in="SourceAlpha" stdDeviation="2.6" result="gb" />
+                  <feFlood floodColor={accentGlowColor} floodOpacity="0.82" result="gc" />
+                  <feComposite in="gc" in2="gb" operator="in" result="glow" />
+                  <feMerge>
+                    <feMergeNode in="glow" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+                <pattern
+                  id={dotGridPatternId}
+                  width="3.2"
+                  height="3.2"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <circle cx="1.6" cy="1.6" r="0.82" fill="#5e82bd" fillOpacity="0.20" />
+                </pattern>
+                <pattern
+                  id={dotMaskPatternId}
+                  width="3.2"
+                  height="3.2"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <circle cx="1.6" cy="1.6" r="1.06" fill="#ffffff" />
+                </pattern>
+                <mask id={dotMaskId}>
+                  <rect x="0" y="0" width="100" height="100" fill="#000000" />
+                  <rect x="10" y="14" width="80" height="72" fill={`url(#${dotMaskPatternId})`} />
+                </mask>
+              </>
             ) : null}
             <linearGradient id={tileGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#fcfcfa" />
-              <stop offset="56%" stopColor="#f2f1ed" />
-              <stop offset="100%" stopColor="#e3e2dc" />
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="60%" stopColor="#f7f7f5" />
+              <stop offset="100%" stopColor="#ecebe6" />
             </linearGradient>
-            <radialGradient id={sheenGradId} cx="50%" cy="10%" r="64%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.92" />
+            <radialGradient id={sheenGradId} cx="50%" cy="6%" r="62%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
               <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
             </radialGradient>
-            <linearGradient id={bezelGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#b9b8b0" />
-              <stop offset="40%" stopColor="#d4d3cc" />
-              <stop offset="74%" stopColor="#eeede8" />
-              <stop offset="100%" stopColor="#ffffff" />
+            <linearGradient id={bezelGradId} x1="25%" y1="0%" x2="75%" y2="100%">
+              <stop offset="0%" stopColor="#617599" />
+              <stop offset="18%" stopColor="#2c374d" />
+              <stop offset="54%" stopColor="#141a27" />
+              <stop offset="86%" stopColor="#263146" />
+              <stop offset="100%" stopColor="#4e6080" />
             </linearGradient>
-            <linearGradient id={visorGradId} x1="20%" y1="0%" x2="80%" y2="100%">
-              <stop offset="0%" stopColor="#1b2232" />
-              <stop offset="40%" stopColor="#0b0e17" />
-              <stop offset="100%" stopColor="#05070c" />
-            </linearGradient>
-            <linearGradient id={domeGradId} x1="35%" y1="0%" x2="65%" y2="100%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.24" />
-              <stop offset="52%" stopColor="#b8dcff" stopOpacity="0.06" />
-              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-            </linearGradient>
+            <radialGradient id={visorGradId} cx="50%" cy="48%" r="64%">
+              <stop offset="0%" stopColor="#172338" />
+              <stop offset="58%" stopColor="#0d1423" />
+              <stop offset="100%" stopColor="#060911" />
+            </radialGradient>
             <linearGradient id={eyeGradId} x1="50%" y1="0%" x2="50%" y2="100%">
-              <stop offset="0%" stopColor={isFriday ? "#fff8e1" : "#f2ffff"} />
-              <stop offset="38%" stopColor={isFriday ? "#ffd166" : "#7ceaff"} />
-              <stop offset="100%" stopColor={isFriday ? "#ff9f1c" : "#1eaaff"} />
+              <stop offset="0%" stopColor={isFriday ? "#fff8e1" : "#eef8ff"} />
+              <stop offset="45%" stopColor={isFriday ? "#ffd166" : "#9bd2ff"} />
+              <stop offset="100%" stopColor={isFriday ? "#ff9f1c" : "#5ea4ff"} />
             </linearGradient>
             <linearGradient id={loveGradId} x1="50%" y1="0%" x2="50%" y2="100%">
               <stop offset="0%" stopColor="#fff0f6" />
               <stop offset="45%" stopColor="#ff85b3" />
               <stop offset="100%" stopColor="#ff4d8d" />
             </linearGradient>
-            <radialGradient id={ambientGradId} cx="50%" cy="54%" r="50%">
-              <stop
-                offset="0%"
-                stopColor={
-                  derivedExpression === "love" ? "#ff6ea8" : isFriday ? "#ffb84d" : "#32c8ff"
-                }
-                stopOpacity="0.26"
-              />
-              <stop offset="100%" stopColor="#05070c" stopOpacity="0" />
+            <radialGradient id={ambientGradId} cx="50%" cy="52%" r="48%">
+              <stop offset="0%" stopColor={accentGlowColor} stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#060911" stopOpacity="0" />
             </radialGradient>
             <linearGradient id={rimGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.92" />
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.96" />
               <stop offset="50%" stopColor="#0f172a" stopOpacity="0.06" />
-              <stop offset="100%" stopColor="#0f172a" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#0f172a" stopOpacity="0.18" />
             </linearGradient>
           </defs>
 
-          {/* Layer 1: Satin Titanium-Porcelain Hardware Chassis */}
+          {/* Layer 1: Clean White Ceramic Hardware Chassis */}
           <path d={sqPath} fill={`url(#${tileGradId})`} />
           <g clipPath={`url(#${tileClipId})`}>
             <rect x="4" y="4" width="92" height="92" fill={`url(#${sheenGradId})`} />
 
-            {/* Layer 2: Precision CNC Chamfer + Glossy Obsidian Optical Visor */}
+            {/* Layer 2: Enlarged Concentric Dark Metallic Bezel + LED Dot-Matrix Panel */}
             <g data-evie-part="visor">
+              <path
+                d={visorOuterPath}
+                fill="#0a0f1d"
+                fillOpacity="0.16"
+                transform="translate(0 1.2)"
+              />
               <path d={visorOuterPath} fill={`url(#${bezelGradId})`} />
               <path d={visorInnerPath} fill={`url(#${visorGradId})`} />
               <g clipPath={`url(#${visorClipId})`}>
-                <rect x="12" y="22" width="76" height="56" fill={`url(#${ambientGradId})`} />
+                <rect x="12" y="16" width="76" height="68" fill={`url(#${ambientGradId})`} />
+                {!compact ? (
+                  <rect x="12" y="16" width="76" height="68" fill={`url(#${dotGridPatternId})`} />
+                ) : null}
 
-                {/* Layer 3: Expressive Glowing Eyes + Subtle Cheek Glow */}
-                <g data-evie-part="eyes" filter={!compact ? `url(#${eyeGlowId})` : undefined}>
+                {/* Layer 3: Expressive Glowing Dot-Matrix LED Eyes + Subtle Cheek Glow */}
+                <g
+                  data-evie-part="eyes"
+                  filter={!compact ? `url(#${eyeGlowId})` : undefined}
+                  mask={!compact ? `url(#${dotMaskId})` : undefined}
+                >
                   <g data-evie-part="eye-left">
                     {renderEyeShape(
                       "left",
@@ -627,19 +622,19 @@ export function EvieRobot({
                   <g data-evie-part="cheeks">
                     <ellipse
                       cx="26.5"
-                      cy="60"
-                      rx="4.2"
-                      ry="2.2"
-                      fill={derivedExpression === "love" ? "#ff78ae" : "#5ce1ff"}
-                      fillOpacity="0.48"
+                      cy="64"
+                      rx="4.6"
+                      ry="2.5"
+                      fill={derivedExpression === "love" ? "#ff78ae" : "#5ea6ff"}
+                      fillOpacity="0.52"
                     />
                     <ellipse
                       cx="73.5"
-                      cy="60"
-                      rx="4.2"
-                      ry="2.2"
-                      fill={derivedExpression === "love" ? "#ff78ae" : "#5ce1ff"}
-                      fillOpacity="0.48"
+                      cy="64"
+                      rx="4.6"
+                      ry="2.5"
+                      fill={derivedExpression === "love" ? "#ff78ae" : "#5ea6ff"}
+                      fillOpacity="0.52"
                     />
                   </g>
                 </g>
@@ -647,33 +642,32 @@ export function EvieRobot({
                 {/* Late-night crescent moon indicator on visor corner */}
                 {isNight && !compact ? (
                   <path
-                    d="M 74.5 31.5 A 3.4 3.4 0 1 0 78.8 35.8 A 2.6 2.6 0 1 1 74.5 31.5 Z"
+                    d="M 74.5 25.5 A 3.4 3.4 0 1 0 78.8 29.8 A 2.6 2.6 0 1 1 74.5 25.5 Z"
                     fill="#9ee8ff"
-                    fillOpacity="0.7"
+                    fillOpacity="0.72"
                   />
                 ) : null}
 
-                {/* Subtle curved optical dome reflection */}
-                <ellipse cx="50" cy="24" rx="38" ry="17" fill={`url(#${domeGradId})`} />
+                {/* Crisp inner screen depth bevel */}
                 <path
                   d={visorInnerPath}
                   fill="none"
                   stroke="#000000"
-                  strokeOpacity="0.46"
+                  strokeOpacity="0.58"
                   strokeWidth="1.2"
                   transform="translate(0 0.5)"
                 />
                 <path
                   d={visorInnerPath}
                   fill="none"
-                  stroke="#ffffff"
+                  stroke="#8fb3e8"
                   strokeOpacity="0.16"
                   strokeWidth="0.6"
                 />
               </g>
             </g>
 
-            {/* Outer satin rim */}
+            {/* Outer ceramic rim */}
             <path d={sqPath} fill="none" stroke={`url(#${rimGradId})`} strokeWidth="1.3" />
           </g>
         </svg>
