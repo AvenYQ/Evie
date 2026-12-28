@@ -215,7 +215,7 @@ export function BotStageSizeControl({
             data-testid={`bot-stage-size-${presetId}`}
             onClick={() => onChange(BOT_STAGE_SIZE_PRESETS[presetId])}
             className={cn(
-              "flex h-5 min-w-6 cursor-pointer items-center justify-center rounded-full px-2 text-[10.5px] font-medium transition-colors",
+              "flex h-5.5 min-w-6.5 cursor-pointer items-center justify-center rounded-full px-2 text-[11.5px] font-medium transition-colors",
               selected
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",

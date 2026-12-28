@@ -57,13 +57,16 @@ describe("evieLaunchStage", () => {
     ).toEqual({ x: 264, y: 171, width: 1200, height: 800 });
   });
 
-  it("builds a transparent standalone Dot-Matrix visor portal stage with live workspace snapshot masking and no opaque white veil", () => {
+  it("builds a transparent standalone Dot-Matrix visor portal stage with pre-baked GPU layers, hardware clip-path, and no opaque white veil", () => {
     const html = buildLaunchStageHtml({ dark: false });
     expect(html).toContain("background: transparent !important");
     expect(html).toContain('data-evie-launch-robot="dot-matrix"');
     expect(html).toContain('id="frame-cutout"');
-    expect(html).toContain('id="stage-portal-mask"');
+    expect(html).toContain('id="portal-clip"');
     expect(html).toContain('id="portal-workspace-img"');
+    expect(html).toContain('id="dive-frame"');
+    expect(html).toContain('id="dive-screen"');
+    expect(html).toContain('id="dive-eyes"');
     expect(html).toContain('id="dots"');
     expect(html).toContain('id="dotmask"');
     expect(html).toContain("window.__evieWaitForWake");
@@ -71,8 +74,9 @@ describe("evieLaunchStage", () => {
     expect(html).toContain("window.__eviePortalDive");
     expect(html).toContain("window.__evieRevealWorkspace");
     expect(html).toContain("border-radius: 12px;");
-    expect(html).toContain("portalHole.animate(");
+    expect(html).toContain("portalClip.animate(");
     expect(html).not.toContain('id="portal-theme-fill"');
+    expect(html).not.toContain('id="stage-portal-mask"');
   });
 
   it.effect("passes directly through to revealMain when no desktop launch stage is active", () =>

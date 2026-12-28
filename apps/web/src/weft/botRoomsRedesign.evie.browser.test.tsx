@@ -43,6 +43,7 @@ import {
 } from "./sidebarDeviceSplit";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { startComposerAtmosphere } from "./composerAtmosphere";
 
 const ENV_ID = EnvironmentId.make("env-rooms-test");
 const PROJECT_ID = ProjectId.make("proj-rooms-test");
@@ -841,7 +842,7 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     await userEvent.click(screen.getByTestId("bot-room-header-pill"));
     const fastChatToggle = screen.getByTestId("bot-room-roster-fast-chat");
     await expect.element(fastChatToggle).toBeVisible();
-    expect((fastChatToggle.element() as HTMLInputElement).checked).toBe(true);
+    await expect.element(fastChatToggle).toBeChecked();
 
     // Toggle OFF -> persists fastChat: false
     await userEvent.click(fastChatToggle);
@@ -1019,7 +1020,7 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     await userEvent.click(screen.getByTestId("bot-room-header-pill"));
     const approvalToggle = screen.getByTestId("bot-room-roster-require-approval");
     await expect.element(approvalToggle).toBeVisible();
-    expect((approvalToggle.element() as HTMLInputElement).checked).toBe(false);
+    await expect.element(approvalToggle).not.toBeChecked();
     await userEvent.click(approvalToggle);
     expect(updateSpy).toHaveBeenCalledWith(ENV_ID, {
       roomId: room.id,
@@ -1534,5 +1535,157 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     });
     await expect.element(screen.getByTestId("bot-room-composer-files")).toBeVisible();
     await expect.element(screen.getByText("需求文档.pdf")).toBeVisible();
+  });
+
+  it("wires the Group Chat composer into Evie Composer Atmosphere, concentric theme shell, and live working glow", async () => {
+    resetBotRoomsStoreForTests();
+    const activeRoom = makeRoomSummary({
+      runtime: {
+        active: true,
+        phase: "fanout",
+        thinkingBotIds: [BOT_PENGUIN.agent.id],
+        queuedBotIds: [],
+        fanoutCompleted: 0,
+        fanoutTotal: 1,
+        chainTurns: 0,
+      },
+    });
+    const detail: BotRoomDetail = { room: activeRoom, messages: [], decisions: [] };
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [activeRoom]),
+      get: vi.fn(async () => detail),
+    });
+
+    const html = document.documentElement;
+    const prevWeft = html.getAttribute("data-weft");
+    html.setAttribute("data-weft", "");
+
+    try {
+      await using screen = await render(
+        <div className="flex h-[560px] w-[780px] flex-col bg-background">
+          <BotRoomsWorkspace
+            primaryEnvId={ENV_ID}
+            activeComputerName="Mac mini"
+            computers={[]}
+            bots={[BOT_PENGUIN, BOT_PANDA]}
+            projects={[{ id: PROJECT_ID, title: "Evie" }]}
+            threads={[]}
+            requestedRoomId={activeRoom.id}
+            rpc={rpc}
+            onSelectEnvironment={() => {}}
+          />
+        </div>,
+      );
+
+      await expect.element(screen.getByTestId("bot-room-composer")).toBeVisible();
+
+      // Conversation area & full shared composer theme contract are present.
+      expect(screen.container.querySelector('[data-workspace-area="conversation"]')).not.toBeNull();
+      expect(screen.container.querySelector('[data-slot="composer-shell"]')).not.toBeNull();
+      expect(screen.container.querySelector('[data-slot="composer-host"]')).not.toBeNull();
+      expect(screen.container.querySelector('form[data-chat-composer-form="true"]')).not.toBeNull();
+      expect(screen.container.querySelector('[data-chat-composer-footer="true"]')).not.toBeNull();
+
+      const mainSurface = screen.container.querySelector<HTMLElement>(
+        '[data-chat-composer-main-surface="true"]',
+      );
+      expect(mainSurface).not.toBeNull();
+      expect(mainSurface?.dataset.chatComposerRunning).toBe("true");
+      expect(getComputedStyle(mainSurface!).borderTopLeftRadius).toBe("22px");
+
+      const sendBtn = screen.getByTestId("bot-room-send-btn").element() as HTMLButtonElement;
+      expect(sendBtn.type).toBe("submit");
+      expect(sendBtn.dataset.composerAction).toBe("steer");
+
+      // Composer Atmosphere mounts all 4 optical planes & activates working glow on the room composer.
+      const stopAtmosphere = startComposerAtmosphere(screen.container);
+      try {
+        await vi.waitFor(() => {
+          expect(mainSurface!.querySelector(".weft-atmo-sky-canvas")).not.toBeNull();
+          expect(mainSurface!.querySelector(".weft-atmo-glass-canvas")).not.toBeNull();
+          expect(mainSurface!.querySelector(".weft-atmo-glass-mid-canvas")).not.toBeNull();
+          expect(mainSurface!.querySelector(".weft-atmo-inner-canvas")).not.toBeNull();
+          expect(mainSurface!.dataset.weftGlowState).toBe("working");
+        });
+      } finally {
+        stopAtmosphere();
+      }
+    } finally {
+      if (prevWeft === null) html.removeAttribute("data-weft");
+      else html.setAttribute("data-weft", prevWeft);
+    }
+  });
+
+  it("enforces strict Raycast-aligned 13px/11.5px typography, native Switch controls, and UUID-free member subtitles in Room Details", async () => {
+    resetBotRoomsStoreForTests();
+    const uuidRoom = makeRoomSummary({
+      members: [
+        {
+          botId: BOT_WHALE.agent.id,
+          name: TrimmedNonEmptyString.make(BOT_WHALE.agent.name),
+          slug: TrimmedNonEmptyString.make("whale"),
+          role: "lead",
+          enabled: true,
+          joinedAt: "2026-12-28T00:00:00.000Z",
+        },
+        {
+          botId: BOT_PENGUIN.agent.id,
+          name: TrimmedNonEmptyString.make(BOT_PENGUIN.agent.name),
+          slug: TrimmedNonEmptyString.make("61ff1daf-6be9-43ce-a14b-1234567890ab"),
+          role: "member",
+          enabled: true,
+          joinedAt: "2026-12-28T00:00:01.000Z",
+        },
+      ],
+      leadBotId: BOT_WHALE.agent.id,
+    });
+    const detail: BotRoomDetail = { room: uuidRoom, messages: [], decisions: [] };
+    const rpc = makeMockRpc({
+      list: vi.fn(async () => [uuidRoom]),
+      get: vi.fn(async () => detail),
+    });
+
+    await using screen = await render(
+      <div className="flex h-[760px] w-[1080px] flex-col bg-background">
+        <BotRoomsWorkspace
+          primaryEnvId={ENV_ID}
+          activeComputerName="Mac mini"
+          computers={[]}
+          bots={[BOT_WHALE, BOT_PENGUIN]}
+          projects={[{ id: PROJECT_ID, title: "Evie" }]}
+          threads={[]}
+          requestedRoomId={uuidRoom.id}
+          rpc={rpc}
+          onSelectEnvironment={() => {}}
+        />
+      </div>,
+      { locale: "zh" },
+    );
+
+    await userEvent.click(screen.getByTestId("bot-room-header-pill"));
+    const drawer = screen.getByTestId("bot-room-roster-panel").element() as HTMLElement;
+
+    // 1. Native Switch controls instead of raw browser checkboxes.
+    expect(drawer.querySelectorAll('[data-slot="switch"]').length).toBe(2);
+    expect(
+      drawer
+        .querySelector('[data-testid="bot-room-roster-require-approval"]')
+        ?.getAttribute("role"),
+    ).toBe("switch");
+    expect(
+      drawer.querySelector('[data-testid="bot-room-roster-fast-chat"]')?.getAttribute("role"),
+    ).toBe("switch");
+
+    // 2. Unified 13px primary font size across inputs, member names, and action rows (no 14px/16px blowout).
+    const titleInput = screen.getByTestId("bot-room-roster-title-input").element() as HTMLElement;
+    const descInput = screen.getByTestId("bot-room-roster-desc-input").element() as HTMLElement;
+    const pinBtn = screen.getByTestId("bot-room-roster-pin-toggle").element() as HTMLElement;
+    expect(getComputedStyle(titleInput).fontSize).toBe("13px");
+    expect(getComputedStyle(descInput).fontSize).toBe("13px");
+    expect(getComputedStyle(pinBtn).fontSize).toBe("13px");
+
+    // 3. Raw UUID slugs never leak into member rows.
+    expect(drawer.textContent).not.toContain("61ff1daf-6be9");
+    expect(drawer.textContent).toContain("群成员");
   });
 });

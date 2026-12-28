@@ -11,6 +11,7 @@ import { useState } from "react";
 
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
+import { Switch } from "../../../../apps/web/src/components/ui/switch.tsx";
 import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { useIsZhLocale, zhEn } from "../evieLocale.ts";
 import { evieBotRpc } from "../rpc/evieTasksRpc.ts";
@@ -94,12 +95,12 @@ export function BotMemoryToolsBar(props: {
   return (
     <div
       data-testid="bot-memory-tools-bar"
-      className="flex flex-col gap-2 rounded-xl border border-border/70 bg-muted/25 p-2.5 text-xs"
+      className="flex flex-col gap-2 rounded-xl border border-border/60 bg-background/80 p-3 text-[13px]"
     >
       {truncatedCount > 0 ? (
         <div
           data-testid="bot-memory-truncation-banner"
-          className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300"
+          className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300"
         >
           <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden />
           <span>
@@ -114,6 +115,7 @@ export function BotMemoryToolsBar(props: {
 
       <div className="flex items-center gap-1.5">
         <Input
+          size="compact"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -127,7 +129,7 @@ export function BotMemoryToolsBar(props: {
             "检索全部记忆（含未载入条目）…",
             "Search all memories (CJK + English)…",
           )}
-          className="h-7 flex-1 text-xs"
+          className="flex-1 text-[13px] sm:text-[13px]"
         />
         <Button size="xs" variant="outline" disabled={searching} onClick={() => void runSearch()}>
           <SearchIcon className="size-3" aria-hidden />
@@ -135,13 +137,14 @@ export function BotMemoryToolsBar(props: {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-          <input
-            type="checkbox"
+        <label className="inline-flex cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground">
+          <Switch
+            size="sm"
             checked={onlyOutOfContext}
-            onChange={(e) => setOnlyOutOfContext(e.target.checked)}
+            onCheckedChange={setOnlyOutOfContext}
+            aria-label={zhEn(isZh, "仅查未载入上下文", "Out-of-context only")}
           />
-          {zhEn(isZh, "仅查未载入上下文", "Out-of-context only")}
+          <span>{zhEn(isZh, "仅查未载入上下文", "Out-of-context only")}</span>
         </label>
 
         <Button
@@ -159,8 +162,8 @@ export function BotMemoryToolsBar(props: {
       </div>
 
       {searchResult ? (
-        <div className="space-y-1.5 border-t border-border/60 pt-2">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+        <div className="space-y-1.5 border-t border-border/50 pt-2">
+          <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
             <span>
               {zhEn(
                 isZh,
@@ -179,9 +182,9 @@ export function BotMemoryToolsBar(props: {
           {searchResult.hits.map((hit) => (
             <div
               key={hit.entry.id}
-              className="rounded-lg border border-border/60 bg-background/80 p-2"
+              className="rounded-lg border border-border/60 bg-background p-2.5"
             >
-              <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
                 <span className="truncate font-mono">{hit.entry.id}</span>
                 <span>
                   {hit.inContext
@@ -189,7 +192,7 @@ export function BotMemoryToolsBar(props: {
                     : zhEn(isZh, "未载入", "Truncated")}
                 </span>
               </div>
-              <p className="mt-1 whitespace-pre-wrap text-[11px] text-foreground">
+              <p className="mt-1 whitespace-pre-wrap text-[13px] leading-[1.45] text-foreground">
                 {hit.entry.text}
               </p>
             </div>
@@ -198,7 +201,7 @@ export function BotMemoryToolsBar(props: {
       ) : null}
 
       {auditResult && auditResult.clusters.length > 0 ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-[11.5px] text-muted-foreground">
           {zhEn(
             isZh,
             `合并建议已加入上方「建议记忆」队列，需你确认后生效。`,

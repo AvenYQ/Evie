@@ -11,13 +11,41 @@ export { pickBootDuckScene, type BootDuckSceneId };
 
 // The body-level cover survives React replacing the shell without transforming the app beneath it.
 const MARK_SIZE = 180;
-const PORTAL_DIVE_MS = 560;
+const PORTAL_DIVE_MS = 640;
 const SKIP_DIVE_MS = 220;
 const REDUCED_MS = 150;
 const WAKE_SAFETY_PADDING_MS = 320;
 const WAKE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
-// Exponential-feel camera push-in: glides into the glowing dot-matrix visor, then rushes cleanly off-screen.
 const DIVE_EASE = "cubic-bezier(0.64, 0.04, 0.26, 1)";
+const DIVE_SAMPLES = 24;
+
+function sampleDiveCurve(x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const cx = 3 * 0.42;
+  const bx = 3 * (0.18 - 0.42) - cx;
+  const ax = 1 - cx - bx;
+  let t = x;
+  for (let i = 0; i < 6; i++) {
+    const err = ((ax * t + bx) * t + cx) * t - x;
+    const slope = (3 * ax * t + 2 * bx) * t + cx;
+    if (Math.abs(err) < 1e-5 || Math.abs(slope) < 1e-6) break;
+    t = Math.min(1, Math.max(0, t - err / slope));
+  }
+  const by = 3;
+  const ay = -2;
+  return (ay * t + by) * t * t;
+}
+
+function buildExponentialScaleKeyframes(portalScale: number): Keyframe[] {
+  const frames: Keyframe[] = [];
+  for (let i = 0; i <= DIVE_SAMPLES; i++) {
+    const t = i / DIVE_SAMPLES;
+    const s = Math.pow(portalScale, sampleDiveCurve(t));
+    frames.push({ offset: t, transform: `scale(${s.toFixed(4)})` });
+  }
+  return frames;
+}
 
 // Some first screens render nothing while they decide (FirstRunGate waits up to 4s after settings
 // hydrate); after this long the cover leaves anyway.
@@ -602,6 +630,7 @@ export function startWeftBootScene(
       // Act 2: Visor Portal Dive — lock the SVG portal hole to the robot's exact inner visor so
       // the white ceramic bezel rushes past all 4 edges while the dark dot-matrix glass & glowing
       // LED eyes bloom and dissolve, flying the user directly through the visor into Evie's world.
+      svg.style.filter = "none";
       portalCurtain.svg.style.opacity = "1";
       overlay.style.backgroundColor = "transparent";
 
@@ -611,26 +640,28 @@ export function startWeftBootScene(
       const maxY = Math.max(centerY, vh - centerY);
       const scaleX = (maxX * 2) / portalCurtain.holeWidth;
       const scaleY = (maxY * 2) / portalCurtain.holeHeight;
-      const portalScale = Math.max(6.5, Math.hypot(scaleX, scaleY) * 1.22);
+      const portalScale = Math.max(6.5, Math.min(15, Math.hypot(scaleX, scaleY) * 1.18));
+      const scaleFrames = buildExponentialScaleKeyframes(portalScale);
 
       // 1. Expanding visor cutout hole + hollow ceramic robot chassis share the exact same
-      //    2-keyframe scale curve so the metallic bezel stays pixel-locked to the opening portal.
-      playAnim(
-        portalCurtain.hole,
-        [{ transform: "scale(1)" }, { transform: `scale(${portalScale.toFixed(2)})` }],
-        { duration: revealMs, easing: DIVE_EASE },
-      );
+      //    exponential scale curve so the metallic bezel glides continuously off-screen.
+      playAnim(portalCurtain.hole, scaleFrames, { duration: revealMs, easing: "linear" });
+
+      playAnim(mark, scaleFrames, { duration: revealMs, easing: "linear" });
 
       playAnim(
         mark,
-        [{ transform: "scale(1)" }, { transform: `scale(${portalScale.toFixed(2)})` }],
-        { duration: revealMs, easing: DIVE_EASE },
+        [
+          { opacity: 1 },
+          { opacity: 1, offset: 0.68 },
+          { opacity: 0, offset: 0.94 },
+          { opacity: 0 },
+        ],
+        {
+          duration: revealMs,
+          easing: "linear",
+        },
       );
-
-      playAnim(mark, [{ opacity: 1 }, { opacity: 1, offset: 0.72 }, { opacity: 0 }], {
-        duration: revealMs,
-        easing: "ease-out",
-      });
 
       // 2. Dark dot-matrix visor screen turns translucent from center outward right as we dive in,
       //    letting the real Evie workspace shine directly through the dark glass.

@@ -1449,6 +1449,7 @@ export function BotRoomsWorkspace({
           <FileLinkOpenerContext value={handleOpenRoomFile}>
             <BrowserPreviewOpenerContext value={handleOpenRoomBrowserPreview}>
               <div
+                data-workspace-area="conversation"
                 onDragEnter={handleRoomDragEnter}
                 onDragOver={handleRoomDragOver}
                 onDragLeave={handleRoomDragLeave}

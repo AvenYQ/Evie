@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../../apps/web/src/components/ui/input.tsx";
+import { Switch } from "../../../../../apps/web/src/components/ui/switch.tsx";
 import { cn } from "../../../../../apps/web/src/lib/utils.ts";
 import { BotAvatar } from "../avatar/BotAvatar.tsx";
 import { useIsZhLocale, zhEn } from "../../evieLocale.ts";
@@ -48,9 +49,9 @@ export function BotRoomCreateStudio({
   return (
     <div
       data-testid="bot-room-create-studio"
-      className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-6 py-8"
+      className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-6 py-8 antialiased"
     >
-      <div className="mx-auto w-full max-w-2xl space-y-6 text-xs">
+      <div className="mx-auto w-full max-w-2xl space-y-6 text-[13px] leading-[1.45]">
         <div className="space-y-1">
           <h2 className="text-base font-semibold tracking-tight text-foreground">
             {activeComputerName
@@ -61,7 +62,7 @@ export function BotRoomCreateStudio({
                 )
               : zhEn(isZh, "新建多 Bot 群聊", "New Group Chat")}
           </h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-[11.5px] text-muted-foreground">
             {zhEn(
               isZh,
               "选 2–6 位 Bot 组队，第一位默认当组长，帮你直接分工推进。随时可以加人或调整。",
@@ -72,7 +73,7 @@ export function BotRoomCreateStudio({
 
         {/* Scene Presets */}
         <div className="space-y-2">
-          <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
             <SparklesIcon className="size-3 text-primary" aria-hidden />
             {zhEn(isZh, "快速套用场景（可选）", "Quick templates (optional)")}
           </span>
@@ -95,8 +96,8 @@ export function BotRoomCreateStudio({
                       : "border-border/65 bg-card/65 text-foreground/90 hover:border-border hover:bg-accent/45",
                   )}
                 >
-                  <span className="block truncate font-medium">{presetTitle}</span>
-                  <span className="mt-0.5 line-clamp-2 block text-[10.5px] leading-snug text-muted-foreground">
+                  <span className="block truncate text-[13px] font-medium">{presetTitle}</span>
+                  <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-[1.4] text-muted-foreground">
                     {zhEn(isZh, preset.descZh, preset.descEn)}
                   </span>
                 </button>
@@ -108,23 +109,27 @@ export function BotRoomCreateStudio({
         {/* Title & Goal */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block space-y-1.5">
-            <span className="font-medium text-foreground/85">
+            <span className="text-[11.5px] font-medium text-muted-foreground">
               {zhEn(isZh, "群名称（留空自动按成员命名）", "Group name (optional)")}
             </span>
             <Input
+              size="compact"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={zhEn(isZh, "如：方案评审团、文档交付组", "e.g. Architecture Review")}
+              className="text-[13px] sm:text-[13px]"
             />
           </label>
           <label className="block space-y-1.5">
-            <span className="font-medium text-foreground/85">
+            <span className="text-[11.5px] font-medium text-muted-foreground">
               {zhEn(isZh, "这个群做什么（可选）", "What this group works on (optional)")}
             </span>
             <Input
+              size="compact"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={zhEn(isZh, "一句话说明目标或习惯", "Optional shared goal")}
+              className="text-[13px] sm:text-[13px]"
             />
           </label>
         </div>
@@ -132,7 +137,7 @@ export function BotRoomCreateStudio({
         {/* Interactive Bot Member Picker */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-foreground/90">
+            <span className="text-[11.5px] font-medium text-muted-foreground">
               {zhEn(
                 isZh,
                 `选择群成员（已选 ${pickedBotIds.length}）`,
@@ -144,7 +149,7 @@ export function BotRoomCreateStudio({
                 <button
                   type="button"
                   onClick={() => setPickedBotIds(bots.slice(0, 6).map((b) => b.agent.id))}
-                  className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   {zhEn(isZh, "一键选前 6 位", "Select up to 6")}
                 </button>
@@ -152,7 +157,7 @@ export function BotRoomCreateStudio({
                   <button
                     type="button"
                     onClick={() => setPickedBotIds([])}
-                    className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     {zhEn(isZh, "清空", "Clear")}
                   </button>
@@ -162,7 +167,7 @@ export function BotRoomCreateStudio({
           </div>
 
           {bots.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border/75 bg-muted/25 p-5 text-center text-muted-foreground">
+            <div className="rounded-xl border border-dashed border-border/75 bg-muted/25 p-5 text-center text-[11.5px] text-muted-foreground">
               {zhEn(
                 isZh,
                 "这台设备上还没有 Bot，请先在左侧栏创建至少一个 Bot。",
@@ -184,7 +189,7 @@ export function BotRoomCreateStudio({
                     data-testid={`bot-room-pick-bot-${bot.agent.id}`}
                     onClick={() => toggleBot(bot.agent.id)}
                     className={cn(
-                      "relative flex cursor-pointer items-center gap-3 rounded-2xl border px-3.5 py-3 text-left transition-all duration-150",
+                      "relative flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150",
                       checked
                         ? "border-primary/45 bg-primary/[0.06] shadow-2xs"
                         : "border-border/65 bg-card/70 hover:border-border hover:bg-accent/40",
@@ -195,21 +200,21 @@ export function BotRoomCreateStudio({
                         botId={bot.agent.id}
                         appearance={bot.appearance}
                         state="idle"
-                        size={36}
+                        size={34}
                         interactive
                       />
                     </span>
                     <span className="min-w-0 flex-1 space-y-0.5">
                       <span className="flex items-center gap-1.5">
                         <span
-                          className="truncate text-xs font-semibold"
+                          className="truncate text-[13px] font-semibold"
                           style={checked ? { color: accent } : undefined}
                         >
                           {bot.agent.name}
                         </span>
                       </span>
                       {preview ? (
-                        <span className="line-clamp-1 block text-[11px] text-muted-foreground">
+                        <span className="line-clamp-1 block text-[11.5px] text-muted-foreground">
                           {preview}
                         </span>
                       ) : null}
@@ -217,7 +222,7 @@ export function BotRoomCreateStudio({
                     {checked ? (
                       <span
                         className={cn(
-                          "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                          "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium",
                           isLeadPick
                             ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                             : "bg-primary/15 text-primary",
@@ -243,27 +248,27 @@ export function BotRoomCreateStudio({
         </div>
 
         {/* Optional Confirmation Gate (off by default) */}
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-border/65 bg-card/65 px-3.5 py-3">
-          <input
-            type="checkbox"
-            data-testid="bot-room-create-require-approval"
-            checked={requireApproval}
-            onChange={(e) => setRequireApproval(e.target.checked)}
-            className="mt-0.5"
-          />
-          <span className="space-y-0.5">
-            <span className="block font-medium text-foreground">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border/65 bg-card/65 px-3.5 py-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-[13px] font-medium text-foreground">
               {zhEn(isZh, "派活前先问我（默认关闭）", "Ask before starting tasks (off by default)")}
-            </span>
-            <span className="block text-[11px] text-muted-foreground">
+            </div>
+            <div className="text-[11.5px] text-muted-foreground">
               {zhEn(
                 isZh,
-                "默认由组长直接安排成员开工；勾选后，每次干活前会先等你点一下开始。",
+                "默认由组长直接安排成员开工；开启后，每次干活前会先等你点一下开始。",
                 "By default the Lead starts teammates automatically; enable this to confirm each task first.",
               )}
-            </span>
-          </span>
-        </label>
+            </div>
+          </div>
+          <Switch
+            size="sm"
+            data-testid="bot-room-create-require-approval"
+            aria-label={zhEn(isZh, "派活前先问我", "Ask before starting tasks")}
+            checked={requireApproval}
+            onCheckedChange={setRequireApproval}
+          />
+        </div>
 
         {/* Actions */}
         <div className="flex items-center justify-end gap-2 pt-2">

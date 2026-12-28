@@ -206,10 +206,10 @@ export function BotMountedFolders({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
             <span>{gt`Mounted folders`}</span>
             {mountedFolders.length > 0 ? (
-              <span className="rounded-full bg-muted px-1.5 py-0.25 text-[10px] tabular-nums text-foreground/80">
+              <span className="rounded-full bg-muted px-1.5 py-0.25 text-[11.5px] tabular-nums text-foreground/80">
                 +{mountedFolders.length}
               </span>
             ) : null}
@@ -222,7 +222,7 @@ export function BotMountedFolders({
             disabled={controlsDisabled || atLimit}
             data-testid="bot-mount-folder-button"
             onClick={() => void handleAddClick()}
-            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+            className="h-6 gap-1 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
           >
             <FolderPlusIcon className="size-3" />
             <span>{gt`Mount folder`}</span>
@@ -231,7 +231,7 @@ export function BotMountedFolders({
       </div>
 
       {isScratch ? (
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
+        <p className="text-[11.5px] leading-[1.45] text-muted-foreground">
           {gt`General sandbox doesn't support extra folders. Select a project or create a dedicated workspace first.`}
         </p>
       ) : mountedFolders.length > 0 ? (
@@ -243,10 +243,10 @@ export function BotMountedFolders({
                 key={folder.path}
                 data-testid="bot-mounted-folder-chip"
                 className={cn(
-                  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]",
+                  "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px]",
                   missing
                     ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                    : "border-border/60 bg-background/70 text-foreground/90",
+                    : "border-border/60 bg-background text-foreground/90",
                 )}
               >
                 <FolderIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
@@ -284,7 +284,7 @@ export function BotMountedFolders({
           })}
         </div>
       ) : (
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
+        <p className="text-[11.5px] leading-[1.45] text-muted-foreground">
           {gt`Mount extra folders (like a knowledge base) so this bot can read them alongside its primary workspace.`}
         </p>
       )}
@@ -298,6 +298,8 @@ export function BotMountedFolders({
           }}
         >
           <Input
+            size="compact"
+            font="mono"
             value={manualPath}
             autoFocus
             spellCheck={false}
@@ -305,7 +307,7 @@ export function BotMountedFolders({
             aria-label={gt`Folder path to mount`}
             disabled={controlsDisabled}
             onChange={(event) => setManualPath(event.target.value)}
-            className="h-7 font-mono text-xs"
+            className="text-[13px] sm:text-[13px]"
           />
           <Button
             size="xs"

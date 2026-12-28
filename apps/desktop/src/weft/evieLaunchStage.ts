@@ -96,7 +96,11 @@ export function resolveLaunchStageRect(input: {
   };
 }
 
-/** Self-contained HTML/WAAPI macOS floating Dot-Matrix robot + live-workspace Visor Portal Dive. */
+/**
+ * Self-contained macOS floating Dot-Matrix robot + pure-GPU exponential Visor Portal Dive.
+ * Pre-bakes the 3 robot dive layers into 3x Retina GPU canvases during Act 1 and clips the
+ * captured workspace with hardware `clip-path: inset()` (zero live SVG masks or blurs during dive).
+ */
 export function buildLaunchStageHtml(options: {
   readonly dark: boolean;
   readonly surprise?: boolean | undefined;
@@ -105,10 +109,10 @@ export function buildLaunchStageHtml(options: {
   const eyeStop0 = options.surprise ? "#fff0f6" : "#eef8ff";
   const eyeStop1 = options.surprise ? "#ff85b3" : "#9bd2ff";
   const eyeStop2 = options.surprise ? "#ff4d8d" : "#5ea4ff";
-  const auraCenter = options.surprise ? "#ff9ac2" : "#9ed2ff";
-  const auraMid = options.surprise ? "#ff5c9c" : "#4b92ff";
+  const auraCenter = options.surprise ? "rgba(255, 154, 194, 0.42)" : "rgba(158, 210, 255, 0.42)";
+  const auraMid = options.surprise ? "rgba(255, 92, 156, 0.16)" : "rgba(75, 146, 255, 0.18)";
   const fallbackBg = options.dark ? "#101114" : "#f7f7f5";
-  const shadowColor = options.dark ? "rgba(0, 0, 0, 0.54)" : "rgba(10, 14, 24, 0.24)";
+  const shadowColor = options.dark ? "rgba(0, 0, 0, 0.56)" : "rgba(10, 14, 24, 0.24)";
 
   return `<!doctype html>
 <html lang="en">
@@ -135,22 +139,49 @@ export function buildLaunchStageHtml(options: {
     border-radius: 12px;
     background: transparent;
   }
-  /* Full-window 1:1 live workspace portal masked to the robot's exact VISOR_INNER squircle so
-     diving through the dot-matrix visor reveals the real painted workspace with zero white flash. */
-  #portal-svg {
+  /* Pure-GPU hardware clipped live-workspace portal (zero SVG <mask> CPU rasterization!). */
+  #portal-clip {
     position: fixed;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 12px;
+    opacity: 0;
+    background: #0b1222;
+    clip-path: inset(calc(50% - 63px) calc(50% - 66px) round 32px);
+    will-change: clip-path, opacity;
+    transform: translateZ(0);
+    pointer-events: none;
+  }
+  #portal-workspace-img {
+    position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    object-fit: fill;
     display: block;
     opacity: 0;
-    pointer-events: none;
-  }
-  #stage-portal-hole {
-    transform-box: fill-box;
     transform-origin: 50% 50%;
-    transform: scale(0);
-    will-change: transform;
+    will-change: transform, opacity;
+    transform: translateZ(0);
+  }
+  #portal-fallback-fill {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background: ${fallbackBg};
+    will-change: opacity;
+  }
+  #portal-aura {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background: radial-gradient(
+      circle at 50% 50%,
+      ${auraCenter} 0%,
+      ${auraMid} 46%,
+      rgba(11, 18, 34, 0) 76%
+    );
+    will-change: opacity;
   }
   #robot-mark {
     position: relative;
@@ -159,6 +190,15 @@ export function buildLaunchStageHtml(options: {
     transform-origin: 50% 50%;
     will-change: transform, opacity;
   }
+  /* Dedicated static resting shadow so no CSS drop-shadow blur ever rescales during the dive. */
+  #robot-shadow {
+    position: absolute;
+    inset: 10px;
+    border-radius: 42px;
+    box-shadow: 0 22px 42px -4px ${shadowColor}, 0 8px 18px -4px ${shadowColor};
+    will-change: opacity;
+    pointer-events: none;
+  }
   #portal-ring {
     position: absolute;
     inset: 14%;
@@ -166,9 +206,10 @@ export function buildLaunchStageHtml(options: {
     opacity: 0;
     border: 1.5px solid ${options.surprise ? "rgba(255, 133, 179, 0.72)" : "rgba(124, 194, 255, 0.72)"};
     box-shadow:
-      0 0 36px 4px ${options.surprise ? "rgba(255, 77, 141, 0.36)" : "rgba(75, 146, 255, 0.38)"},
-      inset 0 0 24px 2px ${options.surprise ? "rgba(255, 196, 218, 0.30)" : "rgba(191, 228, 255, 0.30)"};
+      0 0 28px 2px ${options.surprise ? "rgba(255, 77, 141, 0.34)" : "rgba(75, 146, 255, 0.36)"},
+      inset 0 0 18px 2px ${options.surprise ? "rgba(255, 196, 218, 0.28)" : "rgba(191, 228, 255, 0.28)"};
     will-change: transform, opacity;
+    transform: translateZ(0);
   }
   #robot-svg {
     position: absolute;
@@ -177,7 +218,22 @@ export function buildLaunchStageHtml(options: {
     height: 100%;
     display: block;
     overflow: visible;
-    filter: drop-shadow(0 18px 34px ${shadowColor});
+  }
+  #dive-rig {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .dive-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    transform-origin: 50% 50%;
+    will-change: transform, opacity;
+    transform: translateZ(0);
   }
   #boot-body { transform-box: fill-box; transform-origin: 50% 56%; }
   #boot-visor { transform-box: fill-box; transform-origin: 50% 50%; }
@@ -187,28 +243,13 @@ export function buildLaunchStageHtml(options: {
 </head>
 <body>
   <div id="stage" data-evie-desktop-launch-stage="true">
-    <svg id="portal-svg" viewBox="0 0 1280 860" preserveAspectRatio="none" aria-hidden="true" data-evie-portal-surface="true">
-      <defs>
-        <mask id="stage-portal-mask">
-          <rect id="stage-mask-bg" x="0" y="0" width="1280" height="860" fill="#000000"/>
-          <g id="stage-hole-pos">
-            <path id="stage-portal-hole" d="${VISOR_INNER_PATH}" fill="#ffffff"/>
-          </g>
-        </mask>
-        <radialGradient id="portal-aura-grad" cx="50%" cy="50%" r="58%">
-          <stop offset="0%" stop-color="${auraCenter}" stop-opacity="0.46"/>
-          <stop offset="48%" stop-color="${auraMid}" stop-opacity="0.20"/>
-          <stop offset="100%" stop-color="#0b1222" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <g mask="url(#stage-portal-mask)">
-        <rect id="portal-void" x="0" y="0" width="1280" height="860" fill="#0b1222"/>
-        <image id="portal-workspace-img" x="0" y="0" width="1280" height="860" preserveAspectRatio="none" opacity="0"/>
-        <rect id="portal-fallback-fill" x="0" y="0" width="1280" height="860" fill="${fallbackBg}" opacity="0"/>
-        <rect id="portal-aura" x="0" y="0" width="1280" height="860" fill="url(#portal-aura-grad)" opacity="0"/>
-      </g>
-    </svg>
+    <div id="portal-clip" data-evie-portal-surface="true">
+      <img id="portal-workspace-img" alt="" decoding="sync" />
+      <div id="portal-fallback-fill"></div>
+      <div id="portal-aura"></div>
+    </div>
     <div id="robot-mark" data-evie-launch-mark="true">
+      <div id="robot-shadow" aria-hidden="true"></div>
       <div id="portal-ring" data-evie-portal-ring="true"></div>
       <svg id="robot-svg" viewBox="0 0 100 100" aria-hidden="true" data-evie-launch-robot="dot-matrix">
         <defs>
@@ -286,7 +327,7 @@ export function buildLaunchStageHtml(options: {
               <path d="${VISOR_INNER_PATH}" fill="none" stroke="#8fb3e8" stroke-opacity="0.22" stroke-width="0.7"/>
             </g>
           </g>
-          <g mask="url(#frame-cutout)">
+          <g id="boot-frame" mask="url(#frame-cutout)">
             <path d="M28,4 L72,4 C90,4 96,10 96,28 L96,72 C96,90 90,96 72,96 L28,96 C10,96 4,90 4,72 L4,28 C4,10 10,4 28,4 Z" fill="url(#tile)"/>
             <g clip-path="url(#ct)">
               <rect x="4" y="4" width="92" height="92" fill="url(#sheen)"/>
@@ -297,44 +338,124 @@ export function buildLaunchStageHtml(options: {
           </g>
         </g>
       </svg>
+      <!-- Pre-baked 3x Retina RGBA GPU textures swapped in for Act 2 so zero live SVG filters/masks run during zoom. -->
+      <div id="dive-rig" aria-hidden="true">
+        <canvas id="dive-screen" class="dive-layer" width="540" height="540"></canvas>
+        <canvas id="dive-eyes" class="dive-layer" width="540" height="540"></canvas>
+        <canvas id="dive-frame" class="dive-layer" width="540" height="540"></canvas>
+      </div>
     </div>
   </div>
 <script>
 (() => {
   const WAKE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
-  const DIVE_EASE = "cubic-bezier(0.64, 0.04, 0.26, 1)";
   const WAKE_MS = 920;
-  const DIVE_MS = 560;
+  const DIVE_MS = 640;
   const DISSOLVE_MS = 85;
-  const MARK_SIZE = 180;
+  const DIVE_SAMPLES = 28;
 
   const stage = document.getElementById("stage");
   const mark = document.getElementById("robot-mark");
+  const shadow = document.getElementById("robot-shadow");
   const ring = document.getElementById("portal-ring");
+  const robotSvg = document.getElementById("robot-svg");
   const body = document.getElementById("boot-body");
   const visor = document.getElementById("boot-visor");
   const screen = document.getElementById("boot-screen");
   const eyes = document.getElementById("boot-eyes");
-  const portalSvg = document.getElementById("portal-svg");
-  const maskBg = document.getElementById("stage-mask-bg");
-  const holePos = document.getElementById("stage-hole-pos");
-  const portalHole = document.getElementById("stage-portal-hole");
-  const portalVoid = document.getElementById("portal-void");
+  const diveRig = document.getElementById("dive-rig");
+  const diveScreen = document.getElementById("dive-screen");
+  const diveEyes = document.getElementById("dive-eyes");
+  const diveFrame = document.getElementById("dive-frame");
+  const portalClip = document.getElementById("portal-clip");
   const portalWorkspaceImg = document.getElementById("portal-workspace-img");
   const portalFallbackFill = document.getElementById("portal-fallback-fill");
   const portalAura = document.getElementById("portal-aura");
 
   let idleAnim = null;
   let hasWorkspaceSnapshot = false;
+  let bakedReady = false;
   let resolveWake;
   const wakePromise = new Promise((r) => { resolveWake = r; });
+
+  // Solve cubic-bezier(x1, y1, x2, y2) for true exponential camera-zoom progress u(t).
+  function makeBezier(x1, y1, x2, y2) {
+    const cx = 3 * x1;
+    const bx = 3 * (x2 - x1) - cx;
+    const ax = 1 - cx - bx;
+    const cy = 3 * y1;
+    const by = 3 * (y2 - y1) - cy;
+    const ay = 1 - cy - by;
+    const sampleX = (t) => ((ax * t + bx) * t + cx) * t;
+    const sampleY = (t) => ((ay * t + by) * t + cy) * t;
+    const slopeX = (t) => (3 * ax * t + 2 * bx) * t + cx;
+    return (x) => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      let t = x;
+      for (let i = 0; i < 6; i++) {
+        const err = sampleX(t) - x;
+        const d = slopeX(t);
+        if (Math.abs(err) < 1e-5 || Math.abs(d) < 1e-6) break;
+        t = Math.min(1, Math.max(0, t - err / d));
+      }
+      return sampleY(t);
+    };
+  }
+  const diveCurve = makeBezier(0.42, 0.0, 0.18, 1.0);
+
+  // Pre-rasterize the 3 robot dive layers into flat 540x540 GPU canvases while Act 1 runs.
+  async function bakeDiveTextures() {
+    try {
+      const defsMarkup = robotSvg.querySelector("defs").outerHTML;
+      const screenMarkup = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="540" height="540">'
+        + defsMarkup
+        + '<g clip-path="url(#cv)">' + screen.innerHTML + '</g></svg>';
+      const eyesMarkup = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="540" height="540">'
+        + defsMarkup
+        + '<g clip-path="url(#cv)"><g filter="url(#glow)" mask="url(#dotmask)">' + eyes.innerHTML + '</g></g></svg>';
+      const frameNode = document.getElementById("boot-frame");
+      const frameMarkup = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="540" height="540">'
+        + defsMarkup
+        + '<g clip-path="url(#cv)">'
+        + '<path d="${VISOR_INNER_PATH}" fill="none" stroke="#000000" stroke-opacity="0.58" stroke-width="1.2" transform="translate(0 0.5)"/>'
+        + '<path d="${VISOR_INNER_PATH}" fill="none" stroke="#8fb3e8" stroke-opacity="0.22" stroke-width="0.7"/>'
+        + '</g>'
+        + frameNode.outerHTML
+        + '</svg>';
+
+      const drawSvg = (canvas, markup) => new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          }
+          resolve(true);
+        };
+        img.onerror = () => resolve(false);
+        img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+      });
+
+      const ok = await Promise.all([
+        drawSvg(diveScreen, screenMarkup),
+        drawSvg(diveEyes, eyesMarkup),
+        drawSvg(diveFrame, frameMarkup),
+      ]);
+      bakedReady = ok.every(Boolean);
+    } catch {
+      bakedReady = false;
+    }
+  }
+  const bakePromise = bakeDiveTextures();
 
   // Act 1: Poised float-in -> curious head-tilt with 3-layer parallax -> double-blink -> awake spark.
   const wakeAnims = [];
   wakeAnims.push(mark.animate(
     [
       { transform: "translateY(10px) scale(0.84)", opacity: 0 },
-      { transform: "translateY(0) scale(1)", opacity: 1 },
+      { transform: "translateY(0px) scale(1)", opacity: 1 },
     ],
     { duration: 240, easing: WAKE_EASE, fill: "both" },
   ));
@@ -388,20 +509,18 @@ export function buildLaunchStageHtml(options: {
     );
   }, () => resolveWake(true));
 
-  window.__evieWaitForWake = () => wakePromise;
+  window.__evieWaitForWake = () => Promise.all([wakePromise, bakePromise]).then(() => true);
 
   // Pre-decode the live mainWindow snapshot before Frame 0 of the dive so the real workspace
-  // appears immediately behind the translucent dot-matrix visor with zero decode or white flash.
+  // sits ready on the GPU right behind the translucent dot-matrix visor with zero decode hitch.
   window.__eviePrepareWorkspaceSnapshot = async (dataUrl) => {
     if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
       hasWorkspaceSnapshot = false;
       return false;
     }
     try {
-      const probe = new Image();
-      probe.src = dataUrl;
-      await probe.decode();
-      portalWorkspaceImg.setAttribute("href", dataUrl);
+      portalWorkspaceImg.src = dataUrl;
+      await portalWorkspaceImg.decode();
       hasWorkspaceSnapshot = true;
       await new Promise((r) => requestAnimationFrame(() => r(true)));
       return true;
@@ -411,8 +530,20 @@ export function buildLaunchStageHtml(options: {
     }
   };
 
-  // Act 2: Dive straight through the glowing dot-matrix visor into the live 1:1 workspace.
+  // Act 2: Silky 120fps pure-GPU exponential zoom straight through the dot-matrix visor into 1:1 workspace.
   window.__eviePortalDive = (themeBg) => {
+    // Capture current idle breathing offset so Act 1 -> Act 2 bridges seamlessly with zero snap.
+    let startY = 0;
+    let startScale = 1;
+    try {
+      const m = new DOMMatrixReadOnly(getComputedStyle(mark).transform);
+      if (Number.isFinite(m.m42)) startY = m.m42;
+      if (Number.isFinite(m.a) && m.a > 0.5 && m.a < 1.5) startScale = m.a;
+    } catch {
+      startY = 0;
+      startScale = 1;
+    }
+
     for (const anim of wakeAnims) anim.cancel();
     wakeAnims.length = 0;
     if (idleAnim) {
@@ -420,106 +551,154 @@ export function buildLaunchStageHtml(options: {
       idleAnim = null;
     }
     if (typeof themeBg === "string" && themeBg.trim().length > 0 && themeBg !== "transparent") {
-      portalFallbackFill.setAttribute("fill", themeBg);
+      portalFallbackFill.style.background = themeBg;
     }
 
     const vw = Math.max(320, Math.round(window.innerWidth || 1280));
     const vh = Math.max(240, Math.round(window.innerHeight || 860));
-    portalSvg.setAttribute("viewBox", "0 0 " + vw + " " + vh);
-    for (const el of [maskBg, portalVoid, portalWorkspaceImg, portalFallbackFill, portalAura]) {
-      el.setAttribute("width", String(vw));
-      el.setAttribute("height", String(vh));
+    // Exact clearance scale so the hollow bezel glides cleanly past all 4 edges without huge 20x textures.
+    const portalScale = Math.max(7.2, Math.min(14.5, Math.max(vw / 122, vh / 118) * 1.18));
+
+    // Swap in pre-baked 3x Retina GPU canvases so zero SVG masks/blurs run on the compositor.
+    if (bakedReady) {
+      robotSvg.style.visibility = "hidden";
+      diveRig.style.visibility = "visible";
     }
-    const visorScale = (MARK_SIZE / 100) * 1.012;
-    holePos.setAttribute(
-      "transform",
-      "translate(" + (vw / 2).toFixed(2) + " " + (vh / 2).toFixed(2) + ") scale(" + visorScale.toFixed(5) + ") translate(-50 -50)",
-    );
 
-    const holeW = MARK_SIZE * 0.716;
-    const holeH = MARK_SIZE * 0.688;
-    const portalScale = Math.max(6.5, Math.hypot(vw / holeW, vh / holeH) * 1.22);
+    shadow.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: 140,
+      easing: "ease-out",
+      fill: "both",
+    });
 
-    portalSvg.style.opacity = "1";
+    const clipFrames = [];
+    const bezelFrames = [];
+    const eyeFrames = [];
+    for (let i = 0; i <= DIVE_SAMPLES; i++) {
+      const t = i / DIVE_SAMPLES;
+      const u = diveCurve(t);
+      const s = startScale * Math.pow(portalScale / startScale, u);
+      const dy = startY * Math.max(0, 1 - t * 2.8);
+      const hw = Math.min(vw / 2, 67.0 * s);
+      const hh = Math.min(vh / 2, 64.4 * s);
+      const insetX = Math.max(0, vw / 2 - hw);
+      const insetY = Math.max(0, vh / 2 - hh);
+      const edgeFill = Math.max(hw / (vw / 2), hh / (vh / 2));
+      const cornerBlend = Math.min(1, Math.max(0, (edgeFill - 0.84) / 0.16));
+      const rawR = Math.min(hw, hh, 34 * s);
+      const r = rawR + (12 - rawR) * cornerBlend;
+
+      clipFrames.push({
+        offset: t,
+        clipPath:
+          "inset(" +
+          insetY.toFixed(1) +
+          "px " +
+          insetX.toFixed(1) +
+          "px round " +
+          r.toFixed(1) +
+          "px)",
+      });
+
+      const bezelTransform =
+        "translate3d(0px, " + dy.toFixed(2) + "px, 0px) scale(" + s.toFixed(4) + ")";
+      bezelFrames.push({ offset: t, transform: bezelTransform });
+
+      const eyeScale = s * (1 + 0.44 * u);
+      eyeFrames.push({
+        offset: t,
+        transform:
+          "translate3d(0px, " + dy.toFixed(2) + "px, 0px) scale(" + eyeScale.toFixed(4) + ")",
+      });
+    }
+
+    portalClip.style.opacity = "1";
     if (hasWorkspaceSnapshot) {
-      portalWorkspaceImg.setAttribute("opacity", "1");
-      portalFallbackFill.setAttribute("opacity", "0");
+      portalWorkspaceImg.style.opacity = "1";
+      portalFallbackFill.style.opacity = "0";
+      portalWorkspaceImg.animate(
+        [
+          { transform: "translateZ(0) scale(0.958)" },
+          { transform: "translateZ(0) scale(1)" },
+        ],
+        { duration: DIVE_MS, easing: WAKE_EASE, fill: "both" },
+      );
     } else {
-      portalWorkspaceImg.setAttribute("opacity", "0");
+      portalWorkspaceImg.style.opacity = "0";
       portalFallbackFill.animate(
         [
           { opacity: 0 },
           { opacity: 0.45, offset: 0.36 },
-          { opacity: 0.94, offset: 0.84 },
-          { opacity: 0.96 },
+          { opacity: 0.96, offset: 0.84 },
+          { opacity: 0.98 },
         ],
-        { duration: DIVE_MS, easing: DIVE_EASE, fill: "both" },
+        { duration: DIVE_MS, easing: WAKE_EASE, fill: "both" },
       );
     }
 
-    const expandAnim = portalHole.animate(
-      [
-        { transform: "scale(1)" },
-        { transform: "scale(" + portalScale.toFixed(2) + ")" },
-      ],
-      { duration: DIVE_MS, easing: DIVE_EASE, fill: "both" },
-    );
+    const expandAnim = portalClip.animate(clipFrames, {
+      duration: DIVE_MS,
+      easing: "linear",
+      fill: "both",
+    });
 
     portalAura.animate(
       [
-        { opacity: 0.52 },
-        { opacity: 0.24, offset: 0.38 },
+        { opacity: 0.48 },
+        { opacity: 0.22, offset: 0.38 },
         { opacity: 0, offset: 0.72 },
         { opacity: 0 },
       ],
       { duration: DIVE_MS, easing: "ease-out", fill: "both" },
     );
 
-    mark.animate(
-      [
-        { transform: "scale(1)" },
-        { transform: "scale(" + portalScale.toFixed(2) + ")" },
-      ],
-      { duration: DIVE_MS, easing: DIVE_EASE, fill: "both" },
-    );
+    if (bakedReady) {
+      diveFrame.animate(bezelFrames, { duration: DIVE_MS, easing: "linear", fill: "both" });
+      diveFrame.animate(
+        [{ opacity: 1 }, { opacity: 1, offset: 0.68 }, { opacity: 0, offset: 0.94 }, { opacity: 0 }],
+        { duration: DIVE_MS, easing: "linear", fill: "both" },
+      );
 
-    mark.animate(
-      [
-        { opacity: 1 },
-        { opacity: 1, offset: 0.72 },
-        { opacity: 0 },
-      ],
-      { duration: DIVE_MS, easing: "ease-out", fill: "both" },
-    );
+      diveScreen.animate(bezelFrames, { duration: DIVE_MS, easing: "linear", fill: "both" });
+      diveScreen.animate(
+        [
+          { opacity: 1 },
+          { opacity: 0.56, offset: 0.24 },
+          { opacity: 0.1, offset: 0.52 },
+          { opacity: 0, offset: 0.7 },
+          { opacity: 0 },
+        ],
+        { duration: DIVE_MS, easing: "linear", fill: "both" },
+      );
 
-    screen.animate(
-      [
-        { opacity: 1 },
-        { opacity: 0.64, offset: 0.24 },
-        { opacity: 0.12, offset: 0.56 },
-        { opacity: 0, offset: 0.74 },
-        { opacity: 0 },
-      ],
-      { duration: DIVE_MS, easing: "linear", fill: "both" },
-    );
-
-    eyes.animate(
-      [
-        { transform: "scale(1)", opacity: 1, easing: "ease-out" },
-        { transform: "scale(1.18)", opacity: 1, offset: 0.24, easing: "ease-in" },
-        { transform: "scale(1.52)", opacity: 0, offset: 0.56 },
-        { transform: "scale(1.52)", opacity: 0 },
-      ],
-      { duration: DIVE_MS, easing: "linear", fill: "both" },
-    );
+      diveEyes.animate(eyeFrames, { duration: DIVE_MS, easing: "linear", fill: "both" });
+      diveEyes.animate(
+        [{ opacity: 1 }, { opacity: 1, offset: 0.2 }, { opacity: 0, offset: 0.54 }, { opacity: 0 }],
+        { duration: DIVE_MS, easing: "linear", fill: "both" },
+      );
+    } else {
+      mark.animate(bezelFrames, { duration: DIVE_MS, easing: "linear", fill: "both" });
+      mark.animate(
+        [{ opacity: 1 }, { opacity: 1, offset: 0.68 }, { opacity: 0, offset: 0.94 }, { opacity: 0 }],
+        { duration: DIVE_MS, easing: "linear", fill: "both" },
+      );
+      screen.animate(
+        [{ opacity: 1 }, { opacity: 0.56, offset: 0.24 }, { opacity: 0, offset: 0.7 }, { opacity: 0 }],
+        { duration: DIVE_MS, easing: "linear", fill: "both" },
+      );
+      eyes.animate(
+        [{ opacity: 1 }, { opacity: 1, offset: 0.2 }, { opacity: 0, offset: 0.54 }, { opacity: 0 }],
+        { duration: DIVE_MS, easing: "linear", fill: "both" },
+      );
+    }
 
     ring.animate(
       [
-        { transform: "scale(0.96)", opacity: 0.8 },
-        { transform: "scale(1.06)", opacity: 0.5, offset: 0.44 },
-        { transform: "scale(1.15)", opacity: 0 },
+        { transform: "translateZ(0) scale(0.96)", opacity: 0.75 },
+        { transform: "translateZ(0) scale(1.12)", opacity: 0.36, offset: 0.4 },
+        { transform: "translateZ(0) scale(1.24)", opacity: 0 },
       ],
-      { duration: Math.round(DIVE_MS * 0.8), easing: DIVE_EASE, fill: "both" },
+      { duration: Math.round(DIVE_MS * 0.74), easing: WAKE_EASE, fill: "both" },
     );
 
     return expandAnim.finished.then(() => true, () => true);
@@ -833,7 +1012,7 @@ async function captureMainWindowSnapshot(
     if (mainWindow.isDestroyed()) return null;
     const image = await mainWindow.webContents.capturePage();
     if (image.isEmpty()) return null;
-    const jpeg = image.toJPEG(94);
+    const jpeg = image.toJPEG(90);
     if (jpeg.byteLength === 0) return null;
     return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
   } catch {
@@ -864,9 +1043,9 @@ function prepareInvisibleMainWindowForCapture(
 }
 
 /**
- * Coordinates the zero-white-flash Visor Portal Dive handoff from the floating desktop robot
- * into the already-painted main BrowserWindow. Falls through directly to `revealMain` when no
- * launch stage is active (non-macOS, dev, reduced-motion, or unit tests).
+ * Coordinates the silky, zero-white-flash Visor Portal Dive handoff from the floating desktop
+ * robot into the already-painted main BrowserWindow. Falls through directly to `revealMain` when
+ * no launch stage is active (non-macOS, dev, reduced-motion, or unit tests).
  */
 export function handoffEvieLaunchStageToMain<E, R>(
   mainWindow: Electron.BrowserWindow,
@@ -935,8 +1114,8 @@ export function handoffEvieLaunchStageToMain<E, R>(
       return;
     }
 
-    // Finish the floating robot's tilt+blink wake-up and pre-decode the live workspace frame,
-    // then dive straight through the translucent dot-matrix visor into the real workspace.
+    // Finish the floating robot's tilt+blink wake-up, bake 3x Retina dive layers, and pre-decode
+    // the live workspace snapshot before Frame 0 of the pure-GPU exponential portal dive begins.
     yield* Effect.promise(async () => {
       try {
         await Promise.all([

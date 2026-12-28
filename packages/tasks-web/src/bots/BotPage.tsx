@@ -865,16 +865,16 @@ function BotStudioForm({
         {!bot && !threadId && availableEnvironments.length > 1 ? (
           <section
             data-testid="bot-studio-target-computer"
-            className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-border/65 bg-card/55 px-4 py-2.5"
+            className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/65 bg-card/55 px-4 py-2.5"
           >
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
               <LaptopIcon aria-hidden className="size-3.5 text-muted-foreground" />
               <span>{gt`Create on computer`}</span>
             </span>
             <div
               role="radiogroup"
               aria-label={gt`Target computer`}
-              className="inline-flex flex-wrap items-center gap-1 rounded-full bg-muted/70 p-0.5 text-xs"
+              className="inline-flex flex-wrap items-center gap-1 rounded-full bg-muted/70 p-0.5 text-[11.5px]"
             >
               {availableEnvironments.map((envId) => {
                 const selected = envId === environmentId;
@@ -912,12 +912,12 @@ function BotStudioForm({
         ) : null}
 
         {bot && restoreNotices.length > 0 ? (
-          <div className="flex flex-col gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <div className="flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
             {restoreNotices.map((notice) => (
               <div key={notice.id} className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="text-sm font-medium text-foreground">{notice.title}</div>
-                  <p className="text-xs text-muted-foreground">{notice.message}</p>
+                  <div className="text-[13px] font-medium text-foreground">{notice.title}</div>
+                  <p className="text-[11.5px] text-muted-foreground">{notice.message}</p>
                   <ErrorDetails detail={notice.detail} />
                 </div>
                 <Button
@@ -940,14 +940,14 @@ function BotStudioForm({
           <>
             <section
               data-testid="bot-quick-interview-card"
-              className="flex flex-col gap-2.5 rounded-2xl border border-primary/25 bg-primary/[0.04] p-4"
+              className="flex flex-col gap-2.5 rounded-xl border border-primary/25 bg-primary/[0.04] p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <div className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
                   <SparklesIcon aria-hidden className="size-3.5 text-primary" />
                   <span>{gt`1-sentence create & interview`}</span>
                 </div>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-[11.5px] text-muted-foreground">
                   {gt`Bot asks 2-3 quick questions in chat to lock its 3-part Charter`}
                 </span>
               </div>
@@ -969,7 +969,7 @@ function BotStudioForm({
                       createWithCharterInterview();
                     }
                   }}
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-border/70 bg-background px-3 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary/50"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-border/70 bg-background px-3 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary/50"
                 />
                 <Button
                   size="sm"
@@ -1012,7 +1012,7 @@ function BotStudioForm({
           {!bot && !threadId ? (
             <div className="mb-3 flex items-center gap-3">
               <div className="h-px flex-1 bg-border/60" />
-              <span className="text-[11px] font-medium text-muted-foreground">
+              <span className="text-[11.5px] font-medium text-muted-foreground">
                 {gt`Or customize your bot below`}
               </span>
               <div className="h-px flex-1 bg-border/60" />
@@ -1088,12 +1088,12 @@ function BotStudioForm({
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-1.5">
-              <span className="text-[11px] text-muted-foreground/75">
+              <span className="text-[11.5px] text-muted-foreground/75">
                 {avatarEngine === "bloub-plush"
                   ? zhEn(isZh, "拖拽可撸毛 · 点击试试互动", "Drag to brush fur · Click to interact")
                   : zhEn(isZh, "点击头像试试互动", "Click avatar to interact")}
               </span>
-              <span aria-hidden className="text-[10px] text-muted-foreground/35">
+              <span aria-hidden className="text-[11.5px] text-muted-foreground/35">
                 ·
               </span>
               <div
@@ -1118,7 +1118,7 @@ function BotStudioForm({
                     data-testid={`studio-preview-state-${stateId}`}
                     onClick={() => setPreviewState(stateId)}
                     className={cn(
-                      "cursor-pointer rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors",
+                      "cursor-pointer rounded-full px-2 py-0.5 text-[11.5px] font-medium transition-colors",
                       previewState === stateId
                         ? "bg-background text-foreground shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
@@ -1147,13 +1147,13 @@ function BotStudioForm({
               placeholder={gt`Add a short role or specialty (optional)`}
               onChange={(event) => setRole(event.target.value)}
               onBlur={saveNow}
-              className="mt-0.5 w-full max-w-md rounded-lg bg-transparent px-3 py-0.5 text-center text-sm text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/40 hover:bg-muted/30 focus:bg-muted/40 focus:text-foreground"
+              className="mt-0.5 w-full max-w-md rounded-lg bg-transparent px-3 py-0.5 text-center text-[13px] text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/40 hover:bg-muted/30 focus:bg-muted/40 focus:text-foreground"
             />
           </section>
         </div>
 
         {/* Visual Avatar Customizer: 4 Curated Materials + Color Orbs + Resting Expression + Real SVG Shape Gallery */}
-        <section className="flex flex-col gap-3.5 rounded-2xl border border-border/60 bg-card/45 p-4">
+        <section className="flex flex-col gap-3.5 rounded-xl border border-border/60 bg-card/45 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div
               role="radiogroup"
@@ -1172,7 +1172,7 @@ function BotStudioForm({
                     data-testid={`studio-material-${tab.id}`}
                     onClick={() => handleMaterialTabChange(tab.id)}
                     className={cn(
-                      "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
+                      "cursor-pointer rounded-full px-3 py-1 text-[11.5px] font-medium transition-all duration-150",
                       selected
                         ? "bg-background text-foreground shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
@@ -1224,7 +1224,7 @@ function BotStudioForm({
 
           {/* Resting Personality Expression Strip (universal across all 4 materials) */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-0.5 text-[11px] font-medium text-muted-foreground">
+            <span className="mr-0.5 text-[11.5px] font-medium text-muted-foreground">
               {zhEn(isZh, "常驻表情", "Expression")}
             </span>
             <div
@@ -1247,7 +1247,7 @@ function BotStudioForm({
                       setPreviewState("idle");
                     }}
                     className={cn(
-                      "cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-all duration-150",
+                      "cursor-pointer rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition-all duration-150",
                       selected
                         ? "bg-foreground text-background shadow-2xs"
                         : "bg-muted/55 text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1266,11 +1266,11 @@ function BotStudioForm({
               <div key={group.id} className="flex flex-col gap-1.5">
                 {shapeGroups.length > 1 ? (
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-medium text-muted-foreground">
+                    <span className="text-[11.5px] font-medium text-muted-foreground">
                       {group.label}
                     </span>
                     {group.hint ? (
-                      <span className="rounded-full bg-muted/75 px-1.5 py-0.25 text-[10px] text-muted-foreground">
+                      <span className="rounded-full bg-muted/75 px-1.5 py-0.25 text-[11.5px] text-muted-foreground">
                         {group.hint}
                       </span>
                     ) : null}
@@ -1328,18 +1328,18 @@ function BotStudioForm({
         </section>
 
         {/* Editorial SOUL Writing Surface (Freeform or 3-Part Charter) */}
-        <section className="flex flex-col rounded-2xl border border-border/60 bg-card/45 transition-colors focus-within:border-foreground/25 focus-within:bg-card/75">
+        <section className="flex flex-col rounded-xl border border-border/60 bg-card/45 transition-colors focus-within:border-foreground/25 focus-within:bg-card/75">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3.5 pb-1.5">
             <label
               htmlFor="bot-studio-soul-input"
-              className="text-xs font-medium text-foreground/85"
+              className="text-[13px] font-medium text-foreground"
             >
               {gt`Soul instructions`}
             </label>
             <div
               role="radiogroup"
               aria-label={gt`Instruction editor mode`}
-              className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-0.5 text-[11px]"
+              className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-0.5 text-[11.5px]"
             >
               <button
                 type="button"
@@ -1377,10 +1377,10 @@ function BotStudioForm({
           {soulEditorMode === "charter" ? (
             <div
               data-testid="bot-charter-editor"
-              className="flex flex-col gap-3 px-4 pt-1 pb-4 text-xs"
+              className="flex flex-col gap-3 px-4 pt-1 pb-4 text-[13px]"
             >
               <label className="flex flex-col gap-1">
-                <span className="font-medium text-foreground/85">{gt`Core mission`}</span>
+                <span className="text-[11.5px] font-medium text-muted-foreground">{gt`Core mission`}</span>
                 <Textarea
                   rows={2}
                   value={charterParts.mission}
@@ -1388,11 +1388,11 @@ function BotStudioForm({
                   placeholder={gt`What single clear role does this bot own?`}
                   onChange={(event) => updateCharterPart("mission", event.target.value)}
                   onBlur={saveNow}
-                  className="min-h-14 text-xs leading-relaxed"
+                  className="min-h-14 text-[13px] leading-[1.45] sm:text-[13px]"
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                <span className="text-[11.5px] font-medium text-emerald-700 dark:text-emerald-300">
                   {gt`1. Autonomous reversible zone (run without asking)`}
                 </span>
                 <Textarea
@@ -1401,11 +1401,11 @@ function BotStudioForm({
                   disabled={!editable}
                   onChange={(event) => updateCharterPart("autonomousZone", event.target.value)}
                   onBlur={saveNow}
-                  className="min-h-14 text-xs leading-relaxed"
+                  className="min-h-14 text-[13px] leading-[1.45] sm:text-[13px]"
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="font-medium text-sky-700 dark:text-sky-300">
+                <span className="text-[11.5px] font-medium text-sky-700 dark:text-sky-300">
                   {gt`2. Deliverable standard & evidence receipt`}
                 </span>
                 <Textarea
@@ -1416,11 +1416,11 @@ function BotStudioForm({
                     updateCharterPart("deliverableStandards", event.target.value)
                   }
                   onBlur={saveNow}
-                  className="min-h-14 text-xs leading-relaxed"
+                  className="min-h-14 text-[13px] leading-[1.45] sm:text-[13px]"
                 />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="font-medium text-amber-700 dark:text-amber-300">
+                <span className="text-[11.5px] font-medium text-amber-700 dark:text-amber-300">
                   {gt`3. Irreversible stop boundaries (confirm first)`}
                 </span>
                 <Textarea
@@ -1429,12 +1429,12 @@ function BotStudioForm({
                   disabled={!editable}
                   onChange={(event) => updateCharterPart("stopBoundaries", event.target.value)}
                   onBlur={saveNow}
-                  className="min-h-14 text-xs leading-relaxed"
+                  className="min-h-14 text-[13px] leading-[1.45] sm:text-[13px]"
                 />
               </label>
             </div>
           ) : (
-            <div className="px-4 pb-3.5 text-sm text-foreground [&_textarea]:max-h-96 [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:leading-relaxed">
+            <div className="px-4 pb-3.5 text-[13px] text-foreground [&_textarea]:max-h-96 [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:text-[13px] [&_textarea]:leading-[1.5]">
               <Textarea
                 id="bot-studio-soul-input"
                 unstyled
@@ -1452,10 +1452,10 @@ function BotStudioForm({
         </section>
 
         {/* Unified Horizontal Capability & Workspace Bar + Mounted Folders */}
-        <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/45">
+        <section className="overflow-hidden rounded-xl border border-border/60 bg-card/45">
           <div className="grid divide-y divide-border/50 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <div className="flex flex-col gap-1.5 p-3.5">
-              <span className="text-[11px] font-medium text-muted-foreground">{gt`Model`}</span>
+              <span className="text-[11.5px] font-medium text-muted-foreground">{gt`Model`}</span>
               {selection ? (
                 <div className="flex flex-wrap items-center gap-1">
                   <ProviderModelPicker
@@ -1490,14 +1490,14 @@ function BotStudioForm({
                   ) : null}
                 </div>
               ) : (
-                <span className="text-xs text-muted-foreground">
+                <span className="text-[13px] text-muted-foreground">
                   {gt`Configure a provider first`}
                 </span>
               )}
             </div>
 
             <div className="flex flex-col gap-1.5 p-3.5">
-              <span className="text-[11px] font-medium text-muted-foreground">
+              <span className="text-[11.5px] font-medium text-muted-foreground">
                 {gt`Permissions`}
               </span>
               <Select
@@ -1522,7 +1522,7 @@ function BotStudioForm({
                             <Icon className="size-3.5 shrink-0 text-muted-foreground" />
                             {m(option.label)}
                           </span>
-                          <span className="text-xs leading-4 text-muted-foreground">
+                          <span className="text-[11.5px] leading-4 text-muted-foreground">
                             {m(option.description)}
                           </span>
                         </div>
@@ -1557,10 +1557,10 @@ function BotStudioForm({
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 px-3.5 py-3">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-[11px] font-medium text-muted-foreground">
+              <span className="text-[13px] font-medium text-foreground">
                 {gt`When called from a project chat`}
               </span>
-              <span className="text-xs text-secondary-label">
+              <span className="text-[11.5px] text-muted-foreground">
                 {delegateCompletionPolicy === "pause_for_user"
                   ? gt`Show full findings and pause for your review before the main chat makes changes.`
                   : gt`Automatically hand findings back and wake the main chat to continue.`}
@@ -1588,7 +1588,7 @@ function BotStudioForm({
                     data-testid={`studio-delegate-policy-${option.id}`}
                     onClick={() => setDelegateCompletionPolicy(option.id)}
                     className={cn(
-                      "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all duration-150",
+                      "cursor-pointer rounded-full px-3 py-1 text-[11.5px] font-medium transition-all duration-150",
                       selected
                         ? "bg-background text-foreground shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
@@ -1652,7 +1652,7 @@ function BotStudioForm({
                 type="button"
                 onClick={() => setPinOnCreate((prev) => !prev)}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors",
                   pinOnCreate
                     ? "border-foreground/25 bg-accent text-foreground"
                     : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
@@ -1681,7 +1681,7 @@ function BotStudioForm({
           </div>
 
           {bot ? (
-            <span className="text-xs text-muted-foreground">{gt`Changes save automatically`}</span>
+            <span className="text-[11.5px] text-muted-foreground">{gt`Changes save automatically`}</span>
           ) : null}
         </div>
       </div>
@@ -1784,7 +1784,7 @@ export function BotWorkspaceField({
 
   return (
     <div className="flex flex-col gap-1.5 p-3.5" data-testid="bot-workspace-field">
-      <span className="text-[11px] font-medium text-muted-foreground">{gt`Workspace`}</span>
+      <span className="text-[11.5px] font-medium text-muted-foreground">{gt`Workspace`}</span>
       <Select
         value={selectedProjectOption?.id ?? projectId ?? ""}
         disabled={
@@ -1880,14 +1880,16 @@ export function BotWorkspaceField({
       </Select>
       {selectedProject?.isPrivateBotWorkspace ? (
         <Tooltip>
-          <TooltipTrigger render={<span className="truncate text-[11px] text-muted-foreground" />}>
+          <TooltipTrigger
+            render={<span className="truncate text-[11.5px] text-muted-foreground" />}
+          >
             {gt`Private · hidden from sidebar`} ·{" "}
             {compactWorkspacePath(selectedProject.workspaceRoot)}
           </TooltipTrigger>
           <TooltipPopup>{selectedProject.workspaceRoot}</TooltipPopup>
         </Tooltip>
       ) : selectedProject?.isScratch ? (
-        <span className="truncate text-[11px] text-muted-foreground">
+        <span className="truncate text-[11.5px] text-muted-foreground">
           {gt`Runs in a shared sandbox without binding a project`}
         </span>
       ) : null}
@@ -1918,7 +1920,7 @@ function ProjectLabel({
       <span className="flex min-w-0 items-center gap-2">
         <FolderLockIcon aria-hidden className="size-4 shrink-0 text-primary" />
         <span className="truncate">{project.name}</span>
-        <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[10px] font-medium text-primary">
+        <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[11.5px] font-medium text-primary">
           {gt({ context: "bot private workspace" })`Private`}
         </span>
       </span>
@@ -1990,16 +1992,16 @@ export function BotMarketplaceSection({
   return (
     <section
       data-testid="bot-marketplace"
-      className="flex flex-col gap-3.5 rounded-2xl border border-border/60 bg-card/35 p-4"
+      className="flex flex-col gap-3.5 rounded-xl border border-border/60 bg-card/35 p-4"
     >
       {/* Header + Inline Search */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
             <SparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
             <span>{gt`Bot Marketplace`}</span>
           </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
+          <p className="mt-0.5 text-[11.5px] text-muted-foreground">
             {gt`Pick a ready-made specialist, or let Bot Builder design and create one for you.`}
           </p>
         </div>
@@ -2014,7 +2016,7 @@ export function BotMarketplaceSection({
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={gt`Search templates...`}
             aria-label={gt`Search bot templates`}
-            className="h-8 w-full rounded-lg border border-border/60 bg-background/70 pr-3 pl-8 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-foreground/30 focus:bg-background"
+            className="h-8 w-full rounded-lg border border-border/60 bg-background/70 pr-3 pl-8 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-foreground/30 focus:bg-background"
           />
         </div>
       </div>
@@ -2027,14 +2029,14 @@ export function BotMarketplaceSection({
             background: `linear-gradient(135deg, ${heroBlueprint.color}14 0%, transparent 62%)`,
           }}
           className={cn(
-            "relative flex flex-col gap-3 rounded-2xl border p-3.5 transition-all sm:flex-row sm:items-center sm:justify-between",
+            "relative flex flex-col gap-3 rounded-xl border p-3.5 transition-all sm:flex-row sm:items-center sm:justify-between",
             activeBlueprintId === heroBlueprint.id
               ? "border-foreground/30 shadow-2xs"
               : "border-border/75 hover:border-foreground/20",
           )}
         >
           <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex size-13 shrink-0 items-center justify-center rounded-2xl bg-background/80 shadow-2xs ring-1 ring-border/50">
+            <div className="flex size-13 shrink-0 items-center justify-center rounded-xl bg-background/80 shadow-2xs ring-1 ring-border/50">
               <BotShapePreview
                 engine={heroBlueprint.engine}
                 icon={heroBlueprint.icon}
@@ -2045,20 +2047,22 @@ export function BotMarketplaceSection({
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-sm font-semibold text-foreground">{heroBlueprint.name}</span>
+                <span className="text-[13px] font-semibold text-foreground">
+                  {heroBlueprint.name}
+                </span>
                 {heroBlueprint.badge ? (
                   <span
                     style={{
                       backgroundColor: `${heroBlueprint.color}1f`,
                       color: heroBlueprint.color,
                     }}
-                    className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                    className="rounded-full px-2 py-0.5 text-[11.5px] font-medium"
                   >
                     {heroBlueprint.badge}
                   </span>
                 ) : null}
               </div>
-              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              <p className="mt-0.5 text-[11.5px] leading-[1.45] text-muted-foreground">
                 {heroBlueprint.tagline}
               </p>
             </div>
@@ -2069,7 +2073,7 @@ export function BotMarketplaceSection({
               disabled={!canQuickCreate}
               data-testid={`studio-blueprint-quick-create-${heroBlueprint.id}`}
               onClick={() => onQuickCreate(heroBlueprint)}
-              className="rounded-full px-3.5 text-xs"
+              className="rounded-full px-3.5 text-[11.5px]"
             >
               {gt`Add & chat`}
             </Button>
@@ -2078,7 +2082,7 @@ export function BotMarketplaceSection({
               variant="outline"
               disabled={!editable}
               onClick={() => onSelect(heroBlueprint)}
-              className="rounded-full px-3 text-xs"
+              className="rounded-full px-3 text-[11.5px]"
             >
               {gt`Customize`}
             </Button>
@@ -2098,7 +2102,7 @@ export function BotMarketplaceSection({
           aria-selected={category === "all"}
           onClick={() => onCategoryChange("all")}
           className={cn(
-            "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+            "cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors",
             category === "all"
               ? "bg-foreground text-background"
               : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -2116,7 +2120,7 @@ export function BotMarketplaceSection({
               aria-selected={selected}
               onClick={() => onCategoryChange(entry.id)}
               className={cn(
-                "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                "cursor-pointer rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors",
                 selected
                   ? "bg-foreground text-background"
                   : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -2161,17 +2165,17 @@ export function BotMarketplaceSection({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-foreground">
+                      <span className="truncate text-[13px] font-semibold text-foreground">
                         {blueprint.name}
                       </span>
                     </div>
-                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                    <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-[1.45] text-muted-foreground">
                       {blueprint.tagline}
                     </p>
                   </div>
                 </button>
                 <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="rounded-md bg-muted/65 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span className="rounded-md bg-muted/65 px-1.5 py-0.5 text-[11.5px] text-muted-foreground">
                     {blueprint.badge ?? categoryLabelOf(blueprint.category)}
                   </span>
                   <div className="flex items-center gap-1">
@@ -2179,7 +2183,7 @@ export function BotMarketplaceSection({
                       type="button"
                       disabled={!editable}
                       onClick={() => onSelect(blueprint)}
-                      className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-45"
+                      className="cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-45"
                     >
                       {gt`Use`}
                     </button>
@@ -2187,7 +2191,7 @@ export function BotMarketplaceSection({
                       type="button"
                       disabled={!canQuickCreate}
                       onClick={() => onQuickCreate(blueprint)}
-                      className="cursor-pointer rounded-md bg-foreground/90 px-2 py-0.5 text-[11px] font-medium text-background transition-colors hover:bg-foreground disabled:opacity-45"
+                      className="cursor-pointer rounded-md bg-foreground/90 px-2 py-0.5 text-[11.5px] font-medium text-background transition-colors hover:bg-foreground disabled:opacity-45"
                     >
                       {gt`Quick add`}
                     </button>
@@ -2198,7 +2202,7 @@ export function BotMarketplaceSection({
           })}
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-border/60 py-6 text-center text-xs text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border/60 py-6 text-center text-[11.5px] text-muted-foreground">
           {gt`No matching templates found. Try another keyword or customize one below.`}
         </div>
       )}
@@ -2212,7 +2216,7 @@ export function BotMarketplaceSection({
             type="button"
             data-testid="bot-marketplace-toggle-all"
             onClick={onToggleExpanded}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
           >
             <span>
               {expanded

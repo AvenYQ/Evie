@@ -112,9 +112,9 @@ export function BotRoomWorkDrawer({
   return (
     <aside
       data-testid="bot-room-work-drawer"
-      className="flex w-96 max-w-[44%] shrink-0 flex-col overflow-hidden border-l border-border/60 bg-card/55 text-xs"
+      className="flex w-96 max-w-[44%] shrink-0 flex-col overflow-hidden border-l border-border/60 bg-sidebar/45 text-[13px] leading-[1.45] text-foreground antialiased"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border/55 px-4 py-3">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/55 px-4">
         <div className="flex min-w-0 items-center gap-2">
           <BotAvatar
             botId={work.targetBotId}
@@ -123,9 +123,11 @@ export function BotRoomWorkDrawer({
             state={isLive ? "working" : work.status === "done" ? "done" : "idle"}
             live={isLive}
           />
-          <span className="truncate font-semibold text-foreground">{work.targetBotName}</span>
+          <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+            {work.targetBotName}
+          </span>
           {work.attempt > 1 ? (
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10.5px] text-muted-foreground">
+            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11.5px] text-muted-foreground">
               {zhEn(isZh, `第 ${work.attempt} 轮`, `Round ${work.attempt}`)}
             </span>
           ) : null}
@@ -140,12 +142,12 @@ export function BotRoomWorkDrawer({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-        <div className="space-y-1.5">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3.5 py-4">
+        <div className="space-y-1.5 px-1">
           <div className="flex items-center gap-2">
             <span
               className={cn(
-                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium",
                 isLive
                   ? "bg-primary/14 text-primary"
                   : isQueued
@@ -171,12 +173,12 @@ export function BotRoomWorkDrawer({
               <span>{statusLabel}</span>
             </span>
             {work.requestedByName ? (
-              <span className="truncate text-[11px] text-muted-foreground">
+              <span className="truncate text-[11.5px] text-muted-foreground">
                 {zhEn(isZh, `${work.requestedByName} 安排`, `Assigned by ${work.requestedByName}`)}
               </span>
             ) : null}
           </div>
-          <h3 className="text-sm font-semibold leading-snug text-foreground">{work.title}</h3>
+          <h3 className="text-[13px] font-semibold leading-[1.45] text-foreground">{work.title}</h3>
         </div>
 
         {gateText && isAwaiting ? (
@@ -193,12 +195,12 @@ export function BotRoomWorkDrawer({
 
         {work.output ? (
           <section className="space-y-1.5">
-            <div className="text-[11px] font-medium text-muted-foreground">
+            <div className="px-1 text-[11.5px] font-medium text-muted-foreground">
               {zhEn(isZh, "完成结果", "Result")}
             </div>
             <div
               data-bot-room-compact-markdown=""
-              className="rounded-xl border border-border/55 bg-background/80 p-3"
+              className="rounded-xl border border-border/60 bg-background/80 p-3"
             >
               <ChatMarkdown
                 text={work.output}
@@ -210,11 +212,11 @@ export function BotRoomWorkDrawer({
             </div>
           </section>
         ) : work.summary ? (
-          <section className="space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
+          <section className="space-y-1.5">
+            <div className="px-1 text-[11.5px] font-medium text-muted-foreground">
               {zhEn(isZh, "进展摘要", "Summary")}
             </div>
-            <p className="rounded-xl border border-border/55 bg-background/80 p-3 leading-relaxed text-foreground/90">
+            <p className="rounded-xl border border-border/60 bg-background/80 p-3 text-[13px] leading-[1.5] text-foreground/90">
               {work.summary}
             </p>
           </section>
@@ -224,7 +226,7 @@ export function BotRoomWorkDrawer({
           <button
             type="button"
             onClick={() => setBriefExpanded((v) => !v)}
-            className="flex cursor-pointer items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            className="flex cursor-pointer items-center gap-1 px-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             {briefExpanded ? (
               <ChevronDownIcon className="size-3.5" aria-hidden />
@@ -236,7 +238,7 @@ export function BotRoomWorkDrawer({
           {briefExpanded ? (
             <div
               data-bot-room-compact-markdown=""
-              className="rounded-xl border border-border/55 bg-background/60 p-3 text-muted-foreground"
+              className="rounded-xl border border-border/60 bg-background/70 p-3 text-muted-foreground"
             >
               <ChatMarkdown text={work.brief} cwd={cwd} isStreaming={false} lineBreaks />
             </div>
