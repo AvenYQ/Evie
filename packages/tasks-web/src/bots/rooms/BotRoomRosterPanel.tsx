@@ -265,20 +265,20 @@ export function BotRoomRosterPanel({
             <div className="flex items-center justify-between gap-3 px-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium text-foreground">
-                  {zhEn(isZh, "轻量极速闲聊", "Fast lightweight replies")}
+                  {zhEn(isZh, "智能极速闲聊", "Smart fast chat")}
                 </div>
                 <div className="mt-0.5 text-[11.5px] leading-[1.4] text-muted-foreground">
                   {zhEn(
                     isZh,
-                    "默认关闭以保留完整推理深度；纯闲聊时可开启提速",
-                    "Off by default for full reasoning depth; enable for quick casual chat",
+                    "默认关闭，全程按各 Bot 单聊档位运行；开启后简短闲聊降档提速，干活、带文件或 @ 交棒自动切回单 Bot 设定档位",
+                    "Off by default to keep each Bot's configured tier; when on, quick chat uses low effort while work, files, and @handoffs restore each Bot's full tier",
                   )}
                 </div>
               </div>
               <Switch
                 size="sm"
                 data-testid="bot-room-roster-fast-chat"
-                aria-label={zhEn(isZh, "轻量极速闲聊", "Fast lightweight replies")}
+                aria-label={zhEn(isZh, "智能极速闲聊", "Smart fast chat")}
                 checked={room.fastChat === true}
                 onCheckedChange={(checked) => void onUpdateRoom({ fastChat: checked })}
               />

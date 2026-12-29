@@ -9,6 +9,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TaskAgentId, TaskError, type Bot } from "@t3tools/tasks-contracts/v1";
@@ -28,7 +29,9 @@ import {
   ServerConfig,
   ThreadManagementService,
 } from "../../../../../apps/server/src/extensionApi.ts";
+import { resolveBotRoomTurnReasoningMode } from "../botReasoningSelection.ts";
 import { BotService } from "../BotService.ts";
+import { BotRoomFastChatDefaultOffMigration } from "../../persistence/migrations/059_BotRoomFastChatDefaultOff.ts";
 import {
   BotVoiceService,
   type BotVoiceSpeakInput,
@@ -286,7 +289,13 @@ describe("BotRoomRestatement & Pure-Dialogue BotPerspective", () => {
   });
 });
 
-function makeBot(id: string, name: string, instanceId: string, projectId: ProjectId): Bot {
+function makeBot(
+  id: string,
+  name: string,
+  instanceId: string,
+  projectId: ProjectId,
+  modelSelectionOverride?: ModelSelection,
+): Bot {
   return {
     agent: {
       id: TaskAgentId.make(id),
@@ -298,7 +307,7 @@ function makeBot(id: string, name: string, instanceId: string, projectId: Projec
       startRunStatuses: [],
       config: {
         instructions: `Act as ${name}.`,
-        modelSelection: {
+        modelSelection: modelSelectionOverride ?? {
           instanceId: ProviderInstanceId.make(instanceId),
           model: "test-model",
         },
@@ -324,11 +333,14 @@ interface SimulatedAgentTurnInput {
   readonly projectId: ProjectId;
   readonly prompt: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly modelSelection?: ModelSelection | undefined;
 }
 
 function makeRealThreadRoomHarness(options: {
   readonly bots: ReadonlyArray<Bot>;
   readonly attachmentsDir?: string | undefined;
+  readonly providers?: ReadonlyArray<unknown> | undefined;
+  readonly botThreadModelSelections?: ReadonlyMap<string, ModelSelection> | undefined;
   readonly runAgentTurn: (
     input: SimulatedAgentTurnInput,
   ) => Effect.Effect<{ readonly replyText: string; readonly failed?: boolean | undefined }>;
@@ -347,6 +359,7 @@ function makeRealThreadRoomHarness(options: {
       readonly title: string;
       readonly projectId: ProjectId;
       readonly sidebarHidden: boolean;
+      readonly modelSelection?: ModelSelection | undefined;
     }> = [];
     const stoppedThreadIds: ThreadId[] = [];
     const recordsByThread = new Map<
@@ -371,6 +384,7 @@ function makeRealThreadRoomHarness(options: {
         readonly title?: string;
         readonly projectId?: ProjectId;
         readonly sidebarHidden?: boolean;
+        readonly modelSelection?: ModelSelection;
       }) =>
         Effect.sync(() => {
           if (command.type === "thread.create") {
@@ -379,6 +393,7 @@ function makeRealThreadRoomHarness(options: {
               title: command.title ?? "",
               projectId: command.projectId ?? projectId,
               sidebarHidden: command.sidebarHidden === true,
+              modelSelection: command.modelSelection,
             });
           }
           return { storedEvents: [] };
@@ -405,6 +420,7 @@ function makeRealThreadRoomHarness(options: {
         readonly projectId: ProjectId;
         readonly text: string;
         readonly attachments: ReadonlyArray<ChatAttachment>;
+        readonly modelSelection?: ModelSelection;
       }) =>
         Effect.gen(function* () {
           const meta = createdThreads.find((t) => t.threadId === input.threadId);
@@ -420,6 +436,7 @@ function makeRealThreadRoomHarness(options: {
                 projectId: input.projectId,
                 prompt: input.text,
                 attachments: input.attachments,
+                modelSelection: input.modelSelection,
               })
               .pipe(
                 Effect.tap((outcome) =>
@@ -450,11 +467,18 @@ function makeRealThreadRoomHarness(options: {
         }),
       getThreadRecords: (threadId: ThreadId) =>
         Effect.gen(function* () {
+          const botChatSelection = options.botThreadModelSelections?.get(threadId);
           const rec = recordsByThread.get(threadId);
           const nowUtc = yield* DateTime.now;
           const runId = RunId.make(`run-${threadId}`);
           if (!rec) {
-            return { runs: [], messages: [], turnItems: [], providerTurns: [] };
+            return {
+              ...(botChatSelection ? { thread: { modelSelection: botChatSelection } } : {}),
+              runs: [],
+              messages: [],
+              turnItems: [],
+              providerTurns: [],
+            };
           }
           const assistantMsgId = MessageId.make(`msg-${threadId}`);
           return {
@@ -523,7 +547,7 @@ function makeRealThreadRoomHarness(options: {
     } as never);
 
     const providerLayer = Layer.succeed(ProviderRegistry, {
-      getProviders: Effect.succeed([]),
+      getProviders: Effect.succeed(options.providers ?? []),
     } as never);
 
     const serverConfigLayer = options.attachmentsDir
@@ -1122,6 +1146,230 @@ describe("BotRoomService Pure-Dialogue Real Agent Execution & @mention Relay", (
             [leadZebra.agent.id, "lead"],
             [memberAlpha.agent.id, "member"],
           ]);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it("smart fast-chat classifier lowers only brief casual/status turns and preserves single-Bot depth for work, files, and @handoff relays", () => {
+    // 1. fastChat OFF -> always preserve even for short greetings.
+    expect(
+      resolveBotRoomTurnReasoningMode({
+        fastChatEnabled: false,
+        isHandoffRelay: false,
+        ownerText: "在吗",
+        attachmentCount: 0,
+      }),
+    ).toBe("preserve");
+
+    const memberTokens = ["项目经理", "毒舌审稿", "材料笔杆子", "竞品侦探", "材料把关·小企鹅"];
+
+    // 2. fastChat ON + brief casual / status questions (including Bot names containing work words & no-space CJK) -> low.
+    for (const casual of [
+      "在吗",
+      "谢谢，辛苦了",
+      "@项目经理 当前工作谁在做，为什么显示没动作了",
+      "@项目经理 为什么没有继续",
+      "@毒舌审稿 你现在是什么模型？",
+      "@材料把关·小企鹅在吗",
+      "Hey team, what's the status?",
+    ]) {
+      expect(
+        resolveBotRoomTurnReasoningMode({
+          fastChatEnabled: true,
+          isHandoffRelay: false,
+          ownerText: casual,
+          attachmentCount: 0,
+          memberTokens,
+        }),
+        `casual turn "${casual}"`,
+      ).toBe("low");
+    }
+
+    // 3. fastChat ON + real work intents / versions / paths / depth keywords / multi-line (even without CJK space) -> preserve.
+    for (const work of [
+      "@毒舌审稿 复审 v9",
+      "@毒舌审稿帮我复审v9",
+      "@材料笔杆子 按清单修改一版",
+      "@竞品侦探 核查一下理想 L9 的参数",
+      "帮我检查一下 /Users/demo/report.pptx",
+      "继续",
+      "同意，按你说的改吧",
+      "Review this PR and fix the failing tests",
+      "第一条先改封面\n第二条补齐备注",
+    ]) {
+      expect(
+        resolveBotRoomTurnReasoningMode({
+          fastChatEnabled: true,
+          isHandoffRelay: false,
+          ownerText: work,
+          attachmentCount: 0,
+          memberTokens,
+        }),
+        `work turn "${work}"`,
+      ).toBe("preserve");
+    }
+
+    // 4. fastChat ON + attachments -> always preserve even with short/empty text.
+    expect(
+      resolveBotRoomTurnReasoningMode({
+        fastChatEnabled: true,
+        isHandoffRelay: false,
+        ownerText: "看看",
+        attachmentCount: 1,
+      }),
+    ).toBe("preserve");
+
+    // 5. fastChat ON + teammate @handoff relay -> always preserve even if owner originally asked a status question.
+    expect(
+      resolveBotRoomTurnReasoningMode({
+        fastChatEnabled: true,
+        isHandoffRelay: true,
+        ownerText: "@项目经理 当前工作谁在做，为什么显示没动作了",
+        attachmentCount: 0,
+      }),
+    ).toBe("preserve");
+  });
+
+  it.effect(
+    "smart fast-chat uses low for casual status queries, restores each Bot's configured single-Bot tier (incl. 1:1 composer picks & GPT xhigh) on work and @handoff relays, and migrates legacy rooms to fastChat=false",
+    () =>
+      Effect.gen(function* () {
+        const projectId = ProjectId.make("proj-room-1");
+        const pm = makeBot("bot:pm", "项目经理", "antigravity", projectId, {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "medium" }],
+        });
+        const reviewer = makeBot("bot:reviewer", "毒舌审稿", "codex", projectId, {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-6.3-astra",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        });
+        // Simulate user raising 毒舌审稿's 1:1 chat composer from `high` to `xhigh`.
+        const reviewerComposerSelection: ModelSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-6.3-astra",
+          options: [{ id: "reasoningEffort", value: "xhigh" }],
+        };
+
+        const providers = [
+          {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            driver: "antigravity",
+            models: [
+              {
+                slug: "gemini-4-neon",
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "thought_level",
+                      type: "select",
+                      role: "reasoning",
+                      options: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            instanceId: ProviderInstanceId.make("codex"),
+            driver: "codex",
+            models: [
+              {
+                slug: "gpt-6.3-astra",
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "reasoningEffort",
+                      type: "select",
+                      role: "reasoning",
+                      options: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ] as const;
+
+        const seenTurns: Array<{
+          readonly title: string;
+          readonly modelSelection: ModelSelection | undefined;
+        }> = [];
+        const harness = yield* makeRealThreadRoomHarness({
+          bots: [pm, reviewer],
+          providers,
+          botThreadModelSelections: new Map([[reviewer.threadId, reviewerComposerSelection]]),
+          runAgentTurn: (turn) =>
+            Effect.sync(() => {
+              seenTurns.push({ title: turn.title, modelSelection: turn.modelSelection });
+              if (turn.title.includes("项目经理")) {
+                return {
+                  replyText: "现在停在交接空档，我马上让 @毒舌审稿 复审 v9。",
+                };
+              }
+              return {
+                replyText: "已完成 v9 独立复审，结论 PASS。",
+              };
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          const rooms = yield* BotRoomService;
+          const sql = yield* SqlClient.SqlClient;
+
+          const created = yield* rooms.create({
+            title: "文档交付组",
+            memberBotIds: [pm.agent.id, reviewer.agent.id],
+            leadBotId: pm.agent.id,
+          });
+          expect(created.room.fastChat).toBe(false);
+
+          // Simulate a legacy room migrated from 057 with fast_chat = 1, then run migration 059.
+          yield* sql`UPDATE bot_rooms SET fast_chat = 1 WHERE id = ${created.room.id}`;
+          yield* BotRoomFastChatDefaultOffMigration;
+          const migrated = yield* rooms.get({ roomId: created.room.id });
+          expect(migrated?.room.fastChat).toBe(false);
+
+          // Turn ON smart fast chat explicitly.
+          const updated = yield* rooms.update({
+            roomId: created.room.id,
+            fastChat: true,
+          });
+          expect(updated.fastChat).toBe(true);
+
+          // 1. Casual status question to PM -> PM runs at `low`, then @handoff relay to 毒舌审稿
+          //    automatically restores 毒舌审稿's 1:1 configured `xhigh` (NOT `low`)!
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("@项目经理 当前工作谁在做，为什么显示没动作了"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          expect(seenTurns).toHaveLength(2);
+          expect(seenTurns[0]?.title).toContain("项目经理");
+          expect(seenTurns[0]?.modelSelection?.options).toEqual([
+            { id: "thought_level", value: "low" },
+          ]);
+          expect(seenTurns[1]?.title).toContain("毒舌审稿");
+          expect(seenTurns[1]?.modelSelection).toEqual(reviewerComposerSelection);
+
+          // 2. Direct work message to PM (`medium` single-Bot config) & reviewer (`xhigh`) under fastChat=true ->
+          //    each Bot runs at its OWN configured single-Bot tier (`medium` / `xhigh`), neither downgraded to `low`.
+          seenTurns.length = 0;
+          yield* rooms.sendMessage({
+            roomId: created.room.id,
+            text: TrimmedNonEmptyString.make("@项目经理 请复查这份 v9 报告并交付"),
+          });
+          yield* rooms.waitForIdle(created.room.id);
+
+          expect(seenTurns[0]?.title).toContain("项目经理");
+          expect(seenTurns[0]?.modelSelection?.options).toEqual([
+            { id: "thought_level", value: "medium" },
+          ]);
+          expect(seenTurns[1]?.title).toContain("毒舌审稿");
+          expect(seenTurns[1]?.modelSelection).toEqual(reviewerComposerSelection);
         }).pipe(Effect.provide(harness.layer));
       }),
   );

@@ -87,7 +87,11 @@ import {
   unmarkReadOnlyThread,
 } from "../../../../../apps/server/src/extensionApi.ts";
 import { TaskRepository } from "../../persistence/TaskRepository.ts";
-import { overrideBotReasoningSelection } from "../botReasoningSelection.ts";
+import {
+  overrideBotReasoningSelection,
+  resolveBotRoomTurnReasoningMode,
+  type BotRoomTurnReasoningMode,
+} from "../botReasoningSelection.ts";
 import { selectRelevantBotMemories } from "../BotMemorySearch.ts";
 import { BotService } from "../BotService.ts";
 import { BotVoiceService } from "../BotVoiceService.ts";
@@ -1266,6 +1270,7 @@ const make = Effect.gen(function* () {
     readonly refs: ReadonlyArray<BotRoomContextRef>;
     readonly fullTurnPrompt: string;
     readonly turnAttachments: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+    readonly reasoningMode: BotRoomTurnReasoningMode;
   }) {
     const { threads } = input;
     const { runProjectId } = yield* resolveTurnWorkspace(input.bot, input.refs);
@@ -1275,13 +1280,20 @@ const make = Effect.gen(function* () {
       yield* markReadOnlyThread(turnThreadId);
     }
 
-    const baseSelection = input.bot.agent.config.modelSelection;
+    const botChatSelection = yield* threads.getThreadRecords(input.bot.threadId, []).pipe(
+      Effect.map((rec) => {
+        const sel = rec.thread?.modelSelection;
+        return sel && sel.instanceId && sel.model ? sel : undefined;
+      }),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const baseSelection = botChatSelection ?? input.bot.agent.config.modelSelection;
     const providers =
-      input.roomRow.fastChat !== 0 && Option.isSome(providerRegistryOpt)
+      input.reasoningMode === "low" && Option.isSome(providerRegistryOpt)
         ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
     const modelSelection =
-      input.roomRow.fastChat !== 0
+      input.reasoningMode === "low"
         ? overrideBotReasoningSelection(baseSelection, providers, "low")
         : baseSelection;
 
@@ -1483,6 +1495,7 @@ const make = Effect.gen(function* () {
     readonly bot: Bot;
     readonly isLead: boolean;
     readonly allowHandoff: boolean;
+    readonly isHandoffRelay: boolean;
     readonly members: ReadonlyArray<BotRoomMemberView>;
     readonly refs: ReadonlyArray<BotRoomContextRef>;
     readonly snapshotMessages: ReadonlyArray<BotRoomMessage>;
@@ -1538,6 +1551,13 @@ const make = Effect.gen(function* () {
       const effectiveContextDigest = [input.contextDigest.trim(), turnFileDigest]
         .filter(Boolean)
         .join("\n\n");
+      const reasoningMode = resolveBotRoomTurnReasoningMode({
+        fastChatEnabled: input.roomRow.fastChat !== 0,
+        isHandoffRelay: input.isHandoffRelay,
+        ownerText: stripHumanReplyQuoteHeader(latestHuman?.text ?? ""),
+        attachmentCount: turnAttachments.length,
+        memberTokens: input.members.flatMap((member) => [member.name, member.slug]),
+      });
 
       const { workspaceNote } = yield* resolveTurnWorkspace(input.bot, input.refs);
       const systemPrompt = buildBotRoomSystemPrompt({
@@ -1588,6 +1608,7 @@ const make = Effect.gen(function* () {
           refs: input.refs,
           fullTurnPrompt,
           turnAttachments,
+          reasoningMode,
         }).pipe(Effect.result);
 
         if (realOutcome._tag === "Success") {
@@ -1618,7 +1639,7 @@ const make = Effect.gen(function* () {
             userPrompt,
             ...(turnImages.length > 0 ? { attachments: turnImages } : {}),
             timeoutMs: BOT_ROOM_VOICE_TIMEOUT_MS,
-            reasoningMode: input.roomRow.fastChat !== 0 ? "low" : "preserve",
+            reasoningMode,
           })
           .pipe(Effect.result);
 
@@ -1743,6 +1764,7 @@ const make = Effect.gen(function* () {
     readonly bot: Bot;
     readonly isLead: boolean;
     readonly allowHandoff: boolean;
+    readonly isHandoffRelay: boolean;
     readonly members: ReadonlyArray<BotRoomMemberView>;
     readonly refs: ReadonlyArray<BotRoomContextRef>;
     readonly snapshotMessages: ReadonlyArray<BotRoomMessage>;
@@ -1908,6 +1930,7 @@ const make = Effect.gen(function* () {
         bot: currentBot,
         isLead: currentBot.agent.id === enabledLeadId,
         allowHandoff,
+        isHandoffRelay: turnsExecuted >= initialCount,
         members,
         refs,
         snapshotMessages: latestMessages,
