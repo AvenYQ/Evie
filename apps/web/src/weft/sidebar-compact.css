@@ -141,8 +141,24 @@ html.dark[data-theme-id] [data-app-sidebar] {
   gap: 1px;
 }
 
+/* Calm inline "Pinned" section header (shown above Projects only when pinned threads exist). */
+[data-app-sidebar] [data-sidebar-pinned-header] {
+  position: relative;
+  height: 30px;
+  background: transparent;
+  border-radius: 7px;
+
+  & [data-sidebar-section-label] {
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--sidebar-muted-foreground);
+  }
+}
+
 /* Equal-peer sticky device container headers (multi-device) and in-place "Projects" heading (single-device).
-   T1 Container tier: 13px / 600. Transparent at rest so theme gradients flow cleanly; solid surface + hairline only while stuck. */
+   T1 Container tier: 12px / 500 muted. Transparent at rest so theme gradients flow cleanly; solid surface + hairline only while stuck. */
 [data-app-sidebar] [data-sidebar-device-header] {
   position: sticky;
   top: 0;
@@ -177,18 +193,75 @@ html.dark[data-theme-id] [data-app-sidebar] {
   }
 }
 
+[data-app-sidebar] [data-sidebar-device-header="single"] {
+  position: relative;
+  top: auto;
+  z-index: auto;
+}
+
+[data-app-sidebar] [data-sidebar-pinned-header] ~ [data-sidebar-device-header="single"] {
+  margin-block-start: 12px;
+}
+
 [data-app-sidebar] [data-sidebar-device-header="multi"]:not([data-device-first="true"]) {
   margin-block-start: 12px;
 }
 
-/* Keep a light breathing gap between a device's pinned rows and its project/Quick Chats folders. */
-[data-app-sidebar]
-  [data-sidebar-device-mode="multi"]
-  > li[data-sidebar-section="pinned"]:has(
-    + [data-testid="sidebar-project-folder"],
-    + [data-testid="sidebar-chats-header"]
-  ) {
-  margin-block-end: 4px;
+/* Raycast-unified Pinned thread rows: clean single-line title-only rows matching Projects & top nav
+   (36px pitch, 34px capsule, 9px radius, 13px/450 title flush at x16 under Pinned). */
+[data-app-sidebar] li[data-thread-item]:has(> [data-testid="sidebar-row-pinned"]) {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  content-visibility: visible !important;
+}
+
+[data-app-sidebar] [data-testid="sidebar-row-pinned"] {
+  height: 34px;
+  min-height: 34px;
+  width: 100%;
+  border-radius: 9px;
+  padding-block: 0;
+  padding-inline: 8px;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 450;
+
+  & [data-thread-title] {
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 450;
+    text-overflow: clip;
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  }
+
+  &:dir(rtl) [data-thread-title] {
+    mask-image: linear-gradient(to left, #000 calc(100% - 18px), transparent 100%);
+  }
+
+  & [data-thread-title].font-normal {
+    color: color-mix(in srgb, var(--sidebar-foreground) 88%, transparent);
+  }
+
+  &:is(:hover, [aria-current]:not([aria-current="false"])) [data-thread-title] {
+    color: var(--sidebar-foreground);
+  }
+
+  &:not(:focus-visible) {
+    box-shadow: none;
+  }
+
+  & > div:first-of-type > span.min-w-8 {
+    min-width: 0;
+  }
+
+  /* Idle timestamps stay hidden at rest; active status indicators, jump hints, and hover actions show cleanly. */
+  & > div:first-of-type > span.min-w-8 > span.tabular-nums > span.text-xs:not(.inline-flex) {
+    display: none;
+  }
 }
 
 /* Legacy section headers (flat mode "Chats" or Bots row): match Projects quiet muted section tier. */

@@ -56,6 +56,28 @@ function useDeviceActivityDot(
   return resolveDeviceThreadsActivityDot(visibleThreads, localLastVisitedAtById);
 }
 
+/** Calm inline "Pinned" section heading placed directly above "Projects" whenever pinned threads exist. */
+export function SidebarPinnedSectionHeader(props: { readonly testId?: string }) {
+  const t = useWeftMessages();
+  return (
+    <li
+      data-testid={props.testId ?? "sidebar-pinned-section-header"}
+      data-sidebar-pinned-header=""
+      data-thread-selection-safe=""
+      className="relative flex list-none items-center"
+    >
+      <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-left">
+        <span
+          data-sidebar-section-label=""
+          className="min-w-0 truncate text-xs font-medium text-sidebar-muted-foreground"
+        >
+          {t.sidebarPinnedLabel}
+        </span>
+      </div>
+    </li>
+  );
+}
+
 /** Equal-peer sticky device header (multi-device) or in-place "Projects" header (single-device). */
 export function SidebarDeviceGroupHeader(props: {
   readonly mode: "single" | "multi";
@@ -95,7 +117,7 @@ export function SidebarDeviceGroupHeader(props: {
         data-testid={props.testId ?? "sidebar-projects-group-header"}
         data-sidebar-device-header="single"
         data-thread-selection-safe=""
-        className="group/device-header sticky top-0 z-10 flex list-none items-center"
+        className="group/device-header relative flex list-none items-center"
       >
         <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg ps-2 pe-9 text-left">
           <span

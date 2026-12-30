@@ -672,7 +672,7 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     sidebarSingleProjectsHeading: "Projects",
     sidebarAddProject: "添加项目",
     sidebarNewChatOnDevice: (deviceLabel) => `在 ${deviceLabel} 上新建对话`,
-    sidebarPinnedLabel: "置顶",
+    sidebarPinnedLabel: "Pinned",
     sidebarChatsLabel: "临时对话",
     sidebarSnoozedLabel: "已延后",
     sidebarSettledLabel: "已完成",

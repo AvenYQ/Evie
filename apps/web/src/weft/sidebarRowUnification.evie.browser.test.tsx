@@ -210,7 +210,11 @@ describe("Evie sidebar row unification", () => {
     expect(Math.abs(relX(divider.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(1);
     expect(Math.abs(relRight(divider.getBoundingClientRect().right) - 16)).toBeLessThanOrEqual(1);
 
-    // 3. Single-device in-place "Projects" container header: calm 12px/500 muted label, aligned at x16, zero stray ::before divider
+    // 3. Single-device in-place "Projects" container header: calm 12px/500 muted label, aligned at x16, zero stray ::before divider,
+    // and no Pinned section header when nothing is pinned.
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-pinned-section-header"]'),
+    ).toBeNull();
     const projectsHeader = screen
       .getByTestId("sidebar-projects-group-header")
       .element() as HTMLElement;
@@ -382,5 +386,180 @@ describe("Evie sidebar row unification", () => {
     document.documentElement.classList.remove("dark");
     expect(getComputedStyle(capsule).backgroundColor).toMatch(/0\.08\b|8%/);
     document.documentElement.style.removeProperty("--app-theme-sidebar-foreground");
+  });
+
+  it("renders a Raycast-unified Pinned section above Projects only when pinned threads exist, with clean single-line title-only rows", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      window.localStorage.removeItem("evie:sidebar:sections-open");
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+      document.documentElement.classList.remove("dark");
+      document.documentElement.removeAttribute("data-theme-id");
+    });
+    setSidebarCompactForTests(false);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const envId = EnvironmentId.make("local");
+    const alpha = makeProject("alpha", "Evie 开发");
+    const beta = makeProject("beta", "Desktop");
+    const pinnedActiveId = ThreadId.make("t-pinned-active");
+    const pinnedActive = makeThreadFixture({
+      environmentId: envId,
+      id: pinnedActiveId,
+      projectId: alpha.id,
+      title: "手机与 Mac 快速互联",
+      pinnedAt: "2026-01-10T10:00:00.000Z",
+      lastVisitedAt: "2026-01-10T10:00:00.000Z",
+      updatedAt: "2026-01-10T09:00:00.000Z",
+    });
+    const pinnedIdle = makeThreadFixture({
+      environmentId: envId,
+      id: ThreadId.make("t-pinned-idle"),
+      projectId: beta.id,
+      title: "你好",
+      pinnedAt: "2026-01-10T09:00:00.000Z",
+      lastVisitedAt: "2026-01-10T09:00:00.000Z",
+      updatedAt: "2026-01-10T08:00:00.000Z",
+    });
+    const regularAlpha = makeThreadFixture({
+      environmentId: envId,
+      id: ThreadId.make("t-alpha-regular"),
+      projectId: alpha.id,
+      title: "Alpha regular work",
+      lastVisitedAt: "2026-01-10T08:00:00.000Z",
+      updatedAt: "2026-01-10T07:00:00.000Z",
+    });
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([pinnedActive, pinnedIdle, regularAlpha]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: { environmentId: envId, threadId: pinnedActiveId },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: alpha.environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: { environmentId: envId, threadId: pinnedActiveId },
+    });
+
+    await page.viewport(1280, 800);
+
+    await using screen = await render(
+      <div style={{ width: 266, height: 760 }}>
+        <TooltipProvider>
+          <SidebarProvider
+            defaultOpen
+            data-sidebar-compact="false"
+            style={{ "--sidebar-width": "266px" } as React.CSSProperties}
+          >
+            <Sidebar side="left" collapsible="offcanvas" data-app-sidebar="">
+              <ThreadSidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+            </Sidebar>
+          </SidebarProvider>
+        </TooltipProvider>
+      </div>,
+      { router: "/overview" },
+    );
+
+    const sidebarInner = screen.container.querySelector<HTMLElement>('[data-sidebar="sidebar"]')!;
+    const sidebarBox = sidebarInner.getBoundingClientRect();
+    const relX = (x: number) => x - sidebarBox.left;
+
+    // 1. Pinned section header appears ABOVE Projects with identical 12px/500 muted styling at x16.
+    const pinnedHeader = screen
+      .getByTestId("sidebar-pinned-section-header")
+      .element() as HTMLElement;
+    const projectsHeader = screen
+      .getByTestId("sidebar-projects-group-header")
+      .element() as HTMLElement;
+    expect(
+      Boolean(
+        pinnedHeader.compareDocumentPosition(projectsHeader) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    const pinnedLabel = pinnedHeader.querySelector<HTMLElement>("[data-sidebar-section-label]")!;
+    const projectsLabel = projectsHeader.querySelector<HTMLElement>(
+      "[data-sidebar-section-label]",
+    )!;
+    expect(pinnedLabel.textContent?.trim()).toBe("Pinned");
+    expect(pinnedHeader.getBoundingClientRect().height).toBeCloseTo(30, 0);
+    expect(getComputedStyle(pinnedLabel).fontSize).toBe(getComputedStyle(projectsLabel).fontSize);
+    expect(getComputedStyle(pinnedLabel).fontWeight).toBe(
+      getComputedStyle(projectsLabel).fontWeight,
+    );
+    expect(getComputedStyle(pinnedLabel).color).toBe(getComputedStyle(projectsLabel).color);
+    expect(Math.abs(relX(pinnedLabel.getBoundingClientRect().left) - 16)).toBeLessThanOrEqual(2);
+    expect(getComputedStyle(projectsHeader).position).toBe("relative");
+
+    // 2. Pinned rows render as clean single-line pills (zero card boxes, zero project icons/names, zero static PinIcon).
+    expect(screen.container.querySelector('[data-testid="sidebar-row-card"]')).toBeNull();
+    const pinnedRows = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-row-pinned"]'),
+    );
+    expect(pinnedRows).toHaveLength(2);
+
+    const activePinnedRow = pinnedRows[0]!;
+    const idlePinnedRow = pinnedRows[1]!;
+    expect(
+      Boolean(
+        activePinnedRow.compareDocumentPosition(projectsHeader) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        idlePinnedRow.compareDocumentPosition(projectsHeader) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    // Breathing gap between the last pinned row and the Projects heading (~12px + 1px list gap).
+    const lastPinnedLi = idlePinnedRow.closest("li")!;
+    const sectionGap =
+      projectsHeader.getBoundingClientRect().top - lastPinnedLi.getBoundingClientRect().bottom;
+    expect(sectionGap).toBeGreaterThanOrEqual(11);
+    expect(sectionGap).toBeLessThanOrEqual(15);
+
+    for (const [row, label] of [
+      [activePinnedRow, "active pinned row"],
+      [idlePinnedRow, "idle pinned row"],
+    ] as const) {
+      const li = row.closest("li")!;
+      const title = row.querySelector<HTMLElement>("[data-thread-title]")!;
+      expect(li.getBoundingClientRect().height, `${label} pitch`).toBeCloseTo(36, 0);
+      expect(row.getBoundingClientRect().height, `${label} pill height`).toBeCloseTo(34, 0);
+      expect(getComputedStyle(row).borderRadius, `${label} radius`).toBe("9px");
+      expect(getComputedStyle(title).fontSize, `${label} font size`).toBe("13px");
+      expect(getComputedStyle(title).fontWeight, `${label} font weight`).toBe("450");
+      // Flush left with Pinned & Projects labels (x16).
+      expect(
+        Math.abs(relX(title.getBoundingClientRect().left) - 16),
+        `${label} title left`,
+      ).toBeLessThanOrEqual(2);
+      // Strictly title-only at rest: no project favicon, no project name, no static pin icon, no idle timestamp.
+      expect(row.querySelector('[data-testid="project-favicon"]')).toBeNull();
+      expect(row.querySelector("svg.lucide-pin")).toBeNull();
+      expect(row.textContent).not.toContain("Evie 开发");
+      expect(row.textContent).not.toContain("Desktop");
+      const idleTimestamp = row.querySelector<HTMLElement>(
+        "span.min-w-8 > span.tabular-nums > span.text-xs:not(.inline-flex)",
+      );
+      if (idleTimestamp) {
+        expect(getComputedStyle(idleTimestamp).display).toBe("none");
+      }
+    }
+
+    // 3. Active pinned row uses unified flat surface with zero light-mode box-shadow ring and distinct two-tone ink.
+    expect(getComputedStyle(activePinnedRow).boxShadow).toBe("none");
+    expect(getComputedStyle(activePinnedRow).backgroundColor).toMatch(/0\.08\b|8%/);
+    const activeTitle = activePinnedRow.querySelector<HTMLElement>("[data-thread-title]")!;
+    const idleTitle = idlePinnedRow.querySelector<HTMLElement>("[data-thread-title]")!;
+    expect(getComputedStyle(activeTitle).color).not.toBe(getComputedStyle(idleTitle).color);
   });
 });

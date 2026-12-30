@@ -938,15 +938,23 @@ describe("Evie sidebar sections", () => {
       { router: "/overview" },
     );
 
-    // Viewing MacBook Pro: Mac mini's pinned & regular threads stay strictly isolated out of the list.
+    // Viewing MacBook Pro: Mac mini's pinned & regular threads stay strictly isolated out of the list,
+    // and no Pinned header appears when the active machine has no pinned threads.
     await expect.element(screen.getByTestId("sidebar-projects-group-header")).toBeVisible();
     await expect.element(screen.getByText("MacBook regular task").first()).toBeVisible();
     await expect.element(screen.getByText("Pinned benchmark automation")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Regular mini task")).not.toBeInTheDocument();
     expect(screen.container.querySelector('[data-testid="sidebar-pinned-header"]')).toBeNull();
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-pinned-section-header"]'),
+    ).toBeNull();
 
-    // Switching sidebar to Mac mini shows ONLY Mac mini's pinned threads directly beneath Projects (without redundant "Mac mini" subtitle).
+    // Switching sidebar to Mac mini shows a Pinned section ABOVE Projects with ONLY Mac mini's
+    // single-line pinned thread titles (no card box, no project name, no redundant "Mac mini" subtitle).
     setSelectedSidebarDeviceId(mini);
+    const pinnedHeader = screen.getByTestId("sidebar-pinned-section-header");
+    await expect.element(pinnedHeader).toBeVisible();
+    expect(pinnedHeader.element().textContent?.trim()).toBe("Pinned");
     await expect.element(screen.getByText("Pinned benchmark automation").first()).toBeVisible();
     await expect.element(screen.getByText("Pinned anime prompt").first()).toBeVisible();
     await expect.element(screen.getByText("Regular mini task").first()).toBeVisible();
@@ -961,21 +969,35 @@ describe("Evie sidebar sections", () => {
           el instanceof HTMLElement && el.getAttribute("aria-hidden") !== "true",
       );
     const directChildren = semanticRows();
-    expect(directChildren[0]?.dataset.testid).toBe("sidebar-projects-group-header");
+    expect(directChildren[0]?.dataset.testid).toBe("sidebar-pinned-section-header");
     const miniPinned1Index = directChildren.findIndex(
       (el) => el.dataset.threadItem === `${mini}:${miniPinnedPrimary.id}`,
     );
     const miniPinned2Index = directChildren.findIndex(
       (el) => el.dataset.threadItem === `${mini}:${miniPinnedSecondary.id}`,
     );
+    const miniProjectsHeaderIndex = directChildren.findIndex(
+      (el) => el.dataset.testid === "sidebar-projects-group-header",
+    );
     const miniFirstFolderIndex = directChildren.findIndex(
       (el) => el.dataset.testid === "sidebar-project-folder",
     );
     expect(miniPinned1Index).toBe(1);
     expect(miniPinned2Index).toBe(2);
-    expect(miniFirstFolderIndex).toBeGreaterThan(miniPinned2Index);
+    expect(miniProjectsHeaderIndex).toBe(3);
+    expect(miniFirstFolderIndex).toBeGreaterThan(miniProjectsHeaderIndex);
+    expect(
+      directChildren[miniPinned1Index]?.querySelector('[data-testid="sidebar-row-pinned"]'),
+    ).not.toBeNull();
+    expect(
+      directChildren[miniPinned2Index]?.querySelector('[data-testid="sidebar-row-pinned"]'),
+    ).not.toBeNull();
     expect(directChildren[miniPinned1Index]?.textContent).not.toContain("Mac mini");
+    expect(directChildren[miniPinned1Index]?.textContent).not.toContain("Software Dev");
     expect(directChildren[miniPinned2Index]?.textContent).not.toContain("Mac mini");
+    expect(directChildren[miniPinned2Index]?.textContent).not.toContain("Desktop");
+    expect(directChildren[miniPinned1Index]?.querySelector("svg.lucide-pin")).toBeNull();
+    expect(directChildren[miniPinned2Index]?.querySelector("svg.lucide-pin")).toBeNull();
     resetSelectedSidebarDeviceIdForTests();
   });
 

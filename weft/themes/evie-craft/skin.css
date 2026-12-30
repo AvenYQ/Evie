@@ -379,6 +379,7 @@
 [data-app-sidebar]
   :where([data-testid="sidebar-nav-section"])
   [data-sidebar="menu-button"][data-active="true"],
+[data-app-sidebar] [data-sidebar-pinned-header] [data-sidebar-section-label],
 [data-app-sidebar] [data-sidebar-device-header] [data-sidebar-section-label],
 [data-app-sidebar] [data-weft-section] > button,
 [data-app-sidebar] [data-weft-section] > [data-sidebar-section-label] {
@@ -390,6 +391,8 @@
   [data-sidebar="menu-button"]
   .tabular-nums,
 [data-app-sidebar] [data-sidebar-device-header] [data-device-status-hint],
+[data-app-sidebar] [data-testid="sidebar-row-pinned"],
+[data-app-sidebar] [data-testid="sidebar-row-pinned"] :where(span, a, p, button, div, input),
 [data-app-sidebar] button[data-sidebar-row^="folder:"],
 [data-app-sidebar] button[data-sidebar-row^="folder:"] :where(span, a, p, button, div, input),
 [data-app-sidebar] [data-sidebar-row][data-sidebar-parent^="folder:"],
@@ -463,15 +466,18 @@
     inset 0 1px 0 rgb(255 255 255 / 6%);
 }
 
-/* Top nav rows share the exact same flat translucent hover & selection as thread rows */
+/* Top nav & pinned rows share the exact same flat translucent hover & selection as thread rows */
 [data-app-sidebar]
   [data-testid="sidebar-nav-section"]
-  [data-sidebar="menu-button"]:hover:not([data-active="true"]) {
+  [data-sidebar="menu-button"]:hover:not([data-active="true"]),
+[data-app-sidebar]
+  [data-testid="sidebar-row-pinned"]:hover:not([aria-current]:not([aria-current="false"])) {
   background: var(--cf-hover-bg) !important;
 }
 [data-app-sidebar]
   [data-testid="sidebar-nav-section"]
-  [data-sidebar="menu-button"][data-active="true"] {
+  [data-sidebar="menu-button"][data-active="true"],
+[data-app-sidebar] [data-testid="sidebar-row-pinned"][aria-current]:not([aria-current="false"]) {
   background: var(--cf-sel-bg) !important;
   box-shadow: none !important;
 }

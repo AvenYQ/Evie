@@ -272,7 +272,10 @@ import {
   useDeviceSeparatedProjectGroups,
   useSyncSidebarDeviceWithRoute,
 } from "../weft/sidebarDeviceSplit";
-import { SidebarDeviceGroupHeader } from "../weft/SidebarDeviceSplitPane";
+import {
+  SidebarDeviceGroupHeader,
+  SidebarPinnedSectionHeader,
+} from "../weft/SidebarDeviceSplitPane";
 import { SidebarRowTrail } from "../weft/SidebarRowTrail";
 import { useWeftMessages } from "../weft/i18n";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
@@ -4143,6 +4146,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   ) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const isPinnedCompact = projectFolders !== null && section === "pinned";
     const isCard = section === "active" || section === "pinned" || section === "working";
     const outline = options?.outlineOverride ?? outlines.get(threadKey);
     const rowVariant = outline
@@ -4151,9 +4155,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? folderRowsMultiline
           ? "folder-multiline"
           : "folder"
-        : isCard
-          ? "card"
-          : "slim";
+        : isPinnedCompact
+          ? "folder"
+          : isCard
+            ? "card"
+            : "slim";
     const rowContextDrag = options?.forceContextDrag === true || isContextDrag;
     return (
       <MemoSortableThreadRow
@@ -4839,19 +4845,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           const deviceScratch = scratchActiveThreads.filter(
                             (thread) => thread.environmentId === envId,
                           );
-                          items.push(
-                            <SidebarDeviceGroupHeader
-                              key={`section-projects-group:${envId}`}
-                              mode="single"
-                              device={activeSidebarDevice}
-                              isFirst
-                              expanded
-                              {...(isOffline
-                                ? {}
-                                : { onAddProject: () => openAddProjectForDevice(envId) })}
-                              hiddenThreads={EMPTY_THREADS}
-                            />,
-                          );
                           const devicePinnedNodes: ReactNode[] = [];
                           const deviceScopedOutlines = new Map<
                             string,
@@ -4902,11 +4895,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }
                             }
                           }
-                          if (
-                            devicePinnedNodes.length === 0 &&
-                            deviceFolders.length === 0 &&
-                            deviceScratch.length === 0
-                          ) {
+                          if (devicePinnedNodes.length > 0) {
+                            items.push(
+                              <SidebarPinnedSectionHeader key={`section-pinned-group:${envId}`} />,
+                              ...devicePinnedNodes,
+                            );
+                          }
+                          items.push(
+                            <SidebarDeviceGroupHeader
+                              key={`section-projects-group:${envId}`}
+                              mode="single"
+                              device={activeSidebarDevice}
+                              isFirst
+                              expanded
+                              {...(isOffline
+                                ? {}
+                                : { onAddProject: () => openAddProjectForDevice(envId) })}
+                              hiddenThreads={EMPTY_THREADS}
+                            />,
+                          );
+                          if (deviceFolders.length === 0 && deviceScratch.length === 0) {
                             items.push(
                               isOffline ? (
                                 <li
@@ -4929,7 +4937,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ),
                             );
                           } else {
-                            items.push(...devicePinnedNodes);
                             items.push(
                               ...renderProjectFolderNodes(deviceFolders, {
                                 showComputerName: false,
@@ -5006,6 +5013,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={dragTargetSection === "pinned"}
                             />,
                           );
+                          if (
+                            projectFolders !== null &&
+                            pinnedThreads.length > 0 &&
+                            from === null
+                          ) {
+                            items.push(<SidebarPinnedSectionHeader key="section-pinned-group" />);
+                          }
                           break;
                         case "pinned-divider":
                           if (pinScopedToDevices) break;

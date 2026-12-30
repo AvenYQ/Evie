@@ -234,6 +234,7 @@ html:is(:not([data-theme-id]), [data-theme-id="evie"], [data-theme-id="evie-craf
 /* Keep folder, section, and shelf headers above temporary collapse curtains and harmonize chevron rotation. */
 [data-weft-motion]
   > :is(
+    [data-sidebar-pinned-header],
     [data-testid="sidebar-project-folder"],
     [data-weft-section],
     [data-testid="sidebar-working-header"],
