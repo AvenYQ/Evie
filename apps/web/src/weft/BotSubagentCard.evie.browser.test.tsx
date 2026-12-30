@@ -639,7 +639,7 @@ describe("Bot-backed subagent transparent card, live progress, review gate, and 
       childId: reviewChildId,
     });
     using _threadAtom = vi
-      .spyOn(environmentThreadDetails, "threadAtom")
+      .spyOn(environmentThreadDetails, "threadOutlineAtom")
       .mockReturnValue(Atom.make({ projection: { subagents: [pausedAgent] } }) as never);
 
     const onSendAppMessage = vi.fn(async (_text: string) => undefined);
@@ -727,7 +727,7 @@ describe("Bot-backed subagent transparent card, live progress, review gate, and 
       childId: omittedChildId,
     });
     using _threadAtom = vi
-      .spyOn(environmentThreadDetails, "threadAtom")
+      .spyOn(environmentThreadDetails, "threadOutlineAtom")
       .mockReturnValue(Atom.make({ projection: { subagents: [pausedAgent] } }) as never);
 
     const hydratedItem = makeSubagentItem({

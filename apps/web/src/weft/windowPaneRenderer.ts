@@ -449,7 +449,6 @@ export class WindowPaneRenderer {
   private tyndallMotes: TyndallMote[] = [];
   private meteor: ShootingStar | null = null;
   private meteorFlash = 0;
-  private meteorFlashX = 0.5;
   private nextMeteorAt = 6;
   private snowFlakes: SnowFlake[] = [];
   private rainStreaks: ExteriorRainStreak[] = [];
@@ -800,11 +799,6 @@ export class WindowPaneRenderer {
             maxLife: 0.62,
           };
           this.meteorFlash = 1;
-          this.meteorFlashX = clamp(
-            (sx - outerLeft) / Math.max(1, outerRight - outerLeft),
-            0.1,
-            0.9,
-          );
           this.nextMeteorAt = nowSec + 18 + Math.random() * 22;
         }
       }
@@ -812,11 +806,6 @@ export class WindowPaneRenderer {
         this.meteor.life += dt;
         this.meteor.x += this.meteor.vx * dt;
         this.meteor.y += this.meteor.vy * dt;
-        this.meteorFlashX = clamp(
-          (this.meteor.x - outerLeft) / Math.max(1, outerRight - outerLeft),
-          0.08,
-          0.92,
-        );
         if (this.meteor.life >= this.meteor.maxLife) {
           this.meteor = null;
         }

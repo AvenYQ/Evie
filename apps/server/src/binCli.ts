@@ -405,6 +405,8 @@ async function buildCli({
       ),
     ),
     Command.withSubcommands(subcommands),
+    // Scripts read a command's result from stdout. runServerCommand switches this back.
+    Command.provideSync(References.LogToStderr, true),
   );
 }
 

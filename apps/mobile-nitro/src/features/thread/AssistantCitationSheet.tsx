@@ -5,7 +5,9 @@ import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  isTaskOutputCitation,
   type AssistantCitation,
+  type AssistantMessageCitation,
 } from "@t3tools/contracts/assistantCitations";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
@@ -103,6 +105,7 @@ function presentCitationSheet(target: CitationSheetTarget, title: string) {
     sheet,
     title,
     "",
+    true,
     () => {},
     () => {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
@@ -139,6 +142,7 @@ export function goToCitedMessage(
   current: ScopedThreadRef,
   citation: AssistantCitation,
 ): void {
+  if (isTaskOutputCitation(citation)) return;
   const key = scopedThreadKey(citation);
   requestThreadMessageJump(key, citation.messageId);
   if (key === scopedThreadKey(current)) return;
@@ -476,7 +480,7 @@ function AssistantCitationSheetContent(props: {
   );
 }
 
-type CitationSource = Pick<AssistantCitation, "environmentId" | "threadId" | "messageId">;
+type CitationSource = Pick<AssistantMessageCitation, "environmentId" | "threadId" | "messageId">;
 
 function passageCitation(
   source: CitationSource,

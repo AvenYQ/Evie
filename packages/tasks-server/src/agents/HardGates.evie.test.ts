@@ -248,8 +248,10 @@ function makeScriptedAdapter(input: {
                   providerThreadId: turnInput.providerThread.id,
                   providerTurnId: id,
                   runOrdinal: turnInput.runOrdinal,
+                  failureItemOrdinal: turnInput.runOrdinal * 100 + 2,
                   status: "failed",
                   failure: {
+                    class: "provider_error",
                     code: "provider_error",
                     message: behavior.message,
                     retryable: false,

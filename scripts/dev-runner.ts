@@ -348,9 +348,10 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   // The server stores an explicit home's state in userdata, which for ~/.evie or ~/.t3 is a live
   // install. Left implicit, dev state goes to ~/.evie/dev.
   const homeDir = yield* HostProcess.HomeDirectory;
+  const normalizedBaseDir = path.resolve(resolvedBaseDir);
   const isLiveHome =
-    resolvedBaseDir === path.join(homeDir, EVIE_HOME_DIRECTORY_NAME) ||
-    resolvedBaseDir === path.join(homeDir, EVIE_LEGACY_T3_HOME_DIRECTORY_NAME);
+    normalizedBaseDir === path.resolve(homeDir, EVIE_HOME_DIRECTORY_NAME) ||
+    normalizedBaseDir === path.resolve(homeDir, EVIE_LEGACY_T3_HOME_DIRECTORY_NAME);
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.T3CODE_HOME = resolvedBaseDir;
   } else {

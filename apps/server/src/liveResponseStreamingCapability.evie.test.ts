@@ -458,6 +458,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),
   Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
   Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
+  ServerSelfUpdate.layerRefusedUpdates,
   Layer.mock(NpmRelease.NpmRelease)({}),
   Layer.mock(SessionStore.SessionStore)({
     cookieName: "live-stream-test",
@@ -542,6 +543,7 @@ it.effect(
               resolveSettledTargets: () => Effect.succeed([]),
             }),
             Layer.mock(DirectEndpoints.DirectEndpoints)({
+              subscribeChanges: Effect.succeed(Stream.empty),
               resolveAvailable: () => Effect.succeed([]),
               resolve: () => Effect.succeed([]),
             }),

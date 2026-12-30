@@ -12,6 +12,7 @@ import { OfficePages, type PaintPage } from "./OfficePages";
 import { createWorkerClient } from "./worker-rpc";
 import type { SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
 import {
   officePageMetrics,
   useVisualAnnotationSurface,
@@ -34,6 +35,7 @@ export default function Presentation(props: {
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails } = props;
   const gt = useGT();
+  const pixelRatio = useOwnerPixelRatio();
   const [opened, setOpened] = useState<Opened>();
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
@@ -57,12 +59,13 @@ export default function Presentation(props: {
       index: number,
       canvas: HTMLCanvasElement,
       scale: number,
+      pixelRatio: number,
       signal: AbortSignal,
       again = false,
     ): Promise<void> => {
       const result = await engine.call(
         "paint",
-        { index, density: (window.devicePixelRatio || 1) * scale },
+        { index, density: pixelRatio * scale },
         { key: `${keyPrefix}:${index}`, signal },
       );
       if (signal.aborted || result.kind === "cancelled") {
@@ -91,12 +94,13 @@ export default function Presentation(props: {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-      if (!signal.aborted) await paintWithKey(keyPrefix, index, canvas, scale, signal, true);
+      if (!signal.aborted)
+        await paintWithKey(keyPrefix, index, canvas, scale, pixelRatio, signal, true);
     };
-    const paint: PaintPage = (index, canvas, scale, signal) =>
-      paintWithKey("slide", index, canvas, scale, signal);
-    const paintForExport: PaintPage = (index, canvas, scale, signal) =>
-      paintWithKey("export-slide", index, canvas, scale, signal);
+    const paint: PaintPage = (index, canvas, scale, pixelRatio, signal) =>
+      paintWithKey("slide", index, canvas, scale, pixelRatio, signal);
+    const paintForExport: PaintPage = (index, canvas, scale, pixelRatio, signal) =>
+      paintWithKey("export-slide", index, canvas, scale, pixelRatio, signal);
     const bytes = source.slice(0);
     void engine
       .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
@@ -146,7 +150,7 @@ export default function Presentation(props: {
       if (!slide) return null;
       const offscreen = document.createElement("canvas");
       const scale = Math.min(2, 1600 / Math.max(1, slide.width));
-      await opened.paintForExport(index, offscreen, scale, signal);
+      await opened.paintForExport(index, offscreen, scale, pixelRatio, signal);
       return offscreen.width > 0 && offscreen.height > 0 ? offscreen : null;
     },
   });

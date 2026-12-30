@@ -16,6 +16,7 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
 import {
   officePageMetrics,
   useVisualAnnotationSurface,
@@ -40,6 +41,7 @@ export default function WordDocument(props: {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes, onDetails } = props;
+  const pixelRatio = useOwnerPixelRatio();
   const [opened, setOpened] = useState<Opened>();
   const [page, setPage] = useState(0);
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
@@ -73,12 +75,13 @@ export default function WordDocument(props: {
       index: number,
       canvas: HTMLCanvasElement,
       scale: number,
+      pixelRatio: number,
       signal: AbortSignal,
       again = false,
     ): Promise<void> => {
       const painted = await engine.call(
         "paint",
-        { index, scale, ratio: window.devicePixelRatio || 1 },
+        { index, scale, ratio: pixelRatio },
         { key: `${keyPrefix}:${index}`, signal },
       );
       if (keyPrefix === "paint") {
@@ -105,12 +108,13 @@ export default function WordDocument(props: {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
-      if (!signal.aborted) await paintWithKey(keyPrefix, index, canvas, scale, signal, true);
+      if (!signal.aborted)
+        await paintWithKey(keyPrefix, index, canvas, scale, pixelRatio, signal, true);
     };
-    const paint: PaintPage = (index, canvas, scale, signal) =>
-      paintWithKey("paint", index, canvas, scale, signal);
-    const paintForExport: PaintPage = (index, canvas, scale, signal) =>
-      paintWithKey("export-page", index, canvas, scale, signal);
+    const paint: PaintPage = (index, canvas, scale, pixelRatio, signal) =>
+      paintWithKey("paint", index, canvas, scale, pixelRatio, signal);
+    const paintForExport: PaintPage = (index, canvas, scale, pixelRatio, signal) =>
+      paintWithKey("export-page", index, canvas, scale, pixelRatio, signal);
     void engine
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
       .then(async (first) => {
@@ -186,7 +190,7 @@ export default function WordDocument(props: {
       if (!pageSize) return null;
       const offscreen = document.createElement("canvas");
       const scale = Math.min(2, 1600 / Math.max(1, pageSize.width));
-      await opened.paintForExport(index, offscreen, scale, signal);
+      await opened.paintForExport(index, offscreen, scale, pixelRatio, signal);
       return offscreen.width > 0 && offscreen.height > 0 ? offscreen : null;
     },
   });

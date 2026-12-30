@@ -1,8 +1,8 @@
 diff --git a/out/electronHttpExecutor.js b/out/electronHttpExecutor.js
-index 0ae9e11..32b5efc 100644
+index 0ae9e11..9d997b1 100644
 --- a/out/electronHttpExecutor.js
 +++ b/out/electronHttpExecutor.js
-@@ -3,7 +3,36 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -3,7 +3,38 @@ Object.defineProperty(exports, "__esModule", { value: true });
  exports.ElectronHttpExecutor = exports.NET_SESSION_NAME = void 0;
  exports.getNetSession = getNetSession;
  const builder_util_runtime_1 = require("builder-util-runtime");
@@ -13,8 +13,10 @@ index 0ae9e11..32b5efc 100644
 +const DOWNLOAD_STALL_TIMEOUT = 15000;
 +const DOWNLOAD_NO_PROGRESS_LIMIT = 5;
 +const DOWNLOAD_MIN_BYTES_PER_WINDOW = 32 * 1024 * (DOWNLOAD_STALL_TIMEOUT / 1000);
-+function isDownloadStall(error) {
-+    return error != null && (error.message === "Request timed out" || error.message === "net::ERR_TIMED_OUT");
++// A stalled or cut connection is retried, resuming after the bytes earlier attempts wrote.
++function isRetryableDownloadError(error) {
++    return error != null && (error.message === "Request timed out" ||
++        /^net::ERR_(?:TIMED_OUT|CONNECTION_(?:RESET|CLOSED|ABORTED|TIMED_OUT)|CONTENT_LENGTH_MISMATCH|HTTP2_PROTOCOL_ERROR|NETWORK_CHANGED|INTERNET_DISCONNECTED)$/.test(error.message));
 +}
 +// doDownload turns any status >= 400 into this error before a response handler sees it.
 +function isRangeNotSatisfiable(error) {
@@ -39,7 +41,7 @@ index 0ae9e11..32b5efc 100644
  function getNetSession() {
      return require("electron").session.fromPartition(exports.NET_SESSION_NAME, {
          cache: false,
-@@ -16,27 +45,167 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
+@@ -16,27 +47,167 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
          this.cachedSession = null;
      }
      async download(url, destination, options) {
@@ -83,7 +85,7 @@ index 0ae9e11..32b5efc 100644
 +                    failures = 0;
 +                    continue;
 +                }
-+                if (!isDownloadStall(error)) {
++                if (!isRetryableDownloadError(error)) {
 +                    throw error;
 +                }
 +                failures = options.resumeExisting && held.bytes > offset ? 0 : failures + 1;
@@ -223,7 +225,7 @@ index 0ae9e11..32b5efc 100644
          });
      }
      createRequest(options, callback) {
-@@ -61,6 +230,50 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
+@@ -61,6 +232,50 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
          }
          return request;
      }
@@ -275,7 +277,7 @@ index 0ae9e11..32b5efc 100644
          request.on("redirect", (statusCode, method, redirectUrl) => {
              // no way to modify request options, abort old and make a new one
 diff --git a/out/providers/GitHubProvider.js b/out/providers/GitHubProvider.js
-index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..a3de736059583743fda9e9a04e473278a6a90ecd 100644
+index e768d24..a3de736 100644
 --- a/out/providers/GitHubProvider.js
 +++ b/out/providers/GitHubProvider.js
 @@ -107,6 +107,32 @@ class GitHubProvider extends BaseGitHubProvider {

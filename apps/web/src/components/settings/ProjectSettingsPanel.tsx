@@ -284,10 +284,12 @@ function ProjectDetail({
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
+  // `group` is also its preferred checkout; its members can start with another machine.
   const filePickerProject =
-    group.memberProjects.find(
-      (member) => environmentById.get(member.environmentId)?.serverConfig != null,
-    ) ?? group.memberProjects[0]!;
+    [group, ...group.memberProjects].find((checkout) => {
+      const environment = environmentById.get(checkout.environmentId);
+      return environment?.connection.phase === "connected" && environment.serverConfig !== null;
+    }) ?? group;
   const projects = useProjects();
   const removeProjectMembers = useRemoveProjectMembers();
   const projectNameEditedRef = useRef(false);
@@ -650,7 +652,7 @@ function ProjectDetail({
                 }
               />
               <SettingsRow
-                title={gt`Archive`}
+                title={gt({ context: "verb, archives a project" })`Archive`}
                 description={
                   group.archived
                     ? gt`Hidden from project pickers. Threads and files are kept.`
@@ -725,7 +727,8 @@ function ProjectDetail({
       </SettingsPageContainer>
 
       <ProjectFaviconPickerDialog
-        key={`${filePickerProject.environmentId}:${filePickerProject.workspaceRoot}:${faviconPickerOpen}`}
+        // Not keyed by checkout: a machine that drops or reconnects must not clear the search.
+        key={String(faviconPickerOpen)}
         cwd={filePickerProject.workspaceRoot}
         environmentId={filePickerProject.environmentId}
         onOpenChange={setFaviconPickerOpen}

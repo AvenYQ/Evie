@@ -26,6 +26,7 @@ function partition(
     serverConfigs: new Set(),
     connectedEnvironmentIds: [],
     optimisticDrop: null,
+    renamingRow: null,
     workingShelfEnabled: false,
     sortActiveBySend: false,
     clockKey: "test",

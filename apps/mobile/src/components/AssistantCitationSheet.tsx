@@ -1,5 +1,6 @@
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  isTaskOutputCitation,
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -109,16 +110,18 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : null}
         <ListSection>
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt`Go to message`}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
-            }}
-          />
+          {!isTaskOutputCitation(citation) ? (
+            <ListActionRow
+              icon="arrow.up.right"
+              label={gt`Go to message`}
+              onPress={() => {
+                if (commentTooLong) return;
+                close();
+                requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
+                openLinkedThread(citation);
+              }}
+            />
+          ) : null}
           <ListActionRow
             icon="doc.on.doc"
             label={gt`Copy quote`}

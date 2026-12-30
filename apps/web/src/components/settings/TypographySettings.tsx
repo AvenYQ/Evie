@@ -25,7 +25,7 @@ import { Switch } from "../ui/switch";
 import { useComposerAtmosphereConfig } from "../../weft/composerAtmosphereConfig";
 import { EvieReadingFontRow } from "../../weft/EvieReadingFontRow";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
 
@@ -195,8 +195,9 @@ function WordWrapRow() {
 
 export function TypographySection() {
   const gt = useGT();
+  const subsection = useSettingsSubsection();
   return (
-    <SettingsSection id="typography" title={gt`Typography`}>
+    <SettingsSection {...subsection("typography")}>
       <EvieReadingFontRow />
       <InterfaceFontRow />
       <CodeFontRow
