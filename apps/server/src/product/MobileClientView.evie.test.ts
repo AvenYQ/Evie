@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -192,6 +193,9 @@ describe("MobileClientView", () => {
         const botChatThreadId = ThreadId.make("bot-chat:bot:penguin");
         const settledBotChatThreadId = ThreadId.make("bot-chat:bot:coder");
         const scratchBotChatThreadId = ThreadId.make("bot-chat:bot:hr");
+        const settledDelegatedInBotWorkspaceId = ThreadId.make(
+          "mcp:launch:settled-delegated-in-bot-workspace",
+        );
         const hiddenRoomTurnId = ThreadId.make("bot-room-turn:turn-1");
         const hiddenSettledWorkerId = ThreadId.make("thread:worker-settled-1");
         const mirrorThreadId = botRoomMirrorThreadId("room-design-1");
@@ -248,6 +252,18 @@ describe("MobileClientView", () => {
           id: scratchBotChatThreadId,
           projectId: scratchProjectId,
           title: "HR",
+        });
+        // A settled non-hidden delegated thread inside a private Bot workspace must NOT drag
+        // the hidden private Bot workspace back into mobile's project folder list.
+        yield* createThread({
+          id: settledDelegatedInBotWorkspaceId,
+          projectId: botProjectId,
+          title: "Read cuvii-typography.md from Mac mini",
+        });
+        yield* threads.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:delegated-in-bot-workspace"),
+          threadId: settledDelegatedInBotWorkspaceId,
         });
         yield* createThread({
           id: hiddenRoomTurnId,
@@ -328,6 +344,31 @@ describe("MobileClientView", () => {
         const mobileMirrorProject = mobileSnapshot.projects.find((p) => p.id === mirrorProjectId);
         expect(mobileMirrorProject?.title).toBe("Bot 群聊 · Mac mini");
         expect(mobileMirrorProject?.projectIcon).toEqual({ kind: "emoji", emoji: "💬" });
+        expect(mobileMirrorProject?.pinnedAt).not.toBeNull();
+
+        // Mobile folder sort order puts Bots first, Bot Rooms second, and regular projects below,
+        // while leaving each thread's real updatedAt / display activity timestamp untouched.
+        const mobileBotChat = mobileSnapshot.threads.find((t) => t.id === botChatThreadId)!;
+        const mobileMirrorThread = mobileSnapshot.threads.find((t) => t.id === mirrorThreadId)!;
+        const mobileCodeThread = mobileSnapshot.threads.find((t) => t.id === codeThreadId)!;
+        expect(mobileBotChat.latestUserAuthoredMessageAt).not.toBeNull();
+        expect(mobileMirrorThread.latestUserAuthoredMessageAt).not.toBeNull();
+        const botSortMs = DateTime.toEpochMillis(mobileBotChat.latestUserAuthoredMessageAt!);
+        const mirrorSortMs = DateTime.toEpochMillis(
+          mobileMirrorThread.latestUserAuthoredMessageAt!,
+        );
+        const codeSortMs = DateTime.toEpochMillis(
+          mobileCodeThread.latestUserAuthoredMessageAt ?? mobileCodeThread.updatedAt,
+        );
+        expect(botSortMs).toBeGreaterThan(mirrorSortMs);
+        expect(mirrorSortMs).toBeGreaterThan(codeSortMs);
+        // Real updatedAt stays in the current year so row relative time labels remain accurate.
+        expect(
+          Math.abs(
+            DateTime.toEpochMillis(mobileBotChat.updatedAt) -
+              DateTime.toEpochMillis(mobileCodeThread.updatedAt),
+          ),
+        ).toBeLessThan(60_000);
 
         expect(mobileThreadIds).toContain(codeThreadId);
         expect(mobileThreadIds).toContain(botChatThreadId);

@@ -12,6 +12,7 @@ import type {
 import { EVIE_HOME_DIRECTORY_NAME, EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -25,12 +26,45 @@ export const BOT_ROOM_MIRROR_THREAD_PREFIX = "bot-room-mirror:";
 export const BOT_ROOM_MIRROR_WORKSPACE_DIR_NAME = "_bot-rooms";
 export const BOT_CHAT_THREAD_PREFIX = "bot-chat:";
 export const MOBILE_BOTS_PROJECT_ID = ProjectId.make("evie-mobile:bots");
-export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v3";
+export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v4";
 
 const MOBILE_SHELL_EVENT_LOG_SUFFIX = `:${MOBILE_SHELL_VIEW_VERSION}`;
 const MOBILE_SHELL_VIEW_MISMATCH_ID = "__evie_mobile_shell_view_mismatch__";
 const MOBILE_BOTS_WORKSPACE_ROOT = "/.evie/mobile-bots";
 const MOBILE_BOTS_FALLBACK_ISO = "2026-01-01T00:00:00.000Z";
+const MOBILE_BOTS_SORT_OFFSET_MS = 50 * 365 * 24 * 60 * 60 * 1000;
+const MOBILE_BOT_ROOMS_SORT_OFFSET_MS = 40 * 365 * 24 * 60 * 60 * 1000;
+const MOBILE_BOTS_FALLBACK_SORT_ISO = "2076-01-01T00:00:00.000Z";
+const MOBILE_BOT_ROOMS_FALLBACK_SORT_ISO = "2066-01-01T00:00:00.000Z";
+
+function shiftIsoTimestamp(iso: string | undefined, offsetMs: number, fallbackIso: string): string {
+  const parsed = iso ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(parsed)) return fallbackIso;
+  return DateTime.formatIso(DateTime.makeUnsafe(parsed + offsetMs));
+}
+
+function boostMobileBotSortTimestamp(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "latestUserAuthoredMessageAt" | "latestUserMessageAt" | "updatedAt" | "createdAt"
+  >,
+  offsetMs: number,
+): DateTime.Utc {
+  const anchor =
+    thread.latestUserAuthoredMessageAt ??
+    thread.latestUserMessageAt ??
+    thread.updatedAt ??
+    thread.createdAt;
+  return DateTime.makeUnsafe(DateTime.toEpochMillis(anchor) + offsetMs);
+}
+
+function isThreadSettledForMobile(
+  thread: Pick<OrchestrationV2ThreadShell, "settledOverride" | "settledAt">,
+): boolean {
+  if (thread.settledOverride === "settled") return true;
+  if (thread.settledOverride === "active") return false;
+  return thread.settledAt != null;
+}
 
 const registeredMirrorProjectIds = new Set<string>();
 
@@ -238,7 +272,7 @@ export function makeMobileBotsProjectShell(options: {
   const label = options.environmentLabel?.trim();
   const title = label && label.length > 0 ? `Bots · ${label}` : "Bots";
   const createdAt = options.createdAt ?? MOBILE_BOTS_FALLBACK_ISO;
-  const updatedAt = options.updatedAt ?? createdAt;
+  const updatedAt = options.updatedAt ?? MOBILE_BOTS_FALLBACK_SORT_ISO;
   return {
     id: MOBILE_BOTS_PROJECT_ID,
     title,
@@ -270,12 +304,19 @@ function decorateMobileMirrorProject(
     title,
     hasCustomTitle: true,
     projectIcon: { kind: "emoji", emoji: "💬" },
+    pinnedAt: project.pinnedAt ?? project.createdAt,
+    updatedAt: shiftIsoTimestamp(
+      project.updatedAt ?? project.createdAt,
+      MOBILE_BOT_ROOMS_SORT_OFFSET_MS,
+      MOBILE_BOT_ROOMS_FALLBACK_SORT_ISO,
+    ),
   };
 }
 
 /**
- * Keeps every user-created non-archived project (except built-in Scratch / "No project") visible
- * in the official mobile app's project-folder list even when it currently has 0 active threads.
+ * Keeps every user-created non-archived project (except built-in Scratch / "No project" and
+ * private Bot workspaces) visible in the official mobile app's project-folder list even when
+ * it currently has 0 active threads.
  */
 function decorateProjectForMobile(
   project: OrchestrationProjectShell,
@@ -288,7 +329,8 @@ function decorateProjectForMobile(
   if (
     project.archivedAt == null &&
     project.pinnedAt == null &&
-    !isScratchWorkspacePath(project.workspaceRoot, view.scratchWorkspaceRoot)
+    !isScratchWorkspacePath(project.workspaceRoot, view.scratchWorkspaceRoot) &&
+    !isHiddenMobilePrivateBotProject(project, view)
   ) {
     return {
       ...project,
@@ -412,7 +454,8 @@ function transformThreadShellForClient(
 ): OrchestrationV2ThreadShell {
   if (!view.isMobile) return thread;
   const isBotChat = isBotChatThreadId(thread.id, view.botChatThreadIds);
-  const isAlwaysActive = isBotChat || isMobileMirrorThreadId(thread.id);
+  const isMirror = isMobileMirrorThreadId(thread.id);
+  const isAlwaysActive = isBotChat || isMirror;
   const needsStripHidden = thread.sidebarHidden === true;
   if (!isAlwaysActive && !needsStripHidden) return thread;
   const { sidebarHidden: _, ...rest } = thread;
@@ -422,6 +465,10 @@ function transformThreadShellForClient(
     ...(isBotChat ? { projectId: MOBILE_BOTS_PROJECT_ID } : {}),
     settledOverride: null,
     settledAt: null,
+    latestUserAuthoredMessageAt: boostMobileBotSortTimestamp(
+      thread,
+      isBotChat ? MOBILE_BOTS_SORT_OFFSET_MS : MOBILE_BOT_ROOMS_SORT_OFFSET_MS,
+    ),
   };
 }
 
@@ -507,11 +554,12 @@ export function filterShellSnapshotForClient(
   const referencedProjectIds = new Set<string>();
   let hasBotChat = view.botChatThreadIds.size > 0;
   for (const thread of threads) {
-    referencedProjectIds.add(thread.projectId);
+    if (thread.archivedAt == null && !isThreadSettledForMobile(thread)) {
+      referencedProjectIds.add(thread.projectId);
+    }
     if (thread.projectId === MOBILE_BOTS_PROJECT_ID) hasBotChat = true;
   }
   for (const thread of archivedThreads) {
-    referencedProjectIds.add(thread.projectId);
     if (thread.projectId === MOBILE_BOTS_PROJECT_ID) hasBotChat = true;
   }
   return {
