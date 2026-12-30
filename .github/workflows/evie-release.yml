@@ -49,12 +49,13 @@ jobs:
           git config user.name "evie-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream "$UPSTREAM"
-          git fetch --no-tags upstream main
-          git fetch --no-tags upstream 'refs/tags/v*:refs/tags/v*'
-          tag="$(git tag -l 'v*-nightly.*' --sort=-v:refname | head -1)"
+          source weft/version.sh
+          tag="$(weft_latest_remote_official_tag upstream)"
+          [[ -n "$tag" ]] || { echo "No official nightly tag found on upstream" >&2; exit 1; }
+          weft_git_retry fetch --no-tags upstream "refs/tags/${tag}:refs/tags/${tag}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [[ "$BUILD_ONLY" == "true" ]]; then
-            echo "Building evie/main as it is (official base $(git describe --tags --abbrev=0 --match 'v*-nightly.*' 2>/dev/null || echo unknown))."
+            echo "Building evie/main as it is (official base $(weft_current_official_tag HEAD || echo unknown))."
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi

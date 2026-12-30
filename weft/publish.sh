@@ -11,12 +11,14 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASE_REPO="AvenYQ/Evie"
+TARGET_BRANCH="${EVIE_SYNC_BRANCH:-evie/main}"
 OUT="$REPO/release-weft"
 STAMP_FILE="$OUT/.evie-verified-head"
 cd "$REPO"
 export PATH="$REPO/node_modules/.bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 # Shells started from inside Evie inherit this; it turns the Electron build tools into plain Node.
 unset ELECTRON_RUN_AS_NODE
+source "$REPO/weft/version.sh"
 
 FORCE=0
 ALLOW_UNMERGED=0
@@ -33,7 +35,7 @@ for arg in "$@"; do
 done
 
 # 0. 发版前检查是否存在尚未合入 evie/main 的本地分支，避免遗漏已做完的修复。
-UNMERGED_BRANCHES="$(git branch --no-merged evie/main --format='%(refname:short) %(objectname:short) %(subject)' || true)"
+UNMERGED_BRANCHES="$(git branch --no-merged evie/main --format='%(refname:short) %(objectname:short) %(subject)' | grep -v '^evie/daily-publish ' || true)"
 if [[ -n "$UNMERGED_BRANCHES" ]]; then
   if [[ "$ALLOW_UNMERGED" -eq 0 ]]; then
     echo "✗ 检测到尚未合入 evie/main 的本地分支（请先合入或清理过期分支，确认跳过请传 --allow-unmerged）：" >&2
@@ -44,7 +46,7 @@ if [[ -n "$UNMERGED_BRANCHES" ]]; then
   printf '  - %s\n' "$UNMERGED_BRANCHES"
 fi
 
-# 1. 默认先合并官方最新 nightly；--no-sync 时校验工作区干净且位于 evie/main。
+# 1. 默认先合并官方最新 nightly；--no-sync 时校验工作区干净且位于目标分支。
 if [[ "$NO_SYNC" -eq 0 ]]; then
   "$REPO/weft/sync.sh" --no-build
 else
@@ -53,7 +55,8 @@ else
     git status --short >&2
     exit 1
   fi
-  git switch -q evie/main
+  git switch -q "$TARGET_BRANCH"
+  [[ -d "$REPO/node_modules" ]] || pnpm install --frozen-lockfile
 fi
 
 # 2. 和上一次发布是同一个提交就不重复发。
@@ -116,8 +119,21 @@ push_evie_main() {
   return 1
 }
 push_evie_main
-OFFICIAL="$(git describe --tags --abbrev=0 --match 'v*-nightly.*' HEAD 2>/dev/null || echo 未知)"
-NOTES="$(printf '基于官方 T3 Code %s。\n\nEvie 提交：%s（在 Mac mini 本地打包发布）' "$OFFICIAL" "$(git rev-parse --short HEAD)")"
+OFFICIAL="$(weft_current_official_tag HEAD || echo 未知)"
+BUILD_HOST="$(scutil --get ComputerName 2>/dev/null || hostname -s || echo 本机)"
+NOTES="$(printf '基于官方 T3 Code %s。\n\nEvie 提交：%s（在 %s 本地打包发布）' "$OFFICIAL" "$(git rev-parse --short HEAD)" "$BUILD_HOST")"
+if [[ -n "${LATEST_TARGET:-}" ]] && git cat-file -e "${LATEST_TARGET}^{commit}" 2>/dev/null; then
+  EVIE_CHANGES="$(git log --first-parent --no-merges -n 12 --format='- %s' "${LATEST_TARGET}..HEAD" || true)"
+  if [[ -n "$EVIE_CHANGES" ]]; then
+    NOTES="$(printf '%s\n\n### Evie 更新\n%s' "$NOTES" "$EVIE_CHANGES")"
+  fi
+  if [[ "$OFFICIAL" != "未知" ]] && git rev-parse -q --verify "refs/tags/${OFFICIAL}" >/dev/null; then
+    UPSTREAM_FEATS="$(git log --no-merges --grep='^feat' -n 15 --format='- %s' "${LATEST_TARGET}..refs/tags/${OFFICIAL}" || true)"
+    if [[ -n "$UPSTREAM_FEATS" ]]; then
+      NOTES="$(printf '%s\n\n### 官方 T3 Code 新功能亮点（%s）\n%s' "$NOTES" "$OFFICIAL" "$UPSTREAM_FEATS")"
+    fi
+  fi
+fi
 
 # 检查是否已存在同名已公开 Release（防止误改历史版本）或可复用的草稿 Release。
 # 注意：gh api 返回 404 时仍可能把错误 JSON 输出到 stdout，必须同时检查退出码与数字 id。
@@ -136,11 +152,15 @@ fi
 
 if [[ -z "${RELEASE_ID}" ]]; then
   gh release create "${TAG}" -R "${RELEASE_REPO}" --draft --target "${HEAD_SHA}" --title "Evie ${VERSION}" --notes "${NOTES}" >/dev/null
-  RAW_DRAFT_ID="$(gh api "repos/${RELEASE_REPO}/releases?per_page=20" \
-    --jq "[.[] | select(.draft == true and .tag_name == \"${TAG}\")][0].id // empty" 2>/dev/null || true)"
-  if [[ "${RAW_DRAFT_ID}" =~ ^[0-9]+$ ]]; then
-    RELEASE_ID="${RAW_DRAFT_ID}"
-  fi
+  for draft_attempt in 1 2 3; do
+    RAW_DRAFT_ID="$(gh api "repos/${RELEASE_REPO}/releases?per_page=20" \
+      --jq "[.[] | select(.draft == true and .tag_name == \"${TAG}\")][0].id // empty" 2>/dev/null || true)"
+    if [[ "${RAW_DRAFT_ID}" =~ ^[0-9]+$ ]]; then
+      RELEASE_ID="${RAW_DRAFT_ID}"
+      break
+    fi
+    sleep $((draft_attempt * 2))
+  done
   [[ -n "${RELEASE_ID}" ]] || { echo "✗ 创建草稿 Release ${TAG} 失败" >&2; exit 1; }
   echo "==> 已创建草稿 Release ${TAG} (id=${RELEASE_ID})"
 else
