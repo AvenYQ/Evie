@@ -24,6 +24,12 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import {
+  filterShellSnapshotForClient,
+  isOfficialMobileAppClient,
+  listExcludedActiveThreadIdsForClient,
+  unwrapClientShellEventLogId,
+} from "../product/MobileClientView.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import {
   buildBoundedThreadProjection,
@@ -97,10 +103,12 @@ export const layer = HttpApiBuilder.group(
         readonly omitOlderSettled: boolean;
         readonly compactShell: boolean;
         readonly compactIds: boolean;
+        readonly isMobile: boolean;
       }) {
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: threadManagement.listActiveShellIndex(),
+          listExcludedThreadIds: listExcludedActiveThreadIdsForClient(sql, options.isMobile),
           readThreads: (threadIds) =>
             threadManagement.readShellSnapshot({
               location: "active",
@@ -110,10 +118,16 @@ export const layer = HttpApiBuilder.group(
           latestSequence: applicationEvents.latestApplicationSequence,
           options,
         });
-        const projects = yield* enrichProjectShells(snapshot.projects);
+        const filtered = filterShellSnapshotForClient(
+          {
+            ...snapshot,
+            eventLogId: applicationEvents.eventLogId,
+          },
+          options.isMobile,
+        );
+        const projects = yield* enrichProjectShells(filtered.projects);
         return {
-          ...snapshot,
-          eventLogId: applicationEvents.eventLogId,
+          ...filtered,
           projects,
           projectIdentities: projectIdentitiesDigest(projects),
           ...(options.compactShell ? { compactShell: true as const } : {}),
@@ -123,25 +137,29 @@ export const layer = HttpApiBuilder.group(
     );
 
     // A client that holds rows names their cursor; a small answer tells it to keep them.
-    const answerShellSnapshot = Effect.fn("http.orchestration.answerShellSnapshot")((query: {
-      readonly omitIdleSubagents?: string;
-      readonly omitOlderSettled?: string;
-      readonly resumeFrom?: string;
-      readonly eventLogId?: string;
-      readonly compactShell?: string;
-      readonly compactIds?: string;
-    }) => {
+    const answerShellSnapshot = Effect.fn("http.orchestration.answerShellSnapshot")((
+      query: {
+        readonly omitIdleSubagents?: string;
+        readonly omitOlderSettled?: string;
+        readonly resumeFrom?: string;
+        readonly eventLogId?: string;
+        readonly compactShell?: string;
+        readonly compactIds?: string;
+      },
+      isMobile: boolean,
+    ) => {
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
       return loadShellUnlessResumable({
         events: applicationEvents,
         resumeFrom: Number.isSafeInteger(resumeFrom) && resumeFrom >= 0 ? resumeFrom : undefined,
-        eventLogId: query.eventLogId,
+        eventLogId: unwrapClientShellEventLogId(query.eventLogId, isMobile),
         listActiveSubagentThreadIds: threadManagement.listActiveSubagentThreadIds(),
         loadSnapshot: loadShellSnapshot({
           omitIdleSubagents: query.omitIdleSubagents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
           compactShell: query.compactShell === "1",
           compactIds: query.compactIds === "1",
+          isMobile,
         }),
       });
     });
@@ -217,8 +235,12 @@ export const layer = HttpApiBuilder.group(
         "shellSnapshot",
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* answerShellSnapshot(args.query).pipe(
+          const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const isMobile = isOfficialMobileAppClient({
+            session,
+            userAgent: args.request.headers["user-agent"],
+          });
+          return yield* answerShellSnapshot(args.query, isMobile).pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),

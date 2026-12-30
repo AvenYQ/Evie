@@ -555,6 +555,7 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
           if (
             thread.deletedAt !== null ||
             thread.archivedAt !== null ||
+            thread.sidebarHidden === true ||
             isDelegatedAppThread(thread) ||
             thread.lineage.relationshipToParent === "subagent" ||
             !isLatestExecutedRun(projection.runs, run.id)
@@ -681,7 +682,7 @@ export const layerWithOptions = (options: PromptSuggestionWorkerOptions = {}) =>
           const projection = yield* projections
             .getThreadRecords(threadId, ["runs", "providerThreads"])
             .pipe(Effect.orElseSucceed(() => null));
-          if (projection === null) {
+          if (projection === null || projection.thread.sidebarHidden === true) {
             return;
           }
           const latestRun = latestExecutedRun(projection.runs);

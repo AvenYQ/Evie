@@ -512,6 +512,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
   function* <E1, E2, E3, E4, E5>(input: {
     readonly sql: SqlClient.SqlClient;
     readonly listShellIndex: Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, E1>;
+    readonly listExcludedThreadIds?: Effect.Effect<ReadonlySet<ThreadId>>;
     readonly readThreads: (
       threadIds: ReadonlyArray<ThreadId> | undefined,
     ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
@@ -523,10 +524,20 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     const read = yield* input.sql
       .withTransaction(
         Effect.gen(function* () {
+          const excluded =
+            input.listExcludedThreadIds === undefined
+              ? undefined
+              : yield* input.listExcludedThreadIds;
           const selection = trims
-            ? selectSubscriberThreads(yield* input.listShellIndex, input.options)
+            ? selectSubscriberThreads(
+                excluded !== undefined && excluded.size > 0
+                  ? (yield* input.listShellIndex).filter((entry) => !excluded.has(entry.id))
+                  : yield* input.listShellIndex,
+                input.options,
+              )
             : undefined;
           return {
+            excluded,
             facts: selection?.facts,
             decodeThreads: yield* input.readThreads(selection?.ids),
             projects: yield* input.listProjects,
@@ -535,9 +546,20 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
         }),
       )
       .pipe(NodeSqliteClient.readOnly);
+    const decoded = yield* read.decodeThreads;
+    const filteredDecoded =
+      read.excluded !== undefined && read.excluded.size > 0
+        ? {
+            ...decoded,
+            threads: decoded.threads.filter((thread) => !read.excluded!.has(thread.id)),
+            archivedThreads: decoded.archivedThreads.filter(
+              (thread) => !read.excluded!.has(thread.id),
+            ),
+          }
+        : decoded;
     const base = buildActiveShellSnapshot({
       projects: read.projects,
-      threads: yield* read.decodeThreads,
+      threads: filteredDecoded,
       snapshotSequence: read.snapshotSequence,
     });
     const facts = read.facts ?? shellTrimFacts(base.threads);

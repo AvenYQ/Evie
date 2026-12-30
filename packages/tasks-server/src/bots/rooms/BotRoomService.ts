@@ -60,6 +60,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -490,8 +491,22 @@ function toDialogueMessage(
   };
 }
 
+export interface BotRoomChangeEvent {
+  readonly roomId: BotRoomId;
+  readonly kind:
+    | "created"
+    | "updated"
+    | "removed"
+    | "members_changed"
+    | "message_appended"
+    | "turn_started"
+    | "turn_ended"
+    | "stopped";
+}
+
 export interface BotRoomServiceShape {
   readonly list: Effect.Effect<ReadonlyArray<BotRoomSummary>, TaskError>;
+  readonly subscribeChanges: Stream.Stream<BotRoomChangeEvent>;
   readonly get: (input: {
     readonly roomId: BotRoomId;
     readonly limit?: number | undefined;
@@ -550,6 +565,10 @@ const make = Effect.gen(function* () {
   const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry);
 
   const slots = new Map<string, RoomRuntimeSlot>();
+  const roomChanges = yield* PubSub.unbounded<BotRoomChangeEvent>();
+  const notifyRoomChanged = (event: BotRoomChangeEvent) =>
+    PubSub.publish(roomChanges, event).pipe(Effect.asVoid);
+  const subscribeChanges: Stream.Stream<BotRoomChangeEvent> = Stream.fromPubSub(roomChanges);
 
   const getSlot = (roomId: string, initialGeneration = 0): RoomRuntimeSlot => {
     let slot = slots.get(roomId);
@@ -632,7 +651,11 @@ const make = Effect.gen(function* () {
       });
     }
     notifyIdleWaiters(slot);
-    return Math.max(fibers.length, activeTurnThreadIds.length);
+    const stoppedCount = Math.max(fibers.length, activeTurnThreadIds.length);
+    if (stoppedCount > 0) {
+      yield* notifyRoomChanged({ roomId, kind: "stopped" });
+    }
+    return stoppedCount;
   });
 
   const loadRoomRow = Effect.fn("BotRoomService.loadRoomRow")(function* (roomId: BotRoomId) {
@@ -1039,7 +1062,9 @@ const make = Effect.gen(function* () {
     }
     return ordered
       .map((row) => toDialogueMessage(row, legacyMap))
-      .filter((msg) => msg.kind !== "bot" || msg.text.length > 0);
+      .filter(
+        (msg) => msg.kind !== "bot" || msg.text.length > 0 || (msg.attachments?.length ?? 0) > 0,
+      );
   });
 
   const loadDecisions = Effect.fn("BotRoomService.loadDecisions")(function* (roomId: BotRoomId) {
@@ -1092,7 +1117,7 @@ const make = Effect.gen(function* () {
           )
         `;
         yield* sql`UPDATE bot_rooms SET updated_at = ${at} WHERE id = ${input.roomId}`;
-        return toDialogueMessage({
+        const created = toDialogueMessage({
           id,
           roomId: input.roomId,
           seq,
@@ -1105,6 +1130,8 @@ const make = Effect.gen(function* () {
           hiddenReason: input.hiddenReason ?? null,
           createdAt: at,
         });
+        yield* notifyRoomChanged({ roomId: input.roomId, kind: "message_appended" });
+        return created;
       }),
     );
   });
@@ -2010,6 +2037,7 @@ const make = Effect.gen(function* () {
       ownerText: input.ownerText,
       explicitMentionIds: input.explicitMentionIds,
     });
+    yield* notifyRoomChanged({ roomId: input.roomId, kind: "turn_started" });
 
     const runner = runRoomTurn({
       roomId: input.roomId,
@@ -2048,6 +2076,7 @@ const make = Effect.gen(function* () {
             }
             if (!interruptedByShutdown && slot.generation === input.generation) {
               yield* clearRoomInFlight(input.roomId);
+              yield* notifyRoomChanged({ roomId: input.roomId, kind: "turn_ended" });
             }
             notifyIdleWaiters(slot);
           }),
@@ -2165,6 +2194,7 @@ const make = Effect.gen(function* () {
     if (!detail) {
       return yield* new TaskError({ message: "Created Bot Room could not be reloaded." });
     }
+    yield* notifyRoomChanged({ roomId, kind: "created" });
     return detail;
   }, Effect.mapError(asError));
 
@@ -2230,6 +2260,7 @@ const make = Effect.gen(function* () {
     const refreshed = yield* loadRoomRow(input.roomId);
     const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
     const botMap = new Map(allBots.map((b) => [b.agent.id as string, b]));
+    yield* notifyRoomChanged({ roomId: input.roomId, kind: "updated" });
     return yield* buildSummary(refreshed!, botMap);
   }, Effect.mapError(asError));
 
@@ -2240,6 +2271,7 @@ const make = Effect.gen(function* () {
     const at = yield* nowIso;
     yield* sql`UPDATE bot_rooms SET archived_at = ${at}, updated_at = ${at} WHERE id = ${roomId}`;
     slots.delete(roomId);
+    yield* notifyRoomChanged({ roomId, kind: "removed" });
   }, Effect.mapError(asError));
 
   const addMember: BotRoomServiceShape["addMember"] = Effect.fn("BotRoomService.addMember")(
@@ -2262,6 +2294,7 @@ const make = Effect.gen(function* () {
       `;
       yield* sql`UPDATE bot_rooms SET updated_at = ${at} WHERE id = ${input.roomId}`;
       const refreshed = yield* loadRoomRow(input.roomId);
+      yield* notifyRoomChanged({ roomId: input.roomId, kind: "members_changed" });
       return yield* buildSummary(refreshed!, botMap);
     },
     Effect.mapError(asError),
@@ -2312,6 +2345,7 @@ const make = Effect.gen(function* () {
     const refreshed = yield* loadRoomRow(input.roomId);
     const allBots = yield* bots.list.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Bot>));
     const botMap = new Map(allBots.map((b) => [b.agent.id as string, b]));
+    yield* notifyRoomChanged({ roomId: input.roomId, kind: "members_changed" });
     return yield* buildSummary(refreshed!, botMap);
   }, Effect.mapError(asError));
 
@@ -2621,6 +2655,7 @@ const make = Effect.gen(function* () {
 
   return {
     list,
+    subscribeChanges,
     get,
     create,
     update,

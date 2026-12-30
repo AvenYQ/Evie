@@ -12,6 +12,24 @@ export { resultToolkitRegistration } from "./mcp/McpHttpServer.ts";
 export { PreviewAutomationBroker } from "./mcp/PreviewAutomationBroker.ts";
 export { ServerEnvironment } from "./environment/ServerEnvironment.ts";
 export { ProjectStoreV2 } from "./orchestration-v2/ProjectStore.ts";
+export { EventSinkV2 } from "./orchestration-v2/EventSink.ts";
+export { OrchestrationEventStore } from "./persistence/OrchestrationEventStore.ts";
+export {
+  OrchestratorCommandRejectedError,
+  type OrchestratorV2DispatchResult,
+} from "./orchestration-v2/Orchestrator.ts";
+export {
+  BOT_ROOM_MIRROR_THREAD_PREFIX,
+  BOT_ROOM_MIRROR_WORKSPACE_DIR_NAME,
+  botRoomMirrorThreadId,
+  isMobileMirrorProject,
+  isMobileMirrorThreadId,
+  markMobileMirrorProjectId,
+  parseBotRoomIdFromMirrorThreadId,
+  registerMobileMirrorProjectId,
+  registerThreadCommandInterceptor,
+  type ThreadCommandInterceptor,
+} from "./product/MobileClientView.ts";
 export {
   isActiveRun,
   latestActiveRun,

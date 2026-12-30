@@ -265,6 +265,21 @@ import {
   userFacingDatabaseErrorMessage,
   userFacingDispatchErrorMessage,
 } from "./orchestration-v2/UserFacingErrors.ts";
+import {
+  MobileClientViewContext,
+  filterOlderSettledListingForClient,
+  filterProjectsForClient,
+  filterSearchThreadsResultForClient,
+  filterShellSnapshotForClient,
+  filterShellStreamItemForClient,
+  filterThreadsForClient,
+  isCurrentClientOfficialMobileApp,
+  isOfficialMobileAppClient,
+  listExcludedActiveThreadIdsForClient,
+  listExcludedSettledCountsForClient,
+  shellEventLogIdForClient,
+  unwrapClientShellEventLogId,
+} from "./product/MobileClientView.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -1837,6 +1852,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projects = yield* ProjectStore.ProjectStoreV2;
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const isMobile = yield* isCurrentClientOfficialMobileApp;
+    const clientEventLogId = shellEventLogIdForClient(applicationEvents.eventLogId, isMobile);
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
       shouldPublishShellApplicationEvent(stored, subagentThreadIds);
@@ -1844,7 +1861,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
       function* (snapshotSequence: number) {
-        const enriched = yield* enrichProjectShells(yield* projects.listShells());
+        const enriched = yield* enrichProjectShells(
+          filterProjectsForClient(yield* projects.listShells(), isMobile),
+        );
         return {
           snapshot: {
             schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -1861,6 +1880,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
         listShellIndex: threadManagement.listActiveShellIndex(),
+        listExcludedThreadIds: listExcludedActiveThreadIdsForClient(sql, isMobile),
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",
@@ -1874,11 +1894,17 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
-      const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
-      return {
-        snapshot: {
+      const filtered = filterShellSnapshotForClient(
+        {
           ...forSubscriber.snapshot,
           eventLogId: applicationEvents.eventLogId,
+        },
+        isMobile,
+      );
+      const enriched = yield* enrichProjectShells(filtered.projects);
+      return {
+        snapshot: {
+          ...filtered,
           projects: enriched.projects,
         } as OrchestrationV2ShellSnapshot,
         resolvedRepositoryIdentityRoots: enriched.resolvedRepositoryIdentityRoots,
@@ -1949,7 +1975,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           shellReads.set(key, read);
         }
       }
-      return yield* Effect.forEach(
+      const items = yield* Effect.forEach(
         coalesced,
         (stored) =>
           Effect.gen(function* () {
@@ -1961,6 +1987,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }),
         { concurrency: 8 },
       );
+      return items.flatMap((item) => {
+        const next = filterShellStreamItemForClient(item, isMobile);
+        return next === null ? [] : [next];
+      });
     });
 
     const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
@@ -1993,12 +2023,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             ]),
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
-          const changedProjects = (yield* projects.listShells({
-            workspaceRoots: [...identities.keys()],
-          })).map((project) => ({
-            ...project,
-            repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
-          }));
+          const changedProjects = filterProjectsForClient(
+            (yield* projects.listShells({
+              workspaceRoots: [...identities.keys()],
+            })).map((project) => ({
+              ...project,
+              repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
+            })),
+            isMobile,
+          );
           return shellStreamItemFromEnrichmentRefresh({
             snapshot: {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -2019,9 +2052,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         ? Stream.make({
             kind: "synchronized" as const,
             ...(throughSequence === undefined ? {} : { throughSequence }),
-            ...(input.eventLogId === applicationEvents.eventLogId
-              ? {}
-              : { eventLogId: applicationEvents.eventLogId }),
+            ...(input.eventLogId === clientEventLogId ? {} : { eventLogId: clientEventLogId }),
           })
         : Stream.empty;
     const initialSnapshotItems = (loaded: {
@@ -2093,7 +2124,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         input.afterSequence,
         yield* applicationEvents.latestApplicationSequence,
         threadManagement.listActiveSubagentThreadIds(),
-        input.eventLogId,
+        unwrapClientShellEventLogId(input.eventLogId, isMobile),
       );
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.shell_resume": resume.kind,
@@ -3424,8 +3455,13 @@ export const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
-) =>
-  Layer.mergeAll(
+) => {
+  const isMobile = isOfficialMobileAppClient({
+    session: currentSession,
+    surface:
+      typeof clientAnalyticsProps.surface === "string" ? clientAnalyticsProps.surface : undefined,
+  });
+  return Layer.mergeAll(
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
@@ -3433,7 +3469,9 @@ export const layerWsRpc = (
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(currentSession.sessionId),
-    layerOrchestrationReadWsRpc,
+    layerOrchestrationReadWsRpc.pipe(
+      Layer.provide(Layer.succeed(MobileClientViewContext, { isOfficialMobileApp: isMobile })),
+    ),
     layerOrchestrationDispatchWsRpc({
       currentSession,
       clientAnalyticsProps,
@@ -3688,12 +3726,14 @@ export const layerWsRpc = (
               listProjects: projectStore.listShells(),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
-            const enriched = yield* enrichProjectShells(projects);
+            const enriched = yield* enrichProjectShells(
+              filterProjectsForClient(projects, isMobile),
+            );
             return {
               schemaVersion: threads.schemaVersion,
               snapshotSequence,
               projects: enriched.projects,
-              threads: threads.archivedThreads,
+              threads: filterThreadsForClient(threads.archivedThreads, isMobile),
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             } as const;
@@ -3779,24 +3819,30 @@ export const layerWsRpc = (
                 Effect.map((resolved) => threadManagement.searchThreadStream(resolved)),
               ),
             ).pipe(Stream.mapError((cause) => new OrchestrationV2SearchThreadError({ cause }))),
-          [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
-            ThreadSearch.searchThreadsWithOlderSettledRows({
-              request: input,
-              search: threadSearch.search,
-              searchOlderSettled: threadSearch.searchOlderSettled,
-              sql,
-              readThreads: (threadIds) =>
-                threadManagement.readShellSnapshot({ location: "active", threadIds }),
-              latestSequence: applicationEvents.latestApplicationSequence,
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationSearchThreadsError({
-                    message: "Failed to search threads",
-                    cause,
-                  }),
-              ),
+          [ORCHESTRATION_V2_WS_METHODS.searchThreads]: Effect.fn(
+            "ws.orchestrationV2.searchThreads",
+          )(
+            function* (input) {
+              const excluded = yield* listExcludedActiveThreadIdsForClient(sql, isMobile);
+              const result = yield* ThreadSearch.searchThreadsWithOlderSettledRows({
+                request: input,
+                search: threadSearch.search,
+                searchOlderSettled: threadSearch.searchOlderSettled,
+                sql,
+                readThreads: (threadIds) =>
+                  threadManagement.readShellSnapshot({ location: "active", threadIds }),
+                latestSequence: applicationEvents.latestApplicationSequence,
+              });
+              return filterSearchThreadsResultForClient(result, excluded, isMobile);
+            },
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationSearchThreadsError({
+                  message: "Failed to search threads",
+                  cause,
+                }),
             ),
+          ),
           [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (input) =>
             getOrchestrationV2ArchivedShellSnapshot(input),
           [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
@@ -3822,13 +3868,22 @@ export const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
             loadOlderSettledThreadsPage({
               sql,
-              listThreads: threadManagement.listOlderSettledThreads(input),
+              listThreads: Effect.gen(function* () {
+                const excluded = yield* listExcludedSettledCountsForClient(sql, isMobile);
+                const listed = yield* threadManagement.listOlderSettledThreads(input);
+                return filterOlderSettledListingForClient(
+                  listed,
+                  excluded.threadIds,
+                  excluded.countsByProject,
+                );
+              }),
               readThreads: (threadIds) =>
                 threadManagement.readShellSnapshot({ location: "active", threadIds }),
               latestSequence: applicationEvents.latestApplicationSequence,
             }).pipe(
               Effect.map((page) => ({
                 ...page,
+                threads: filterThreadsForClient(page.threads, isMobile),
                 ...(input.compactShell === true ? { compactShell: true as const } : {}),
                 ...(input.compactIds === true ? { idTable: true as const } : {}),
               })),
@@ -5140,6 +5195,7 @@ export const layerWsRpc = (
       }),
     ),
   );
+};
 
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {

@@ -20,6 +20,10 @@ import {
   BotRoomService,
   BotRoomServiceLive,
 } from "./bots/rooms/BotRoomService.ts";
+import {
+  BotRoomMobileMirrorLive,
+  BotRoomMobileMirrorWiringLive,
+} from "./bots/rooms/BotRoomMobileMirror.ts";
 import { TaskToolContextResolverLive } from "./context/TaskToolContextResolver.ts";
 import {
   CRYSTALLIZE_RPC_CONTRIBUTION,
@@ -63,7 +67,7 @@ const coreBotServicesLive = BotMentions.layer.pipe(
 const evieWorkspaceServicesLive = Layer.mergeAll(
   EvieWorkspaceStateServiceLive,
   PromptAppServiceLive,
-  BotRoomServiceLive,
+  BotRoomMobileMirrorLive.pipe(Layer.provideMerge(BotRoomServiceLive)),
   CrystallizeServiceLive.pipe(Layer.provideMerge(PromptAppServiceLive)),
 );
 
@@ -107,6 +111,7 @@ export const TASKS_SERVER_FEATURE = defineExperimentalServerFeature({
           TaskAgentOrchestrationInstructionsLive,
           TaskChatToolHintsLive,
           BotContextLive,
+          BotRoomMobileMirrorWiringLive,
         ).pipe(Layer.provideMerge(TaskServicesLive)),
       ),
     },
