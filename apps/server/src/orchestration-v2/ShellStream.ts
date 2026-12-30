@@ -378,6 +378,7 @@ function omitOlderSettledShellsWith(
     | "remoteTaskParentIds"
     | "nestedSubagentAncestorIds"
   >,
+  keepActiveThreadIds?: ReadonlySet<ThreadId>,
 ): {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly olderSettled: OrchestrationV2OlderSettledThreads;
@@ -387,6 +388,7 @@ function omitOlderSettledShellsWith(
   const ancestorIds = hiddenChildAncestorIds(input.threads);
   const threads = input.threads.filter(
     (thread) =>
+      keepActiveThreadIds?.has(thread.id) === true ||
       !isOlderSettledThreadShell(thread, beforeMs) ||
       thread.pinnedAt != null ||
       // Clients hide the copy a move left in the linked environment only while they hold this row.
@@ -443,7 +445,10 @@ interface ShellSubscriberOptions {
 function trimShellSnapshot(
   base: OrchestrationV2ShellSnapshot,
   facts: ShellTrimFacts,
-  options: ShellSubscriberOptions & { readonly now: DateTime.Utc },
+  options: ShellSubscriberOptions & {
+    readonly now: DateTime.Utc;
+    readonly keepActiveThreadIds?: ReadonlySet<ThreadId> | undefined;
+  },
 ): OrchestrationV2ShellSnapshot {
   const threads = options.omitIdleSubagents
     ? omitIdleSubagentShellsWith(base.threads, facts)
@@ -452,6 +457,7 @@ function trimShellSnapshot(
   const older = omitOlderSettledShellsWith(
     { threads, snapshotSequence: base.snapshotSequence, now: options.now },
     facts,
+    options.keepActiveThreadIds,
   );
   return { ...base, threads: older.threads, olderSettled: older.olderSettled };
 }
@@ -513,6 +519,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     readonly sql: SqlClient.SqlClient;
     readonly listShellIndex: Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, E1>;
     readonly listExcludedThreadIds?: Effect.Effect<ReadonlySet<ThreadId>>;
+    readonly listKeepActiveThreadIds?: Effect.Effect<ReadonlySet<ThreadId>>;
     readonly readThreads: (
       threadIds: ReadonlyArray<ThreadId> | undefined,
     ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
@@ -528,16 +535,26 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
             input.listExcludedThreadIds === undefined
               ? undefined
               : yield* input.listExcludedThreadIds;
+          const keepActive =
+            input.listKeepActiveThreadIds === undefined
+              ? undefined
+              : yield* input.listKeepActiveThreadIds;
           const selection = trims
             ? selectSubscriberThreads(
-                excluded !== undefined && excluded.size > 0
+                (excluded !== undefined && excluded.size > 0
                   ? (yield* input.listShellIndex).filter((entry) => !excluded.has(entry.id))
-                  : yield* input.listShellIndex,
+                  : yield* input.listShellIndex
+                ).map((entry) =>
+                  keepActive !== undefined && keepActive.has(entry.id)
+                    ? { ...entry, settledOverride: null, settledAt: null }
+                    : entry,
+                ),
                 input.options,
               )
             : undefined;
           return {
             excluded,
+            keepActive,
             facts: selection?.facts,
             decodeThreads: yield* input.readThreads(selection?.ids),
             projects: yield* input.listProjects,
@@ -564,7 +581,11 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     });
     const facts = read.facts ?? shellTrimFacts(base.threads);
     return {
-      snapshot: trimShellSnapshot(base, facts, { ...input.options, now: yield* DateTime.now }),
+      snapshot: trimShellSnapshot(base, facts, {
+        ...input.options,
+        now: yield* DateTime.now,
+        keepActiveThreadIds: read.keepActive,
+      }),
       subagentThreadIds: facts.subagentThreadIds,
     };
   },

@@ -9,7 +9,7 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
+import { EVIE_HOME_DIRECTORY_NAME, EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,7 @@ export const BOT_ROOM_MIRROR_THREAD_PREFIX = "bot-room-mirror:";
 export const BOT_ROOM_MIRROR_WORKSPACE_DIR_NAME = "_bot-rooms";
 export const BOT_CHAT_THREAD_PREFIX = "bot-chat:";
 export const MOBILE_BOTS_PROJECT_ID = ProjectId.make("evie-mobile:bots");
-export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v2";
+export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v3";
 
 const MOBILE_SHELL_EVENT_LOG_SUFFIX = `:${MOBILE_SHELL_VIEW_VERSION}`;
 const MOBILE_SHELL_VIEW_MISMATCH_ID = "__evie_mobile_shell_view_mismatch__";
@@ -65,6 +65,17 @@ export function isPrivateBotWorkspacePath(workspaceRoot: string): boolean {
   const normalized = normalizeWorkspaceRoot(workspaceRoot);
   if (isMobileMirrorProjectPath(normalized)) return false;
   return /(?:^|\/)bot-workspaces\/[^/]+$/.test(normalized);
+}
+
+export function isScratchWorkspacePath(
+  workspaceRoot: string,
+  scratchWorkspaceRoot?: string,
+): boolean {
+  const normalized = normalizeWorkspaceRoot(workspaceRoot);
+  if (scratchWorkspaceRoot !== undefined && scratchWorkspaceRoot.trim().length > 0) {
+    if (normalized === normalizeWorkspaceRoot(scratchWorkspaceRoot)) return true;
+  }
+  return normalized.endsWith(`/${EVIE_HOME_DIRECTORY_NAME}/scratch`);
 }
 
 export function isMobileBotsProjectId(projectId: string): boolean {
@@ -150,6 +161,7 @@ export function isOfficialMobileAppClient(input: MobileClientIdentityInput): boo
 export interface MobileViewProjection {
   readonly isMobile: boolean;
   readonly environmentLabel?: string | undefined;
+  readonly scratchWorkspaceRoot?: string | undefined;
   readonly botChatThreadIds: ReadonlySet<string>;
   readonly privateBotProjectIds: ReadonlySet<string>;
 }
@@ -169,6 +181,18 @@ export function isBotChatThreadId(
   return threadId.startsWith(BOT_CHAT_THREAD_PREFIX) || botChatThreadIds.has(threadId);
 }
 
+export function isAlwaysActiveMobileThreadId(
+  threadId: string,
+  botChatThreadIds: ReadonlySet<string> = EMPTY_SET,
+): boolean {
+  return isBotChatThreadId(threadId, botChatThreadIds) || isMobileMirrorThreadId(threadId);
+}
+
+export interface LoadMobileViewProjectionOptions {
+  readonly environmentLabel?: string | undefined;
+  readonly scratchWorkspaceRoot?: string | undefined;
+}
+
 /**
  * Loads Bot 1:1 thread IDs and private Bot workspace IDs for mobile consolidation so
  * every Bot (including general-sandbox Bots in "No project") groups cleanly under `Bots`.
@@ -177,9 +201,13 @@ export const loadMobileViewProjection = Effect.fn("MobileClientView.loadMobileVi
   function* (
     sql: SqlClient.SqlClient,
     isMobile: boolean,
-    environmentLabel?: string,
+    optionsOrLabel?: string | LoadMobileViewProjectionOptions,
   ): Effect.fn.Return<MobileViewProjection> {
     if (!isMobile) return DESKTOP_VIEW_PROJECTION;
+    const environmentLabel =
+      typeof optionsOrLabel === "string" ? optionsOrLabel : optionsOrLabel?.environmentLabel;
+    const scratchWorkspaceRoot =
+      typeof optionsOrLabel === "string" ? undefined : optionsOrLabel?.scratchWorkspaceRoot;
     const botRows = yield* sql<{ readonly thread_id: string }>`
       SELECT thread_id FROM bots
     `.pipe(
@@ -195,6 +223,7 @@ export const loadMobileViewProjection = Effect.fn("MobileClientView.loadMobileVi
     return {
       isMobile: true,
       ...(environmentLabel ? { environmentLabel } : {}),
+      ...(scratchWorkspaceRoot ? { scratchWorkspaceRoot } : {}),
       botChatThreadIds: new Set(botRows.map((row) => row.thread_id)),
       privateBotProjectIds: new Set(privateRows.map((row) => row.project_id)),
     };
@@ -223,7 +252,7 @@ export function makeMobileBotsProjectShell(options: {
     projectIcon: { kind: "emoji", emoji: "🤖" },
     scripts: [],
     trackedFolders: [],
-    pinnedAt: null,
+    pinnedAt: createdAt,
     archivedAt: null,
     createdAt,
     updatedAt,
@@ -242,6 +271,31 @@ function decorateMobileMirrorProject(
     hasCustomTitle: true,
     projectIcon: { kind: "emoji", emoji: "💬" },
   };
+}
+
+/**
+ * Keeps every user-created non-archived project (except built-in Scratch / "No project") visible
+ * in the official mobile app's project-folder list even when it currently has 0 active threads.
+ */
+function decorateProjectForMobile(
+  project: OrchestrationProjectShell,
+  view: MobileViewProjection,
+): OrchestrationProjectShell {
+  if (!view.isMobile) return project;
+  if (isMobileMirrorProject(project)) {
+    return decorateMobileMirrorProject(project, view.environmentLabel);
+  }
+  if (
+    project.archivedAt == null &&
+    project.pinnedAt == null &&
+    !isScratchWorkspacePath(project.workspaceRoot, view.scratchWorkspaceRoot)
+  ) {
+    return {
+      ...project,
+      pinnedAt: project.createdAt,
+    };
+  }
+  return project;
 }
 
 export function shouldIncludeThreadForClient(
@@ -315,16 +369,60 @@ export const listExcludedActiveThreadIdsForClient = Effect.fn(
   return new Set(rows.map((row) => row.thread_id as ThreadId));
 });
 
+/**
+ * Lists active Bot 1:1 and Bot Room mirror thread IDs that must stay out of mobile's
+ * `olderSettled` trimming so every Bot and Room remains visible even after 7+ idle days.
+ */
+export const listAlwaysActiveThreadIdsForClient = Effect.fn(
+  "MobileClientView.listAlwaysActiveThreadIdsForClient",
+)(function* (sql: SqlClient.SqlClient, isMobile: boolean) {
+  if (!isMobile) return new Set<ThreadId>();
+  const prefixRows = yield* sql<{ readonly thread_id: string }>`
+    SELECT thread_id
+    FROM orchestration_v2_projection_threads
+    WHERE deleted_at IS NULL
+      AND archived_at IS NULL
+      AND (
+        thread_id LIKE ${`${BOT_CHAT_THREAD_PREFIX}%`}
+        OR thread_id LIKE ${`${BOT_ROOM_MIRROR_THREAD_PREFIX}%`}
+      )
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
+  );
+  const botRows = yield* sql<{ readonly thread_id: string }>`
+    SELECT b.thread_id
+    FROM bots b
+    INNER JOIN orchestration_v2_projection_threads t ON t.thread_id = b.thread_id
+    WHERE t.deleted_at IS NULL
+      AND t.archived_at IS NULL
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
+  );
+  const ids = new Set<ThreadId>();
+  for (const row of prefixRows) ids.add(row.thread_id as ThreadId);
+  for (const row of botRows) ids.add(row.thread_id as ThreadId);
+  return ids;
+});
+
 function transformThreadShellForClient(
   thread: OrchestrationV2ThreadShell,
   view: MobileViewProjection,
 ): OrchestrationV2ThreadShell {
   if (!view.isMobile) return thread;
   const isBotChat = isBotChatThreadId(thread.id, view.botChatThreadIds);
+  const isAlwaysActive = isBotChat || isMobileMirrorThreadId(thread.id);
   const needsStripHidden = thread.sidebarHidden === true;
-  if (!isBotChat && !needsStripHidden) return thread;
+  if (!isAlwaysActive && !needsStripHidden) return thread;
   const { sidebarHidden: _, ...rest } = thread;
-  return isBotChat ? { ...rest, projectId: MOBILE_BOTS_PROJECT_ID } : rest;
+  if (!isAlwaysActive) return rest;
+  return {
+    ...rest,
+    ...(isBotChat ? { projectId: MOBILE_BOTS_PROJECT_ID } : {}),
+    settledOverride: null,
+    settledAt: null,
+  };
 }
 
 function isHiddenMobilePrivateBotProject(
@@ -362,11 +460,7 @@ export function filterProjectsForClient(
     ) {
       continue;
     }
-    filtered.push(
-      view.isMobile && isMobileMirrorProject(project)
-        ? decorateMobileMirrorProject(project, view.environmentLabel)
-        : project,
-    );
+    filtered.push(decorateProjectForMobile(project, view));
   }
 
   const shouldInjectBots =
@@ -453,10 +547,10 @@ export function filterShellStreamItemForClient<T extends OrchestrationV2ShellStr
     case "project.updated":
       if (!shouldIncludeProjectForClient(item.project, view.isMobile)) return null;
       if (view.isMobile && isHiddenMobilePrivateBotProject(item.project, view)) return null;
-      return view.isMobile && isMobileMirrorProject(item.project)
+      return view.isMobile
         ? ({
             ...item,
-            project: decorateMobileMirrorProject(item.project, view.environmentLabel),
+            project: decorateProjectForMobile(item.project, view),
           } as T)
         : item;
     case "project.removed":
@@ -477,14 +571,18 @@ export function remapThreadProjectionForClient(
   view: MobileViewProjection,
 ): OrchestrationV2ThreadProjection {
   if (!view.isMobile) return projection;
-  if (!isBotChatThreadId(projection.thread.id, view.botChatThreadIds)) {
+  const isBotChat = isBotChatThreadId(projection.thread.id, view.botChatThreadIds);
+  const isAlwaysActive = isBotChat || isMobileMirrorThreadId(projection.thread.id);
+  if (!isAlwaysActive) {
     return projection;
   }
   return {
     ...projection,
     thread: {
       ...projection.thread,
-      projectId: MOBILE_BOTS_PROJECT_ID,
+      ...(isBotChat ? { projectId: MOBILE_BOTS_PROJECT_ID } : {}),
+      settledOverride: null,
+      settledAt: null,
     },
   };
 }
@@ -562,8 +660,14 @@ export const listExcludedSettledCountsForClient = Effect.fn(
           FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL
             AND archived_at IS NULL
-            AND json_extract(payload_json, '$.sidebarHidden') = 1
-            AND thread_id NOT LIKE ${`${BOT_ROOM_MIRROR_THREAD_PREFIX}%`}
+            AND (
+              (
+                json_extract(payload_json, '$.sidebarHidden') = 1
+                AND thread_id NOT LIKE ${`${BOT_ROOM_MIRROR_THREAD_PREFIX}%`}
+              )
+              OR thread_id LIKE ${`${BOT_CHAT_THREAD_PREFIX}%`}
+              OR thread_id LIKE ${`${BOT_ROOM_MIRROR_THREAD_PREFIX}%`}
+            )
             AND (
               json_extract(payload_json, '$.settledOverride') = 'settled'
               OR (
@@ -592,10 +696,33 @@ export const listExcludedSettledCountsForClient = Effect.fn(
       () => [] as ReadonlyArray<{ readonly thread_id: string; readonly project_id: string }>,
     ),
   );
+  const botSettledRows = isMobile
+    ? yield* sql<{ readonly thread_id: string; readonly project_id: string }>`
+        SELECT t.thread_id, t.project_id
+        FROM bots b
+        INNER JOIN orchestration_v2_projection_threads t ON t.thread_id = b.thread_id
+        WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+          AND (
+            json_extract(t.payload_json, '$.settledOverride') = 'settled'
+            OR (
+              json_extract(t.payload_json, '$.settledOverride') IS NULL
+              AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL
+            )
+          )
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orElseSucceed(
+          () => [] as ReadonlyArray<{ readonly thread_id: string; readonly project_id: string }>,
+        ),
+      )
+    : [];
   const threadIds = new Set<ThreadId>();
   const countsByProject = new Map<ProjectId, number>();
-  for (const row of rows) {
-    threadIds.add(row.thread_id as ThreadId);
+  for (const row of [...rows, ...botSettledRows]) {
+    const threadId = row.thread_id as ThreadId;
+    if (threadIds.has(threadId)) continue;
+    threadIds.add(threadId);
     const projectId = row.project_id as ProjectId;
     countsByProject.set(projectId, (countsByProject.get(projectId) ?? 0) + 1);
   }

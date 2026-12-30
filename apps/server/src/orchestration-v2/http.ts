@@ -29,11 +29,13 @@ import {
   filterShellSnapshotForClient,
   isMobileBotsProjectId,
   isOfficialMobileAppClient,
+  listAlwaysActiveThreadIdsForClient,
   listExcludedActiveThreadIdsForClient,
   loadMobileViewProjection,
   remapThreadProjectionForClient,
   unwrapClientShellEventLogId,
 } from "../product/MobileClientView.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import {
   buildBoundedThreadProjection,
@@ -80,6 +82,9 @@ export const layer = HttpApiBuilder.group(
     const sql = yield* SqlClient.SqlClient;
     const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
     const serverEnvironmentOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+    const managedFoldersOpt = yield* Effect.serviceOption(
+      ManagedProjectFolders.ManagedProjectFolders,
+    );
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -89,6 +94,13 @@ export const layer = HttpApiBuilder.group(
     const readEnvironmentLabel = Option.isSome(serverEnvironmentOpt)
       ? serverEnvironmentOpt.value.getDescriptor.pipe(
           Effect.map((descriptor) => descriptor.label),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : Effect.undefined;
+
+    const readScratchWorkspaceRoot = Option.isSome(managedFoldersOpt)
+      ? managedFoldersOpt.value.scratchRoot.pipe(
+          Effect.map(Option.getOrUndefined),
           Effect.orElseSucceed(() => undefined),
         )
       : Effect.undefined;
@@ -120,11 +132,16 @@ export const layer = HttpApiBuilder.group(
         readonly isMobile: boolean;
       }) {
         const envLabel = options.isMobile ? yield* readEnvironmentLabel : undefined;
-        const mobileView = yield* loadMobileViewProjection(sql, options.isMobile, envLabel);
+        const scratchWorkspaceRoot = options.isMobile ? yield* readScratchWorkspaceRoot : undefined;
+        const mobileView = yield* loadMobileViewProjection(sql, options.isMobile, {
+          environmentLabel: envLabel,
+          scratchWorkspaceRoot,
+        });
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: threadManagement.listActiveShellIndex(),
           listExcludedThreadIds: listExcludedActiveThreadIdsForClient(sql, options.isMobile),
+          listKeepActiveThreadIds: listAlwaysActiveThreadIdsForClient(sql, options.isMobile),
           readThreads: (threadIds) =>
             threadManagement.readShellSnapshot({
               location: "active",

@@ -278,6 +278,7 @@ import {
   isMobileBotsProjectId,
   isMobileMirrorProjectId,
   isOfficialMobileAppClient,
+  listAlwaysActiveThreadIdsForClient,
   listExcludedActiveThreadIdsForClient,
   listExcludedSettledCountsForClient,
   loadMobileViewProjection,
@@ -1875,6 +1876,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     const serverEnvironmentOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+    const managedFoldersOpt = yield* Effect.serviceOption(
+      ManagedProjectFolders.ManagedProjectFolders,
+    );
     const isMobile = yield* isCurrentClientOfficialMobileApp;
     const envLabel =
       isMobile && Option.isSome(serverEnvironmentOpt)
@@ -1883,7 +1887,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             Effect.orElseSucceed(() => undefined),
           )
         : undefined;
-    let mobileView = yield* loadMobileViewProjection(sql, isMobile, envLabel);
+    const scratchWorkspaceRoot =
+      isMobile && Option.isSome(managedFoldersOpt)
+        ? yield* managedFoldersOpt.value.scratchRoot.pipe(
+            Effect.map(Option.getOrUndefined),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    const mobileViewOptions = { environmentLabel: envLabel, scratchWorkspaceRoot };
+    let mobileView = yield* loadMobileViewProjection(sql, isMobile, mobileViewOptions);
     let mobileBotsProjectEmitted = false;
     const clientEventLogId = shellEventLogIdForClient(applicationEvents.eventLogId, isMobile);
     let subagentThreadIds = new Set<string>();
@@ -1893,7 +1905,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
       function* (snapshotSequence: number) {
-        mobileView = yield* loadMobileViewProjection(sql, isMobile, envLabel);
+        mobileView = yield* loadMobileViewProjection(sql, isMobile, mobileViewOptions);
         const filteredProjects = filterProjectsForClient(yield* projects.listShells(), mobileView);
         if (filteredProjects.some((project) => isMobileBotsProjectId(project.id))) {
           mobileBotsProjectEmitted = true;
@@ -1912,11 +1924,12 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       },
     );
     const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
-      mobileView = yield* loadMobileViewProjection(sql, isMobile, envLabel);
+      mobileView = yield* loadMobileViewProjection(sql, isMobile, mobileViewOptions);
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
         listShellIndex: threadManagement.listActiveShellIndex(),
         listExcludedThreadIds: listExcludedActiveThreadIdsForClient(sql, isMobile),
+        listKeepActiveThreadIds: listAlwaysActiveThreadIdsForClient(sql, isMobile),
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",
@@ -3797,7 +3810,14 @@ export const layerWsRpc = (
                 Effect.orElseSucceed(() => undefined),
               )
             : undefined;
-          return yield* loadMobileViewProjection(sql, true, envLabel);
+          const scratchWorkspaceRoot = yield* managedFolders.scratchRoot.pipe(
+            Effect.map(Option.getOrUndefined),
+            Effect.orElseSucceed(() => undefined),
+          );
+          return yield* loadMobileViewProjection(sql, true, {
+            environmentLabel: envLabel,
+            scratchWorkspaceRoot,
+          });
         });
 
         const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(

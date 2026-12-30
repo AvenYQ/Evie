@@ -25,6 +25,7 @@ import {
   filterShellSnapshotForClient,
   filterShellStreamItemForClient,
   isOfficialMobileAppClient,
+  listAlwaysActiveThreadIdsForClient,
   listExcludedActiveThreadIdsForClient,
   listExcludedSettledCountsForClient,
   loadMobileViewProjection,
@@ -147,6 +148,7 @@ describe("MobileClientView", () => {
         const events = yield* OrchestrationEventStore.OrchestrationEventStore;
 
         const codeProjectId = ProjectId.make("project:evie-dev");
+        const emptyProjectId = ProjectId.make("project:3d-printing");
         const scratchProjectId = ProjectId.make("project:scratch");
         const botProjectId = ProjectId.make("project:bot-penguin");
         const mirrorProjectId = ProjectId.make("project:bot-rooms-mirror");
@@ -176,17 +178,19 @@ describe("MobileClientView", () => {
           });
 
         yield* seedProject(codeProjectId, "Evie 开发", "/tmp/evie", 1);
-        yield* seedProject(scratchProjectId, "No project", "/tmp/.evie/scratch", 2);
+        yield* seedProject(emptyProjectId, "3D 打印", "/tmp/3d-printing", 2);
+        yield* seedProject(scratchProjectId, "No project", "/tmp/.evie/scratch", 3);
         yield* seedProject(
           botProjectId,
           "材料把关 · 小企鹅",
           "/tmp/.evie/bot-workspaces/小企鹅",
-          3,
+          4,
         );
-        yield* seedProject(mirrorProjectId, "Bot 群聊", "/tmp/.evie/bot-workspaces/_bot-rooms", 4);
+        yield* seedProject(mirrorProjectId, "Bot 群聊", "/tmp/.evie/bot-workspaces/_bot-rooms", 5);
 
         const codeThreadId = ThreadId.make("thread:code-1");
         const botChatThreadId = ThreadId.make("bot-chat:bot:penguin");
+        const settledBotChatThreadId = ThreadId.make("bot-chat:bot:coder");
         const scratchBotChatThreadId = ThreadId.make("bot-chat:bot:hr");
         const hiddenRoomTurnId = ThreadId.make("bot-room-turn:turn-1");
         const hiddenSettledWorkerId = ThreadId.make("thread:worker-settled-1");
@@ -221,6 +225,26 @@ describe("MobileClientView", () => {
           title: "毒舌审稿",
         });
         yield* createThread({
+          id: settledBotChatThreadId,
+          projectId: botProjectId,
+          title: "苦力码农",
+        });
+        yield* threads.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:bot-coder"),
+          threadId: settledBotChatThreadId,
+        });
+        // Create 26 newer settled normal threads so an unprotected settled Bot would be trimmed by omitOlderSettled.
+        for (let i = 0; i < 26; i += 1) {
+          const id = ThreadId.make(`thread:settled-normal-${i}`);
+          yield* createThread({ id, projectId: codeProjectId, title: `历史会话 ${i}` });
+          yield* threads.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(`cmd:settle:normal-${i}`),
+            threadId: id,
+          });
+        }
+        yield* createThread({
           id: scratchBotChatThreadId,
           projectId: scratchProjectId,
           title: "HR",
@@ -251,11 +275,15 @@ describe("MobileClientView", () => {
 
         const loadFor = (isMobile: boolean) =>
           Effect.gen(function* () {
-            const view = yield* loadMobileViewProjection(sql, isMobile, "Mac mini");
+            const view = yield* loadMobileViewProjection(sql, isMobile, {
+              environmentLabel: "Mac mini",
+              scratchWorkspaceRoot: "/tmp/.evie/scratch",
+            });
             const loaded = yield* loadSubscriberShellSnapshot({
               sql,
               listShellIndex: threads.listActiveShellIndex(),
               listExcludedThreadIds: listExcludedActiveThreadIdsForClient(sql, isMobile),
+              listKeepActiveThreadIds: listAlwaysActiveThreadIdsForClient(sql, isMobile),
               readThreads: (threadIds) =>
                 threads.readShellSnapshot({
                   location: "active",
@@ -278,27 +306,44 @@ describe("MobileClientView", () => {
         const mobileThreadIds = mobileSnapshot.threads.map((t) => t.id);
         const mobileProjectIds = mobileSnapshot.projects.map((p) => p.id);
         expect(mobileProjectIds).toContain(codeProjectId);
+        expect(mobileProjectIds).toContain(emptyProjectId);
         expect(mobileProjectIds).toContain(scratchProjectId);
         expect(mobileProjectIds).toContain(MOBILE_BOTS_PROJECT_ID);
         expect(mobileProjectIds).toContain(mirrorProjectId);
         // Private bot workspace project (stale title) is hidden on mobile once its Bot chat is consolidated.
         expect(mobileProjectIds).not.toContain(botProjectId);
 
+        // User-created empty projects stay visible on mobile (pinnedAt set), while "No project" stays unpinned so empty scratch hides.
+        expect(
+          mobileSnapshot.projects.find((p) => p.id === emptyProjectId)?.pinnedAt,
+        ).not.toBeNull();
+        expect(mobileSnapshot.projects.find((p) => p.id === scratchProjectId)?.pinnedAt).toBeNull();
+
         const mobileBotsProject = mobileSnapshot.projects.find(
           (p) => p.id === MOBILE_BOTS_PROJECT_ID,
         );
         expect(mobileBotsProject?.title).toBe("Bots · Mac mini");
         expect(mobileBotsProject?.projectIcon).toEqual({ kind: "emoji", emoji: "🤖" });
+        expect(mobileBotsProject?.pinnedAt).not.toBeNull();
         const mobileMirrorProject = mobileSnapshot.projects.find((p) => p.id === mirrorProjectId);
         expect(mobileMirrorProject?.title).toBe("Bot 群聊 · Mac mini");
         expect(mobileMirrorProject?.projectIcon).toEqual({ kind: "emoji", emoji: "💬" });
 
         expect(mobileThreadIds).toContain(codeThreadId);
         expect(mobileThreadIds).toContain(botChatThreadId);
+        expect(mobileThreadIds).toContain(settledBotChatThreadId);
         expect(mobileThreadIds).toContain(scratchBotChatThreadId);
         expect(mobileThreadIds).toContain(mirrorThreadId);
         expect(mobileThreadIds).not.toContain(hiddenRoomTurnId);
         expect(mobileThreadIds).not.toContain(hiddenSettledWorkerId);
+
+        // Auto-settled Bot 1:1 chats stay active in MOBILE_BOTS_PROJECT_ID instead of vanishing into "Settled" / olderSettled.
+        const mobileSettledBot = mobileSnapshot.threads.find(
+          (t) => t.id === settledBotChatThreadId,
+        );
+        expect(mobileSettledBot?.projectId).toBe(MOBILE_BOTS_PROJECT_ID);
+        expect(mobileSettledBot?.settledOverride).toBeNull();
+        expect(mobileSettledBot?.settledAt).toBeNull();
 
         // Both private-workspace Bot and scratch-workspace Bot consolidate into MOBILE_BOTS_PROJECT_ID,
         // leaving "No project" with 0 active threads so the mobile home list hides the empty folder.
@@ -318,9 +363,12 @@ describe("MobileClientView", () => {
         const desktopThreadIds = desktopSnapshot.threads.map((t) => t.id);
         const desktopProjectIds = desktopSnapshot.projects.map((p) => p.id);
         expect(desktopProjectIds).toContain(codeProjectId);
+        expect(desktopProjectIds).toContain(emptyProjectId);
         expect(desktopProjectIds).toContain(botProjectId);
         expect(desktopProjectIds).not.toContain(MOBILE_BOTS_PROJECT_ID);
         expect(desktopProjectIds).not.toContain(mirrorProjectId);
+        // Desktop project pin state stays untouched.
+        expect(desktopSnapshot.projects.find((p) => p.id === emptyProjectId)?.pinnedAt).toBeNull();
         expect(desktopThreadIds).toContain(codeThreadId);
         expect(desktopThreadIds).toContain(botChatThreadId);
         expect(desktopThreadIds).toContain(scratchBotChatThreadId);
@@ -332,7 +380,20 @@ describe("MobileClientView", () => {
           desktopSnapshot.threads.find((t) => t.id === scratchBotChatThreadId)?.projectId,
         ).toBe(scratchProjectId);
 
-        // Thread projection and stream item remapping keep single-thread views aligned with shell projectId.
+        // Thread projection and stream item remapping keep single-thread views aligned with shell projectId & active state.
+        const rawSettledBotSnapshot = yield* threads.getThreadSnapshot(settledBotChatThreadId);
+        const remappedSettledBotProjection = remapThreadProjectionForClient(
+          rawSettledBotSnapshot.projection,
+          mobileView,
+        );
+        expect(remappedSettledBotProjection.thread.projectId).toBe(MOBILE_BOTS_PROJECT_ID);
+        expect(remappedSettledBotProjection.thread.settledOverride).toBeNull();
+        expect(remappedSettledBotProjection.thread.settledAt).toBeNull();
+        expect(
+          remapThreadProjectionForClient(rawSettledBotSnapshot.projection, desktopView).thread
+            .settledOverride,
+        ).toBe("settled");
+
         const rawBotSnapshot = yield* threads.getThreadSnapshot(botChatThreadId);
         expect(
           remapThreadProjectionForClient(rawBotSnapshot.projection, mobileView).thread.projectId,
@@ -359,6 +420,22 @@ describe("MobileClientView", () => {
         const botChatShell = (yield* threads.getThreadShell(botChatThreadId))!;
         const mirrorShell = (yield* threads.getThreadShell(mirrorThreadId))!;
         const botProjectShell = (yield* projects.listShells()).find((p) => p.id === botProjectId)!;
+        const emptyProjectShell = (yield* projects.listShells()).find(
+          (p) => p.id === emptyProjectId,
+        )!;
+        const liveEmptyProjectItem = filterShellStreamItemForClient(
+          {
+            kind: "project.updated",
+            sequence: 98,
+            project: emptyProjectShell,
+          },
+          mobileView,
+        );
+        expect(
+          liveEmptyProjectItem?.kind === "project.updated"
+            ? liveEmptyProjectItem.project.pinnedAt
+            : null,
+        ).not.toBeNull();
         expect(
           filterShellStreamItemForClient(
             {
@@ -417,13 +494,14 @@ describe("MobileClientView", () => {
           ),
         ).toBeNull();
 
-        // Older settled listing excludes settled sidebarHidden background threads on mobile.
+        // Older settled listing excludes settled sidebarHidden background threads AND always-active Bots on mobile.
         const settledExcluded = yield* listExcludedSettledCountsForClient(sql, true);
         expect(settledExcluded.threadIds.has(hiddenSettledWorkerId)).toBe(true);
+        expect(settledExcluded.threadIds.has(settledBotChatThreadId)).toBe(true);
         const filteredListing = filterOlderSettledListingForClient(
           {
-            threadIds: [hiddenSettledWorkerId],
-            counts: [{ projectId: botProjectId, count: 1 }],
+            threadIds: [hiddenSettledWorkerId, settledBotChatThreadId],
+            counts: [{ projectId: botProjectId, count: 2 }],
           },
           settledExcluded.threadIds,
           settledExcluded.countsByProject,
