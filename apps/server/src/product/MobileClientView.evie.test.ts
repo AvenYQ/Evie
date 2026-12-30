@@ -8,8 +8,10 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import type * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import { loadSubscriberShellSnapshot } from "../orchestration-v2/ShellStream.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -17,6 +19,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
+  MOBILE_BOTS_PROJECT_ID,
   botRoomMirrorThreadId,
   filterOlderSettledListingForClient,
   filterShellSnapshotForClient,
@@ -24,7 +27,10 @@ import {
   isOfficialMobileAppClient,
   listExcludedActiveThreadIdsForClient,
   listExcludedSettledCountsForClient,
+  loadMobileViewProjection,
   markMobileMirrorProjectId,
+  remapThreadProjectionForClient,
+  remapThreadStreamItemForClient,
   shellEventLogIdForClient,
   unwrapClientShellEventLogId,
 } from "./MobileClientView.ts";
@@ -58,6 +64,13 @@ const makeTestLayer = () => {
 };
 
 describe("MobileClientView", () => {
+  it("exposes EventSinkV2 on RuntimeLayer.layerProduction so productFeatureLayer mirrors work in live servers", () => {
+    // Compile-time regression guard: if layerProduction ever drops EventSinkV2, this fails typecheck.
+    type ProductionServices = Layer.Success<typeof RuntimeLayer.layerProduction>;
+    const hasEventSink: EventSink.EventSinkV2 extends ProductionServices ? true : never = true;
+    expect(hasEventSink).toBe(true);
+  });
+
   it("distinguishes official mobile/tablet apps from Evie Desktop and mobile browsers", () => {
     // Official T3 Code Nitro / RN mobile apps (even with telemetry disabled / no surface param).
     expect(
@@ -134,6 +147,7 @@ describe("MobileClientView", () => {
         const events = yield* OrchestrationEventStore.OrchestrationEventStore;
 
         const codeProjectId = ProjectId.make("project:evie-dev");
+        const scratchProjectId = ProjectId.make("project:scratch");
         const botProjectId = ProjectId.make("project:bot-penguin");
         const mirrorProjectId = ProjectId.make("project:bot-rooms-mirror");
         markMobileMirrorProjectId(mirrorProjectId);
@@ -162,16 +176,18 @@ describe("MobileClientView", () => {
           });
 
         yield* seedProject(codeProjectId, "Evie 开发", "/tmp/evie", 1);
+        yield* seedProject(scratchProjectId, "No project", "/tmp/.evie/scratch", 2);
         yield* seedProject(
           botProjectId,
           "材料把关 · 小企鹅",
           "/tmp/.evie/bot-workspaces/小企鹅",
-          2,
+          3,
         );
-        yield* seedProject(mirrorProjectId, "Bot 群聊", "/tmp/.evie/bot-workspaces/_bot-rooms", 3);
+        yield* seedProject(mirrorProjectId, "Bot 群聊", "/tmp/.evie/bot-workspaces/_bot-rooms", 4);
 
         const codeThreadId = ThreadId.make("thread:code-1");
-        const botChatThreadId = ThreadId.make("thread:bot-penguin-1on1");
+        const botChatThreadId = ThreadId.make("bot-chat:bot:penguin");
+        const scratchBotChatThreadId = ThreadId.make("bot-chat:bot:hr");
         const hiddenRoomTurnId = ThreadId.make("bot-room-turn:turn-1");
         const hiddenSettledWorkerId = ThreadId.make("thread:worker-settled-1");
         const mirrorThreadId = botRoomMirrorThreadId("room-design-1");
@@ -202,7 +218,12 @@ describe("MobileClientView", () => {
         yield* createThread({
           id: botChatThreadId,
           projectId: botProjectId,
-          title: "材料把关 · 小企鹅",
+          title: "毒舌审稿",
+        });
+        yield* createThread({
+          id: scratchBotChatThreadId,
+          projectId: scratchProjectId,
+          title: "HR",
         });
         yield* createThread({
           id: hiddenRoomTurnId,
@@ -230,6 +251,7 @@ describe("MobileClientView", () => {
 
         const loadFor = (isMobile: boolean) =>
           Effect.gen(function* () {
+            const view = yield* loadMobileViewProjection(sql, isMobile, "Mac mini");
             const loaded = yield* loadSubscriberShellSnapshot({
               sql,
               listShellIndex: threads.listActiveShellIndex(),
@@ -243,41 +265,124 @@ describe("MobileClientView", () => {
               latestSequence: events.latestApplicationSequence,
               options: { omitIdleSubagents: true, omitOlderSettled: true },
             });
-            return filterShellSnapshotForClient(
-              { ...loaded.snapshot, eventLogId: events.eventLogId },
-              isMobile,
-            );
+            return {
+              view,
+              snapshot: filterShellSnapshotForClient(
+                { ...loaded.snapshot, eventLogId: events.eventLogId },
+                view,
+              ),
+            };
           });
 
-        const mobileSnapshot = yield* loadFor(true);
+        const { view: mobileView, snapshot: mobileSnapshot } = yield* loadFor(true);
         const mobileThreadIds = mobileSnapshot.threads.map((t) => t.id);
         const mobileProjectIds = mobileSnapshot.projects.map((p) => p.id);
         expect(mobileProjectIds).toContain(codeProjectId);
-        expect(mobileProjectIds).toContain(botProjectId);
+        expect(mobileProjectIds).toContain(scratchProjectId);
+        expect(mobileProjectIds).toContain(MOBILE_BOTS_PROJECT_ID);
         expect(mobileProjectIds).toContain(mirrorProjectId);
+        // Private bot workspace project (stale title) is hidden on mobile once its Bot chat is consolidated.
+        expect(mobileProjectIds).not.toContain(botProjectId);
+
+        const mobileBotsProject = mobileSnapshot.projects.find(
+          (p) => p.id === MOBILE_BOTS_PROJECT_ID,
+        );
+        expect(mobileBotsProject?.title).toBe("Bots · Mac mini");
+        expect(mobileBotsProject?.projectIcon).toEqual({ kind: "emoji", emoji: "🤖" });
+        const mobileMirrorProject = mobileSnapshot.projects.find((p) => p.id === mirrorProjectId);
+        expect(mobileMirrorProject?.title).toBe("Bot 群聊 · Mac mini");
+        expect(mobileMirrorProject?.projectIcon).toEqual({ kind: "emoji", emoji: "💬" });
+
         expect(mobileThreadIds).toContain(codeThreadId);
         expect(mobileThreadIds).toContain(botChatThreadId);
+        expect(mobileThreadIds).toContain(scratchBotChatThreadId);
         expect(mobileThreadIds).toContain(mirrorThreadId);
         expect(mobileThreadIds).not.toContain(hiddenRoomTurnId);
         expect(mobileThreadIds).not.toContain(hiddenSettledWorkerId);
+
+        // Both private-workspace Bot and scratch-workspace Bot consolidate into MOBILE_BOTS_PROJECT_ID,
+        // leaving "No project" with 0 active threads so the mobile home list hides the empty folder.
+        expect(mobileSnapshot.threads.find((t) => t.id === botChatThreadId)?.projectId).toBe(
+          MOBILE_BOTS_PROJECT_ID,
+        );
+        expect(mobileSnapshot.threads.find((t) => t.id === scratchBotChatThreadId)?.projectId).toBe(
+          MOBILE_BOTS_PROJECT_ID,
+        );
+        expect(mobileSnapshot.threads.filter((t) => t.projectId === scratchProjectId)).toEqual([]);
         // Mirror thread exposed to mobile should not carry sidebarHidden: true.
         expect(
           mobileSnapshot.threads.find((t) => t.id === mirrorThreadId)?.sidebarHidden,
         ).toBeUndefined();
 
-        const desktopSnapshot = yield* loadFor(false);
+        const { view: desktopView, snapshot: desktopSnapshot } = yield* loadFor(false);
         const desktopThreadIds = desktopSnapshot.threads.map((t) => t.id);
         const desktopProjectIds = desktopSnapshot.projects.map((p) => p.id);
         expect(desktopProjectIds).toContain(codeProjectId);
         expect(desktopProjectIds).toContain(botProjectId);
+        expect(desktopProjectIds).not.toContain(MOBILE_BOTS_PROJECT_ID);
         expect(desktopProjectIds).not.toContain(mirrorProjectId);
         expect(desktopThreadIds).toContain(codeThreadId);
         expect(desktopThreadIds).toContain(botChatThreadId);
+        expect(desktopThreadIds).toContain(scratchBotChatThreadId);
         expect(desktopThreadIds).not.toContain(mirrorThreadId);
+        expect(desktopSnapshot.threads.find((t) => t.id === botChatThreadId)?.projectId).toBe(
+          botProjectId,
+        );
+        expect(
+          desktopSnapshot.threads.find((t) => t.id === scratchBotChatThreadId)?.projectId,
+        ).toBe(scratchProjectId);
 
-        // Live shell stream item filtering mirrors snapshot visibility.
+        // Thread projection and stream item remapping keep single-thread views aligned with shell projectId.
+        const rawBotSnapshot = yield* threads.getThreadSnapshot(botChatThreadId);
+        expect(
+          remapThreadProjectionForClient(rawBotSnapshot.projection, mobileView).thread.projectId,
+        ).toBe(MOBILE_BOTS_PROJECT_ID);
+        expect(
+          remapThreadProjectionForClient(rawBotSnapshot.projection, desktopView).thread.projectId,
+        ).toBe(botProjectId);
+        const remappedStreamSnapshot = remapThreadStreamItemForClient(
+          {
+            kind: "snapshot",
+            snapshotSequence: rawBotSnapshot.snapshotSequence,
+            projection: rawBotSnapshot.projection,
+          },
+          mobileView,
+        );
+        expect(
+          remappedStreamSnapshot.kind === "snapshot"
+            ? remappedStreamSnapshot.projection.thread.projectId
+            : null,
+        ).toBe(MOBILE_BOTS_PROJECT_ID);
+
+        // Live shell stream item filtering mirrors snapshot visibility and consolidation.
         const hiddenShell = (yield* threads.getThreadShell(hiddenRoomTurnId))!;
+        const botChatShell = (yield* threads.getThreadShell(botChatThreadId))!;
         const mirrorShell = (yield* threads.getThreadShell(mirrorThreadId))!;
+        const botProjectShell = (yield* projects.listShells()).find((p) => p.id === botProjectId)!;
+        expect(
+          filterShellStreamItemForClient(
+            {
+              kind: "project.updated",
+              sequence: 99,
+              project: botProjectShell,
+            },
+            mobileView,
+          ),
+        ).toBeNull();
+        const remappedBotThreadItem = filterShellStreamItemForClient(
+          {
+            kind: "thread.updated",
+            sequence: 100,
+            location: "active",
+            thread: botChatShell,
+          },
+          mobileView,
+        );
+        expect(
+          remappedBotThreadItem?.kind === "thread.updated"
+            ? remappedBotThreadItem.thread.projectId
+            : null,
+        ).toBe(MOBILE_BOTS_PROJECT_ID);
         expect(
           filterShellStreamItemForClient(
             {
@@ -286,7 +391,7 @@ describe("MobileClientView", () => {
               location: "active",
               thread: hiddenShell,
             },
-            true,
+            mobileView,
           ),
         ).toBeNull();
         expect(
@@ -297,7 +402,7 @@ describe("MobileClientView", () => {
               location: "active",
               thread: mirrorShell,
             },
-            true,
+            mobileView,
           ),
         ).not.toBeNull();
         expect(
@@ -308,7 +413,7 @@ describe("MobileClientView", () => {
               location: "active",
               thread: mirrorShell,
             },
-            false,
+            desktopView,
           ),
         ).toBeNull();
 

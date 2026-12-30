@@ -49,8 +49,10 @@ import * as OrchestrationEventStore from "../../../../../apps/server/src/persist
 import * as SqlitePersistence from "../../../../../apps/server/src/persistence/Sqlite.ts";
 import { ProjectService } from "../../../../../apps/server/src/project/ProjectService.ts";
 import {
+  MOBILE_BOTS_PROJECT_ID,
   filterShellSnapshotForClient,
   listExcludedActiveThreadIdsForClient,
+  loadMobileViewProjection,
 } from "../../../../../apps/server/src/product/MobileClientView.ts";
 import { DocumentText } from "../../../../../apps/server/src/provider/DocumentText.ts";
 import { ProviderRegistry } from "../../../../../apps/server/src/provider/ProviderRegistry.ts";
@@ -508,6 +510,7 @@ describe("BotRoomMobileMirror end-to-end", () => {
             // Mobile sees Bot 1:1 + Bot 群聊 mirror, and ZERO hidden room-turn background threads.
             const loadFor = (isMobile: boolean) =>
               Effect.gen(function* () {
+                const view = yield* loadMobileViewProjection(sql, isMobile);
                 const loaded = yield* loadSubscriberShellSnapshot({
                   sql,
                   listShellIndex: threads.listActiveShellIndex(),
@@ -523,7 +526,7 @@ describe("BotRoomMobileMirror end-to-end", () => {
                 });
                 return filterShellSnapshotForClient(
                   { ...loaded.snapshot, eventLogId: events.eventLogId },
-                  isMobile,
+                  view,
                 );
               });
 
@@ -532,6 +535,11 @@ describe("BotRoomMobileMirror end-to-end", () => {
             expect(mobileIds).toContain(penguin.threadId);
             expect(mobileIds).toContain(mirrorThreadId);
             expect(mobileIds.some((id) => id.startsWith("bot-room-turn:"))).toBe(false);
+            expect(mobileSnap.threads.find((t) => t.id === penguin.threadId)?.projectId).toBe(
+              MOBILE_BOTS_PROJECT_ID,
+            );
+            expect(mobileSnap.projects.some((p) => p.id === MOBILE_BOTS_PROJECT_ID)).toBe(true);
+            expect(mobileSnap.projects.some((p) => p.id === botProjectId)).toBe(false);
             expect(mobileSnap.projects.some((p) => p.title === "Bot 群聊")).toBe(true);
 
             const desktopSnap = yield* loadFor(false);

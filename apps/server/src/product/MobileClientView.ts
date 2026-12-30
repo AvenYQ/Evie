@@ -1,11 +1,13 @@
 import type { AuthClientMetadata } from "@t3tools/contracts/auth";
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2Command,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { EVIE_PRODUCT_NAME } from "@t3tools/shared/evieIdentity";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -21,10 +23,14 @@ import type {
 
 export const BOT_ROOM_MIRROR_THREAD_PREFIX = "bot-room-mirror:";
 export const BOT_ROOM_MIRROR_WORKSPACE_DIR_NAME = "_bot-rooms";
-export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v1";
+export const BOT_CHAT_THREAD_PREFIX = "bot-chat:";
+export const MOBILE_BOTS_PROJECT_ID = ProjectId.make("evie-mobile:bots");
+export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v2";
 
 const MOBILE_SHELL_EVENT_LOG_SUFFIX = `:${MOBILE_SHELL_VIEW_VERSION}`;
 const MOBILE_SHELL_VIEW_MISMATCH_ID = "__evie_mobile_shell_view_mismatch__";
+const MOBILE_BOTS_WORKSPACE_ROOT = "/.evie/mobile-bots";
+const MOBILE_BOTS_FALLBACK_ISO = "2026-01-01T00:00:00.000Z";
 
 const registeredMirrorProjectIds = new Set<string>();
 
@@ -53,6 +59,20 @@ export function isMobileMirrorProjectPath(workspaceRoot: string): boolean {
     normalized.endsWith(`/bot-workspaces/${BOT_ROOM_MIRROR_WORKSPACE_DIR_NAME}`) ||
     normalized === `bot-workspaces/${BOT_ROOM_MIRROR_WORKSPACE_DIR_NAME}`
   );
+}
+
+export function isPrivateBotWorkspacePath(workspaceRoot: string): boolean {
+  const normalized = normalizeWorkspaceRoot(workspaceRoot);
+  if (isMobileMirrorProjectPath(normalized)) return false;
+  return /(?:^|\/)bot-workspaces\/[^/]+$/.test(normalized);
+}
+
+export function isMobileBotsProjectId(projectId: string): boolean {
+  return projectId === MOBILE_BOTS_PROJECT_ID;
+}
+
+export function isMobileMirrorProjectId(projectId: string): boolean {
+  return registeredMirrorProjectIds.has(projectId);
 }
 
 export function markMobileMirrorProjectId(projectId: ProjectId): void {
@@ -127,6 +147,103 @@ export function isOfficialMobileAppClient(input: MobileClientIdentityInput): boo
   return false;
 }
 
+export interface MobileViewProjection {
+  readonly isMobile: boolean;
+  readonly environmentLabel?: string | undefined;
+  readonly botChatThreadIds: ReadonlySet<string>;
+  readonly privateBotProjectIds: ReadonlySet<string>;
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
+export const DESKTOP_VIEW_PROJECTION: MobileViewProjection = {
+  isMobile: false,
+  botChatThreadIds: EMPTY_SET,
+  privateBotProjectIds: EMPTY_SET,
+};
+
+export function isBotChatThreadId(
+  threadId: string,
+  botChatThreadIds: ReadonlySet<string> = EMPTY_SET,
+): boolean {
+  return threadId.startsWith(BOT_CHAT_THREAD_PREFIX) || botChatThreadIds.has(threadId);
+}
+
+/**
+ * Loads Bot 1:1 thread IDs and private Bot workspace IDs for mobile consolidation so
+ * every Bot (including general-sandbox Bots in "No project") groups cleanly under `Bots`.
+ */
+export const loadMobileViewProjection = Effect.fn("MobileClientView.loadMobileViewProjection")(
+  function* (
+    sql: SqlClient.SqlClient,
+    isMobile: boolean,
+    environmentLabel?: string,
+  ): Effect.fn.Return<MobileViewProjection> {
+    if (!isMobile) return DESKTOP_VIEW_PROJECTION;
+    const botRows = yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM bots
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
+    );
+    const privateRows = yield* sql<{ readonly project_id: string }>`
+      SELECT project_id FROM bot_private_workspaces
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly project_id: string }>),
+    );
+    return {
+      isMobile: true,
+      ...(environmentLabel ? { environmentLabel } : {}),
+      botChatThreadIds: new Set(botRows.map((row) => row.thread_id)),
+      privateBotProjectIds: new Set(privateRows.map((row) => row.project_id)),
+    };
+  },
+);
+
+export function makeMobileBotsProjectShell(options: {
+  readonly environmentLabel?: string | undefined;
+  readonly createdAt?: string | undefined;
+  readonly updatedAt?: string | undefined;
+}): OrchestrationProjectShell {
+  const label = options.environmentLabel?.trim();
+  const title = label && label.length > 0 ? `Bots · ${label}` : "Bots";
+  const createdAt = options.createdAt ?? MOBILE_BOTS_FALLBACK_ISO;
+  const updatedAt = options.updatedAt ?? createdAt;
+  return {
+    id: MOBILE_BOTS_PROJECT_ID,
+    title,
+    hasCustomTitle: true,
+    workspaceRoot: MOBILE_BOTS_WORKSPACE_ROOT,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    defaultThreadEnvMode: null,
+    autoPull: false,
+    faviconPath: null,
+    projectIcon: { kind: "emoji", emoji: "🤖" },
+    scripts: [],
+    trackedFolders: [],
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt,
+    updatedAt,
+  } as OrchestrationProjectShell;
+}
+
+function decorateMobileMirrorProject(
+  project: OrchestrationProjectShell,
+  environmentLabel?: string,
+): OrchestrationProjectShell {
+  const label = environmentLabel?.trim();
+  const title = label && label.length > 0 ? `Bot 群聊 · ${label}` : "Bot 群聊";
+  return {
+    ...project,
+    title,
+    hasCustomTitle: true,
+    projectIcon: { kind: "emoji", emoji: "💬" },
+  };
+}
+
 export function shouldIncludeThreadForClient(
   thread: { readonly id: string; readonly sidebarHidden?: boolean | undefined },
   isMobile: boolean,
@@ -198,69 +315,214 @@ export const listExcludedActiveThreadIdsForClient = Effect.fn(
   return new Set(rows.map((row) => row.thread_id as ThreadId));
 });
 
-function sanitizeThreadForMobile(
+function transformThreadShellForClient(
   thread: OrchestrationV2ThreadShell,
-  isMobile: boolean,
+  view: MobileViewProjection,
 ): OrchestrationV2ThreadShell {
-  if (!isMobile || thread.sidebarHidden !== true) return thread;
+  if (!view.isMobile) return thread;
+  const isBotChat = isBotChatThreadId(thread.id, view.botChatThreadIds);
+  const needsStripHidden = thread.sidebarHidden === true;
+  if (!isBotChat && !needsStripHidden) return thread;
   const { sidebarHidden: _, ...rest } = thread;
-  return rest;
+  return isBotChat ? { ...rest, projectId: MOBILE_BOTS_PROJECT_ID } : rest;
+}
+
+function isHiddenMobilePrivateBotProject(
+  project: { readonly id: string; readonly workspaceRoot: string },
+  view: MobileViewProjection,
+): boolean {
+  if (!view.isMobile || isMobileMirrorProject(project)) return false;
+  return (
+    view.privateBotProjectIds.has(project.id) || isPrivateBotWorkspacePath(project.workspaceRoot)
+  );
 }
 
 export function filterProjectsForClient(
   projects: ReadonlyArray<OrchestrationProjectShell>,
-  isMobile: boolean,
+  viewOrMobile: boolean | MobileViewProjection,
+  options?: {
+    readonly referencedProjectIds?: ReadonlySet<string>;
+    readonly includeMobileBotsProject?: boolean;
+  },
 ): ReadonlyArray<OrchestrationProjectShell> {
-  return projects.filter((project) => shouldIncludeProjectForClient(project, isMobile));
+  const view =
+    typeof viewOrMobile === "boolean"
+      ? viewOrMobile
+        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
+        : DESKTOP_VIEW_PROJECTION
+      : viewOrMobile;
+
+  const filtered: OrchestrationProjectShell[] = [];
+  for (const project of projects) {
+    if (!shouldIncludeProjectForClient(project, view.isMobile)) continue;
+    if (
+      view.isMobile &&
+      isHiddenMobilePrivateBotProject(project, view) &&
+      !options?.referencedProjectIds?.has(project.id)
+    ) {
+      continue;
+    }
+    filtered.push(
+      view.isMobile && isMobileMirrorProject(project)
+        ? decorateMobileMirrorProject(project, view.environmentLabel)
+        : project,
+    );
+  }
+
+  const shouldInjectBots =
+    view.isMobile &&
+    !filtered.some((p) => p.id === MOBILE_BOTS_PROJECT_ID) &&
+    (options?.includeMobileBotsProject === true || view.botChatThreadIds.size > 0);
+  if (shouldInjectBots) {
+    filtered.push(
+      makeMobileBotsProjectShell({
+        environmentLabel: view.environmentLabel,
+      }),
+    );
+  }
+  return filtered;
 }
 
 export function filterThreadsForClient(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  isMobile: boolean,
+  viewOrMobile: boolean | MobileViewProjection,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
+  const view =
+    typeof viewOrMobile === "boolean"
+      ? viewOrMobile
+        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
+        : DESKTOP_VIEW_PROJECTION
+      : viewOrMobile;
   return threads
-    .filter((thread) => shouldIncludeThreadForClient(thread, isMobile))
-    .map((thread) => sanitizeThreadForMobile(thread, isMobile));
+    .filter((thread) => shouldIncludeThreadForClient(thread, view.isMobile))
+    .map((thread) => transformThreadShellForClient(thread, view));
 }
 
 export function filterShellSnapshotForClient(
   snapshot: OrchestrationV2ShellSnapshot,
-  isMobile: boolean,
+  viewOrMobile: boolean | MobileViewProjection,
 ): OrchestrationV2ShellSnapshot {
+  const view =
+    typeof viewOrMobile === "boolean"
+      ? viewOrMobile
+        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
+        : DESKTOP_VIEW_PROJECTION
+      : viewOrMobile;
+  const threads = filterThreadsForClient(snapshot.threads, view);
+  const archivedThreads = filterThreadsForClient(snapshot.archivedThreads, view);
+  const referencedProjectIds = new Set<string>();
+  let hasBotChat = view.botChatThreadIds.size > 0;
+  for (const thread of threads) {
+    referencedProjectIds.add(thread.projectId);
+    if (thread.projectId === MOBILE_BOTS_PROJECT_ID) hasBotChat = true;
+  }
+  for (const thread of archivedThreads) {
+    referencedProjectIds.add(thread.projectId);
+    if (thread.projectId === MOBILE_BOTS_PROJECT_ID) hasBotChat = true;
+  }
   return {
     ...snapshot,
     ...(snapshot.eventLogId === undefined
       ? {}
-      : { eventLogId: shellEventLogIdForClient(snapshot.eventLogId, isMobile) }),
-    projects: filterProjectsForClient(snapshot.projects, isMobile),
-    threads: filterThreadsForClient(snapshot.threads, isMobile),
-    archivedThreads: filterThreadsForClient(snapshot.archivedThreads, isMobile),
+      : { eventLogId: shellEventLogIdForClient(snapshot.eventLogId, view.isMobile) }),
+    projects: filterProjectsForClient(snapshot.projects, view, {
+      referencedProjectIds,
+      includeMobileBotsProject: hasBotChat,
+    }),
+    threads,
+    archivedThreads,
   };
 }
 
 export function filterShellStreamItemForClient<T extends OrchestrationV2ShellStreamItem>(
   item: T,
-  isMobile: boolean,
+  viewOrMobile: boolean | MobileViewProjection,
 ): T | null {
+  const view =
+    typeof viewOrMobile === "boolean"
+      ? viewOrMobile
+        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
+        : DESKTOP_VIEW_PROJECTION
+      : viewOrMobile;
   switch (item.kind) {
     case "snapshot":
       return {
         ...item,
-        snapshot: filterShellSnapshotForClient(item.snapshot, isMobile),
+        snapshot: filterShellSnapshotForClient(item.snapshot, view),
       };
     case "project.updated":
-      return shouldIncludeProjectForClient(item.project, isMobile) ? item : null;
+      if (!shouldIncludeProjectForClient(item.project, view.isMobile)) return null;
+      if (view.isMobile && isHiddenMobilePrivateBotProject(item.project, view)) return null;
+      return view.isMobile && isMobileMirrorProject(item.project)
+        ? ({
+            ...item,
+            project: decorateMobileMirrorProject(item.project, view.environmentLabel),
+          } as T)
+        : item;
     case "project.removed":
-      return !isMobile && registeredMirrorProjectIds.has(item.projectId) ? null : item;
+      return !view.isMobile && registeredMirrorProjectIds.has(item.projectId) ? null : item;
     case "thread.updated":
-      return shouldIncludeThreadForClient(item.thread, isMobile)
-        ? ({ ...item, thread: sanitizeThreadForMobile(item.thread, isMobile) } as T)
+      return shouldIncludeThreadForClient(item.thread, view.isMobile)
+        ? ({ ...item, thread: transformThreadShellForClient(item.thread, view) } as T)
         : null;
     case "thread.removed":
-      return !isMobile && isMobileMirrorThreadId(item.threadId) ? null : item;
+      return !view.isMobile && isMobileMirrorThreadId(item.threadId) ? null : item;
     default:
       return item;
   }
+}
+
+export function remapThreadProjectionForClient(
+  projection: OrchestrationV2ThreadProjection,
+  view: MobileViewProjection,
+): OrchestrationV2ThreadProjection {
+  if (!view.isMobile) return projection;
+  if (!isBotChatThreadId(projection.thread.id, view.botChatThreadIds)) {
+    return projection;
+  }
+  return {
+    ...projection,
+    thread: {
+      ...projection.thread,
+      projectId: MOBILE_BOTS_PROJECT_ID,
+    },
+  };
+}
+
+export function remapThreadStreamItemForClient(
+  item: OrchestrationV2ThreadStreamItem,
+  view: MobileViewProjection,
+): OrchestrationV2ThreadStreamItem {
+  if (!view.isMobile) return item;
+  if (item.kind === "snapshot") {
+    return {
+      ...item,
+      projection: remapThreadProjectionForClient(item.projection, view),
+    };
+  }
+  if (item.kind === "event") {
+    const payload = item.event.payload;
+    if (
+      typeof payload === "object" &&
+      payload !== null &&
+      "projectId" in payload &&
+      "id" in payload &&
+      typeof payload.id === "string" &&
+      isBotChatThreadId(payload.id, view.botChatThreadIds)
+    ) {
+      return {
+        ...item,
+        event: {
+          ...item.event,
+          payload: {
+            ...payload,
+            projectId: MOBILE_BOTS_PROJECT_ID,
+          },
+        } as typeof item.event,
+      };
+    }
+  }
+  return item;
 }
 
 export function filterOlderSettledListingForClient<
@@ -355,7 +617,11 @@ export function filterSearchThreadsResultForClient<
     readonly matches: ReadonlyArray<TMatch>;
     readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   },
->(result: TResult, excludedThreadIds: ReadonlySet<ThreadId>, isMobile: boolean): TResult {
+>(
+  result: TResult,
+  excludedThreadIds: ReadonlySet<ThreadId>,
+  viewOrMobile: boolean | MobileViewProjection,
+): TResult {
   const matches =
     excludedThreadIds.size === 0
       ? result.matches
@@ -365,7 +631,7 @@ export function filterSearchThreadsResultForClient<
     matches,
     ...(result.threads === undefined
       ? {}
-      : { threads: filterThreadsForClient(result.threads, isMobile) }),
+      : { threads: filterThreadsForClient(result.threads, viewOrMobile) }),
   };
 }
 

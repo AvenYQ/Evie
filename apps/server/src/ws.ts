@@ -266,6 +266,7 @@ import {
   userFacingDispatchErrorMessage,
 } from "./orchestration-v2/UserFacingErrors.ts";
 import {
+  DESKTOP_VIEW_PROJECTION,
   MobileClientViewContext,
   filterOlderSettledListingForClient,
   filterProjectsForClient,
@@ -274,9 +275,15 @@ import {
   filterShellStreamItemForClient,
   filterThreadsForClient,
   isCurrentClientOfficialMobileApp,
+  isMobileBotsProjectId,
+  isMobileMirrorProjectId,
   isOfficialMobileAppClient,
   listExcludedActiveThreadIdsForClient,
   listExcludedSettledCountsForClient,
+  loadMobileViewProjection,
+  makeMobileBotsProjectShell,
+  remapThreadProjectionForClient,
+  remapThreadStreamItemForClient,
   shellEventLogIdForClient,
   unwrapClientShellEventLogId,
 } from "./product/MobileClientView.ts";
@@ -1549,15 +1556,20 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
       Effect.forEach(
         projects,
         (project) =>
-          projectEnrichment.getAvailable(project.workspaceRoot).pipe(
-            Effect.map((enrichment) => ({
-              project: {
-                ...project,
-                repositoryIdentity: enrichment.repositoryIdentity,
-              },
-              repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
-            })),
-          ),
+          isMobileBotsProjectId(project.id)
+            ? Effect.succeed({
+                project,
+                repositoryIdentityResolved: false,
+              })
+            : projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+                Effect.map((enrichment) => ({
+                  project: {
+                    ...project,
+                    repositoryIdentity: enrichment.repositoryIdentity,
+                  },
+                  repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
+                })),
+              ),
         { concurrency: 16 },
       ).pipe(
         Effect.map((enriched) => ({
@@ -1591,6 +1603,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     preloadAdapter?: ProviderRegistry.ProviderRegistry["Service"]["preloadAdapter"],
   ) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+    const isMobile = yield* isCurrentClientOfficialMobileApp;
+    const mobileView = isMobile
+      ? Option.isSome(sqlOpt)
+        ? yield* loadMobileViewProjection(sqlOpt.value, true)
+        : { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
+      : DESKTOP_VIEW_PROJECTION;
     const dedupeBodies = input.acceptDedupedBodies === true;
     const textDeltas = input.acceptTextDeltas === true;
     const compactItemBodies = input.acceptCompactItemBodies === true;
@@ -1599,7 +1618,10 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
     // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
     const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
-      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      const remapped = mobileView.isMobile
+        ? Stream.map(stream, (item) => remapThreadStreamItemForClient(item, mobileView))
+        : stream;
+      const withDeltas = textDeltas ? withLiveTextDeltas(remapped) : remapped;
       const compacted = compactItemBodies
         ? Stream.map(withDeltas, compactThreadStreamItemForWire)
         : withDeltas;
@@ -1852,7 +1874,17 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projects = yield* ProjectStore.ProjectStoreV2;
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const serverEnvironmentOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
     const isMobile = yield* isCurrentClientOfficialMobileApp;
+    const envLabel =
+      isMobile && Option.isSome(serverEnvironmentOpt)
+        ? yield* serverEnvironmentOpt.value.getDescriptor.pipe(
+            Effect.map((descriptor) => descriptor.label),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+    let mobileView = yield* loadMobileViewProjection(sql, isMobile, envLabel);
+    let mobileBotsProjectEmitted = false;
     const clientEventLogId = shellEventLogIdForClient(applicationEvents.eventLogId, isMobile);
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
@@ -1861,9 +1893,12 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
       function* (snapshotSequence: number) {
-        const enriched = yield* enrichProjectShells(
-          filterProjectsForClient(yield* projects.listShells(), isMobile),
-        );
+        mobileView = yield* loadMobileViewProjection(sql, isMobile, envLabel);
+        const filteredProjects = filterProjectsForClient(yield* projects.listShells(), mobileView);
+        if (filteredProjects.some((project) => isMobileBotsProjectId(project.id))) {
+          mobileBotsProjectEmitted = true;
+        }
+        const enriched = yield* enrichProjectShells(filteredProjects);
         return {
           snapshot: {
             schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -1877,6 +1912,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       },
     );
     const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
+      mobileView = yield* loadMobileViewProjection(sql, isMobile, envLabel);
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
         listShellIndex: threadManagement.listActiveShellIndex(),
@@ -1899,8 +1935,11 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           ...forSubscriber.snapshot,
           eventLogId: applicationEvents.eventLogId,
         },
-        isMobile,
+        mobileView,
       );
+      if (filtered.projects.some((project) => isMobileBotsProjectId(project.id))) {
+        mobileBotsProjectEmitted = true;
+      }
       const enriched = yield* enrichProjectShells(filtered.projects);
       return {
         snapshot: {
@@ -1988,8 +2027,27 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         { concurrency: 8 },
       );
       return items.flatMap((item) => {
-        const next = filterShellStreamItemForClient(item, isMobile);
-        return next === null ? [] : [next];
+        const next = filterShellStreamItemForClient(item, mobileView);
+        if (next === null) return [];
+        if (
+          isMobile &&
+          !mobileBotsProjectEmitted &&
+          next.kind === "thread.updated" &&
+          isMobileBotsProjectId(next.thread.projectId)
+        ) {
+          mobileBotsProjectEmitted = true;
+          return [
+            {
+              kind: "project.updated" as const,
+              sequence: next.sequence,
+              project: makeMobileBotsProjectShell({
+                environmentLabel: mobileView.environmentLabel,
+              }),
+            },
+            next,
+          ];
+        }
+        return [next];
       });
     });
 
@@ -2030,7 +2088,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               ...project,
               repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
             })),
-            isMobile,
+            mobileView,
+            { includeMobileBotsProject: false },
           );
           return shellStreamItemFromEnrichmentRefresh({
             snapshot: {
@@ -3109,12 +3168,14 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
+    const isMobile = yield* isCurrentClientOfficialMobileApp;
     // Rows the shell can omit, read with the same snapshot sequence the shell uses.
     const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
       function* (
         options: { readonly location: "active"; readonly familyOf: ThreadId },
         message: string,
       ) {
+        const mobileView = yield* loadMobileViewProjection(sql, isMobile);
         const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
           sql,
           readThreads: threadManagement.readShellSnapshot(options),
@@ -3123,7 +3184,13 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         }).pipe(
           Effect.mapError((cause) => new OrchestrationV2GetShellSnapshotError({ message, cause })),
         );
-        return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
+        return {
+          snapshotSequence,
+          threads: filterThreadsForClient(
+            [...threads.threads, ...threads.archivedThreads],
+            mobileView,
+          ),
+        };
       },
     );
     return OrchestrationReadWsRpcGroup.of({
@@ -3236,6 +3303,10 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
                     }),
                   )
             ).pipe(
+              Effect.zipWith(
+                loadMobileViewProjection(sql, isMobile),
+                remapThreadProjectionForClient,
+              ),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationV2GetThreadProjectionError({
@@ -3715,25 +3786,49 @@ export const layerWsRpc = (
           return { disabled: true } as const;
         });
         const refreshStatusForCwd = (cwd: string) => refreshGitStatus(vcsStatusBroadcaster, cwd);
+        const serverEnvironmentOpt = yield* Effect.serviceOption(
+          ServerEnvironment.ServerEnvironment,
+        );
+        const readMobileView = Effect.fn("ws.orchestrationV2.readMobileView")(function* () {
+          if (!isMobile) return DESKTOP_VIEW_PROJECTION;
+          const envLabel = Option.isSome(serverEnvironmentOpt)
+            ? yield* serverEnvironmentOpt.value.getDescriptor.pipe(
+                Effect.map((descriptor) => descriptor.label),
+                Effect.orElseSucceed(() => undefined),
+              )
+            : undefined;
+          return yield* loadMobileViewProjection(sql, true, envLabel);
+        });
 
         const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
           "ws.orchestrationV2.getArchivedShellSnapshot",
         )(
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
+            const mobileView = yield* readMobileView();
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
               readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
               listProjects: projectStore.listShells(),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
+            const filteredThreads = filterThreadsForClient(threads.archivedThreads, mobileView);
+            const referencedProjectIds = new Set(
+              filteredThreads.map((thread) => thread.projectId as string),
+            );
+            const hasBotChat = filteredThreads.some((thread) =>
+              isMobileBotsProjectId(thread.projectId),
+            );
             const enriched = yield* enrichProjectShells(
-              filterProjectsForClient(projects, isMobile),
+              filterProjectsForClient(projects, mobileView, {
+                referencedProjectIds,
+                includeMobileBotsProject: hasBotChat,
+              }),
             );
             return {
               schemaVersion: threads.schemaVersion,
               snapshotSequence,
               projects: enriched.projects,
-              threads: filterThreadsForClient(threads.archivedThreads, isMobile),
+              threads: filteredThreads,
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             } as const;
@@ -3823,6 +3918,7 @@ export const layerWsRpc = (
             "ws.orchestrationV2.searchThreads",
           )(
             function* (input) {
+              const mobileView = yield* readMobileView();
               const excluded = yield* listExcludedActiveThreadIdsForClient(sql, isMobile);
               const result = yield* ThreadSearch.searchThreadsWithOlderSettledRows({
                 request: input,
@@ -3833,7 +3929,7 @@ export const layerWsRpc = (
                   threadManagement.readShellSnapshot({ location: "active", threadIds }),
                 latestSequence: applicationEvents.latestApplicationSequence,
               });
-              return filterSearchThreadsResultForClient(result, excluded, isMobile);
+              return filterSearchThreadsResultForClient(result, excluded, mobileView);
             },
             Effect.mapError(
               (cause) =>
@@ -3865,36 +3961,41 @@ export const layerWsRpc = (
                   }),
               ),
             ),
-          [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
-            loadOlderSettledThreadsPage({
-              sql,
-              listThreads: Effect.gen(function* () {
-                const excluded = yield* listExcludedSettledCountsForClient(sql, isMobile);
-                const listed = yield* threadManagement.listOlderSettledThreads(input);
-                return filterOlderSettledListingForClient(
-                  listed,
-                  excluded.threadIds,
-                  excluded.countsByProject,
-                );
-              }),
-              readThreads: (threadIds) =>
-                threadManagement.readShellSnapshot({ location: "active", threadIds }),
-              latestSequence: applicationEvents.latestApplicationSequence,
-            }).pipe(
-              Effect.map((page) => ({
+          [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: Effect.fn(
+            "ws.orchestrationV2.getOlderSettledThreads",
+          )(
+            function* (input) {
+              const mobileView = yield* readMobileView();
+              const page = yield* loadOlderSettledThreadsPage({
+                sql,
+                listThreads: Effect.gen(function* () {
+                  const excluded = yield* listExcludedSettledCountsForClient(sql, isMobile);
+                  const listed = yield* threadManagement.listOlderSettledThreads(input);
+                  return filterOlderSettledListingForClient(
+                    listed,
+                    excluded.threadIds,
+                    excluded.countsByProject,
+                  );
+                }),
+                readThreads: (threadIds) =>
+                  threadManagement.readShellSnapshot({ location: "active", threadIds }),
+                latestSequence: applicationEvents.latestApplicationSequence,
+              });
+              return {
                 ...page,
-                threads: filterThreadsForClient(page.threads, isMobile),
+                threads: filterThreadsForClient(page.threads, mobileView),
                 ...(input.compactShell === true ? { compactShell: true as const } : {}),
                 ...(input.compactIds === true ? { idTable: true as const } : {}),
-              })),
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationV2GetShellSnapshotError({
-                    message: "Failed to load older settled threads",
-                    cause,
-                  }),
-              ),
+              };
+            },
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to load older settled threads",
+                  cause,
+                }),
             ),
+          ),
           [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
             taskFolders.worktreeThreadIds(input.worktreePath).pipe(
               Effect.map((threadIds) => ({ threadIds })),
@@ -3907,170 +4008,179 @@ export const layerWsRpc = (
               ),
             ),
           [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>
-            Effect.annotateCurrentSpan({
-              "orchestration_v2.command_id": input.commandId,
-              "orchestration_v2.project_id": input.projectId,
-            }).pipe(
-              Effect.andThen(
-                startup
-                  .enqueueCommand(
-                    Effect.gen(function* () {
-                      const projectCheckStartedAt =
-                        input.workspaceStrategy.type === "worktree" &&
-                        input.workspaceStrategy.baseRef === undefined
-                          ? DateTime.formatIso(yield* DateTime.now)
-                          : undefined;
-                      const workspaceStrategy =
-                        yield* threadLaunch.resolveClientWorkspaceStrategy(input);
-                      yield* threadLaunch.checkWorktreeBase({
-                        commandId: input.commandId,
-                        projectId: input.projectId,
-                        workspaceStrategy,
-                      });
-                      return yield* ThreadMessageIntake.launchThread({
-                        ...(projectCheckStartedAt && { projectCheckStartedAt }),
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.group === undefined ? {} : { group: input.group }),
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
+            isMobileBotsProjectId(input.projectId) || isMobileMirrorProjectId(input.projectId)
+              ? Effect.fail(
+                  new OrchestrationV2ThreadLaunchError({
+                    commandId: input.commandId,
+                    projectId: input.projectId,
+                    message:
+                      "请直接点开列表中的 Bot 或群聊对话；新建 Bot 或群聊请在 Evie 桌面端操作。",
+                  }),
+                )
+              : Effect.annotateCurrentSpan({
+                  "orchestration_v2.command_id": input.commandId,
+                  "orchestration_v2.project_id": input.projectId,
+                }).pipe(
+                  Effect.andThen(
+                    startup
+                      .enqueueCommand(
+                        Effect.gen(function* () {
+                          const projectCheckStartedAt =
+                            input.workspaceStrategy.type === "worktree" &&
+                            input.workspaceStrategy.baseRef === undefined
+                              ? DateTime.formatIso(yield* DateTime.now)
+                              : undefined;
+                          const workspaceStrategy =
+                            yield* threadLaunch.resolveClientWorkspaceStrategy(input);
+                          yield* threadLaunch.checkWorktreeBase({
+                            commandId: input.commandId,
+                            projectId: input.projectId,
+                            workspaceStrategy,
+                          });
+                          return yield* ThreadMessageIntake.launchThread({
+                            ...(projectCheckStartedAt && { projectCheckStartedAt }),
+                            commandId: input.commandId,
+                            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                            ...(input.reuseExistingThread === undefined
+                              ? {}
+                              : { reuseExistingThread: input.reuseExistingThread }),
+                            projectId: input.projectId,
+                            title: input.title,
+                            ...(input.generateTitle === undefined
+                              ? {}
+                              : { generateTitle: input.generateTitle }),
+                            modelSelection: input.modelSelection,
+                            runtimeMode: input.runtimeMode,
+                            interactionMode: input.interactionMode,
+                            workspaceStrategy,
+                            ...(input.group === undefined ? {} : { group: input.group }),
+                            ...(input.initialMessage === undefined
+                              ? {}
+                              : {
+                                  initialMessage: {
+                                    ...(input.initialMessage.messageId === undefined
+                                      ? {}
+                                      : { messageId: input.initialMessage.messageId }),
+                                    text: input.initialMessage.text,
+                                    attachments: input.initialMessage.attachments,
+                                    ...(input.initialMessage.context === undefined
+                                      ? {}
+                                      : { context: input.initialMessage.context }),
+                                  },
+                                }),
+                            createdBy: "user",
+                            creationSource: input.creationSource ?? "web",
+                          });
+                        }).pipe(Effect.provide(intakeContext)),
+                      )
+                      .pipe(
+                        // A resumed launch is a retry of one already counted.
+                        Effect.tap((result) =>
+                          result.resumed
+                            ? Effect.void
+                            : analytics
+                                .record("client.thread.started", {
+                                  ...originProps,
+                                  workspaceStrategy: input.workspaceStrategy.type,
+                                })
+                                .pipe(
+                                  Effect.andThen(
+                                    input.initialMessage === undefined
+                                      ? Effect.void
+                                      : analytics.record("client.turn.requested", originProps),
+                                  ),
+                                  Effect.ignore,
+                                ),
+                        ),
+                        Effect.map((result) => ({
+                          ...result,
+                          projection: projectThreadProjectionForWire(result.projection),
+                        })),
+                        Effect.catchTags({
+                          AttachmentClaimError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
                             }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
-                      });
-                    }).pipe(Effect.provide(intakeContext)),
-                  )
-                  .pipe(
-                    // A resumed launch is a retry of one already counted.
-                    Effect.tap((result) =>
-                      result.resumed
-                        ? Effect.void
-                        : analytics
-                            .record("client.thread.started", {
-                              ...originProps,
-                              workspaceStrategy: input.workspaceStrategy.type,
-                            })
-                            .pipe(
-                              Effect.andThen(
-                                input.initialMessage === undefined
-                                  ? Effect.void
-                                  : analytics.record("client.turn.requested", originProps),
-                              ),
-                              Effect.ignore,
-                            ),
-                    ),
-                    Effect.map((result) => ({
-                      ...result,
-                      projection: projectThreadProjectionForWire(result.projection),
-                    })),
-                    Effect.catchTags({
-                      AttachmentClaimError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
+                          ThreadLaunchError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: "Failed to launch thread",
+                              cause,
+                              ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
+                                ? { threadIdTaken: true as const }
+                                : {}),
+                            }),
+                          ServerRuntimeStartupError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: "Failed to launch thread",
+                              cause,
+                            }),
+                          ThreadManagementProviderInstanceDisabledError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
+                          ThreadLaunchBaseRefError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
+                          ThreadLaunchBaseRefRequiredError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
+                          ThreadLaunchBranchExistsError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
+                          ThreadLaunchBranchConflictError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
+                          ThreadLaunchNotRepositoryError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
+                          ThreadLaunchRepositoryUnusableError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
+                          TaskFolderError: (cause) =>
+                            new OrchestrationV2ThreadLaunchError({
+                              commandId: input.commandId,
+                              projectId: input.projectId,
+                              message: cause.message,
+                              cause,
+                            }),
                         }),
-                      ThreadLaunchError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: "Failed to launch thread",
-                          cause,
-                          ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
-                            ? { threadIdTaken: true as const }
-                            : {}),
-                        }),
-                      ServerRuntimeStartupError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: "Failed to launch thread",
-                          cause,
-                        }),
-                      ThreadManagementProviderInstanceDisabledError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                      ThreadLaunchBaseRefError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                      ThreadLaunchBaseRefRequiredError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                      ThreadLaunchBranchExistsError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                      ThreadLaunchBranchConflictError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                      ThreadLaunchNotRepositoryError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                      ThreadLaunchRepositoryUnusableError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                      TaskFolderError: (cause) =>
-                        new OrchestrationV2ThreadLaunchError({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          message: cause.message,
-                          cause,
-                        }),
-                    }),
+                      ),
                   ),
-              ),
-            ),
+                ),
           [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
             providerSessionManager.subscribePromptSuggestion(input.threadId),
           [WS_METHODS.workflowsSubscribe]: (input) =>

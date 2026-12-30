@@ -91,6 +91,10 @@ const MODEL_SETTING_COMMANDS = new Set<OrchestrationV2Command["type"]>([
   "provider.switch",
 ]);
 
+function parseUtcOr(iso: string, fallback: DateTime.Utc): DateTime.Utc {
+  return Option.getOrElse(DateTime.make(iso), () => fallback);
+}
+
 function mirrorRosterMessageId(roomId: BotRoomId): MessageId {
   return MessageId.make(`${MIRROR_MESSAGE_PREFIX}${roomId}:roster`);
 }
@@ -383,11 +387,11 @@ const make = Effect.gen(function* () {
 
           if (existingShell === null) {
             threadModelSelection = yield* resolveModelSelection(detail);
-            const createdAt = DateTime.makeUnsafe(detail.room.createdAt);
-            const updatedAt = DateTime.makeUnsafe(detail.room.updatedAt);
+            const createdAt = parseUtcOr(detail.room.createdAt, now);
+            const updatedAt = parseUtcOr(detail.room.updatedAt, now);
             const lastVisibleAt =
               visibleMessages.length > 0
-                ? DateTime.makeUnsafe(visibleMessages[visibleMessages.length - 1]!.createdAt)
+                ? parseUtcOr(visibleMessages[visibleMessages.length - 1]!.createdAt, updatedAt)
                 : updatedAt;
             existingThread = {
               createdBy: "agent",
@@ -477,7 +481,7 @@ const make = Effect.gen(function* () {
           const rosterText = formatRosterText(detail);
           const existingRoster = existingMessages.find((m) => m.id === rosterId);
           if (!existingRoster || existingRoster.text !== rosterText) {
-            const rosterAt = existingRoster ? now : DateTime.makeUnsafe(detail.room.createdAt);
+            const rosterAt = existingRoster ? now : parseUtcOr(detail.room.createdAt, now);
             const rosterMsg: OrchestrationV2ConversationMessage = {
               createdBy: "agent",
               creationSource: "server",
@@ -611,8 +615,8 @@ const make = Effect.gen(function* () {
           ) {
             // Live reply finished before the mirror saw the running state: record a completed run so unread dots fire.
             maxRunOrdinal += 1;
-            const firstAt = DateTime.makeUnsafe(unsynced[0]!.createdAt);
-            const lastAt = DateTime.makeUnsafe(unsynced[unsynced.length - 1]!.createdAt);
+            const firstAt = parseUtcOr(unsynced[0]!.createdAt, now);
+            const lastAt = parseUtcOr(unsynced[unsynced.length - 1]!.createdAt, now);
             const completedRun: OrchestrationV2Run = {
               id: RunId.make(`${MIRROR_RUN_PREFIX}${roomId}:${maxRunOrdinal}`),
               threadId: mirrorThreadId,
@@ -644,7 +648,7 @@ const make = Effect.gen(function* () {
           }
 
           for (const msg of unsynced) {
-            const at = DateTime.makeUnsafe(msg.createdAt);
+            const at = parseUtcOr(msg.createdAt, now);
             const messageId = mirrorRoomMessageId(roomId, msg.seq);
             const turnItemId = mirrorRoomTurnItemId(roomId, msg.seq);
             const formatted = formatMirrorMessage(msg);
@@ -766,7 +770,16 @@ const make = Effect.gen(function* () {
   );
 
   const syncAll: BotRoomMobileMirrorShape["syncAll"] = Effect.gen(function* () {
-    if (Option.isNone(eventSinkOpt) || Option.isNone(threadsOpt)) {
+    if (
+      Option.isNone(eventSinkOpt) ||
+      Option.isNone(threadsOpt) ||
+      Option.isNone(featureProjectsOpt)
+    ) {
+      yield* Effect.logWarning("BotRoomMobileMirror.syncAll skipped due to missing services", {
+        hasEventSink: Option.isSome(eventSinkOpt),
+        hasThreads: Option.isSome(threadsOpt),
+        hasFeatureProjects: Option.isSome(featureProjectsOpt),
+      });
       return;
     }
     const activeRooms = yield* rooms.list.pipe(Effect.orElseSucceed(() => []));

@@ -5,6 +5,7 @@ import { OrchestrationV2ThreadBoundedSnapshot } from "@t3tools/contracts/orchest
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -26,8 +27,11 @@ import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import {
   filterShellSnapshotForClient,
+  isMobileBotsProjectId,
   isOfficialMobileAppClient,
   listExcludedActiveThreadIdsForClient,
+  loadMobileViewProjection,
+  remapThreadProjectionForClient,
   unwrapClientShellEventLogId,
 } from "../product/MobileClientView.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -75,24 +79,34 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const sql = yield* SqlClient.SqlClient;
     const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+    const serverEnvironmentOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     const digest = yield* Digest.Digest;
 
+    const readEnvironmentLabel = Option.isSome(serverEnvironmentOpt)
+      ? serverEnvironmentOpt.value.getDescriptor.pipe(
+          Effect.map((descriptor) => descriptor.label),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : Effect.undefined;
+
     const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(
       (projects: ReadonlyArray<OrchestrationProjectShell>) =>
         Effect.forEach(
           projects,
           (project) =>
-            // Use available enrichment only; git probes can take a minute and exceed shell-snapshot budgets.
-            projectEnrichment.getAvailable(project.workspaceRoot).pipe(
-              Effect.map((enrichment) => ({
-                ...project,
-                repositoryIdentity: enrichment.repositoryIdentity,
-              })),
-            ),
+            isMobileBotsProjectId(project.id)
+              ? Effect.succeed(project)
+              : // Use available enrichment only; git probes can take a minute and exceed shell-snapshot budgets.
+                projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+                  Effect.map((enrichment) => ({
+                    ...project,
+                    repositoryIdentity: enrichment.repositoryIdentity,
+                  })),
+                ),
           { concurrency: 16 },
         ),
     );
@@ -105,6 +119,8 @@ export const layer = HttpApiBuilder.group(
         readonly compactIds: boolean;
         readonly isMobile: boolean;
       }) {
+        const envLabel = options.isMobile ? yield* readEnvironmentLabel : undefined;
+        const mobileView = yield* loadMobileViewProjection(sql, options.isMobile, envLabel);
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: threadManagement.listActiveShellIndex(),
@@ -123,7 +139,7 @@ export const layer = HttpApiBuilder.group(
             ...snapshot,
             eventLogId: applicationEvents.eventLogId,
           },
-          options.isMobile,
+          mobileView,
         );
         const projects = yield* enrichProjectShells(filtered.projects);
         return {
@@ -252,7 +268,12 @@ export const layer = HttpApiBuilder.group(
         "threadSnapshot",
         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const isMobile = isOfficialMobileAppClient({
+            session,
+            userAgent: args.request.headers["user-agent"],
+          });
+          const mobileView = yield* loadMobileViewProjection(sql, isMobile);
           const body = yield* loadThreadSnapshot(
             args.params.threadId,
             "orchestration_thread_snapshot_failed",
@@ -260,7 +281,7 @@ export const layer = HttpApiBuilder.group(
             Effect.flatMap((snapshot) =>
               encodeThreadSnapshotBody({
                 snapshotSequence: snapshot.snapshotSequence,
-                projection: snapshot.projection,
+                projection: remapThreadProjectionForClient(snapshot.projection, mobileView),
               }).pipe(
                 // The same defect, and the same empty 500, as a failed response encoding.
                 Effect.catch((cause) =>
@@ -302,7 +323,12 @@ export const layer = HttpApiBuilder.group(
         "threadBoundedSnapshot",
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const isMobile = isOfficialMobileAppClient({
+            session,
+            userAgent: args.request.headers["user-agent"],
+          });
+          const mobileView = yield* loadMobileViewProjection(sql, isMobile);
           const deferWork = args.query.deferWork === "1";
           const compactTurnItems = args.query.compactTurnItems === "1";
           const dedupeBodies = args.query.dedupeBodies === "1";
@@ -318,7 +344,7 @@ export const layer = HttpApiBuilder.group(
             args.query.historyGap === "1",
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
-            projection: snapshot.projection,
+            projection: remapThreadProjectionForClient(snapshot.projection, mobileView),
             snapshotSequence: snapshot.snapshotSequence,
             pruneOffWindowMessages,
             detachedPrompt: snapshot.detachedPrompt,
