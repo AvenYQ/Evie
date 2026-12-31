@@ -11,6 +11,7 @@ import {
   type OpenBotAvatarDef,
   type OpenBotStateInput,
 } from "../../../vendor/avatarEngines.mjs";
+import { EVIE_BLOUB_CUSTOM_SHAPE_SET } from "./evieBloubShapes.ts";
 import { EVIE_ORIGINAL_SHAPES } from "./evieOriginalShapes.ts";
 import { resolveOpenBotIdleExpressionPose, resolveOpenBotTaskPose } from "./openBotPoses.ts";
 
@@ -84,7 +85,7 @@ export const BOT_STUDIO_MATERIAL_TABS: ReadonlyArray<BotStudioMaterialTab> = [
     id: "plush",
     label: "绒毛",
     defaultEngine: "bloub-plush",
-    description: "可撸毛高精绒毛与 Evie 原创毛绒造型",
+    description: "全系高精纤维与真实弹簧可撸绒毛",
   },
   {
     id: "sticker",
@@ -374,33 +375,39 @@ export function shapeGroupsForMaterialTab(
         {
           id: "bloub-plush",
           label: "可撸绒毛",
-          hint: "拖拽可撸毛",
+          hint: "全系支持拖拽撸毛",
           engine: "bloub-plush",
-          shapes: BLOUB_SHAPES.map((shape) => ({ ...shape, engine: "bloub-plush" })),
+          shapes: BLOUB_SHAPES.map((shape) => ({
+            ...shape,
+            engine: "bloub-plush",
+            brushable: true,
+          })),
         },
         {
           id: "evie-originals",
           label: "Evie 原创",
-          engine: "openbot-fluffy",
+          engine: "bloub-plush",
           shapes: EVIE_ORIGINAL_SHAPES.filter(
             (entry) => !PLUSH_BLOUB_SUPERSEDED_OPENBOT_IDS.has(entry.id),
           ).map((entry) => ({
             id: entry.id,
             label: entry.label,
-            engine: "openbot-fluffy",
+            engine: "bloub-plush",
             original: true,
+            brushable: true,
           })),
         },
         {
           id: "openbot-classic",
           label: "经典具象",
-          engine: "openbot-fluffy",
+          engine: "bloub-plush",
           shapes: CURATED_OPENBOT_IDS.filter(
             (id) => !PLUSH_BLOUB_SUPERSEDED_OPENBOT_IDS.has(id) && OPENBOT_DEFS_BY_ID.has(id),
           ).map((id) => ({
             id,
             label: OPENBOT_SHAPE_LABELS[id] ?? id,
-            engine: "openbot-fluffy",
+            engine: "bloub-plush",
+            brushable: true,
           })),
         },
       ];
@@ -434,7 +441,35 @@ export function shapeGroupsForMaterialTab(
   }
 }
 
+export function isBloubPlushIcon(iconId: string): boolean {
+  return (
+    BLOUB_KNOWN_SHAPES.has(iconId) ||
+    EVIE_BLOUB_CUSTOM_SHAPE_SET.has(iconId) ||
+    iconId in GROK_TO_BLOUB_ICON
+  );
+}
+
+const BLOUB_PLUSH_ALL_SHAPES: ReadonlyArray<BotAvatarShapeOption> = [
+  ...BLOUB_SHAPES,
+  ...EVIE_ORIGINAL_SHAPES.filter((entry) => !PLUSH_BLOUB_SUPERSEDED_OPENBOT_IDS.has(entry.id)).map(
+    (entry) => ({
+      id: entry.id,
+      label: entry.label,
+      original: true,
+      brushable: true,
+    }),
+  ),
+  ...CURATED_OPENBOT_IDS.filter(
+    (id) => !PLUSH_BLOUB_SUPERSEDED_OPENBOT_IDS.has(id) && OPENBOT_DEFS_BY_ID.has(id),
+  ).map((id) => ({
+    id,
+    label: OPENBOT_SHAPE_LABELS[id] ?? id,
+    brushable: true,
+  })),
+];
+
 export function shapesForEngine(engine: BotAvatarEngineId): ReadonlyArray<BotAvatarShapeOption> {
+  if (engine === "bloub-plush" || engine === "bloub-flat") return BLOUB_PLUSH_ALL_SHAPES;
   if (isBloubEngine(engine)) return BLOUB_SHAPES;
   return engine === "grok" ? GROK_SHAPES : OPENBOT_SHAPES;
 }
@@ -478,9 +513,8 @@ export function resolveMaterialTabSwitch(
     return { engine, icon: targetTab === "matrix" ? "squircle" : "cloud" };
   }
 
-  // Switching to "plush": prefer Bloub brushable plush if the shape matches Bloub,
-  // otherwise keep Evie Original / OpenBot fluffy silhouette seamlessly.
-  if (BLOUB_KNOWN_SHAPES.has(currentIcon)) {
+  // Switching to "plush": every Bloub, Evie Original, and Curated Classic shape runs on Bloub brushable plush.
+  if (BLOUB_KNOWN_SHAPES.has(currentIcon) || EVIE_BLOUB_CUSTOM_SHAPE_SET.has(currentIcon)) {
     return { engine: "bloub-plush", icon: currentIcon };
   }
   const mappedBloub = GROK_TO_BLOUB_ICON[currentIcon];
@@ -537,18 +571,23 @@ const DEFAULT_ENGINES_CYCLE: ReadonlyArray<ActiveBotAvatarEngineId> = [
   "bloub-plush",
   "bloub-sticker",
   "bloub-matrix",
-  "openbot-fluffy",
   "grok",
 ];
 
 function normalizeRetiredEngine(
   engine: BotAvatarEngineId | undefined,
+  rawIcon: string | undefined,
 ): ActiveBotAvatarEngineId | undefined {
   if (engine === undefined) return undefined;
-  // Glass and redundant flat engines are retired from rendering; migrate smoothly to fluffy
-  // so legacy bots retain their exact silhouette and color with zero visual errors.
-  if (engine === "openbot-glass" || engine === "openbot-flat") return "openbot-fluffy";
   if (engine === "bloub-flat") return "bloub-plush";
+  // Upgrade legacy OpenBot plush/glass/flat bots automatically onto Bloub brushable plush
+  // whenever their silhouette is covered by Bloub or our sculpted Evie/Classic Bloub catalog.
+  if (engine === "openbot-fluffy" || engine === "openbot-glass" || engine === "openbot-flat") {
+    if (!rawIcon || isBloubPlushIcon(rawIcon)) {
+      return "bloub-plush";
+    }
+    return "openbot-fluffy";
+  }
   return engine;
 }
 
@@ -558,24 +597,34 @@ export function resolveBotAvatarConfig(
   appearance: BotAppearance | null | undefined,
 ): ResolvedBotAvatarConfig {
   const hash = hashString(botId || "bot");
+  const rawIcon = appearance?.avatarIcon;
   const engine =
-    normalizeRetiredEngine(appearance?.avatarEngine) ??
+    normalizeRetiredEngine(appearance?.avatarEngine, rawIcon) ??
     DEFAULT_ENGINES_CYCLE[hash % DEFAULT_ENGINES_CYCLE.length]!;
   const shapes = shapesForEngine(engine);
   const defaultIcon =
     shapes[(hash >>> 3) % shapes.length]?.id ??
     (engine === "openbot-fluffy" ? "cat" : engine === "bloub-matrix" ? "squircle" : "cloud");
-  const rawIcon = appearance?.avatarIcon;
+  const mappedBloubIcon =
+    rawIcon &&
+    engine === "bloub-plush" &&
+    !BLOUB_KNOWN_SHAPES.has(rawIcon) &&
+    !EVIE_BLOUB_CUSTOM_SHAPE_SET.has(rawIcon)
+      ? GROK_TO_BLOUB_ICON[rawIcon]
+      : undefined;
   const icon =
-    rawIcon && shapes.some((entry) => entry.id === rawIcon)
+    mappedBloubIcon ??
+    (rawIcon && shapes.some((entry) => entry.id === rawIcon)
       ? rawIcon
-      : rawIcon && isBloubEngine(engine) && BLOUB_KNOWN_SHAPES.has(rawIcon)
+      : rawIcon && engine === "bloub-plush" && isBloubPlushIcon(rawIcon)
         ? rawIcon
-        : rawIcon && engine === "openbot-fluffy" && OPENBOT_DEFS_BY_ID.has(rawIcon)
+        : rawIcon && isBloubEngine(engine) && BLOUB_KNOWN_SHAPES.has(rawIcon)
           ? rawIcon
-          : rawIcon && engine === "grok" && GROK_KNOWN_SHAPES.has(rawIcon)
+          : rawIcon && engine === "openbot-fluffy" && OPENBOT_DEFS_BY_ID.has(rawIcon)
             ? rawIcon
-            : defaultIcon;
+            : rawIcon && engine === "grok" && GROK_KNOWN_SHAPES.has(rawIcon)
+              ? rawIcon
+              : defaultIcon);
   const color =
     appearance?.avatarColor ??
     (appearance?.color

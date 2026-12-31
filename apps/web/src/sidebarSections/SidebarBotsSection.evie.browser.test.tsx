@@ -174,7 +174,9 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(pinnedTile.element().getAttribute("aria-current")).toBe("page");
     const heroAvatar = pinnedTile.element().querySelector<HTMLElement>("[data-evie-bot-avatar]");
     expect(heroAvatar).not.toBeNull();
-    expect(heroAvatar?.dataset.avatarEngine).toBe("openbot-fluffy");
+    // Legacy openbot-fluffy curated shapes seamlessly upgrade to Bloub brushable plush.
+    expect(heroAvatar?.dataset.avatarEngine).toBe("bloub-plush");
+    expect(heroAvatar?.dataset.avatarIcon).toBe("shield");
     expect(Number.parseInt(heroAvatar?.style.width ?? "0", 10)).toBeGreaterThanOrEqual(44);
     expect(Number.parseInt(heroAvatar?.style.width ?? "0", 10)).toBeLessThanOrEqual(52);
 
@@ -488,13 +490,10 @@ describe("Evie Grok-Bot sidebar section", () => {
     expect(idleRow.querySelector("svg[data-provider-icon]")).toBeNull();
     expect(idleRow.querySelectorAll("svg").length).toBeLessThanOrEqual(1);
 
-    // 2. Idle OpenBot row bakes a cached 3D static raster sprite instead of staying flat 2D SVG.
+    // 2. Idle upgraded Bloub plush row renders a paused zero-rAF poster (WebGL2 canvas or SVG fallback).
     await vi.waitFor(() => {
-      const spriteImg = idleAvatar.querySelector<HTMLImageElement>(
-        '[data-evie-static-sprite="true"] > img',
-      );
-      expect(spriteImg).not.toBeNull();
-      expect(spriteImg?.getAttribute("src")).toMatch(/^data:image\/png/);
+      expect(idleAvatar.dataset.avatarEngine).toBe("bloub-plush");
+      expect(idleAvatar.querySelector("canvas, svg")).not.toBeNull();
     });
     expect(idleAvatar.dataset.avatarLive).toBe("false");
     expect(idleAvatar.dataset.avatarInteractive).toBe("true");
@@ -529,7 +528,7 @@ describe("Evie Grok-Bot sidebar section", () => {
     await vi.waitFor(() => {
       expect(idleAvatar.dataset.avatarProximity).toBe("idle");
       expect(idleAvatar.dataset.avatarLive).toBe("false");
-      expect(idleAvatar.querySelector('[data-evie-static-sprite="true"] > img')).not.toBeNull();
+      expect(idleAvatar.querySelector("canvas, svg")).not.toBeNull();
     });
 
     // 4. Working unpinned row runs live avatar animation with sky status glow, pulsing dot, and spinning icon.

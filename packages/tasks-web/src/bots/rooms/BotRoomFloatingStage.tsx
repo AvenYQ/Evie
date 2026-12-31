@@ -221,7 +221,7 @@ export function BotRoomFloatingStage({
                 state={heroState}
                 live={heroActive}
                 interactive
-                brushable={dims.heroSize >= 56}
+                brushable={dims.heroSize >= 44}
               />
             </span>
 

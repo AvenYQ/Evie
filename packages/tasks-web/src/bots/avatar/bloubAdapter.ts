@@ -1,5 +1,12 @@
 import { createEngine, EXPRESSIONS, SHAPES } from "@meowsora/bloub-core";
-import type { ActionId, ExpressionId, Frame, ShapeId, Theme } from "@meowsora/bloub-core";
+import type {
+  ActionId,
+  ExpressionId,
+  Frame,
+  ShapeId,
+  ShapeValue,
+  Theme,
+} from "@meowsora/bloub-core";
 import { mountAvatar } from "@meowsora/bloub-core/player";
 import type { AvatarOptions, MountedAvatar, RenderStatus } from "@meowsora/bloub-core/player";
 import { useSyncExternalStore } from "react";
@@ -11,6 +18,8 @@ import {
   type BloubEngineId,
   type BotAvatarState,
 } from "./avatarCatalog.ts";
+import { getEvieBloubCustomShape, getEviePlushStyleSpec } from "./evieBloubShapes.ts";
+import { getEviePlushMaterial } from "./eviePlushMaterial.ts";
 
 let themeObserverStarted = false;
 const themeListeners = new Set<() => void>();
@@ -76,9 +85,15 @@ export interface BloubMountConfig {
   readonly onRenderStatus?: (status: RenderStatus) => void;
 }
 
+/** Resolves any Evie Original, Curated Classic, or built-in Bloub icon ID to a Bloub ShapeValue. */
+export function resolveBloubShapeValue(iconId: string): ShapeValue {
+  return getEvieBloubCustomShape(iconId) ?? bloubShapeFor(iconId);
+}
+
 export function buildBloubAvatarOptions(config: BloubMountConfig): AvatarOptions {
   const materialType = bloubMaterialForEngine(config.engine);
-  const shape = bloubShapeFor(config.icon);
+  const shape = resolveBloubShapeValue(config.icon);
+  const plushStyle = materialType === "plush" ? getEviePlushStyleSpec(config.icon) : null;
   const { state, expression } = bloubStateForState(config.state, config.expression);
   const gaze = config.gazeOffset;
   const view =
@@ -92,7 +107,12 @@ export function buildBloubAvatarOptions(config: BloubMountConfig): AvatarOptions
 
   return {
     shape,
-    material: materialType === "plush" ? { type: "plush", brush: config.brushable } : materialType,
+    material:
+      materialType === "plush"
+        ? plushStyle
+          ? getEviePlushMaterial(plushStyle.pattern, plushStyle.feature, config.brushable)
+          : { type: "plush", brush: config.brushable }
+        : materialType,
     color: config.color as `#${string}`,
     expression,
     state,
@@ -135,8 +155,8 @@ function bodyPathFromRadii(frame: Frame): string {
   const { radii } = frame.body;
   const { x: tx, y: ty, scaleX, scaleY, roll } = frame.transform;
   const total = radii.length;
-  // Subsample 512 polar samples to 96 evenly-spaced vertices for smooth, tiny SVG paths.
-  const step = Math.max(1, Math.floor(total / 96));
+  // Subsample 512 polar samples to 128 evenly-spaced vertices for smooth animal ears & tiny SVG paths.
+  const step = Math.max(1, Math.floor(total / 128));
   const cosRoll = Math.cos(roll);
   const sinRoll = Math.sin(roll);
   const parts: string[] = [];
@@ -207,14 +227,16 @@ export function renderBloubPreviewSvg(options: {
   readonly uid: string;
 }): string {
   const material = bloubMaterialForEngine(options.engine);
-  const shape: ShapeId = bloubShapeFor(options.icon);
+  const customShape = getEvieBloubCustomShape(options.icon);
+  const builtInShape: ShapeId = bloubShapeFor(options.icon);
+  const shapeKey = customShape ? `evie:${options.icon}` : builtInShape;
   const expression: ExpressionId = options.expression ?? "natural";
   const size = Math.max(16, Math.round(options.size ?? 34));
-  const cacheKey = `${material}|${shape}|${options.color}|${expression}|${size}`;
+  const cacheKey = `${material}|${shapeKey}|${options.color}|${expression}|${size}`;
 
   let template = BLOUB_STATIC_SVG_CACHE.get(cacheKey);
   if (template === undefined) {
-    const shapeGeom = BLOUB_SHAPES_BY_ID.get(shape);
+    const shapeGeom = customShape ?? BLOUB_SHAPES_BY_ID.get(builtInShape);
     const faceGeom = BLOUB_EXPRESSIONS_BY_ID.get(expression);
     const engine = createEngine({
       ...(shapeGeom ? { shape: shapeGeom } : {}),
@@ -274,6 +296,27 @@ export function renderBloubPreviewSvg(options: {
     } else {
       const eyeFill = highContrastEyeFill(options.color);
       const isPlush = material === "plush";
+      const plushStyle = isPlush ? getEviePlushStyleSpec(options.icon) : null;
+      let featureMarkup = "";
+      if (plushStyle && plushStyle.feature !== "none" && frame.eyes.length === 2) {
+        const leftEye = frame.eyes[0]!;
+        const rightEye = frame.eyes[1]!;
+        const { x: tx, y: ty, scaleX, scaleY } = frame.transform;
+        const cx = 50 + (tx + 0.5 * (leftEye.x + rightEye.x) * scaleX) * 38;
+        const cy = 50 + (ty + 0.5 * (leftEye.y + rightEye.y) * scaleY) * 38;
+        const gap =
+          Math.hypot((rightEye.x - leftEye.x) * scaleX, (rightEye.y - leftEye.y) * scaleY) * 38;
+        if (plushStyle.feature === "duck-bill") {
+          featureMarkup = `<ellipse cx="${formatCoord(cx)}" cy="${formatCoord(cy + gap * 0.43)}" rx="${formatCoord(gap * 0.41)}" ry="${formatCoord(gap * 0.235)}" fill="#f27a24"/>`;
+        } else if (plushStyle.feature === "small-beak") {
+          featureMarkup = `<ellipse cx="${formatCoord(cx)}" cy="${formatCoord(cy + gap * 0.38)}" rx="${formatCoord(gap * 0.22)}" ry="${formatCoord(gap * 0.155)}" fill="#f28a29"/>`;
+        } else if (plushStyle.feature === "owl-beak") {
+          featureMarkup = `<ellipse cx="${formatCoord(cx)}" cy="${formatCoord(cy + gap * 0.3)}" rx="${formatCoord(gap * 0.175)}" ry="${formatCoord(gap * 0.175)}" fill="#f0ad2e"/>`;
+        } else {
+          const noseFill = plushStyle.feature === "pink-nose" ? "#de758f" : "#2b2121";
+          featureMarkup = `<ellipse cx="${formatCoord(cx)}" cy="${formatCoord(cy + gap * 0.42)}" rx="${formatCoord(gap * 0.145)}" ry="${formatCoord(gap * 0.105)}" fill="${noseFill}"/>`;
+        }
+      }
       template = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true">
   <defs>
     <radialGradient id="bp-hl-${u}" cx="38%" cy="26%" r="72%">
@@ -285,6 +328,7 @@ export function renderBloubPreviewSvg(options: {
   <path d="${bodyD}" fill="${options.color}"${isPlush ? ` stroke="${options.color}" stroke-width="2.2" stroke-dasharray="1.4 1.6" stroke-linecap="round"` : ""}/>
   <path d="${bodyD}" fill="url(#bp-hl-${u})"/>
   ${eyePaths.map((d) => `<path d="${d}" fill="${eyeFill}"/>`).join("")}
+  ${featureMarkup}
 </svg>`;
     }
 

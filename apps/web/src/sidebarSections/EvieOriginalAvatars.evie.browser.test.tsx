@@ -141,6 +141,8 @@ describe("Evie 4-Material Bot Avatars & Integrated Bot Chat Stage", () => {
                     }}
                     size={72}
                     state="idle"
+                    interactive
+                    brushable
                   />
                   <span className="text-xs font-medium text-foreground/90">{item.label}</span>
                 </div>
@@ -185,7 +187,12 @@ describe("Evie 4-Material Bot Avatars & Integrated Bot Chat Stage", () => {
       );
 
       for (const item of EVIE_ORIGINALS) {
-        await expect.element(screen.getByTestId(`evie-original-fluffy-${item.id}`)).toBeVisible();
+        const card = screen.getByTestId(`evie-original-fluffy-${item.id}`);
+        await expect.element(card).toBeVisible();
+        const avatarEl = card.element().querySelector<HTMLElement>("[data-evie-bot-avatar]");
+        expect(avatarEl?.dataset.avatarEngine).toBe("bloub-plush");
+        expect(avatarEl?.dataset.avatarIcon).toBe(item.id);
+        expect(avatarEl?.dataset.avatarBrushable).toBe("true");
       }
       for (const item of BLOUB_SHOWCASE) {
         const card = screen.getByTestId(`curated-material-${item.id}`);

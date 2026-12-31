@@ -1,3 +1,4 @@
+import { createEngine, EXPRESSIONS } from "@meowsora/bloub-core";
 import { describe, expect, it } from "vite-plus/test";
 import { grok, liveFrame, type OpenBotPoseContext } from "../../../vendor/avatarEngines.mjs";
 import {
@@ -14,8 +15,15 @@ import {
   resolveMaterialTabSwitch,
   shapeGroupsForMaterialTab,
 } from "./avatarCatalog.ts";
-import { renderBloubPreviewSvg } from "./bloubAdapter.ts";
+import { renderBloubPreviewSvg, resolveBloubShapeValue } from "./bloubAdapter.ts";
 import { computeAvatarProximityRadii, computeAvatarProximitySample } from "./BotAvatar.tsx";
+import {
+  EVIE_BLOUB_CUSTOM_SHAPE_IDS,
+  getEvieBloubCustomShape,
+  getEviePlushStyleSpec,
+  inspectEvieBloubShape,
+} from "./evieBloubShapes.ts";
+import { getEviePlushMaterial } from "./eviePlushMaterial.ts";
 import { EVIE_OPENBOT_COMPACT_POSES, EVIE_OPENBOT_POSES } from "./openBotPoses.ts";
 
 function makePoseContext(t: number): OpenBotPoseContext {
@@ -256,7 +264,8 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
       "minimal3d",
     ]);
 
-    // Legacy openbot-glass and openbot-flat migrate seamlessly to openbot-fluffy while keeping icon + color.
+    // Legacy openbot-glass, openbot-flat, and openbot-fluffy migrate seamlessly onto Bloub
+    // brushable plush while retaining their exact silhouette, color, and resting expression.
     const migratedGlass = resolveBotAvatarConfig("bot:legacy-glass", {
       shape: "capsule",
       color: "blue",
@@ -267,23 +276,49 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
       avatarExpression: "curious",
     });
     expect(migratedGlass).toEqual({
-      engine: "openbot-fluffy",
+      engine: "bloub-plush",
       icon: "shiba",
       color: "#4A86E8",
       expression: "curious",
     });
 
-    // Unified Plush tab deduplicates Bloub-superseded shapes while retaining Evie Originals.
+    const migratedFluffy = resolveBotAvatarConfig("bot:legacy-fluffy", {
+      shape: "capsule",
+      color: "coral",
+      accessory: "none",
+      avatarEngine: "openbot-fluffy",
+      avatarIcon: "duck",
+      avatarColor: "#E09F3E",
+      avatarExpression: "smile",
+    });
+    expect(migratedFluffy).toEqual({
+      engine: "bloub-plush",
+      icon: "duck",
+      color: "#E09F3E",
+      expression: "smile",
+    });
+
+    // Unified Plush tab upgrades all 3 groups onto Bloub brushable plush while deduplicating
+    // Bloub-superseded shapes and keeping Sticker/Matrix focused on Bloub's 14 geometric silhouettes.
     const plushGroups = shapeGroupsForMaterialTab("plush");
     expect(plushGroups.map((g) => g.id)).toEqual([
       "bloub-plush",
       "evie-originals",
       "openbot-classic",
     ]);
+    for (const group of plushGroups) {
+      expect(group.engine).toBe("bloub-plush");
+      expect(group.shapes.every((shape) => shape.engine === "bloub-plush" && shape.brushable)).toBe(
+        true,
+      );
+    }
     const evieOriginalPlushIds = plushGroups[1]!.shapes.map((s) => s.id);
     expect(evieOriginalPlushIds).toContain("shiba");
     expect(evieOriginalPlushIds).toContain("duck");
     expect(evieOriginalPlushIds).not.toContain("octopus");
+
+    expect(shapeGroupsForMaterialTab("sticker").map((g) => g.id)).toEqual(["bloub-sticker"]);
+    expect(shapeGroupsForMaterialTab("matrix").map((g) => g.id)).toEqual(["bloub-matrix"]);
 
     // Cross-material switching preserves equivalent silhouettes.
     expect(resolveMaterialTabSwitch("minimal3d", "droplet")).toEqual({
@@ -295,9 +330,54 @@ describe("Evie dual-engine avatar catalog and pure character poses", () => {
       icon: "hexagon",
     });
     expect(resolveMaterialTabSwitch("plush", "shiba")).toEqual({
-      engine: "openbot-fluffy",
+      engine: "bloub-plush",
       icon: "shiba",
     });
+
+    // Every sculpted Evie Original & Curated Classic shape is strictly star-shaped,
+    // optically normalized to Bloub's visual mass, renders full-size eyes across all 9
+    // expressions, and produces valid Bloub SVG preview markup.
+    expect(EVIE_BLOUB_CUSTOM_SHAPE_IDS).toHaveLength(26);
+    for (const id of EVIE_BLOUB_CUSTOM_SHAPE_IDS) {
+      const diag = inspectEvieBloubShape(id);
+      expect(diag).not.toBeNull();
+      expect(diag!.originInside).toBe(true);
+      expect(diag!.starShaped).toBe(true);
+      expect(diag!.rms).toBeGreaterThanOrEqual(0.97);
+      expect(diag!.rms).toBeLessThanOrEqual(1.0);
+
+      const customShape = getEvieBloubCustomShape(id);
+      expect(customShape).not.toBeNull();
+      // Singleton referential identity preserves Bloub's profile cache and smooth 300ms morphs.
+      expect(getEvieBloubCustomShape(id)).toBe(customShape);
+      expect(resolveBloubShapeValue(id)).toBe(customShape);
+
+      const styleSpec = getEviePlushStyleSpec(id);
+      expect(styleSpec).not.toBeNull();
+      // Configured Evie plush materials must stay referentially cached per (pattern, feature, brush).
+      const mat = getEviePlushMaterial(styleSpec!.pattern, styleSpec!.feature, true);
+      expect(getEviePlushMaterial(styleSpec!.pattern, styleSpec!.feature, true)).toBe(mat);
+
+      const frame = createEngine({
+        shape: customShape!,
+        face: EXPRESSIONS[0]!,
+        state: "idle",
+      }).sample(0, 128);
+      expect(frame.eyes).toHaveLength(2);
+      const eyeScale = Math.hypot(frame.eyes[0]!.matrix[0], frame.eyes[0]!.matrix[1]);
+      expect(eyeScale).toBeGreaterThanOrEqual(0.9);
+
+      const svg = renderBloubPreviewSvg({
+        engine: "bloub-plush",
+        icon: id,
+        color: "#D97757",
+        expression: "smile",
+        size: 32,
+        uid: `evie-custom-${id}`,
+      });
+      expect(svg).toContain("<svg");
+      expect(svg).toContain("<path");
+    }
 
     // All 14 Bloub shapes x 3 finishes render valid headless SVG previews without WebGL.
     for (const engine of ["bloub-plush", "bloub-sticker", "bloub-matrix"] as const) {

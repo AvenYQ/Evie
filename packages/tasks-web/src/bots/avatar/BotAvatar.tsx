@@ -772,7 +772,7 @@ export interface BotAvatarProps {
   readonly live?: boolean;
   /** Enables calm, restrained proximity cursor interaction: eyes and gentle head tilt follow nearby pointer motion without jumping. */
   readonly interactive?: boolean;
-  /** Enables interactive fur combing/pressing on Bloub plush avatars. Defaults to true when interactive and size >= 64. */
+  /** Enables interactive fur combing/pressing on Bloub plush avatars. Defaults to true when interactive and size >= 44. */
   readonly brushable?: boolean;
   /** Optional imperative one-shot gesture (e.g. "hop", "nod", "wink", "shake"). Bump `gestureNonce` to replay. */
   readonly gesture?: BotAvatarGesture | null;
@@ -811,6 +811,8 @@ export function BotAvatar({
   const latestProximitySampleRef = useRef<AvatarProximitySample | null>(null);
   const pointerInsideRef = useRef(false);
   const pointerDownPosRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const pointerLastDragPosRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const pointerDragTravelRef = useRef(0);
   const clickIndexRef = useRef(0);
   const rapidClickTimesRef = useRef<Array<number>>([]);
   const prevStateRef = useRef<BotAvatarState>(state);
@@ -823,7 +825,7 @@ export function BotAvatar({
     isBloub &&
     config.engine === "bloub-plush" &&
     !reducedMotion &&
-    (brushable ?? (interactive && size >= 64));
+    (brushable ?? (interactive && size >= 44));
   const [bloubUnavailable, setBloubUnavailable] = useState(false);
 
   const proximityEnabled = interactive && !reducedMotion;
@@ -1352,28 +1354,74 @@ export function BotAvatar({
     size,
   ]);
 
+  const syncBloubPointerView = useCallback(() => {
+    const player = bloubPlayerRef.current;
+    if (!player) return;
+    const current = latestBloubConfigRef.current;
+    if (!isBloubEngine(current.engine)) return;
+    const sample = latestProximitySampleRef.current;
+    try {
+      player.update(
+        buildBloubAvatarOptions({
+          engine: current.engine,
+          icon: current.icon,
+          color: current.color,
+          expression: current.expression,
+          state: current.state,
+          size: current.size,
+          theme: current.theme,
+          paused: !current.shouldAnimate && sample === null && !pointerInsideRef.current,
+          follow: current.interactive,
+          brushable: current.brushable,
+          gazeOffset: pointerInsideRef.current ? null : (sample?.openBotLookAt ?? null),
+        }),
+      );
+    } catch {
+      // Ignore pointer handoff updates during player teardown.
+    }
+  }, []);
+
   const handlePointerEnter = () => {
     pointerInsideRef.current = true;
+    syncBloubPointerView();
   };
 
   const handlePointerLeave = () => {
     pointerInsideRef.current = false;
     pointerDownPosRef.current = null;
+    pointerLastDragPosRef.current = null;
+    pointerDragTravelRef.current = 0;
+    syncBloubPointerView();
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
     if (!interactive) return;
-    pointerDownPosRef.current = { x: event.clientX, y: event.clientY };
+    const point = { x: event.clientX, y: event.clientY };
+    pointerDownPosRef.current = point;
+    pointerLastDragPosRef.current = point;
+    pointerDragTravelRef.current = 0;
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLSpanElement>) => {
+    if (!interactive || pointerLastDragPosRef.current === null) return;
+    const prev = pointerLastDragPosRef.current;
+    const next = { x: event.clientX, y: event.clientY };
+    pointerDragTravelRef.current += Math.hypot(next.x - prev.x, next.y - prev.y);
+    pointerLastDragPosRef.current = next;
   };
 
   const handleInteractiveClick = (event: ReactMouseEvent<HTMLSpanElement>) => {
     if (!interactive) return;
     const down = pointerDownPosRef.current;
+    const totalDragTravel = pointerDragTravelRef.current;
     pointerDownPosRef.current = null;
-    // Do not fire a click gesture at the end of a plush fur-brushing drag stroke.
+    pointerLastDragPosRef.current = null;
+    pointerDragTravelRef.current = 0;
+    // Do not fire a click gesture at the end of a plush fur-brushing drag stroke
+    // (including back-and-forth petting that ends near the starting point).
     if (
-      down &&
-      Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_CLICK_THRESHOLD_PX
+      totalDragTravel > DRAG_CLICK_THRESHOLD_PX ||
+      (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_CLICK_THRESHOLD_PX)
     ) {
       return;
     }
@@ -1448,12 +1496,13 @@ export function BotAvatar({
       onPointerEnter={interactive ? handlePointerEnter : undefined}
       onPointerLeave={interactive ? handlePointerLeave : undefined}
       onPointerDown={interactive ? handlePointerDown : undefined}
+      onPointerMove={interactive ? handlePointerMove : undefined}
       onClick={interactive ? handleInteractiveClick : undefined}
       style={{ width: size, height: size, display: "inline-flex" }}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center select-none",
         interactive &&
-          (effectiveBrushable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"),
+          (effectiveBrushable ? "touch-none cursor-grab active:cursor-grabbing" : "cursor-pointer"),
         className,
       )}
     >

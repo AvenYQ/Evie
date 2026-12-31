@@ -13,3 +13,4 @@
 3. **bloub** (`meowsora/bloub`, `@meowsora/bloub-core`)
    - License: MIT License, Copyright (c) 2026 MeowSora
    - Used via npm (`@meowsora/bloub-core`) for shared-context WebGL 2 `plush` (interactive fur brushing), holographic `sticker`, and LED `matrix` animated avatars, 9 resting personality expressions, and layered one-shot gestures.
+   - `packages/tasks-web/src/bots/avatar/eviePlushMaterial.ts` adapts Bloub's MIT plush fur coat, 6-DOF spring brush physics, and stitched-felt shaders via the public `defineMaterial` API to add per-fiber dual-tone character markings and 3D gaze-tracked felt features for Evie's custom plush avatars.

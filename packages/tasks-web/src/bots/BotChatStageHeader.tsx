@@ -303,7 +303,7 @@ export function BotChatStageView({
             state={avatarState}
             live
             interactive
-            brushable={clampedSize >= 56}
+            brushable={clampedSize >= 44}
           />
         </div>
 
