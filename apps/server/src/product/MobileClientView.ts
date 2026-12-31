@@ -26,7 +26,7 @@ export const BOT_ROOM_MIRROR_THREAD_PREFIX = "bot-room-mirror:";
 export const BOT_ROOM_MIRROR_WORKSPACE_DIR_NAME = "_bot-rooms";
 export const BOT_CHAT_THREAD_PREFIX = "bot-chat:";
 export const MOBILE_BOTS_PROJECT_ID = ProjectId.make("evie-mobile:bots");
-export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v4";
+export const MOBILE_SHELL_VIEW_VERSION = "evie-mobile-v5";
 
 const MOBILE_SHELL_EVENT_LOG_SUFFIX = `:${MOBILE_SHELL_VIEW_VERSION}`;
 const MOBILE_SHELL_VIEW_MISMATCH_ID = "__evie_mobile_shell_view_mismatch__";
@@ -194,6 +194,7 @@ export function isOfficialMobileAppClient(input: MobileClientIdentityInput): boo
 
 export interface MobileViewProjection {
   readonly isMobile: boolean;
+  readonly hasBotsTable: boolean;
   readonly environmentLabel?: string | undefined;
   readonly scratchWorkspaceRoot?: string | undefined;
   readonly botChatThreadIds: ReadonlySet<string>;
@@ -204,23 +205,89 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 
 export const DESKTOP_VIEW_PROJECTION: MobileViewProjection = {
   isMobile: false,
+  hasBotsTable: false,
   botChatThreadIds: EMPTY_SET,
   privateBotProjectIds: EMPTY_SET,
 };
 
+function toMobileViewProjection(
+  viewOrMobile: boolean | MobileViewProjection,
+): MobileViewProjection {
+  return typeof viewOrMobile === "boolean"
+    ? viewOrMobile
+      ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
+      : DESKTOP_VIEW_PROJECTION
+    : viewOrMobile;
+}
+
 export function isBotChatThreadId(
   threadId: string,
-  botChatThreadIds: ReadonlySet<string> = EMPTY_SET,
+  botChatThreadIdsOrView: ReadonlySet<string> | MobileViewProjection = EMPTY_SET,
 ): boolean {
-  return threadId.startsWith(BOT_CHAT_THREAD_PREFIX) || botChatThreadIds.has(threadId);
+  if (botChatThreadIdsOrView instanceof Set) {
+    return threadId.startsWith(BOT_CHAT_THREAD_PREFIX) || botChatThreadIdsOrView.has(threadId);
+  }
+  const view = botChatThreadIdsOrView as MobileViewProjection;
+  if (view.hasBotsTable) {
+    return view.botChatThreadIds.has(threadId);
+  }
+  return threadId.startsWith(BOT_CHAT_THREAD_PREFIX) || view.botChatThreadIds.has(threadId);
+}
+
+export function isOrphanedBotChatThreadId(threadId: string, view: MobileViewProjection): boolean {
+  return (
+    view.hasBotsTable &&
+    threadId.startsWith(BOT_CHAT_THREAD_PREFIX) &&
+    !view.botChatThreadIds.has(threadId)
+  );
 }
 
 export function isAlwaysActiveMobileThreadId(
   threadId: string,
-  botChatThreadIds: ReadonlySet<string> = EMPTY_SET,
+  botChatThreadIdsOrView: ReadonlySet<string> | MobileViewProjection = EMPTY_SET,
 ): boolean {
-  return isBotChatThreadId(threadId, botChatThreadIds) || isMobileMirrorThreadId(threadId);
+  return isBotChatThreadId(threadId, botChatThreadIdsOrView) || isMobileMirrorThreadId(threadId);
 }
+
+const loadLiveBotRegistry = Effect.fn("MobileClientView.loadLiveBotRegistry")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const tables = yield* sql<{ readonly name: string }>`
+    SELECT name
+    FROM sqlite_master
+    WHERE type = 'table'
+      AND name IN ('bots', 'task_agents')
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly name: string }>),
+  );
+  const tableNames = new Set(tables.map((row) => row.name));
+  if (!tableNames.has("bots")) {
+    return {
+      hasBotsTable: false,
+      liveBotThreadIds: new Set<string>(),
+    };
+  }
+  const botRows = yield* (
+    tableNames.has("task_agents")
+      ? sql<{ readonly thread_id: string }>`
+          SELECT b.thread_id
+          FROM bots b
+          INNER JOIN task_agents a ON a.id = b.agent_id
+          WHERE a.archived_at IS NULL
+        `
+      : sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM bots
+        `
+  ).pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
+  );
+  return {
+    hasBotsTable: true,
+    liveBotThreadIds: new Set(botRows.map((row) => row.thread_id)),
+  };
+});
 
 export interface LoadMobileViewProjectionOptions {
   readonly environmentLabel?: string | undefined;
@@ -228,8 +295,9 @@ export interface LoadMobileViewProjectionOptions {
 }
 
 /**
- * Loads Bot 1:1 thread IDs and private Bot workspace IDs for mobile consolidation so
- * every Bot (including general-sandbox Bots in "No project") groups cleanly under `Bots`.
+ * Loads live (non-deleted, non-archived) Bot 1:1 thread IDs and private Bot workspace IDs for
+ * mobile consolidation so only active Bots group cleanly under `Bots`, while deleted Bots'
+ * leftover `bot-chat:*` threads stay hidden.
  */
 export const loadMobileViewProjection = Effect.fn("MobileClientView.loadMobileViewProjection")(
   function* (
@@ -242,12 +310,7 @@ export const loadMobileViewProjection = Effect.fn("MobileClientView.loadMobileVi
       typeof optionsOrLabel === "string" ? optionsOrLabel : optionsOrLabel?.environmentLabel;
     const scratchWorkspaceRoot =
       typeof optionsOrLabel === "string" ? undefined : optionsOrLabel?.scratchWorkspaceRoot;
-    const botRows = yield* sql<{ readonly thread_id: string }>`
-      SELECT thread_id FROM bots
-    `.pipe(
-      NodeSqliteClient.readOnly,
-      Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
-    );
+    const { hasBotsTable, liveBotThreadIds } = yield* loadLiveBotRegistry(sql);
     const privateRows = yield* sql<{ readonly project_id: string }>`
       SELECT project_id FROM bot_private_workspaces
     `.pipe(
@@ -256,13 +319,27 @@ export const loadMobileViewProjection = Effect.fn("MobileClientView.loadMobileVi
     );
     return {
       isMobile: true,
+      hasBotsTable,
       ...(environmentLabel ? { environmentLabel } : {}),
       ...(scratchWorkspaceRoot ? { scratchWorkspaceRoot } : {}),
-      botChatThreadIds: new Set(botRows.map((row) => row.thread_id)),
+      botChatThreadIds: liveBotThreadIds,
       privateBotProjectIds: new Set(privateRows.map((row) => row.project_id)),
     };
   },
 );
+
+export function shouldRefreshMobileViewForStreamItems(
+  items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+  view: MobileViewProjection,
+): boolean {
+  if (!view.isMobile || !view.hasBotsTable) return false;
+  return items.some(
+    (item) =>
+      item.kind === "thread.updated" &&
+      item.thread.id.startsWith(BOT_CHAT_THREAD_PREFIX) &&
+      !view.botChatThreadIds.has(item.thread.id),
+  );
+}
 
 export function makeMobileBotsProjectShell(options: {
   readonly environmentLabel?: string | undefined;
@@ -342,13 +419,17 @@ function decorateProjectForMobile(
 
 export function shouldIncludeThreadForClient(
   thread: { readonly id: string; readonly sidebarHidden?: boolean | undefined },
-  isMobile: boolean,
+  viewOrMobile: boolean | MobileViewProjection,
 ): boolean {
+  const view = toMobileViewProjection(viewOrMobile);
   if (isMobileMirrorThreadId(thread.id)) {
-    return isMobile;
+    return view.isMobile;
+  }
+  if (view.isMobile && isOrphanedBotChatThreadId(thread.id, view)) {
+    return false;
   }
   if (thread.sidebarHidden === true) {
-    return !isMobile;
+    return !view.isMobile;
   }
   return true;
 }
@@ -408,43 +489,85 @@ export const listExcludedActiveThreadIdsForClient = Effect.fn(
     NodeSqliteClient.readOnly,
     Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
   );
-  return new Set(rows.map((row) => row.thread_id as ThreadId));
+  const excluded = new Set(rows.map((row) => row.thread_id as ThreadId));
+  if (isMobile) {
+    const { hasBotsTable, liveBotThreadIds } = yield* loadLiveBotRegistry(sql);
+    if (hasBotsTable) {
+      const botPrefixedRows = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND archived_at IS NULL
+          AND thread_id LIKE ${`${BOT_CHAT_THREAD_PREFIX}%`}
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
+      );
+      for (const row of botPrefixedRows) {
+        if (!liveBotThreadIds.has(row.thread_id)) {
+          excluded.add(row.thread_id as ThreadId);
+        }
+      }
+    }
+  }
+  return excluded;
 });
 
 /**
- * Lists active Bot 1:1 and Bot Room mirror thread IDs that must stay out of mobile's
- * `olderSettled` trimming so every Bot and Room remains visible even after 7+ idle days.
+ * Lists live (non-deleted, non-archived) Bot 1:1 and Bot Room mirror thread IDs that must stay
+ * out of mobile's `olderSettled` trimming so every live Bot and Room remains visible even after
+ * 7+ idle days, without resurrecting deleted Bots' orphaned `bot-chat:*` threads.
  */
 export const listAlwaysActiveThreadIdsForClient = Effect.fn(
   "MobileClientView.listAlwaysActiveThreadIdsForClient",
 )(function* (sql: SqlClient.SqlClient, isMobile: boolean) {
   if (!isMobile) return new Set<ThreadId>();
-  const prefixRows = yield* sql<{ readonly thread_id: string }>`
+  const { hasBotsTable, liveBotThreadIds } = yield* loadLiveBotRegistry(sql);
+  const mirrorRows = yield* sql<{ readonly thread_id: string }>`
     SELECT thread_id
     FROM orchestration_v2_projection_threads
     WHERE deleted_at IS NULL
       AND archived_at IS NULL
-      AND (
-        thread_id LIKE ${`${BOT_CHAT_THREAD_PREFIX}%`}
-        OR thread_id LIKE ${`${BOT_ROOM_MIRROR_THREAD_PREFIX}%`}
-      )
-  `.pipe(
-    NodeSqliteClient.readOnly,
-    Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
-  );
-  const botRows = yield* sql<{ readonly thread_id: string }>`
-    SELECT b.thread_id
-    FROM bots b
-    INNER JOIN orchestration_v2_projection_threads t ON t.thread_id = b.thread_id
-    WHERE t.deleted_at IS NULL
-      AND t.archived_at IS NULL
+      AND thread_id LIKE ${`${BOT_ROOM_MIRROR_THREAD_PREFIX}%`}
   `.pipe(
     NodeSqliteClient.readOnly,
     Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
   );
   const ids = new Set<ThreadId>();
-  for (const row of prefixRows) ids.add(row.thread_id as ThreadId);
-  for (const row of botRows) ids.add(row.thread_id as ThreadId);
+  for (const row of mirrorRows) ids.add(row.thread_id as ThreadId);
+
+  if (hasBotsTable) {
+    if (liveBotThreadIds.size > 0) {
+      const activeBotRows = yield* sql<{ readonly thread_id: string }>`
+        SELECT b.thread_id
+        FROM bots b
+        INNER JOIN orchestration_v2_projection_threads t ON t.thread_id = b.thread_id
+        WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
+      );
+      for (const row of activeBotRows) {
+        if (liveBotThreadIds.has(row.thread_id)) {
+          ids.add(row.thread_id as ThreadId);
+        }
+      }
+    }
+    return ids;
+  }
+
+  const fallbackPrefixRows = yield* sql<{ readonly thread_id: string }>`
+    SELECT thread_id
+    FROM orchestration_v2_projection_threads
+    WHERE deleted_at IS NULL
+      AND archived_at IS NULL
+      AND thread_id LIKE ${`${BOT_CHAT_THREAD_PREFIX}%`}
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly thread_id: string }>),
+  );
+  for (const row of fallbackPrefixRows) ids.add(row.thread_id as ThreadId);
   return ids;
 });
 
@@ -453,7 +576,7 @@ function transformThreadShellForClient(
   view: MobileViewProjection,
 ): OrchestrationV2ThreadShell {
   if (!view.isMobile) return thread;
-  const isBotChat = isBotChatThreadId(thread.id, view.botChatThreadIds);
+  const isBotChat = isBotChatThreadId(thread.id, view);
   const isMirror = isMobileMirrorThreadId(thread.id);
   const isAlwaysActive = isBotChat || isMirror;
   const needsStripHidden = thread.sidebarHidden === true;
@@ -490,12 +613,7 @@ export function filterProjectsForClient(
     readonly includeMobileBotsProject?: boolean;
   },
 ): ReadonlyArray<OrchestrationProjectShell> {
-  const view =
-    typeof viewOrMobile === "boolean"
-      ? viewOrMobile
-        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
-        : DESKTOP_VIEW_PROJECTION
-      : viewOrMobile;
+  const view = toMobileViewProjection(viewOrMobile);
 
   const filtered: OrchestrationProjectShell[] = [];
   for (const project of projects) {
@@ -528,14 +646,9 @@ export function filterThreadsForClient(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   viewOrMobile: boolean | MobileViewProjection,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  const view =
-    typeof viewOrMobile === "boolean"
-      ? viewOrMobile
-        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
-        : DESKTOP_VIEW_PROJECTION
-      : viewOrMobile;
+  const view = toMobileViewProjection(viewOrMobile);
   return threads
-    .filter((thread) => shouldIncludeThreadForClient(thread, view.isMobile))
+    .filter((thread) => shouldIncludeThreadForClient(thread, view))
     .map((thread) => transformThreadShellForClient(thread, view));
 }
 
@@ -543,12 +656,7 @@ export function filterShellSnapshotForClient(
   snapshot: OrchestrationV2ShellSnapshot,
   viewOrMobile: boolean | MobileViewProjection,
 ): OrchestrationV2ShellSnapshot {
-  const view =
-    typeof viewOrMobile === "boolean"
-      ? viewOrMobile
-        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
-        : DESKTOP_VIEW_PROJECTION
-      : viewOrMobile;
+  const view = toMobileViewProjection(viewOrMobile);
   const threads = filterThreadsForClient(snapshot.threads, view);
   const archivedThreads = filterThreadsForClient(snapshot.archivedThreads, view);
   const referencedProjectIds = new Set<string>();
@@ -580,12 +688,7 @@ export function filterShellStreamItemForClient<T extends OrchestrationV2ShellStr
   item: T,
   viewOrMobile: boolean | MobileViewProjection,
 ): T | null {
-  const view =
-    typeof viewOrMobile === "boolean"
-      ? viewOrMobile
-        ? { ...DESKTOP_VIEW_PROJECTION, isMobile: true }
-        : DESKTOP_VIEW_PROJECTION
-      : viewOrMobile;
+  const view = toMobileViewProjection(viewOrMobile);
   switch (item.kind) {
     case "snapshot":
       return {
@@ -604,7 +707,7 @@ export function filterShellStreamItemForClient<T extends OrchestrationV2ShellStr
     case "project.removed":
       return !view.isMobile && registeredMirrorProjectIds.has(item.projectId) ? null : item;
     case "thread.updated":
-      return shouldIncludeThreadForClient(item.thread, view.isMobile)
+      return shouldIncludeThreadForClient(item.thread, view)
         ? ({ ...item, thread: transformThreadShellForClient(item.thread, view) } as T)
         : null;
     case "thread.removed":
@@ -619,7 +722,7 @@ export function remapThreadProjectionForClient(
   view: MobileViewProjection,
 ): OrchestrationV2ThreadProjection {
   if (!view.isMobile) return projection;
-  const isBotChat = isBotChatThreadId(projection.thread.id, view.botChatThreadIds);
+  const isBotChat = isBotChatThreadId(projection.thread.id, view);
   const isAlwaysActive = isBotChat || isMobileMirrorThreadId(projection.thread.id);
   if (!isAlwaysActive) {
     return projection;
@@ -654,7 +757,7 @@ export function remapThreadStreamItemForClient(
       "projectId" in payload &&
       "id" in payload &&
       typeof payload.id === "string" &&
-      isBotChatThreadId(payload.id, view.botChatThreadIds)
+      isBotChatThreadId(payload.id, view)
     ) {
       return {
         ...item,

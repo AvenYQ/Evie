@@ -34,6 +34,7 @@ import {
   remapThreadProjectionForClient,
   remapThreadStreamItemForClient,
   shellEventLogIdForClient,
+  shouldRefreshMobileViewForStreamItems,
   unwrapClientShellEventLogId,
 } from "./MobileClientView.ts";
 
@@ -193,12 +194,28 @@ describe("MobileClientView", () => {
         const botChatThreadId = ThreadId.make("bot-chat:bot:penguin");
         const settledBotChatThreadId = ThreadId.make("bot-chat:bot:coder");
         const scratchBotChatThreadId = ThreadId.make("bot-chat:bot:hr");
+        const deletedBotChatThreadId = ThreadId.make("bot-chat:bot:deleted-legacy");
+        const archivedBotChatThreadId = ThreadId.make("bot-chat:bot:archived-legacy");
         const settledDelegatedInBotWorkspaceId = ThreadId.make(
           "mcp:launch:settled-delegated-in-bot-workspace",
         );
         const hiddenRoomTurnId = ThreadId.make("bot-room-turn:turn-1");
         const hiddenSettledWorkerId = ThreadId.make("thread:worker-settled-1");
         const mirrorThreadId = botRoomMirrorThreadId("room-design-1");
+
+        // Seed live vs archived Bot registry tables mirroring production tasks-server schema.
+        yield* sql`CREATE TABLE IF NOT EXISTS task_agents (id TEXT PRIMARY KEY, archived_at TEXT)`;
+        yield* sql`CREATE TABLE IF NOT EXISTS bots (agent_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL UNIQUE)`;
+        yield* sql`INSERT INTO task_agents (id, archived_at) VALUES
+          ('bot:penguin', NULL),
+          ('bot:coder', NULL),
+          ('bot:hr', NULL),
+          ('bot:archived-legacy', '2026-12-18T00:00:00.000Z')`;
+        yield* sql`INSERT INTO bots (agent_id, thread_id) VALUES
+          ('bot:penguin', ${botChatThreadId}),
+          ('bot:coder', ${settledBotChatThreadId}),
+          ('bot:hr', ${scratchBotChatThreadId}),
+          ('bot:archived-legacy', ${archivedBotChatThreadId})`;
 
         const createThread = (input: {
           readonly id: ThreadId;
@@ -252,6 +269,28 @@ describe("MobileClientView", () => {
           id: scratchBotChatThreadId,
           projectId: scratchProjectId,
           title: "HR",
+        });
+        // Deleted Bot (removed from `bots` table) and archived Bot (`task_agents.archived_at` set)
+        // still have historical `bot-chat:*` rows in threads, and must stay completely hidden on mobile.
+        yield* createThread({
+          id: deletedBotChatThreadId,
+          projectId: scratchProjectId,
+          title: "已删除的旧幕僚",
+        });
+        yield* threads.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:deleted-bot"),
+          threadId: deletedBotChatThreadId,
+        });
+        yield* createThread({
+          id: archivedBotChatThreadId,
+          projectId: botProjectId,
+          title: "已归档的旧助手",
+        });
+        yield* threads.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:archived-bot"),
+          threadId: archivedBotChatThreadId,
         });
         // A settled non-hidden delegated thread inside a private Bot workspace must NOT drag
         // the hidden private Bot workspace back into mobile's project folder list.
@@ -375,8 +414,35 @@ describe("MobileClientView", () => {
         expect(mobileThreadIds).toContain(settledBotChatThreadId);
         expect(mobileThreadIds).toContain(scratchBotChatThreadId);
         expect(mobileThreadIds).toContain(mirrorThreadId);
+        expect(mobileThreadIds).not.toContain(deletedBotChatThreadId);
+        expect(mobileThreadIds).not.toContain(archivedBotChatThreadId);
         expect(mobileThreadIds).not.toContain(hiddenRoomTurnId);
         expect(mobileThreadIds).not.toContain(hiddenSettledWorkerId);
+
+        // Live stream refresh triggers only when an unknown bot-chat thread arrives while connected.
+        const freshBotShell = {
+          ...(yield* threads.getThreadShell(botChatThreadId))!,
+          id: ThreadId.make("bot-chat:bot:brand-new"),
+        };
+        expect(
+          shouldRefreshMobileViewForStreamItems(
+            [{ kind: "thread.updated", sequence: 100, location: "active", thread: freshBotShell }],
+            mobileView,
+          ),
+        ).toBe(true);
+        expect(
+          shouldRefreshMobileViewForStreamItems(
+            [
+              {
+                kind: "thread.updated",
+                sequence: 101,
+                location: "active",
+                thread: (yield* threads.getThreadShell(codeThreadId))!,
+              },
+            ],
+            mobileView,
+          ),
+        ).toBe(false);
 
         // Auto-settled Bot 1:1 chats stay active in MOBILE_BOTS_PROJECT_ID instead of vanishing into "Settled" / olderSettled.
         const mobileSettledBot = mobileSnapshot.threads.find(

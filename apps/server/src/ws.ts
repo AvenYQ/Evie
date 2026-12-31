@@ -288,6 +288,7 @@ import {
   remapThreadProjectionForClient,
   remapThreadStreamItemForClient,
   shellEventLogIdForClient,
+  shouldRefreshMobileViewForStreamItems,
   unwrapClientShellEventLogId,
 } from "./product/MobileClientView.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
@@ -2062,6 +2063,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }),
         { concurrency: 8 },
       );
+      if (shouldRefreshMobileViewForStreamItems(items, mobileView)) {
+        mobileView = yield* loadMobileViewProjection(sql, true, mobileViewOptions);
+      }
       return items.flatMap((item) => {
         const next = filterShellStreamItemForClient(item, mobileView);
         if (next === null) return [];
