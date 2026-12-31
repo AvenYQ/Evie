@@ -153,10 +153,13 @@ export function BotRoomSidebarTile({
           </span>
         </>
       ) : (
-        <span className="grid size-full grid-cols-2 grid-rows-2 place-items-center p-[2px]">
+        <span className="grid size-full grid-cols-2 grid-rows-2 place-items-center p-[1px]">
           {shown.map((member) => (
-            <span key={member.botId} className="inline-flex items-center justify-center">
-              {renderMember(member, Math.round(size * 0.39))}
+            <span
+              key={member.botId}
+              className="inline-flex min-h-0 min-w-0 items-center justify-center"
+            >
+              {renderMember(member, Math.max(8, Math.floor((size - 4) / 2)))}
             </span>
           ))}
         </span>

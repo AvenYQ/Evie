@@ -1610,4 +1610,185 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     const mentionMenu = screen.getByTestId("bot-room-mention-menu").element() as HTMLElement;
     expect(mentionMenu.textContent).not.toContain("61ff1daf-6be9");
   });
+
+  it("centers grok and mixed-engine sub-avatars inside 26x26 2x2 BotRoomSidebarTile without baseline drop or clipping", async () => {
+    const matrixCloudBot: Bot = {
+      ...makeTestBot("tile-matrix-cloud", "云朵", "black"),
+      appearance: {
+        shape: "circle",
+        color: "black",
+        accessory: "none",
+        avatarEngine: "bloub-matrix",
+        avatarIcon: "cloud",
+        avatarColor: "#232734",
+      },
+    };
+    const stickerDropletBot: Bot = {
+      ...makeTestBot("tile-sticker-droplet", "水滴", "blue"),
+      appearance: {
+        shape: "circle",
+        color: "blue",
+        accessory: "none",
+        avatarEngine: "bloub-sticker",
+        avatarIcon: "droplet",
+        avatarColor: "#4A86E8",
+      },
+    };
+    const grokSlateBot: Bot = {
+      ...makeTestBot("tile-grok-slate", "极简三弟", "gray"),
+      appearance: {
+        shape: "circle",
+        color: "gray",
+        accessory: "none",
+        avatarEngine: "grok",
+        avatarIcon: "cloud",
+        avatarColor: "#4E5563",
+      },
+    };
+    const matrixSparkBot: Bot = {
+      ...makeTestBot("tile-matrix-spark", "星芒", "black"),
+      appearance: {
+        shape: "circle",
+        color: "black",
+        accessory: "none",
+        avatarEngine: "bloub-matrix",
+        avatarIcon: "spark",
+        avatarColor: "#232734",
+      },
+    };
+    const openBotFluffyBot: Bot = {
+      ...makeTestBot("tile-openbot-cat", "小猫", "coral"),
+      appearance: {
+        shape: "circle",
+        color: "coral",
+        accessory: "none",
+        avatarEngine: "openbot-fluffy",
+        avatarIcon: "cat",
+        avatarColor: "#D97757",
+      },
+    };
+
+    const fourMemberBots = [matrixCloudBot, stickerDropletBot, grokSlateBot, matrixSparkBot];
+    const fourMemberRoom = makeRoomSummary({
+      id: BotRoomId.make("room-4-mixed"),
+      title: TrimmedNonEmptyString.make("文档交付组"),
+      members: fourMemberBots.map((bot, idx) => ({
+        botId: bot.agent.id,
+        name: TrimmedNonEmptyString.make(bot.agent.name),
+        slug: TrimmedNonEmptyString.make(`member-${idx}`),
+        role: idx === 0 ? "lead" : "member",
+        enabled: true,
+        joinedAt: `2026-12-28T00:00:0${idx}.000Z`,
+      })),
+    });
+
+    const openBotMixBots = [openBotFluffyBot, grokSlateBot, matrixCloudBot, stickerDropletBot];
+    const openBotMixRoom = makeRoomSummary({
+      id: BotRoomId.make("room-4-openbot"),
+      title: TrimmedNonEmptyString.make("毛绒混合组"),
+      members: openBotMixBots.map((bot, idx) => ({
+        botId: bot.agent.id,
+        name: TrimmedNonEmptyString.make(bot.agent.name),
+        slug: TrimmedNonEmptyString.make(`ob-member-${idx}`),
+        role: idx === 0 ? "lead" : "member",
+        enabled: true,
+        joinedAt: `2026-12-28T00:00:0${idx}.000Z`,
+      })),
+    });
+
+    const botById = new Map<string, Bot>(
+      [...fourMemberBots, openBotFluffyBot].map((bot) => [bot.agent.id as string, bot]),
+    );
+
+    await using screen = await render(
+      <div style={{ width: 248, fontSize: 16, lineHeight: 1.5 }}>
+        <TooltipProvider>
+          <ul className="m-0 list-none p-0">
+            <SidebarBotRoomRow
+              environmentId={ENV_ID}
+              room={fourMemberRoom}
+              botById={botById}
+              active
+              onOpen={() => {}}
+              onCreateRoom={() => {}}
+              onTogglePause={() => {}}
+              onArchive={() => {}}
+            />
+            <SidebarBotRoomRow
+              environmentId={ENV_ID}
+              room={openBotMixRoom}
+              botById={botById}
+              active={false}
+              onOpen={() => {}}
+              onCreateRoom={() => {}}
+              onTogglePause={() => {}}
+              onArchive={() => {}}
+            />
+          </ul>
+        </TooltipProvider>
+      </div>,
+      { locale: "zh" },
+    );
+
+    const tiles = Array.from(
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="bot-room-sidebar-tile"]'),
+    );
+    expect(tiles).toHaveLength(2);
+
+    for (const tile of tiles) {
+      const tileRect = tile.getBoundingClientRect();
+      expect(Math.round(tileRect.width)).toBe(26);
+      expect(Math.round(tileRect.height)).toBe(26);
+      const tileCenterX = tileRect.left + tileRect.width / 2;
+      const tileCenterY = tileRect.top + tileRect.height / 2;
+
+      const avatars = Array.from(tile.querySelectorAll<HTMLElement>("[data-evie-bot-avatar]"));
+      expect(avatars).toHaveLength(4);
+
+      const expectedQuadrants = [
+        { right: false, bottom: false },
+        { right: true, bottom: false },
+        { right: false, bottom: true },
+        { right: true, bottom: true },
+      ] as const;
+
+      for (let i = 0; i < avatars.length; i++) {
+        const avatar = avatars[i]!;
+        const avatarRect = avatar.getBoundingClientRect();
+        expect(Math.round(avatarRect.width)).toBe(11);
+        expect(Math.round(avatarRect.height)).toBe(11);
+
+        // Verify the rendered visual inside the underlay/live-host never drops onto an inline baseline.
+        const visual =
+          avatar.querySelector<Element>('[data-evie-static-underlay="true"] svg') ??
+          avatar.querySelector<Element>('[data-evie-static-underlay="true"] img') ??
+          avatar.querySelector<Element>("canvas, svg");
+        expect(visual).not.toBeNull();
+        const visualRect = visual!.getBoundingClientRect();
+
+        expect(Math.abs(visualRect.top - avatarRect.top)).toBeLessThanOrEqual(1.5);
+        expect(Math.abs(visualRect.bottom - avatarRect.bottom)).toBeLessThanOrEqual(1.5);
+        expect(Math.abs(visualRect.left - avatarRect.left)).toBeLessThanOrEqual(1.5);
+        expect(Math.abs(visualRect.right - avatarRect.right)).toBeLessThanOrEqual(1.5);
+
+        expect(visualRect.top).toBeGreaterThanOrEqual(tileRect.top + 0.5);
+        expect(visualRect.bottom).toBeLessThanOrEqual(tileRect.bottom - 0.5);
+        expect(visualRect.left).toBeGreaterThanOrEqual(tileRect.left + 0.5);
+        expect(visualRect.right).toBeLessThanOrEqual(tileRect.right - 0.5);
+
+        const visualCenterX = visualRect.left + visualRect.width / 2;
+        const visualCenterY = visualRect.top + visualRect.height / 2;
+        if (expectedQuadrants[i]!.right) {
+          expect(visualCenterX).toBeGreaterThan(tileCenterX);
+        } else {
+          expect(visualCenterX).toBeLessThan(tileCenterX);
+        }
+        if (expectedQuadrants[i]!.bottom) {
+          expect(visualCenterY).toBeGreaterThan(tileCenterY);
+        } else {
+          expect(visualCenterY).toBeLessThan(tileCenterY);
+        }
+      }
+    }
+  });
 });

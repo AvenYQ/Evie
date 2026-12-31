@@ -1472,14 +1472,14 @@ export function BotAvatar({
               ref={staticUnderlayRef}
               aria-hidden="true"
               data-evie-static-underlay="true"
-              className="pointer-events-none absolute inset-0 size-full overflow-visible"
+              className="pointer-events-none absolute inset-0 flex size-full items-center justify-center overflow-visible"
             >
               {cachedStaticSprite ? (
                 <div
                   key="static-sprite"
                   aria-hidden="true"
                   data-evie-static-sprite="true"
-                  className="pointer-events-none relative size-full overflow-visible"
+                  className="pointer-events-none relative size-full shrink-0 overflow-visible"
                 >
                   <img
                     src={cachedStaticSprite.src}
