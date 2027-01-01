@@ -221,61 +221,78 @@ describe("ComposerGalaxyEffortButton", () => {
     await expect.element(trigger).toHaveAttribute("data-galaxy-peak", "false");
   });
 
-  it("renders rising signal bars and a segmented level bar on the stock T3 Code theme (zero cartoon brain)", async () => {
+  it("renders rising signal bars and a segmented level bar on stock T3 Default, evie-craft, and dune-* themes (zero cartoon brain)", async () => {
     document.documentElement.dataset.weft = "";
     document.documentElement.removeAttribute("data-theme-id");
-
-    function T3UnifiedEffortHarness() {
-      const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
-      const traits = makeTraitsInput(options, (next) => setOptions(next ?? []));
-      return (
-        <div className="flex flex-col gap-4 p-8">
-          <div data-testid="unified-trigger">
-            <ComposerGalaxyEffortBadge traits={traits} />
+    try {
+      function T3UnifiedEffortHarness() {
+        const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+        const traits = makeTraitsInput(options, (next) => setOptions(next ?? []));
+        return (
+          <div className="flex flex-col gap-4 p-8">
+            <div data-testid="unified-trigger">
+              <ComposerGalaxyEffortBadge traits={traits} />
+            </div>
+            <ComposerEffortColumn
+              traits={traits}
+              effortSlot={<ComposerGalaxyEffortInline traits={traits} />}
+            />
           </div>
-          <ComposerEffortColumn
-            traits={traits}
-            effortSlot={<ComposerGalaxyEffortInline traits={traits} />}
-          />
-        </div>
-      );
+        );
+      }
+
+      await using screen = await render(<T3UnifiedEffortHarness />, { router: false });
+
+      const badge = screen.getByTestId("composer-t3-effort-trigger");
+      await expect.element(badge).toHaveTextContent("Medium");
+      expect(screen.container.querySelector("[data-evie-galaxy-brain]")).toBeNull();
+      expect(
+        screen.container.querySelector('[data-testid="composer-galaxy-effort-card"]'),
+      ).toBeNull();
+
+      const readFilledBars = () =>
+        Array.from(badge.element().querySelectorAll("[data-composer-effort-glyph] rect")).filter(
+          (rect) => rect.getAttribute("opacity") === "1",
+        ).length;
+      const totalBars = badge
+        .element()
+        .querySelectorAll("[data-composer-effort-glyph] rect").length;
+      expect(totalBars).toBe(4);
+      expect(readFilledBars()).toBe(2);
+
+      const rail = screen.getByTestId("composer-t3-effort-segmented");
+      await expect.element(rail).toBeVisible();
+      const maxButton = rail.getByRole("radio", { name: "Max" });
+      await userEvent.click(maxButton);
+
+      await expect.element(badge).toHaveTextContent("Max");
+      await expect.element(maxButton).toHaveAttribute("aria-checked", "true");
+      expect(readFilledBars()).toBe(4);
+
+      (maxButton.element() as HTMLElement).focus();
+      await userEvent.keyboard("{ArrowLeft}");
+
+      const highButton = rail.getByRole("radio", { name: "High" });
+      await expect.element(badge).toHaveTextContent("High");
+      await expect.element(highButton).toHaveAttribute("aria-checked", "true");
+      expect(readFilledBars()).toBe(3);
+
+      // Self-made restrained themes (evie-craft, dune-dunes, dune-halftone) also stay restrained (zero Galaxy Brain).
+      for (const restrainedThemeId of ["evie-craft", "dune-dunes", "dune-halftone"] as const) {
+        document.documentElement.setAttribute("data-theme-id", restrainedThemeId);
+        await expect.element(screen.getByTestId("composer-t3-effort-trigger")).toBeVisible();
+        await expect.element(screen.getByTestId("composer-t3-effort-segmented")).toBeVisible();
+        expect(screen.container.querySelector("[data-evie-galaxy-brain]")).toBeNull();
+      }
+
+      // Only the `evie` theme activates the sparkling Galaxy Brain badge & slider.
+      document.documentElement.setAttribute("data-theme-id", "evie");
+      await expect.element(screen.getByTestId("composer-galaxy-effort-trigger")).toBeVisible();
+      await expect.element(screen.getByTestId("composer-galaxy-effort-card")).toBeVisible();
+    } finally {
+      document.documentElement.removeAttribute("data-theme-id");
+      delete document.documentElement.dataset.weft;
     }
-
-    await using screen = await render(<T3UnifiedEffortHarness />, { router: false });
-
-    const badge = screen.getByTestId("composer-t3-effort-trigger");
-    await expect.element(badge).toHaveTextContent("Medium");
-    expect(screen.container.querySelector("[data-evie-galaxy-brain]")).toBeNull();
-    expect(
-      screen.container.querySelector('[data-testid="composer-galaxy-effort-card"]'),
-    ).toBeNull();
-
-    const readFilledBars = () =>
-      Array.from(badge.element().querySelectorAll("[data-composer-effort-glyph] rect")).filter(
-        (rect) => rect.getAttribute("opacity") === "1",
-      ).length;
-    const totalBars = badge.element().querySelectorAll("[data-composer-effort-glyph] rect").length;
-    expect(totalBars).toBe(4);
-    expect(readFilledBars()).toBe(2);
-
-    const rail = screen.getByTestId("composer-t3-effort-segmented");
-    await expect.element(rail).toBeVisible();
-    const maxButton = rail.getByRole("radio", { name: "Max" });
-    await userEvent.click(maxButton);
-
-    await expect.element(badge).toHaveTextContent("Max");
-    await expect.element(maxButton).toHaveAttribute("aria-checked", "true");
-    expect(readFilledBars()).toBe(4);
-
-    (maxButton.element() as HTMLElement).focus();
-    await userEvent.keyboard("{ArrowLeft}");
-
-    const highButton = rail.getByRole("radio", { name: "High" });
-    await expect.element(badge).toHaveTextContent("High");
-    await expect.element(highButton).toHaveAttribute("aria-checked", "true");
-    expect(readFilledBars()).toBe(3);
-
-    delete document.documentElement.dataset.weft;
   });
 
   it("embeds the Galaxy Brain slider inside ComposerEffortColumn and syncs with ComposerGalaxyEffortBadge on the evie theme", async () => {

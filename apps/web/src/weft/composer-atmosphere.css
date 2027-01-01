@@ -1,7 +1,6 @@
-/* Evie Composer Atmosphere — Indoor Window Pane (室内一扇窗):
- * 1) Concentric double-bezel soft-halo shell for Evie theme (inner 22px + 4px bezel = 26px outer)
- *    while stock T3 Code theme uses the single-layer 16px Raycast-unified shell (t3-unified.css)
- *    and Evie 工艺 (evie-craft) keeps its matte paper sheet & hardware cradle.
+/* Evie Composer Atmosphere — Indoor Window Pane (室内一扇窗), exclusively for the bold `evie` theme:
+ * 1) Playful concentric double-bezel halo shell (22px inner + 5px violet-tinted channel + bold focus glow)
+ *    while T3 Code default, Evie 工艺 (evie-craft), Dune (*), and all other themes stay calm and restrained.
  * 2) Two physical weather optical planes (all pointer-events: none):
  *    - Plane 1: Exterior weather sky (.weft-atmo-sky-canvas) extending above/around top bezel.
  *    - Plane 2: Solid window frame bezel ring (.weft-atmo-inner-canvas, clipped strictly with evenodd)
@@ -15,7 +14,7 @@
   --weft-bezel-drop: rgb(15 23 42 / 14%);
   --weft-bezel-focus-edge: color-mix(
     in srgb,
-    var(--app-theme-accent, var(--primary)) 46%,
+    var(--app-theme-accent, var(--primary)) 68%,
     transparent
   );
 }
@@ -30,18 +29,29 @@
 
 html[data-weft][data-theme-id="evie"] {
   --weft-bezel-inner-bg: #ffffff;
-  --weft-bezel-channel: #f4f2f8;
-  --weft-bezel-inner-edge: rgb(35 18 62 / 9%);
-  --weft-bezel-outer-edge: rgb(35 18 62 / 7%);
-  --weft-bezel-drop: rgb(35 18 62 / 15%);
+  --weft-bezel-channel: #f1ecfe;
+  --weft-bezel-inner-edge: rgb(107 44 245 / 16%);
+  --weft-bezel-outer-edge: rgb(107 44 245 / 14%);
+  --weft-bezel-drop: rgb(75 23 196 / 20%);
 }
 
 html[data-weft][data-theme-id="evie"].dark {
-  --weft-bezel-inner-bg: #1a1822;
-  --weft-bezel-channel: #13111a;
-  --weft-bezel-inner-edge: rgb(255 255 255 / 9%);
-  --weft-bezel-outer-edge: rgb(255 255 255 / 7.5%);
-  --weft-bezel-drop: rgb(0 0 0 / 66%);
+  --weft-bezel-inner-bg: #22202c;
+  --weft-bezel-channel: #171426;
+  --weft-bezel-inner-edge: rgb(158 124 248 / 22%);
+  --weft-bezel-outer-edge: rgb(158 124 248 / 16%);
+  --weft-bezel-drop: rgb(8 5 18 / 72%);
+}
+
+/* Keep weather & orbiting glow canvases strictly hidden on every restrained theme (only `evie` renders them). */
+html[data-weft]:not([data-theme-id="evie"])
+  :is(
+    .weft-atmo-sky-canvas,
+    .weft-atmo-glass-canvas,
+    .weft-atmo-glass-mid-canvas,
+    .weft-atmo-inner-canvas
+  ) {
+  display: none !important;
 }
 
 /* Ensure composer shell establishes an isolated stacking context for the weather overlays. */
@@ -117,10 +127,10 @@ html[data-weft][data-theme-id="evie"]
   )
   [data-chat-composer-main-surface="true"] {
   box-shadow:
-    0 0 0 1.25px var(--weft-bezel-focus-edge),
-    0 0 0 5px var(--weft-bezel-channel),
-    0 0 0 6px var(--weft-bezel-outer-edge),
-    0 14px 34px -14px var(--weft-bezel-drop) !important;
+    0 0 0 2px var(--weft-bezel-focus-edge),
+    0 0 0 6px var(--weft-bezel-channel),
+    0 0 0 7px color-mix(in srgb, var(--app-theme-accent, var(--primary)) 26%, transparent),
+    0 16px 36px -14px var(--weft-bezel-drop) !important;
 }
 
 /* Keep fused-banner composers clean: outer form owns the bezel, main surface stays flat inside. */
@@ -156,15 +166,6 @@ html[data-weft][data-theme-id="evie"]
   bottom: calc(100% - 18px);
 }
 
-/* Shift sky canvas 4px outward on evie-craft to hug its 4px recessed hardware cradle ([data-slot="composer-host"]). */
-html[data-weft][data-theme-id="evie-craft"]
-  [data-slot="composer-host"]:has([data-chat-composer-main-surface])
-  .weft-atmo-sky-canvas {
-  left: -38px;
-  width: calc(100% + 76px);
-  bottom: calc(100% - 20px);
-}
-
 /* ===== Plane 2: Transparent Glass Surface & Solid Bezel Ring ===== */
 
 .weft-atmo-glass-canvas,
@@ -196,16 +197,6 @@ html[data-weft][data-theme-id="evie"]
   width: calc(100% + 12px);
   height: calc(100% + 12px);
   border-radius: 28px;
-}
-
-/* Expand bezel canvas 4px outward on evie-craft to hug its 4px recessed hardware cradle. */
-html[data-weft][data-theme-id="evie-craft"]
-  [data-slot="composer-host"]:has([data-chat-composer-main-surface])
-  .weft-atmo-inner-canvas {
-  inset: -4px;
-  width: calc(100% + 8px);
-  height: calc(100% + 8px);
-  border-radius: var(--cf-r-cradle, 18px);
 }
 
 /* Hide atmosphere overlays when mobile composer is collapsed into a single pill row. */

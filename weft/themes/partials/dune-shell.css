@@ -1,5 +1,26 @@
-/* Shared layout shell and tactile send/stop button for all dune-* themes.
-   Per-theme skin.css only declares --tide-*, --send-*, --weft-tick-color, and optional button::after accents. */
+/* Shared editorial paper shell for all dune-* themes.
+   Per-theme skin.css declares --tide-*, --weft-tick-color, and --weft-suggestion-* tokens,
+   while composer controls, popovers, and the 28px solid circular action pill follow the
+   unified T3 Code restrained grammar via each theme's native color tokens. */
+
+:root {
+  --t3u-composer-bg: var(--app-theme-surface, var(--surface, var(--card)));
+  --t3u-border: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --t3u-border-strong: color-mix(in srgb, var(--foreground) 15%, transparent);
+  --t3u-border-focus: color-mix(in srgb, var(--focus, var(--foreground)) 48%, transparent);
+  --t3u-focus-halo: color-mix(in srgb, var(--focus, var(--foreground)) 11%, transparent);
+}
+
+:root.dark {
+  --t3u-composer-bg: var(
+    --tide-composer-bg,
+    var(--app-theme-surface, var(--surface-raised, var(--card)))
+  );
+  --t3u-border: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --t3u-border-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --t3u-border-focus: color-mix(in srgb, var(--focus, var(--foreground)) 52%, transparent);
+  --t3u-focus-halo: color-mix(in srgb, var(--focus, var(--foreground)) 14%, transparent);
+}
 
 [data-slot="sidebar-wrapper"],
 [data-slot="sidebar-container"],
@@ -63,70 +84,4 @@
 
 .chat-markdown a {
   color: var(--tide-link) !important;
-}
-
-.dark [data-chat-composer-form] {
-  --weft-composer-border: color-mix(
-    in srgb,
-    var(--contrast-foreground) calc(28% + var(--appearance-contrast-border-boost, 0%)),
-    transparent
-  );
-}
-
-.dark
-  [data-chat-composer-form]:not(
-    :has(
-      > [data-slot="composer-banner-attachment"]
-        [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
-    )
-  )
-  [data-chat-composer-main-surface] {
-  border-radius: 16px !important;
-  border: 1px solid var(--weft-composer-border) !important;
-  box-shadow:
-    inset 0 1px 5px rgb(221 221 210 / 24%),
-    inset 0 -1px 5px rgb(221 221 210 / 14%) !important;
-}
-
-/* Send & stop buttons: tactile themed circle + motif mask. */
-[data-chat-composer-form] button[type="submit"],
-[data-chat-composer-form] button.bg-destructive\/90 {
-  position: relative;
-  overflow: hidden;
-  background-color: var(--send-base) !important;
-  background-image:
-    var(--send-texture),
-    linear-gradient(160deg, var(--send-top) 0%, var(--send-base) 55%, var(--send-bottom) 100%) !important;
-  color: var(--send-ink) !important;
-  border: 1px solid var(--send-rim) !important;
-  box-shadow:
-    inset 0 1px 0 var(--send-highlight),
-    inset 0 0 0 1px color-mix(in srgb, var(--send-rim) 35%, transparent),
-    var(--send-lift) !important;
-}
-
-[data-chat-composer-form] button[type="submit"]::before,
-[data-chat-composer-form] button.bg-destructive\/90::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--send-motif-ink);
-  -webkit-mask: var(--send-motif) center / 100% 100% no-repeat;
-  mask: var(--send-motif) center / 100% 100% no-repeat;
-  opacity: var(--send-motif-opacity);
-  pointer-events: none;
-}
-
-[data-chat-composer-form] button[type="submit"]:disabled {
-  opacity: 0.64;
-}
-
-[data-chat-composer-form] button[type="submit"]:enabled:hover::before,
-[data-chat-composer-form] button.bg-destructive\/90:hover::before {
-  opacity: calc(var(--send-motif-opacity) + 0.08);
-}
-
-[data-chat-composer-form] button.bg-destructive\/90 {
-  color: var(--send-stop) !important;
-  border-color: color-mix(in srgb, var(--send-stop) 55%, var(--send-rim)) !important;
 }

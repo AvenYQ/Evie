@@ -13,7 +13,7 @@ import {
   subscribeLiveWeather,
   type EffectiveAtmosphereState,
 } from "./composerWeatherService";
-import { appliedThemeId, EVIE_CRAFT_THEME_ID, isT3DefaultThemeId } from "./evieThemes";
+import { appliedThemeId, EVIE_CRAFT_THEME_ID, isEvieFamilyThemeId } from "./evieThemes";
 import type { SkyEvaluation } from "./solarSky";
 import {
   observeWeftThemeChanges,
@@ -343,10 +343,12 @@ class ComposerAtmosphereInstance {
   private syncThemeAndState(): void {
     const isDark = document.documentElement.classList.contains("dark");
     const themeId = appliedThemeId();
-    const isSilentT3Default = isT3DefaultThemeId(themeId);
+    // Only the playful `evie` theme renders composer weather panes and orbiting border glow;
+    // T3 default, evie-craft, dune-*, and all other themes stay calm and restrained.
+    const isSilentRestrainedTheme = !isEvieFamilyThemeId(themeId);
     const isCraft = themeId === EVIE_CRAFT_THEME_ID;
-    const isDoubleBezel = !isCraft && themeId === "evie";
-    this.isSilentT3Default = isSilentT3Default;
+    const isDoubleBezel = themeId === "evie";
+    this.isSilentT3Default = isSilentRestrainedTheme;
 
     this.form = this.surface.closest<HTMLFormElement>("form");
     const stack = this.surface.closest<HTMLElement>(STACK_SELECTOR);
@@ -367,7 +369,7 @@ class ComposerAtmosphereInstance {
       actionRoot.querySelector(RUNNING_ACTION_SELECTOR) !== null;
     const nextApproval = searchRoot.querySelector(APPROVAL_SELECTOR) !== null;
 
-    if (isSilentT3Default) {
+    if (isSilentRestrainedTheme) {
       this.bloomProgress = 1;
       this.glowOpacity = 0;
       this.approvalOpacity = 0;
@@ -402,7 +404,9 @@ class ComposerAtmosphereInstance {
       isDoubleBezel,
     };
 
-    this.surface.dataset.weftAtmosphereScene = isSilentT3Default ? "none" : this.atmosphere.scene;
+    this.surface.dataset.weftAtmosphereScene = isSilentRestrainedTheme
+      ? "none"
+      : this.atmosphere.scene;
     const glowActive = this.isGlowTargetActive();
     this.surface.dataset.weftGlowActive = glowActive ? "true" : "false";
     this.surface.dataset.weftGlowState = this.resolveGlowStateLabel();

@@ -24,7 +24,7 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "~/lib/utils";
-import { useIsT3DefaultTheme } from "./useIsEvieTheme";
+import { useIsEvieTheme } from "./useIsEvieTheme";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
@@ -1087,8 +1087,8 @@ function T3SegmentedEffortCard({
 
 /**
  * Inline effort indicator rendered inside the unified model picker trigger:
- * - T3 Code default theme: crisp rising signal bars (`EffortGlyph`) + level label.
- * - Other themes (e.g. `evie`): playful Galaxy Brain icon + level label.
+ * - Evie theme only: playful sparkling Galaxy Brain icon + level label.
+ * - All other themes (T3 default, evie-craft, dune-*, etc.): crisp rising signal bars (`EffortGlyph`).
  */
 export function ComposerGalaxyEffortBadge({
   traits: traitsInput,
@@ -1104,11 +1104,11 @@ function ComposerGalaxyEffortBadgeInner({
 }: {
   readonly traits: TraitsSelectionInput;
 }) {
-  const isT3Default = useIsT3DefaultTheme();
+  const isEvieTheme = useIsEvieTheme();
   const state = useGalaxyEffortState(traitsInput);
   if (!state) return null;
 
-  if (isT3Default) {
+  if (!isEvieTheme) {
     const bars = resolveT3SignalBars(state.choices, state.activeIndex, state.locked);
     return (
       <span
@@ -1144,8 +1144,8 @@ function ComposerGalaxyEffortBadgeInner({
 
 /**
  * Embedded effort selector rendered directly inside the unified model picker popover:
- * - T3 Code default theme: restrained segmented level bar.
- * - Other themes (e.g. `evie`): Galaxy Brain draggable slider.
+ * - Evie theme only: sparkling Galaxy Brain draggable slider.
+ * - All other themes (T3 default, evie-craft, dune-*, etc.): restrained segmented level bar.
  */
 export function ComposerGalaxyEffortInline({
   traits: traitsInput,
@@ -1169,7 +1169,7 @@ function ComposerGalaxyEffortInlineInner({
   readonly traits: TraitsSelectionInput;
   readonly lockedNote: string;
 }) {
-  const isT3Default = useIsT3DefaultTheme();
+  const isEvieTheme = useIsEvieTheme();
   const state = useGalaxyEffortState(traitsInput);
   if (!state) return null;
 
@@ -1180,7 +1180,7 @@ function ComposerGalaxyEffortInlineInner({
     }
   };
 
-  if (isT3Default) {
+  if (!isEvieTheme) {
     return (
       <T3SegmentedEffortCard
         descriptorLabel={state.descriptor.label}

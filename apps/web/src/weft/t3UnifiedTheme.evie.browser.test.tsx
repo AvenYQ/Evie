@@ -3,6 +3,8 @@ import "./sidebar-compact.css";
 import "./weft.css";
 import "./composer-atmosphere.css";
 import "./t3-unified.css";
+import evieSkinCss from "../../../../weft/themes/evie/skin.css?raw";
+import duneShellCss from "../../../../weft/themes/partials/dune-shell.css?raw";
 
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
@@ -181,10 +183,38 @@ describe("T3 Code default theme unification (Plan A)", () => {
     expect(getComputedStyle(sendBtn).backgroundColor).toBe("rgb(244, 244, 245)");
     expect(getComputedStyle(stopBtn).backgroundColor).toBe("rgb(244, 244, 245)");
 
-    // 5. Strict theme isolation: switching to `evie` restores its 22px double-bezel without leakage.
+    // 5. Self-made restrained themes (evie-craft, dune-dunes) inherit the exact same restrained 16px/8px/28px grammar.
     document.documentElement.classList.remove("dark");
-    document.documentElement.setAttribute("data-theme-id", "evie");
-    expect(getComputedStyle(mainSurface).borderTopLeftRadius).toBe("22px");
+    for (const restrainedId of ["evie-craft", "dune-dunes"] as const) {
+      document.documentElement.setAttribute("data-theme-id", restrainedId);
+      expect(getComputedStyle(mainSurface).borderTopLeftRadius, `${restrainedId} card`).toBe(
+        "16px",
+      );
+      expect(getComputedStyle(modelBtn).borderTopLeftRadius, `${restrainedId} control`).toBe("8px");
+      expect(sendBtn.getBoundingClientRect().width, `${restrainedId} send width`).toBeCloseTo(
+        28,
+        0,
+      );
+      expect(getComputedStyle(sendBtn).borderTopLeftRadius, `${restrainedId} send pill`).toBe(
+        "9999px",
+      );
+    }
+
+    // 6. Strict differentiation: switching to `evie` activates playful 22px double-bezel, pill controls,
+    //    and bold 30px rounded-square jelly sticker with lime beak corner.
+    const evieStyleEl = document.createElement("style");
+    evieStyleEl.textContent = evieSkinCss;
+    document.head.appendChild(evieStyleEl);
+    try {
+      document.documentElement.setAttribute("data-theme-id", "evie");
+      expect(getComputedStyle(mainSurface).borderTopLeftRadius).toBe("22px");
+      expect(getComputedStyle(modelBtn).borderTopLeftRadius).toBe("9999px");
+      expect(sendBtn.getBoundingClientRect().width).toBeCloseTo(30, 0);
+      expect(getComputedStyle(sendBtn).borderTopLeftRadius).toBe("11px");
+      expect(getComputedStyle(sendBtn, "::after").backgroundColor).toBe("rgb(189, 247, 43)");
+    } finally {
+      evieStyleEl.remove();
+    }
   });
 
   it("unifies menu, select, combobox, and project popovers onto 12px shell and 32px/8px/13px rows", async () => {
@@ -227,6 +257,24 @@ describe("T3 Code default theme unification (Plan A)", () => {
       expect(style.borderTopLeftRadius, `${testId} radius`).toBe("8px");
       expect(style.fontSize, `${testId} fontSize`).toBe("13px");
       expect(style.fontWeight, `${testId} fontWeight`).toBe("450");
+    }
+    // Verify Dune themes inherit unified 12px/32px/8px popovers and segmented effort rail without losing frosted details.
+    const duneStyleEl = document.createElement("style");
+    duneStyleEl.textContent = duneShellCss;
+    document.head.appendChild(duneStyleEl);
+    try {
+      document.documentElement.setAttribute("data-theme-id", "dune-dunes");
+      for (const testId of ["menu-pop", "select-pop", "combo-pop"] as const) {
+        const popup = screen.getByTestId(testId).element() as HTMLElement;
+        expect(getComputedStyle(popup).borderTopLeftRadius, `dune ${testId} radius`).toBe("12px");
+      }
+      for (const testId of ["menu-row", "select-row", "combo-row"] as const) {
+        const row = screen.getByTestId(testId).element() as HTMLElement;
+        expect(getComputedStyle(row).minHeight, `dune ${testId} minHeight`).toBe("32px");
+        expect(getComputedStyle(row).borderTopLeftRadius, `dune ${testId} radius`).toBe("8px");
+      }
+    } finally {
+      duneStyleEl.remove();
     }
   });
 

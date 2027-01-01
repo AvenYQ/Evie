@@ -1,16 +1,15 @@
-/* Evie 工艺 — Soft-Tactile Matte Workstation
+/* Evie 工艺 — Restrained Matte Architectural Workstation
  *
  * One coherent physical language across light and dark:
- *   L0 Recessed chat well & milled sidebar channels (#ECECEB / #111112)
+ *   L0 Recessed chat well & milled sidebar grooves (#ECECEB / #111112)
  *   L1 Matte housing & sidebar (#F4F4F3 / #18181A)
- *   L2 Elevated matte cards, soft-tactile console deck & PBT keycaps (#FAF9F7 / #1F1F22)
+ *   L2 Elevated matte cards, single-layer 16px composer & quiet controls (#FAF9F7 / #1F1F22)
  *
- * Concentric radii:
- *   --cf-r-cradle:   18px (recessed hardware bay cradling the composer)
- *   --cf-r-composer: 14px (elevated soft-tactile composer console deck)
- *   --cf-r-lg:       10px (chat well, floating cards, code blocks)
- *   --cf-r-md:        8px (sidebar rows, search well, bubbles, keycaps, usage subcards)
- *   --cf-r-sm:        6px (inset return keycap, micro toolbar buttons)
+ * Concentric radii aligned with T3 Code unified design grammar:
+ *   --cf-r-composer: 16px (single-layer restrained matte composer card)
+ *   --cf-r-lg:       10px (recessed chat well, floating cards, code blocks)
+ *   --cf-r-md:        8px (sidebar rows, search well, bubbles, controls, usage subcards)
+ *   --cf-r-sm:        6px (micro toolbar buttons, segmented thumbs)
  */
 
 /* ===== 1. Semantic Craft Tokens ===== */
@@ -18,8 +17,7 @@
 :root {
   --cf-gap: 8px;
   --cf-bar: var(--workspace-topbar-height);
-  --cf-r-cradle: 18px;
-  --cf-r-composer: 14px;
+  --cf-r-composer: 16px;
   --cf-r-lg: 10px;
   --cf-r-md: 8px;
   --cf-r-sm: 6px;
@@ -28,15 +26,6 @@
   /* Recessed channels, milled sidebar groove & wells */
   --cf-groove: #e4e4e2;
   --cf-groove-shadow: inset 0 1px 1.25px rgb(var(--cf-ink) / 14%), 0 0.5px 0 rgb(255 255 255 / 80%);
-  --cf-channel-bg: linear-gradient(90deg, #d5d4cf 0%, #dfded9 58%, #e5e4e0 100%);
-  --cf-channel-shadow:
-    inset 1px 1px 2px rgb(var(--cf-ink) / 22%), inset 0 0 0 0.5px rgb(var(--cf-ink) / 11%),
-    0.5px 0.5px 0 rgb(255 255 255 / 92%);
-  --cf-shuttle-bg: linear-gradient(90deg, #ffffff 0%, #f6f5f1 62%, #e4e2dc 100%);
-  --cf-shuttle-shadow:
-    0 0 0 0.5px rgb(var(--cf-ink) / 22%), inset 0 1px 0.5px rgb(255 255 255 / 98%),
-    inset 0 -1px 1px rgb(var(--cf-ink) / 12%), 0 1px 2px rgb(var(--cf-ink) / 30%),
-    0 2.5px 4px -1px rgb(var(--cf-ink) / 20%);
   --cf-well: #eaeae8;
   --cf-well-shadow:
     inset 0 1.5px 3px rgb(var(--cf-ink) / 10%), inset 0 0.5px 0.5px rgb(var(--cf-ink) / 7%),
@@ -45,54 +34,21 @@
     inset 0 2px 5px rgb(var(--cf-ink) / 8%), inset 0 1px 1px rgb(var(--cf-ink) / 5%),
     inset 0 0 0 1px rgb(var(--cf-ink) / 4.5%);
 
-  /* Sidebar states (full-row flat translucent fill aligned with other Evie themes) */
-  --cf-hover-bg: rgb(0 0 0 / 4%);
-  --cf-sel-bg: rgb(0 0 0 / 7%);
+  /* Flat translucent control & sidebar ramp matching T3 Code unified grammar */
+  --cf-hover-bg: rgb(0 0 0 / 4.5%);
+  --cf-sel-bg: rgb(0 0 0 / 8%);
   --cf-cap-inset: 0px;
   --weft-capsule-inset-left: var(--cf-cap-inset);
   --weft-capsule-radius: 7px;
 
-  /* Matte tactile keys & floating paper cards */
-  --cf-key-bg: linear-gradient(180deg, #ffffff, #f5f4f1);
-  --cf-key-edge: 0 0 0 0.5px rgb(var(--cf-ink) / 12%);
-  --cf-key-lift: 0 1px 1.5px rgb(var(--cf-ink) / 10%), 0 4px 8px -4px rgb(var(--cf-ink) / 18%);
-  --cf-key-sink:
-    inset 0 1px 2px rgb(var(--cf-ink) / 15%), inset 0 0 0 0.5px rgb(var(--cf-ink) / 8%);
-  --cf-card-bg: linear-gradient(180deg, #fcfbf9, #f7f6f3);
+  /* Matte architectural cards */
+  --cf-card-bg: #faf9f7;
   --cf-card-shadow:
-    0 0 0 0.5px rgb(var(--cf-ink) / 10%), 0 1px 2px rgb(var(--cf-ink) / 6%),
-    0 10px 22px -14px rgb(var(--cf-ink) / 22%);
+    0 0 0 0.5px rgb(var(--cf-ink) / 10%), 0 1px 2px rgb(var(--cf-ink) / 5%),
+    0 8px 18px -12px rgb(var(--cf-ink) / 16%);
   --cf-float-shadow:
     0 0 0 0.5px rgb(var(--cf-ink) / 10%), 0 2px 4px rgb(var(--cf-ink) / 5%),
-    0 18px 34px -18px rgb(var(--cf-ink) / 24%);
-
-  /* Soft-tactile matte hardware composer console (zero paper grain, zero typewriter rail) */
-  --cf-console-cradle: #e5e4e1;
-  --cf-console-cradle-shadow:
-    inset 0 1.5px 3px rgb(var(--cf-ink) / 13%), inset 0 0.5px 1px rgb(var(--cf-ink) / 9%),
-    0 0.5px 0 rgb(255 255 255 / 88%);
-  --cf-console-deck-solid: #f8f7f4;
-  --cf-console-deck-bg: linear-gradient(180deg, #fcfbf9 0%, #f4f3ef 100%);
-  --cf-console-deck-shadow:
-    0 0 0 0.5px rgb(var(--cf-ink) / 13%), inset 0 1px 0.5px rgb(255 255 255 / 96%),
-    inset 0 -1px 1.5px rgb(var(--cf-ink) / 4.5%), 0 1px 2px rgb(var(--cf-ink) / 9%),
-    0 6px 14px -8px rgb(var(--cf-ink) / 18%);
-  --cf-console-deck-focus-shadow:
-    0 0 0 0.5px rgb(var(--cf-ink) / 20%), inset 0 1px 0.5px rgb(255 255 255 / 100%),
-    inset 0 -1px 1.5px rgb(var(--cf-ink) / 5.5%), 0 2px 4px rgb(var(--cf-ink) / 10%),
-    0 10px 22px -10px rgb(var(--cf-ink) / 24%);
-
-  /* Soft-touch primary keycap */
-  --cf-keycap-bg: linear-gradient(180deg, #363638 0%, #202022 58%, #171719 100%);
-  --cf-keycap-fg: #f4f3ef;
-  --cf-keycap-shadow:
-    0 1px 1px rgb(var(--cf-ink) / 28%), 0 6px 12px -6px rgb(var(--cf-ink) / 42%),
-    inset 0 1px 1.5px rgb(255 255 255 / 12%), inset 0 -1.5px 2.5px rgb(0 0 0 / 35%);
-  --cf-keycap-press-shadow: 0 0.5px 1px rgb(var(--cf-ink) / 26%), inset 0 1px 3px rgb(0 0 0 / 48%);
-  --cf-keycap-inset-bg: linear-gradient(180deg, #2b2b2d, #222224);
-  --cf-keycap-inset-shadow: inset 0 1px 2px rgb(0 0 0 / 55%), 0 0.5px 0 rgb(255 255 255 / 7%);
-  --cf-return-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13 3.5v4.2a2 2 0 0 1-2 2H3.6M6.4 6.6 3.3 9.7l3.1 3.1' fill='none' stroke='%23f4f3ef' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --cf-stop-dot: #e2556b;
+    0 16px 32px -16px rgb(var(--cf-ink) / 20%);
 
   /* Scrollbar & code surfaces */
   --cf-track-bg: rgb(var(--cf-ink) / 4.5%);
@@ -103,7 +59,19 @@
     inset 0 0 0 0.5px rgb(var(--cf-ink) / 18%), inset 0 -1px 1px rgb(var(--cf-ink) / 8%);
   --cf-code-sep: rgb(var(--cf-ink) / 8%);
 
-  /* Shared Weft tokens (sidebar tick, caret, suggestion motion & banner fusion) */
+  /* Shared T3 unified & Weft tokens — crisp L2 matte composer & Smart Capsule inside L0 well */
+  --t3u-composer-bg: #faf9f7;
+  --t3u-border: rgb(var(--cf-ink) / 9%);
+  --t3u-border-strong: rgb(var(--cf-ink) / 13%);
+  --t3u-border-focus: rgb(var(--cf-ink) / 26%);
+  --t3u-focus-halo: rgb(var(--cf-ink) / 5%);
+  --t3u-composer-shadow: 0 2px 10px -4px rgb(var(--cf-ink) / 8%), 0 1px 2px rgb(var(--cf-ink) / 4%);
+  --t3u-composer-shadow-focus:
+    0 0 0 3px var(--t3u-focus-halo), 0 4px 16px -6px rgb(var(--cf-ink) / 11%);
+  --t3u-send-bg: #222224;
+  --t3u-send-fg: #f6f5f2;
+  --t3u-send-hover: #111113;
+
   --weft-tick-color: #242426;
   --weft-suggestion-style: craft;
   --weft-suggestion-secondary: #e7d6b4;
@@ -112,70 +80,28 @@
   --weft-suggestion-rim-opacity: 0.62;
   --weft-suggestion-bloom-opacity: 0.24;
   --weft-composer-radius: var(--cf-r-composer);
-  --weft-composer-surface: #f2f1ed;
-  --weft-composer-border: rgb(var(--cf-ink) / 12%);
-  --weft-composer-shadow: var(--cf-console-deck-shadow);
-  --weft-composer-main-bg: var(--cf-console-deck-solid);
+  --weft-composer-surface: var(--t3u-composer-bg);
+  --weft-composer-border: var(--t3u-border-strong);
+  --weft-composer-shadow: var(--t3u-composer-shadow);
+  --weft-composer-main-bg: transparent;
 }
 
 :root.dark {
   --cf-groove: #0e0e10;
   --cf-groove-shadow: inset 0 1px 1.5px rgb(0 0 0 / 85%), 0 0.5px 0 rgb(255 255 255 / 6.5%);
-  --cf-channel-bg: linear-gradient(90deg, #0a0a0c 0%, #101012 62%, #151518 100%);
-  --cf-channel-shadow:
-    inset 1px 1px 2.5px rgb(0 0 0 / 90%), inset 0 0 0 0.5px rgb(0 0 0 / 62%),
-    0.5px 0.5px 0 rgb(255 255 255 / 8.5%);
-  --cf-shuttle-bg: linear-gradient(90deg, #dfddd7 0%, #c4c2bc 58%, #9f9d97 100%);
-  --cf-shuttle-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 72%), inset 0 1px 0.5px rgb(255 255 255 / 62%),
-    inset 0 -1px 1px rgb(0 0 0 / 28%), 0 1px 2.5px rgb(0 0 0 / 86%),
-    0 2.5px 4px -1px rgb(0 0 0 / 70%);
   --cf-well: #131315;
   --cf-well-shadow: inset 0 1.5px 3px rgb(0 0 0 / 72%), 0 0.5px 0 rgb(255 255 255 / 5.5%);
   --cf-inset-rim: inset 0 2px 6px rgb(0 0 0 / 60%), inset 0 0 0 1px rgb(0 0 0 / 42%);
 
-  --cf-hover-bg: rgb(255 255 255 / 5%);
+  --cf-hover-bg: rgb(255 255 255 / 5.5%);
   --cf-sel-bg: rgb(255 255 255 / 10%);
 
-  --cf-key-bg: linear-gradient(180deg, #2e2e31, #262629);
-  --cf-key-edge: 0 0 0 0.5px rgb(255 255 255 / 8%), inset 0 1px 0 rgb(255 255 255 / 6%);
-  --cf-key-lift: 0 1px 2px rgb(0 0 0 / 52%), 0 5px 10px -4px rgb(0 0 0 / 58%);
-  --cf-key-sink: inset 0 1px 3px rgb(0 0 0 / 74%), inset 0 0 0 0.5px rgb(0 0 0 / 40%);
-  --cf-card-bg: linear-gradient(180deg, #222225, #1d1d20);
+  --cf-card-bg: #1e1e21;
   --cf-card-shadow:
-    0 0 0 0.5px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 42%),
-    0 10px 20px -12px rgb(0 0 0 / 68%);
+    0 0 0 0.5px rgb(255 255 255 / 7%), 0 1px 2px rgb(0 0 0 / 42%), 0 8px 18px -12px rgb(0 0 0 / 62%);
   --cf-float-shadow:
     0 0 0 0.5px rgb(255 255 255 / 8%), 0 2px 6px rgb(0 0 0 / 45%),
-    0 20px 36px -16px rgb(0 0 0 / 72%);
-
-  /* Soft-tactile anodized satin graphite console (clean machined bevel, zero cardstock texture) */
-  --cf-console-cradle: #0c0c0e;
-  --cf-console-cradle-shadow:
-    inset 0 1.5px 3.5px rgb(0 0 0 / 88%), inset 0 0.5px 1px rgb(0 0 0 / 70%),
-    0 0.5px 0 rgb(255 255 255 / 6.5%);
-  --cf-console-deck-solid: #1e1e21;
-  --cf-console-deck-bg: linear-gradient(180deg, #242427 0%, #1b1b1e 100%);
-  --cf-console-deck-shadow:
-    0 0 0 0.5px rgb(255 255 255 / 8.5%), inset 0 1px 0.5px rgb(255 255 255 / 9.5%),
-    inset 0 -1px 1.5px rgb(0 0 0 / 38%), 0 2px 4px rgb(0 0 0 / 56%),
-    0 10px 20px -10px rgb(0 0 0 / 78%);
-  --cf-console-deck-focus-shadow:
-    0 0 0 0.5px rgb(255 255 255 / 15%), inset 0 1px 0.5px rgb(255 255 255 / 13.5%),
-    inset 0 -1px 1.5px rgb(0 0 0 / 44%), 0 3px 6px rgb(0 0 0 / 64%),
-    0 14px 26px -12px rgb(0 0 0 / 86%);
-
-  /* Low-glare warm stone PBT keycap — poised against deep charcoal cardstock without glare */
-  --cf-keycap-bg: linear-gradient(180deg, #c9c7c1 0%, #bcbab4 58%, #b0aea8 100%);
-  --cf-keycap-fg: #151516;
-  --cf-keycap-shadow:
-    0 1px 1px rgb(0 0 0 / 58%), 0 6px 12px -6px rgb(0 0 0 / 70%),
-    inset 0 1px 1.5px rgb(255 255 255 / 38%), inset 0 -1.5px 2px rgb(0 0 0 / 14%);
-  --cf-keycap-press-shadow: 0 0.5px 1px rgb(0 0 0 / 58%), inset 0 1px 2.5px rgb(0 0 0 / 26%);
-  --cf-keycap-inset-bg: linear-gradient(180deg, #abaaa4, #b5b4ae);
-  --cf-keycap-inset-shadow: inset 0 1px 2px rgb(0 0 0 / 24%), 0 0.5px 0 rgb(255 255 255 / 35%);
-  --cf-return-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13 3.5v4.2a2 2 0 0 1-2 2H3.6M6.4 6.6 3.3 9.7l3.1 3.1' fill='none' stroke='%23161617' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --cf-stop-dot: #c8324d;
+    0 18px 34px -16px rgb(0 0 0 / 70%);
 
   --cf-track-bg: rgb(0 0 0 / 35%);
   --cf-track-shadow: inset 0 1px 2px rgb(0 0 0 / 62%);
@@ -184,16 +110,27 @@
   --cf-thumb-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 10%);
   --cf-code-sep: rgb(255 255 255 / 7%);
 
+  --t3u-composer-bg: #1e1e21;
+  --t3u-border: rgb(255 255 255 / 9%);
+  --t3u-border-strong: rgb(255 255 255 / 13.5%);
+  --t3u-border-focus: rgb(255 255 255 / 24%);
+  --t3u-focus-halo: rgb(255 255 255 / 5.5%);
+  --t3u-composer-shadow: 0 8px 24px -10px rgb(0 0 0 / 54%), inset 0 1px 0 rgb(255 255 255 / 5%);
+  --t3u-composer-shadow-focus: 0 0 0 3px var(--t3u-focus-halo), 0 10px 28px -10px rgb(0 0 0 / 64%);
+  --t3u-send-bg: #c8c7c2;
+  --t3u-send-fg: #151516;
+  --t3u-send-hover: #dcdad5;
+
   --weft-tick-color: #d0cfcb;
   --weft-suggestion-secondary: #f5e8cc;
   --weft-suggestion-rim-color: #dcd4c4;
   --weft-suggestion-bloom-color: #d6cbb6;
   --weft-suggestion-rim-opacity: 0.76;
   --weft-suggestion-bloom-opacity: 0.34;
-  --weft-composer-surface: #18181b;
-  --weft-composer-border: rgb(255 255 255 / 9%);
-  --weft-composer-shadow: var(--cf-console-deck-shadow);
-  --weft-composer-main-bg: var(--cf-console-deck-solid);
+  --weft-composer-surface: var(--t3u-composer-bg);
+  --weft-composer-border: var(--t3u-border-strong);
+  --weft-composer-shadow: var(--t3u-composer-shadow);
+  --weft-composer-main-bg: transparent;
 }
 
 /* ===== 2. Workstation Frame (Unified L1 Housing + Recessed L0 Content Well) ===== */
@@ -239,8 +176,12 @@
   padding-top: var(--cf-gap) !important;
 }
 
-/* Align the recessed L0 well seamlessly around the integrated Bot chat stage when no right-panel
-   tabbar occupies the top L1 housing strip. */
+/* Align the recessed L0 well seamlessly around the integrated Bot chat stage:
+   - Keep the top L1 housing strip (22px drag-region on Electron, 8px on Web, full topbar when a
+     right-panel tabbar is open) in normal flex flow so conversation prose NEVER bleeds above
+     the recessed well's top border.
+   - Keep the Bot avatar & name pill inside the well as a dedicated matte header band so neither
+     the top border nor scrolled conversation text can collide with the avatar. */
 [data-slot="sidebar-inset"]:has([data-bot-stage-header="true"]):not(
     :has([data-right-panel-tabbar])
   ) {
@@ -253,11 +194,67 @@
   --cf-well-top: 22px;
   padding-top: 0 !important;
 }
+[data-slot="sidebar-inset"]:has([data-bot-stage-header="true"]):has(
+    [data-chat-header].drag-region
+  ):not(:has([data-right-panel-tabbar]))
+  [data-chat-column]
+  > [data-chat-header].drag-region {
+  position: relative !important;
+  top: auto !important;
+  inset-inline: auto !important;
+  height: 22px !important;
+  min-height: 22px !important;
+  background: var(--sidebar) !important;
+}
 [data-slot="sidebar-inset"]:has([data-bot-stage-header="true"]):has([data-right-panel-tabbar])
   [data-chat-column]
   > [data-chat-header] {
+  position: relative !important;
+  top: auto !important;
+  inset-inline: auto !important;
   height: var(--workspace-topbar-height) !important;
   min-height: var(--workspace-topbar-height) !important;
+  background: var(--sidebar) !important;
+}
+
+/* Clip conversation canvas cleanly inside the recessed 10px well corners & top/bottom rims. */
+[data-slot="sidebar-inset"] [data-chat-column] > [data-chat-header] + div {
+  border-radius: var(--cf-r-lg);
+  overflow: hidden;
+}
+
+/* Place the Bot avatar & matte name capsule inside the top of the recessed L0 well in normal flow
+   so the well's top border stays intact and scrolled prose never collides with the avatar. */
+[data-slot="sidebar-inset"] [data-workspace-area="conversation"] > [data-bot-stage-header="true"] {
+  position: relative !important;
+  top: auto !important;
+  inset-inline: auto !important;
+  flex-shrink: 0;
+  z-index: 20;
+  padding: 12px 16px 10px !important;
+  background: var(--background);
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+[data-slot="sidebar-inset"] [data-bot-stage-header="true"] [data-bot-stage-ambient-mist="true"] {
+  display: none;
+}
+[data-slot="sidebar-inset"] [data-bot-stage-header="true"] [data-frosted-capsule="true"] {
+  background-color: var(--surface) !important;
+  border-color: var(--border) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: 0 1px 2px rgb(var(--cf-ink) / 6%) !important;
+}
+:root.dark
+  [data-slot="sidebar-inset"]
+  [data-bot-stage-header="true"]
+  [data-frosted-capsule="true"] {
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%) !important;
+}
+[data-slot="sidebar-inset"]
+  [data-chat-column]:has([data-bot-stage-header="true"])
+  .messages-timeline-scroll {
+  padding-top: 12px !important;
 }
 
 /* Unify every topbar strip with the sidebar housing and drop any redundant bottom divider. */
@@ -533,49 +530,41 @@
   font-weight: 500;
 }
 
-/* ===== 4. Matte Tactile Controls, Bubbles, Timeline, Code & Usage Panel ===== */
+/* ===== 4. Restrained Matte Controls, Bubbles, Timeline, Code & Usage Panel ===== */
 
 svg.lucide {
   stroke-width: 1.75;
 }
 
-/* Standard tactile buttons & header layout toggles */
+/* Unified flat matte buttons & header layout toggles (aligned with sidebar rows & T3 Code grammar) */
 [data-slot="button"][class*="bg-popover"]:not(.rounded-full),
 [data-slot="button"].bg-secondary {
-  background: var(--cf-key-bg) !important;
-  border-color: transparent !important;
-  box-shadow: var(--cf-key-edge), var(--cf-key-lift) !important;
+  background: var(--surface) !important;
+  border-color: var(--t3u-border-strong) !important;
+  box-shadow: none !important;
   transition:
-    box-shadow 0.14s ease,
-    transform 0.14s ease,
-    background-color 0.14s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 [data-slot="button"].border-transparent:not(.bg-secondary):not(.bg-primary):not(.text-white):not(
     .underline-offset-4
   ):is(:hover, [data-pressed]):not(:disabled) {
-  background: var(--cf-key-bg) !important;
-  box-shadow: var(--cf-key-edge), var(--cf-key-lift) !important;
-}
-:is(
-    [data-slot="button"][class*="bg-popover"],
-    [data-slot="button"].bg-secondary,
-    [data-slot="button"].border-transparent:not(.bg-primary):not(.text-white)
-  ):active:not(:disabled) {
-  background: var(--cf-well) !important;
-  box-shadow: var(--cf-key-sink) !important;
-  transform: translateY(0.5px);
+  background: var(--cf-hover-bg) !important;
+  box-shadow: none !important;
 }
 [data-slot="button"].bg-primary:not(:disabled) {
-  background: var(--cf-keycap-bg) !important;
-  color: var(--cf-keycap-fg) !important;
-  box-shadow: var(--cf-keycap-shadow) !important;
+  background: var(--t3u-send-bg) !important;
+  color: var(--t3u-send-fg) !important;
+  box-shadow: none !important;
   transition:
-    transform 0.08s ease-out,
-    box-shadow 0.08s ease-out;
+    background-color 0.14s ease,
+    transform 0.08s ease-out;
+}
+[data-slot="button"].bg-primary:hover:not(:disabled) {
+  background: var(--t3u-send-hover) !important;
 }
 [data-slot="button"].bg-primary:active:not(:disabled) {
-  transform: translateY(1px);
-  box-shadow: var(--cf-keycap-press-shadow) !important;
+  transform: translateY(0.5px);
 }
 
 [data-panel-layout-controls] {
@@ -583,20 +572,22 @@ svg.lucide {
   box-shadow: none !important;
   padding: 0 !important;
   margin-inline-end: 4px !important;
-  gap: 4px !important;
+  gap: 2px !important;
 }
 [data-panel-layout-controls] [data-slot="toggle"] {
-  height: 26px !important;
+  height: 28px !important;
   min-width: 28px;
   border-radius: var(--cf-r-md) !important;
   border-color: transparent !important;
   background: transparent !important;
   box-shadow: none !important;
 }
-[data-panel-layout-controls] [data-slot="toggle"]:hover:not([data-pressed]),
+[data-panel-layout-controls] [data-slot="toggle"]:hover:not([data-pressed]) {
+  background: var(--cf-hover-bg) !important;
+  color: var(--foreground) !important;
+}
 [data-panel-layout-controls] [data-slot="toggle"][data-pressed] {
-  background: var(--cf-key-bg) !important;
-  box-shadow: var(--cf-key-edge), var(--cf-key-lift) !important;
+  background: var(--cf-sel-bg) !important;
   color: var(--foreground) !important;
 }
 
@@ -698,7 +689,7 @@ html [data-thread-details-panel] [data-thread-details-card] {
   --lg-ok-glow: transparent;
   --lg-sub-bg: var(--cf-well);
   --lg-pill-bg: rgb(var(--cf-ink) / 3.5%);
-  --lg-pill-active: var(--cf-key-bg);
+  --lg-pill-active: var(--surface);
   --lg-rim: rgb(var(--cf-ink) / 11%);
   --lg-rim-soft: rgb(var(--cf-ink) / 8%);
   --lg-rim-active: rgb(var(--cf-ink) / 16%);
@@ -747,7 +738,7 @@ html [data-thread-details-panel] [data-thread-details-card] {
   --lg-ok-glow: transparent;
   --lg-sub-bg: #171719;
   --lg-pill-bg: rgb(255 255 255 / 3.5%);
-  --lg-pill-active: var(--cf-key-bg);
+  --lg-pill-active: var(--surface);
   --lg-rim: rgb(255 255 255 / 11%);
   --lg-rim-soft: rgb(255 255 255 / 7%);
   --lg-rim-active: rgb(255 255 255 / 16%);
@@ -837,45 +828,32 @@ html [data-thread-details-panel] [data-thread-details-card] {
   border-radius: 6px;
 }
 
-/* ===== 5. Hero Focal Point: Soft-Tactile Matte Console Deck & PBT Keycaps ===== */
+/* ===== 5. Restrained Single-Layer Matte Composer & Bottom Canvas Mask ===== */
 
-/* Precision 4px recessed hardware bay cradling the elevated 14px matte console deck */
-[data-slot="composer-shell"]::before {
-  border-radius: var(--cf-r-cradle) !important;
-  box-shadow: none !important;
-}
-[data-slot="composer-host"]:has([data-chat-composer-main-surface]) {
-  padding: 4px !important;
-  border-radius: var(--cf-r-cradle) !important;
-  background: var(--cf-console-cradle) !important;
-  box-shadow: var(--cf-console-cradle-shadow) !important;
-}
-[data-slot="composer-host"]:not(:has([data-chat-composer-main-surface])) {
-  border-radius: var(--cf-r-composer) !important;
-  box-shadow: none !important;
-}
+/* Single-layer 16px matte composer card matching T3 Code's restrained grammar (zero double-bezel,
+   zero grooved footer bar, zero 32px embossed keycap). */
+[data-slot="composer-shell"]::before,
 [data-slot="composer-host"]::before,
 [data-slot="composer-host"]::after {
   display: none !important;
-  border-color: transparent !important;
+}
+[data-slot="composer-host"] {
+  padding: 0 !important;
+  border-radius: var(--cf-r-composer) !important;
+  background: transparent !important;
   box-shadow: none !important;
 }
-
-/* Elevated soft-tactile matte console deck (clean satin bevel, zero stationery paper grain) */
 [data-chat-composer-main-surface] {
-  border-radius: var(--cf-r-composer);
-  background-color: var(--cf-console-deck-solid) !important;
-  background-image: var(--cf-console-deck-bg) !important;
-  background-size: auto !important;
-  background-blend-mode: normal !important;
-  border-color: transparent !important;
-  box-shadow: var(--cf-console-deck-shadow);
+  border-radius: var(--cf-r-composer) !important;
+  border: 1px solid var(--t3u-border-strong) !important;
+  background: var(--t3u-composer-bg) !important;
+  box-shadow: var(--t3u-composer-shadow) !important;
   transition:
-    box-shadow 0.16s ease,
-    border-color 0.16s ease;
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 [data-chat-composer-main-surface] > [data-chat-composer-surface="true"] {
-  border-radius: inherit !important;
+  border-radius: calc(var(--cf-r-composer) - 1px) !important;
 }
 [data-chat-composer-form]:not(
     :has(
@@ -884,126 +862,30 @@ html [data-thread-details-panel] [data-thread-details-card] {
     )
   ):focus-within
   [data-chat-composer-main-surface] {
-  box-shadow: var(--cf-console-deck-focus-shadow) !important;
-}
-[data-chat-composer-form]:has(
-    > [data-slot="composer-banner-attachment"]
-      [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
-  ):focus-within {
-  box-shadow: var(--cf-console-deck-focus-shadow) !important;
+  border-color: var(--t3u-border-focus) !important;
+  box-shadow: var(--t3u-composer-shadow-focus) !important;
 }
 
-/* Delicate 2px milled groove separating the writing deck from the tactile footer key strip */
-[data-chat-composer-main-surface] [data-chat-composer-footer="true"]:not([class*="absolute"]) {
-  position: relative;
-  padding-top: 8px !important;
+/* Keep the bottom strip beneath the composer opaque var(--background) so scrolled prose never peeks
+   under the composer card inside the recessed L0 well (including context-strip-free Bot chats). */
+[data-slot="composer-context-strip"] {
+  background: var(--background);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
-[data-chat-composer-main-surface]
-  [data-chat-composer-footer="true"]:not([class*="absolute"])::before {
+[data-slot="sidebar-inset"] [data-chat-composer-overlay="true"]:not(.inset-0)::after {
   content: "";
   position: absolute;
-  top: 0;
-  left: 10px;
-  right: 10px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--cf-groove);
-  box-shadow: var(--cf-groove-shadow);
-  opacity: 0.72;
+  inset-inline: 0;
+  bottom: 0;
+  height: 22px;
+  background: var(--background);
   pointer-events: none;
-}
-
-/* All composer primary action keycaps share exact 32px height & 8px radius (zero height jump) */
-[data-chat-composer-form] button[data-composer-action] {
-  height: 32px !important;
-  min-height: 32px !important;
-  border-radius: var(--cf-r-md) !important;
-  color: var(--cf-keycap-fg) !important;
-  background: var(--cf-keycap-bg) !important;
-  box-shadow: var(--cf-keycap-shadow) !important;
-  transform: none !important;
-  transition:
-    transform 0.08s ease-out,
-    box-shadow 0.08s ease-out,
-    opacity 0.14s ease-out !important;
-}
-[data-chat-composer-form] button[data-composer-action]:hover:not(:disabled) {
-  transform: none !important;
-  filter: brightness(1.04);
-}
-[data-chat-composer-form] button[data-composer-action]:active:not(:disabled) {
-  transform: translateY(1px) !important;
-  box-shadow: var(--cf-keycap-press-shadow) !important;
-}
-[data-chat-composer-form] button[data-composer-action]:disabled {
-  opacity: 0.36 !important;
-  box-shadow: 0 1px 1px rgb(var(--cf-ink) / 16%) !important;
-}
-
-/* Primary Send keycap: localized label + inset 6px return keycap */
-[data-chat-composer-form] button[data-composer-action="send"] {
-  width: auto !important;
-  min-width: 0 !important;
-  padding: 0 4px 0 11px !important;
-  gap: 7px !important;
-}
-[data-chat-composer-form] button[data-composer-action="send"] > svg {
-  display: none !important;
-}
-[data-chat-composer-form] button[data-composer-action="send"]::before {
-  content: "Send";
-  font:
-    500 12.5px / 1 var(--font-sans, -apple-system),
-    "PingFang SC",
-    sans-serif;
-  letter-spacing: 0.02em;
-}
-:root:lang(zh) [data-chat-composer-form] button[data-composer-action="send"]::before {
-  content: "发送";
-}
-:root:lang(ja) [data-chat-composer-form] button[data-composer-action="send"]::before {
-  content: "送信";
-}
-[data-chat-composer-form] button[data-composer-action="send"]::after {
-  content: "";
-  display: block;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--cf-r-sm);
-  background:
-    var(--cf-return-icon) center / 12px 12px no-repeat,
-    var(--cf-keycap-inset-bg);
-  box-shadow: var(--cf-keycap-inset-shadow);
-}
-
-/* Square icon keycaps: stop, steer, queue, edit, resume, busy */
-[data-chat-composer-form]
-  button:is(
-    [data-composer-action="stop"],
-    [data-composer-action="steer"],
-    [data-composer-action="queue"],
-    [data-composer-action="edit"],
-    [data-composer-action="resume"],
-    [data-composer-action="busy"]
-  ) {
-  width: 32px !important;
-  padding: 0 !important;
-}
-
-/* Stop keycap carries a restrained crimson square so Interrupt is distinct at a glance */
-[data-chat-composer-form] button[data-composer-action="stop"] {
-  color: var(--cf-stop-dot) !important;
-}
-
-/* Pending question submit pill keeps its real label untouched */
-[data-chat-composer-form] button[data-composer-action="pending"] {
-  width: auto !important;
-  padding-inline: 14px !important;
+  z-index: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
   [data-chat-composer-main-surface],
-  [data-chat-composer-form] button[data-composer-action],
   [data-slot="button"].bg-primary,
   [data-slot="sidebar-rail"]::after {
     transition: none !important;

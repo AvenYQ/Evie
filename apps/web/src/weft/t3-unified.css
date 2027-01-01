@@ -1,19 +1,21 @@
 /* ==========================================================================
-   T3 Code Default Theme — Raycast-Unified Visual & Interaction Grammar (Plan A)
-   Strictly scoped to `html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])`
-   so Evie, Evie Craft, Dune, T3 Chat, and custom themes remain 100% untouched.
-
-   Unified Design Grammar:
-   - 4-tier concentric radii: 6px (micro/thumb) -> 8px (controls & rows)
-     -> 12px (popovers/menus/settings groups) -> 16px (composer/dialogs/details card)
-   - Single neutral interaction ramp matching sidebar-compact.css:
-     Light hover 4.5% / active 8%, Dark hover 6% / active 10%
-   - Single-layer 16px composer card (zero Antigravity double-bezel, zero marquee)
-   - Monochrome high-contrast 28px send/stop pill (zero size jump)
-   - Unified 13px/450 controls & menu items across composer, popovers, header & details
+   T3 Code Unified Design Grammar — Shared Control Standard Across All Themes
+   - Layer 1 (`:where(html[data-weft])` & `html[data-weft]`):
+     4-tier concentric radii (6px / 8px / 12px / 16px), unified 12px popovers,
+     32px/8px/13px-450 menu/select/combobox rows, segmented effort & permission
+     rails, topbar breadcrumbs, settings groups, and crisp tooltips across EVERY
+     theme using each theme's native color tokens.
+   - Layer 2 (`html[data-weft]:not([data-theme-id="evie"])`):
+     Restrained single-layer 16px composer card, 28px/8px/13px-450 footer controls,
+     and locked 28x28 solid circular Send/Stop action pill across T3 Default,
+     Evie 工艺 (`evie-craft`), all 4 Dune themes (`dune-*`), T3 Chat, and custom
+     themes — keeping `evie` free for its bold, playful composer differentiation.
+   - Layer 3 (`html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])`):
+     Stock T3 Code Default obsidian charcoal dark palette (#0E0E11 / #16161B),
+     monochrome send/stop pill, solid details card, and calm monochrome quota ring.
    ========================================================================== */
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) {
+:where(html[data-weft]) {
   --control-radius: 8px;
   --t3u-r-xs: 6px;
   --t3u-r-control: 8px;
@@ -27,29 +29,58 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) {
   --t3u-border-focus: color-mix(in srgb, var(--foreground) 25%, transparent);
   --t3u-focus-halo: color-mix(in srgb, var(--foreground) 4.5%, transparent);
 
-  --t3u-composer-bg: #ffffff;
+  --t3u-composer-bg: var(--app-theme-surface-raised, var(--surface-raised, var(--card, #ffffff)));
   --t3u-composer-shadow: 0 2px 10px -4px rgb(15 23 42 / 7%), 0 1px 2px rgb(15 23 42 / 3.5%);
   --t3u-composer-shadow-focus: 0 0 0 3px var(--t3u-focus-halo), 0 4px 16px -6px rgb(15 23 42 / 9%);
   --t3u-popover-shadow: 0 12px 32px -10px rgb(15 23 42 / 16%), 0 2px 8px -2px rgb(15 23 42 / 6%);
 
+  --t3u-send-bg: var(--app-theme-message-action, var(--message-action, #18181b));
+  --t3u-send-fg: var(
+    --app-theme-message-action-foreground,
+    var(--message-action-foreground, #ffffff)
+  );
+  --t3u-send-hover: var(--app-theme-message-action-hover, var(--message-action-hover, #27272a));
+  --t3u-send-disabled-bg: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --t3u-send-disabled-fg: color-mix(in srgb, var(--foreground) 34%, transparent);
+}
+
+:where(html[data-weft].dark) {
+  --t3u-hover: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --t3u-active: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --t3u-border: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --t3u-border-strong: color-mix(in srgb, var(--foreground) 13.5%, transparent);
+  --t3u-border-focus: color-mix(in srgb, var(--foreground) 24%, transparent);
+  --t3u-focus-halo: color-mix(in srgb, var(--foreground) 5.5%, transparent);
+
+  --t3u-composer-shadow: 0 8px 24px -10px rgb(0 0 0 / 54%), inset 0 1px 0 rgb(255 255 255 / 4.5%);
+  --t3u-composer-shadow-focus: 0 0 0 3px var(--t3u-focus-halo), 0 10px 28px -10px rgb(0 0 0 / 64%);
+  --t3u-popover-shadow: 0 16px 40px -12px rgb(0 0 0 / 64%), 0 2px 10px -2px rgb(0 0 0 / 32%);
+
+  --t3u-send-disabled-bg: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --t3u-send-disabled-fg: color-mix(in srgb, var(--foreground) 34%, transparent);
+}
+
+/* Fused banner tokens for all restrained themes (consumed by weft.css banner fusion rules). */
+:where(html[data-weft]:not([data-theme-id="evie"])) {
+  --weft-composer-radius: var(--t3u-r-surface);
+  --weft-composer-surface: var(--t3u-composer-bg);
+  --weft-composer-border: var(--t3u-border-strong);
+  --weft-composer-main-bg: transparent;
+  --weft-composer-shadow: var(--t3u-composer-shadow);
+}
+
+/* Stock T3 Code Default palette & obsidian dark canvas */
+html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) {
+  --t3u-composer-bg: #ffffff;
   --t3u-send-bg: #18181b;
   --t3u-send-fg: #ffffff;
   --t3u-send-hover: #27272a;
-  --t3u-send-disabled-bg: color-mix(in srgb, var(--foreground) 9%, transparent);
-  --t3u-send-disabled-fg: color-mix(in srgb, var(--foreground) 34%, transparent);
 
   /* Align Tailwind's semantic accent & message-action tokens with the unified ramp. */
   --accent: var(--t3u-hover);
   --message-action: var(--t3u-send-bg);
   --message-action-foreground: var(--t3u-send-fg);
   --message-action-hover: var(--t3u-send-hover);
-
-  /* Fused banner tokens (consumed by weft.css banner fusion rules). */
-  --weft-composer-radius: var(--t3u-r-surface);
-  --weft-composer-surface: var(--t3u-composer-bg);
-  --weft-composer-border: var(--t3u-border-strong);
-  --weft-composer-main-bg: transparent;
-  --weft-composer-shadow: var(--t3u-composer-shadow);
 }
 
 html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""]) {
@@ -68,23 +99,10 @@ html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""]) {
   --sidebar: #0e0e11;
   --sidebar-stage-fade: #0e0e11;
 
-  --t3u-hover: color-mix(in srgb, var(--foreground) 6%, transparent);
-  --t3u-active: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --t3u-border: color-mix(in srgb, var(--foreground) 9%, transparent);
-  --t3u-border-strong: color-mix(in srgb, var(--foreground) 13.5%, transparent);
-  --t3u-border-focus: color-mix(in srgb, var(--foreground) 24%, transparent);
-  --t3u-focus-halo: color-mix(in srgb, var(--foreground) 5.5%, transparent);
-
   --t3u-composer-bg: #16161b;
-  --t3u-composer-shadow: 0 8px 24px -10px rgb(0 0 0 / 54%), inset 0 1px 0 rgb(255 255 255 / 4.5%);
-  --t3u-composer-shadow-focus: 0 0 0 3px var(--t3u-focus-halo), 0 10px 28px -10px rgb(0 0 0 / 64%);
-  --t3u-popover-shadow: 0 16px 40px -12px rgb(0 0 0 / 64%), 0 2px 10px -2px rgb(0 0 0 / 32%);
-
   --t3u-send-bg: #f4f4f5;
   --t3u-send-fg: #09090b;
   --t3u-send-hover: #e4e4e7;
-  --t3u-send-disabled-bg: color-mix(in srgb, var(--foreground) 10%, transparent);
-  --t3u-send-disabled-fg: color-mix(in srgb, var(--foreground) 34%, transparent);
 }
 
 html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""]) [data-app-sidebar] {
@@ -97,10 +115,10 @@ html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""]) [data-app-sid
 }
 
 /* ==========================================================================
-   1. Composer Shell — Single-Layer 16px Card (Zero Double Bezel / Zero Marquee)
+   1. Restrained Composer Shell — Single-Layer 16px Card (Every Theme Except Evie)
    ========================================================================== */
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   :is(
     .weft-atmo-sky-canvas,
     .weft-atmo-glass-canvas,
@@ -110,7 +128,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   display: none !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   :is(
     [data-slot="composer-shell"]::before,
     [data-slot="composer-host"]::before,
@@ -120,14 +138,14 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   display: none !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-slot="composer-host"] {
+html[data-weft]:not([data-theme-id="evie"]) [data-slot="composer-host"] {
   border-radius: var(--t3u-r-surface) !important;
+  padding: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-chat-composer-main-surface="true"] {
+html[data-weft]:not([data-theme-id="evie"]) [data-chat-composer-main-surface="true"] {
   border-radius: var(--t3u-r-surface) !important;
   border: 1px solid var(--t3u-border-strong) !important;
   padding: 0 !important;
@@ -138,13 +156,13 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
     box-shadow 150ms ease;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-main-surface="true"]
   > [data-chat-composer-surface="true"] {
   border-radius: calc(var(--t3u-r-surface) - 1px);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-form]:focus-within:not(
     :has(
       > [data-slot="composer-banner-attachment"]
@@ -157,7 +175,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
 }
 
 /* Fused attached banner: outer form carries the single 16px card & focus halo; inner surface stays flat. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-form]:has(
     > [data-slot="composer-banner-attachment"]
       [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
@@ -173,7 +191,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
     box-shadow 150ms ease;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-form]:focus-within:has(
     > [data-slot="composer-banner-attachment"]
       [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
@@ -182,7 +200,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   box-shadow: var(--t3u-composer-shadow-focus) !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-form]:has(
     > [data-slot="composer-banner-attachment"]
       [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
@@ -195,11 +213,11 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
 }
 
 /* ==========================================================================
-   2. Composer Footer & Context Strip — Unified Plan A (8px Rounded Rect, 28px, 13px/450)
+   2. Restrained Composer Footer & Action Pill (Every Theme Except Evie)
    ========================================================================== */
 
 /* Unify every interactive control in the composer footer onto 28px height, 8px radius, 13px/450, and fg hover. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   :is(
     [data-composer-control-size],
@@ -224,7 +242,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
 }
 
 /* Icon-only footer buttons lock to 28x28 square with 8px radius (no mixed circles/squares). */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   :is(
     [data-weft-composer-quota="true"],
@@ -236,7 +254,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   padding: 0;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   :is(
     [data-composer-control-size],
@@ -248,8 +266,8 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   box-shadow: none;
 }
 
-/* Unified hover & open state across every footer button (kills prompt enhancer's rogue hover border). */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+/* Unified hover & open state across every footer button (kills rogue hover borders & 3D lifts). */
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   :is(
     [data-composer-control-size],
@@ -259,59 +277,58 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   ):is(:hover, [data-popup-open], [data-pressed]):not(:disabled) {
   border-color: transparent !important;
   background: var(--t3u-hover) !important;
+  box-shadow: none !important;
   color: var(--foreground) !important;
 }
 
 /* Prompt enhancer active/enhancing state keeps subtle neutral-tinted surface without harsh borders. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-weft-prompt-enhance-button="true"][data-weft-prompt-enhance-state="enhancing"] {
   border-color: transparent;
   background: var(--t3u-active);
   color: var(--foreground);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-weft-prompt-enhance-pill] {
+html[data-weft]:not([data-theme-id="evie"]) [data-weft-prompt-enhance-pill] {
   height: 26px;
   border-radius: var(--t3u-r-control);
   font-size: 12px;
   font-weight: 450;
 }
 
-/* Project chip inside footer left slot: align from 9999px pill to Plan A 8px rounded rect. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-draft-project-chip] {
+/* Project chip inside footer left slot: align from 9999px pill to unified 8px rounded rect. */
+html[data-weft]:not([data-theme-id="evie"]) [data-draft-project-chip] {
   border-radius: var(--t3u-r-control);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-draft-project-chip]:is(:hover, :has(:focus-visible)) {
   background: var(--t3u-hover);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-draft-project-chip][data-open="true"] {
+html[data-weft]:not([data-theme-id="evie"]) [data-draft-project-chip][data-open="true"] {
   background: var(--t3u-active);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-evie-project-slot]
   [data-composer-context-control]:not([data-slot="separator"]) {
   border-radius: var(--t3u-r-control);
   padding-inline: 8px;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-draft-project-clear] {
+html[data-weft]:not([data-theme-id="evie"]) [data-draft-project-clear] {
   inset-inline-start: 8px;
 }
 
-/* Context strip below composer: solid canvas backing (no backdrop-filter blur pass over the
-   scrolling timeline) with matching 8px rounded rect, calm 12.5px/450, unified hover. */
+/* Context strip below composer: unified 8px rounded rect, calm 12.5px/450, unified hover. */
 html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-slot="composer-context-strip"] {
   background: var(--background);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-slot="composer-context-strip"]
   [data-composer-context-control]:not([data-slot="separator"]) {
   height: 26px;
@@ -323,15 +340,15 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   color: color-mix(in srgb, var(--foreground) 64%, transparent);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-slot="composer-context-strip"]
   [data-composer-context-control]:not([data-slot="separator"]):is(:hover, [data-popup-open]) {
   background: var(--t3u-hover);
   color: var(--foreground);
 }
 
-/* Resting single-line composer controls match the same 8px / 13px/450 grammar. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+/* Resting single-line composer controls match the same 8px / 12.5px/450 grammar. */
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-resting-controls="true"]
   [data-composer-control-size] {
   border-radius: var(--t3u-r-control);
@@ -339,27 +356,27 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   font-weight: 450;
 }
 
-/* Calm monochrome healthy quota ring in composer footer; warning/error keep semantic colors. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-weft-composer-quota="true"] {
+/* Calm monochrome healthy quota ring in composer footer on T3 Default & restrained themes. */
+html[data-weft]:not([data-theme-id="evie"]) [data-weft-composer-quota="true"] {
   --lg-ok: color-mix(in srgb, var(--foreground) 58%, transparent);
   --lg-ring-track: color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-weft-composer-quota="true"]:is(:hover, [data-popup-open]) {
   --lg-ok: var(--foreground);
 }
 
-/* Hide dev/nightly blueprint/sky artwork inside composer send button so Plan A monochrome holds across all builds. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+/* Hide dev/nightly blueprint/sky artwork inside composer action button so every theme stays crisp. */
+html[data-weft]
   [data-chat-composer-footer="true"]
   button[data-composer-action]
   > span:has([data-stage-art]) {
   display: none !important;
 }
 
-/* Monochrome high-contrast 28px Send & Stop buttons (zero glossy inset shadow, zero 30->32px jump). */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+/* Locked 28x28 solid circular Send & Stop buttons (zero glossy shadow, zero size jump). */
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   :is(
     button[data-composer-action="send"],
@@ -370,14 +387,18 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
     button[data-composer-action="edit"],
     button[data-composer-action="busy"]
   ) {
-  width: 28px;
-  height: 28px;
-  border-radius: 9999px;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 9999px !important;
   box-shadow: none !important;
   filter: none !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   :is(
     button[data-composer-action="send"],
@@ -391,7 +412,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   color: var(--t3u-send-fg) !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   :is(
     button[data-composer-action="send"],
@@ -403,7 +424,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   background: var(--t3u-send-hover) !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   button[data-composer-action="send"]:disabled {
   background: var(--t3u-send-disabled-bg) !important;
@@ -411,25 +432,25 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   opacity: 1 !important;
 }
 
-/* Silent working stop button: cohesive monochrome 28px circle matching send button geometry. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+/* Silent working stop button: cohesive 28px circle matching send button geometry & theme ink. */
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   button[data-composer-action="stop"] {
   background: var(--t3u-send-bg) !important;
   color: var(--t3u-send-fg) !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]:not([data-theme-id="evie"])
   [data-chat-composer-footer="true"]
   button[data-composer-action="stop"]:hover:not(:disabled) {
   background: var(--t3u-send-hover) !important;
 }
 
 /* ==========================================================================
-   3. All Popovers, Menus, Selects, Comboboxes & Project Picker — Unified 12px Shell
+   3. All Popovers, Menus, Selects, Comboboxes & Segmented Rails — Unified Across All Themes
    ========================================================================== */
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is(
     [data-slot="menu-popup"],
     [data-slot="select-popup"] > .dropdown-glass,
@@ -442,13 +463,12 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   box-shadow: var(--t3u-popover-shadow) !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-slot="popover-popup"].dropdown-glass::before {
+html[data-weft] [data-slot="popover-popup"].dropdown-glass::before {
   display: none;
 }
 
 /* Unified 32px row height, 8px radius, 13px/450 typography across every popup list item. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is(
     [data-slot="menu-item"],
     [data-slot="menu-checkbox-item"],
@@ -466,7 +486,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   font-weight: 450;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is(
     [data-slot="menu-item"],
     [data-slot="menu-checkbox-item"],
@@ -478,7 +498,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   background: var(--t3u-hover);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is(
     [data-slot="menu-radio-item"][data-checked],
     [data-slot="select-item"][data-selected],
@@ -487,38 +507,35 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   background: var(--t3u-active);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  :is([data-slot="menu-label"], [data-slot="select-group-label"]) {
+html[data-weft] :is([data-slot="menu-label"], [data-slot="select-group-label"]) {
   font-size: 11.5px;
   font-weight: 500;
   padding-inline: 10px;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  :is([data-slot="menu-separator"], [data-slot="select-separator"]) {
+html[data-weft] :is([data-slot="menu-separator"], [data-slot="select-separator"]) {
   background: var(--t3u-border);
 }
 
 /* Model picker effort deck & footer: clean neutral hairline separation matching unified popovers. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-model-picker-effort] {
+html[data-weft] [data-model-picker-effort] {
   border-top-color: var(--t3u-border);
   background: color-mix(in srgb, var(--foreground) 2%, transparent);
 }
 
 @media (min-width: 640px) {
-  html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-    :is([data-model-picker-effort], [data-model-picker-effort] + div) {
+  html[data-weft] :is([data-model-picker-effort], [data-model-picker-effort] + div) {
     max-width: 360px;
   }
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-model-picker-effort] + div {
+html[data-weft] [data-model-picker-effort] + div {
   border-top-color: var(--t3u-border);
   background: color-mix(in srgb, var(--foreground) 2%, transparent);
 }
 
-/* T3 segmented effort control inside Model Picker & Speed/Ultracode/Permissions rails. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+/* Segmented effort control inside Model Picker & Speed/Ultracode/Permissions rails (all non-Evie & shared rails). */
+html[data-weft]
   :is(
     [data-t3-effort-rail],
     [data-model-picker-effort] + div [role="radiogroup"],
@@ -530,7 +547,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   gap: 2px;
 }
 
-html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft].dark
   :is(
     [data-t3-effort-rail],
     [data-model-picker-effort] + div [role="radiogroup"],
@@ -539,7 +556,7 @@ html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""])
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is(
     [data-t3-effort-option],
     [data-model-picker-effort] + div [role="radiogroup"] button[role="radio"],
@@ -556,7 +573,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
     box-shadow 120ms ease;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is(
     [data-t3-effort-option],
     [data-model-picker-effort] + div [role="radiogroup"] button[role="radio"],
@@ -565,7 +582,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   color: var(--foreground);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is(
     [data-t3-effort-option][aria-checked="true"],
     [data-model-picker-effort] + div [role="radiogroup"] button[role="radio"][data-checked],
@@ -578,7 +595,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
     0 0 0 0.5px var(--t3u-border);
 }
 
-html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft].dark
   :is(
     [data-t3-effort-option][aria-checked="true"],
     [data-model-picker-effort] + div [role="radiogroup"] button[role="radio"][data-checked],
@@ -591,7 +608,7 @@ html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""])
     inset 0 1px 0 rgb(255 255 255 / 6%);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-composer-permissions-trigger] {
+html[data-weft] [data-composer-permissions-trigger] {
   height: 28px;
   border-radius: var(--t3u-r-control);
   font-family: var(--font-sans);
@@ -602,35 +619,26 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-composer-per
     color 140ms ease;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-composer-permissions-trigger]:is(:hover, [data-popup-open]) {
+html[data-weft] [data-composer-permissions-trigger]:is(:hover, [data-popup-open]) {
   background: var(--t3u-hover) !important;
   color: var(--foreground) !important;
 }
 
 /* Permissions & Speed segmented controls inside Menus match the same 8px rail / 6px pill thumb. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-composer-permissions]
-  [role="radiogroup"] {
+html[data-weft] [data-composer-permissions] [role="radiogroup"] {
   border-radius: var(--t3u-r-control);
   background: color-mix(in srgb, var(--foreground) 5.5%, transparent);
 }
 
-html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-composer-permissions]
-  [role="radiogroup"] {
+html[data-weft].dark [data-composer-permissions] [role="radiogroup"] {
   background: color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-composer-permissions]
-  [role="menuitemradio"] {
+html[data-weft] [data-composer-permissions] [role="menuitemradio"] {
   border-radius: var(--t3u-r-xs);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-composer-permissions]
-  [role="menuitemradio"][data-checked] {
+html[data-weft] [data-composer-permissions] [role="menuitemradio"][data-checked] {
   background: var(--t3u-composer-bg);
   color: var(--foreground);
   box-shadow:
@@ -638,18 +646,16 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
     0 0 0 0.5px var(--t3u-border);
 }
 
-html[data-weft].dark:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-composer-permissions]
-  [role="menuitemradio"][data-checked] {
+html[data-weft].dark [data-composer-permissions] [role="menuitemradio"][data-checked] {
   background: color-mix(in srgb, var(--foreground) 14%, var(--t3u-composer-bg));
 }
 
 /* ==========================================================================
-   4. Topbar Breadcrumb, Right Details Card & Settings — Unified Controls
+   4. Topbar Breadcrumb, Right Details Card, Scroll-to-End & Settings — Unified Controls
    ========================================================================== */
 
 /* Topbar breadcrumb interactive items share the same 28px / 8px / fg-hover capsule as right toggles. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   [data-chat-header]
   [data-slot="workspace-breadcrumb"]:not(:has([data-bot-chat-header="true"]))
   button:not([data-bot-chat-header-trigger]) {
@@ -664,7 +670,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
     color 140ms ease;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   [data-chat-header]
   [data-slot="workspace-breadcrumb"]:not(:has([data-bot-chat-header="true"]))
   li[aria-current="page"]
@@ -672,7 +678,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   font-weight: 500;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   [data-chat-header]
   [data-slot="workspace-breadcrumb"]:not(:has([data-bot-chat-header="true"]))
   button:not([data-bot-chat-header-trigger]):hover {
@@ -680,21 +686,21 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   color: var(--foreground);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is([data-panel-layout-controls], [data-workspace-titlebar-controls])
   [data-slot="toggle"] {
   border-radius: var(--t3u-r-control);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is([data-panel-layout-controls], [data-workspace-titlebar-controls])
   [data-slot="toggle"][data-pressed] {
   background: var(--t3u-active);
 }
 
-/* Thread Details Card & Scroll-to-End button: solid Raycast surfaces (zero backdrop-filter
-   sampling over the scrolling timeline) with unified 16px/8px radii and single-layer row hover. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-thread-details-card] {
+/* Thread Details Card & Scroll-to-End button: solid unified surfaces on non-Dune themes
+   (Dune themes intentionally frost their details card over fixed paper-art landscapes). */
+html[data-weft]:not([data-theme-id^="dune-"]) [data-thread-details-card] {
   border-radius: var(--t3u-r-surface);
   border: 1px solid var(--t3u-border-strong);
   background: var(--t3u-composer-bg);
@@ -703,7 +709,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-thread-detai
   box-shadow: var(--t3u-popover-shadow);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-scroll-to-end="true"] {
+html[data-weft] [data-scroll-to-end="true"] {
   background: var(--t3u-composer-bg);
   border-color: var(--t3u-border-strong);
   -webkit-backdrop-filter: none;
@@ -711,57 +717,53 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-scroll-to-en
   box-shadow: var(--t3u-composer-shadow);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   [data-thread-details-card]
   :is(button, [data-slot="select-trigger"]):is(:hover, [data-popup-open], [data-pressed]) {
   background: var(--t3u-hover) !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   [data-thread-details-card]
   :is([data-slot="select-label"], [data-slot="select-icon"]):hover {
   background: transparent;
 }
 
 /* Settings groups & flat Raycast-style form controls (remove skeuomorphic inner bevel). */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-slot="settings-group"] {
+html[data-weft] [data-slot="settings-group"] {
   border-radius: var(--t3u-r-popover);
   border-color: var(--t3u-border);
   box-shadow: none;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   :is([data-slot="input-control"], [data-slot="select-trigger"], [data-slot="button"])::before {
   box-shadow: none;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  :is([data-slot="input-control"], [data-slot="select-trigger"]) {
+html[data-weft] :is([data-slot="input-control"], [data-slot="select-trigger"]) {
   border-radius: var(--t3u-r-control);
   border-color: var(--t3u-border-strong);
   box-shadow: none;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-slot="settings-group"]
-  [data-slot="button"] {
+html[data-weft] [data-slot="settings-group"] [data-slot="button"] {
   border-radius: var(--t3u-r-control);
   box-shadow: none;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
+html[data-weft]
   [data-slot="settings-group"]
   [data-slot="button"]:is([class*="border-input"], [class*="border-border"]) {
   border-color: var(--t3u-border-strong);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
-  [data-slot="tooltip-popup"]:not(.dropdown-glass) {
+html[data-weft] [data-slot="tooltip-popup"]:not(.dropdown-glass) {
   border-radius: var(--t3u-r-control);
   border-color: var(--t3u-border-strong);
   box-shadow: 0 6px 18px -8px rgb(15 23 42 / 22%);
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-slot="tooltip-popup"]::before {
+html[data-weft] [data-slot="tooltip-popup"]::before {
   display: none;
 }

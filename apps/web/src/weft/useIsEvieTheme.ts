@@ -7,6 +7,10 @@ import { observeWeftThemeChanges } from "./themeTokens";
 
 export function useIsEvieTheme() {
   const { theme, themeHalves, resolvedTheme } = useTheme();
+  const domThemeId = useSyncExternalStore(observeWeftThemeChanges, appliedThemeId, () => null);
+  if (domThemeId !== null) {
+    return isEvieFamilyThemeId(domThemeId);
+  }
   return isEvieFamilyThemeId(resolveThemeHalf(theme, themeHalves, resolvedTheme));
 }
 

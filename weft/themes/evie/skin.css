@@ -13,6 +13,12 @@
   --evie-paper: #ffffff;
   --evie-bubble-deep: #cbb8fa;
   --weft-suggestion-style: stardust;
+  /* Align shared popovers, menus, and Smart Capsule with Evie's lavender-plum palette. */
+  --t3u-composer-bg: #ffffff;
+  --t3u-hover: color-mix(in srgb, var(--primary) 7.5%, transparent);
+  --t3u-active: color-mix(in srgb, var(--primary) 13%, transparent);
+  --t3u-border: rgb(35 18 62 / 9%);
+  --t3u-border-strong: rgb(35 18 62 / 13%);
 }
 
 :root.dark {
@@ -23,6 +29,11 @@
   --evie-tile: #0f0e14;
   --evie-paper: #1a1822;
   --evie-bubble-deep: #503ca6;
+  --t3u-composer-bg: #22202c;
+  --t3u-hover: color-mix(in srgb, var(--primary) 13%, transparent);
+  --t3u-active: color-mix(in srgb, var(--primary) 20%, transparent);
+  --t3u-border: rgb(239 237 247 / 10%);
+  --t3u-border-strong: rgb(239 237 247 / 15%);
 }
 
 /* —— Stickers: sidebar and main area are two die-cut cards on the pale tile —— */
@@ -108,7 +119,7 @@
   box-shadow: 0 0 0 1px var(--evie-edge);
 }
 
-/* —— Composer: concentric double-bezel soft-halo shell (22px inner + 4px frosted ring = 26px outer) —— */
+/* —— Composer: playful, bold concentric double-bezel halo + bouncy pill controls —— */
 [data-chat-composer-main-surface] {
   border-radius: 22px !important;
   transition: box-shadow 0.2s ease;
@@ -122,10 +133,77 @@
   )
   [data-chat-composer-main-surface] {
   box-shadow:
-    0 0 0 1.5px color-mix(in srgb, var(--focus) 58%, transparent),
-    0 0 0 5px var(--weft-bezel-channel, #f4f2f8),
-    0 0 0 6px var(--weft-bezel-outer-edge, rgb(35 18 62 / 7%)),
-    0 14px 32px -16px var(--evie-lift) !important;
+    0 0 0 2px color-mix(in srgb, var(--focus) 66%, transparent),
+    0 0 0 6px var(--weft-bezel-channel, #f1ecfe),
+    0 0 0 7px color-mix(in srgb, var(--primary) 26%, transparent),
+    0 16px 36px -14px var(--evie-lift) !important;
+}
+
+/* Expressive pill-shaped composer footer controls with lavender hover tints & tactile bounce
+   (distinct from all restrained themes' flat 8px rectangles). */
+[data-chat-composer-footer="true"]
+  :is(
+    [data-composer-control-size],
+    [data-draft-project-trigger],
+    [data-weft-composer-quota="true"],
+    [data-weft-prompt-enhance-button="true"],
+    button[data-slot="button"]:not([data-composer-action])
+  ) {
+  height: 28px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--evie-spring);
+}
+
+[data-chat-composer-footer="true"]
+  :is(
+    [data-composer-control-size],
+    [data-weft-composer-quota="true"],
+    [data-weft-prompt-enhance-button="true"]:not([data-weft-prompt-enhance-state="enhancing"]),
+    button[data-slot="button"]:not([data-composer-action])
+  ):is(:hover, [data-popup-open], [data-pressed]):not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 10%, transparent) !important;
+  color: var(--primary) !important;
+}
+
+:root.dark
+  [data-chat-composer-footer="true"]
+  :is(
+    [data-composer-control-size],
+    [data-weft-composer-quota="true"],
+    [data-weft-prompt-enhance-button="true"]:not([data-weft-prompt-enhance-state="enhancing"]),
+    button[data-slot="button"]:not([data-composer-action])
+  ):is(:hover, [data-popup-open], [data-pressed]):not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 18%, transparent) !important;
+  color: #d6c5ff !important;
+}
+
+[data-chat-composer-footer="true"]
+  :is(
+    [data-composer-control-size],
+    [data-weft-composer-quota="true"],
+    [data-weft-prompt-enhance-button="true"],
+    button[data-slot="button"]:not([data-composer-action])
+  ):active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+[data-slot="composer-context-strip"] [data-composer-context-control]:not([data-slot="separator"]) {
+  height: 26px;
+  padding-inline: 9px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+[data-slot="composer-context-strip"]
+  [data-composer-context-control]:not([data-slot="separator"]):is(:hover, [data-popup-open]) {
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+  color: var(--foreground);
 }
 
 /* —— Jelly buttons: a solid "thickness" underneath, tilt on hover, sink and squash on press —— */
@@ -134,14 +212,22 @@
 }
 
 [data-slot="button"].bg-primary,
-[data-chat-composer-form] button[type="submit"] {
+[data-chat-composer-form]
+  button:is(
+    [type="submit"],
+    [data-composer-action="send"],
+    [data-composer-action="steer"],
+    [data-composer-action="queue"],
+    [data-composer-action="resume"],
+    [data-composer-action="edit"],
+    [data-composer-action="busy"]
+  ) {
   transition:
     transform 0.28s var(--evie-spring),
     box-shadow 0.15s ease;
 }
 
-[data-slot="button"].bg-primary:hover:not(:disabled),
-[data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
+[data-slot="button"].bg-primary:hover:not(:disabled) {
   transform: translateY(-1px) rotate(-2.5deg);
 }
 
@@ -151,23 +237,79 @@
   transition-duration: 0.08s;
 }
 
-[data-chat-composer-form] button[type="submit"]:active:not(:disabled) {
-  transform: scale(0.92);
+/* Bold 30px rounded-square violet jelly Send/Stop sticker with the signature acid-lime beak corner. */
+[data-chat-composer-form]
+  button:is(
+    [type="submit"],
+    [data-composer-action="send"],
+    [data-composer-action="stop"],
+    [data-composer-action="steer"],
+    [data-composer-action="queue"],
+    [data-composer-action="resume"],
+    [data-composer-action="edit"],
+    [data-composer-action="busy"],
+    .bg-destructive\/90
+  ) {
+  position: relative;
+  overflow: hidden;
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  min-height: 30px !important;
+  border-radius: 11px !important;
+  background: var(--message-action, var(--primary)) !important;
+  color: var(--message-action-foreground, var(--primary-foreground)) !important;
+  box-shadow: 0 2px 0 var(--evie-press) !important;
+  transition:
+    transform 0.28s var(--evie-spring),
+    box-shadow 0.15s ease;
+}
+
+[data-chat-composer-form]
+  button:is(
+    [type="submit"],
+    [data-composer-action="send"],
+    [data-composer-action="stop"],
+    [data-composer-action="steer"],
+    [data-composer-action="queue"],
+    [data-composer-action="resume"],
+    [data-composer-action="edit"],
+    [data-composer-action="busy"],
+    .bg-destructive\/90
+  ):hover:not(:disabled) {
+  transform: translateY(-1.5px) rotate(-8deg);
+  background: var(--message-action-hover, var(--primary)) !important;
+}
+
+[data-chat-composer-form]
+  button:is(
+    [type="submit"],
+    [data-composer-action="send"],
+    [data-composer-action="stop"],
+    [data-composer-action="steer"],
+    [data-composer-action="queue"],
+    [data-composer-action="resume"],
+    [data-composer-action="edit"],
+    [data-composer-action="busy"],
+    .bg-destructive\/90
+  ):active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.93);
+  box-shadow: 0 0 0 var(--evie-press) !important;
   transition-duration: 0.08s;
 }
 
-/* Send button: a rounded square with the logo's lime beak in its corner. */
-[data-chat-composer-form] button[type="submit"] {
-  position: relative;
-  overflow: hidden;
-  border-radius: 12px !important;
-}
-
-[data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
-  transform: translateY(-1px) rotate(-8deg);
-}
-
-[data-chat-composer-form] button[type="submit"]::after {
+[data-chat-composer-form]
+  button:is(
+    [type="submit"],
+    [data-composer-action="send"],
+    [data-composer-action="stop"],
+    [data-composer-action="steer"],
+    [data-composer-action="queue"],
+    [data-composer-action="resume"],
+    [data-composer-action="edit"],
+    [data-composer-action="busy"],
+    .bg-destructive\/90
+  )::after {
   content: "";
   position: absolute;
   right: 0;
@@ -179,40 +321,16 @@
   pointer-events: none;
 }
 
-[data-chat-composer-form] button[type="submit"]:disabled::after {
-  opacity: 0.5;
-}
-
-/* Stop takes the send button's place while a turn runs: same sticker, not core's red circle. */
-[data-chat-composer-form] button.bg-destructive\/90 {
-  position: relative;
-  overflow: hidden;
-  border-radius: 12px !important;
-  background: var(--primary) !important;
-  color: var(--primary-foreground) !important;
+[data-chat-composer-form] button:is([type="submit"], [data-composer-action="send"]):disabled {
+  background: color-mix(in srgb, var(--primary) 26%, transparent) !important;
+  color: color-mix(in srgb, var(--primary) 55%, transparent) !important;
   box-shadow: none !important;
-  transition: transform 0.28s var(--evie-spring);
+  opacity: 1 !important;
 }
 
-[data-chat-composer-form] button.bg-destructive\/90:hover:not(:disabled) {
-  transform: translateY(-1px) rotate(-8deg);
-}
-
-[data-chat-composer-form] button.bg-destructive\/90:active:not(:disabled) {
-  transform: scale(0.92);
-  transition-duration: 0.08s;
-}
-
-[data-chat-composer-form] button.bg-destructive\/90::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 11px;
-  height: 11px;
-  background: var(--evie-lime);
-  border-radius: 11px 0 0 0;
-  pointer-events: none;
+[data-chat-composer-form]
+  button:is([type="submit"], [data-composer-action="send"]):disabled::after {
+  opacity: 0.45;
 }
 
 /* —— Beak corner: only the current thread wears it —— */
@@ -251,16 +369,23 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-slot="button"].bg-primary,
-  [data-chat-composer-form] button[type="submit"],
-  [data-chat-composer-form] button.bg-destructive\/90 {
+  [data-chat-composer-footer="true"]
+    :is(
+      [data-composer-control-size],
+      [data-weft-composer-quota="true"],
+      [data-weft-prompt-enhance-button="true"],
+      button[data-slot="button"]
+    ),
+  [data-chat-composer-form]
+    button:is([type="submit"], [data-composer-action], .bg-destructive\/90) {
     transition: none;
   }
   [data-slot="button"].bg-primary:hover:not(:disabled),
-  [data-chat-composer-form] button[type="submit"]:hover:not(:disabled),
   [data-slot="button"].bg-primary:active:not(:disabled),
-  [data-chat-composer-form] button[type="submit"]:active:not(:disabled),
-  [data-chat-composer-form] button.bg-destructive\/90:hover:not(:disabled),
-  [data-chat-composer-form] button.bg-destructive\/90:active:not(:disabled) {
+  [data-chat-composer-form]
+    button:is([type="submit"], [data-composer-action], .bg-destructive\/90):hover:not(:disabled),
+  [data-chat-composer-form]
+    button:is([type="submit"], [data-composer-action], .bg-destructive\/90):active:not(:disabled) {
     transform: none;
   }
 }

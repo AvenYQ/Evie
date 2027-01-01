@@ -1,7 +1,6 @@
 import "../index.css";
 import "./weft.css";
 import "./t3-unified.css";
-import evieCraftSkinCss from "../../../../weft/themes/evie-craft/skin.css?raw";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { startComposerAtmosphere } from "./composerAtmosphere";
 import {
@@ -9,7 +8,6 @@ import {
   updateComposerAtmosphereConfig,
 } from "./composerAtmosphereConfig";
 import { setLiveWeatherSnapshotForTests } from "./composerWeatherService";
-import { OUTER_SKY_ABOVE } from "./windowPaneRenderer";
 
 function createAtmosphereFixture(options?: {
   readonly centered?: boolean;
@@ -155,7 +153,7 @@ describe("composerAtmosphere", () => {
     expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).not.toBe("22px");
   });
 
-  it("keeps T3 Code default theme strictly silent (zero marquee glow, zero weather canvases) and restores atmosphere when switching to evie", async () => {
+  it("keeps T3 Default, evie-craft, and dune-* strictly silent (zero marquee glow, zero weather canvases) and wakes atmosphere only on evie", async () => {
     using fixture = createAtmosphereFixture({ themeId: null });
     updateComposerAtmosphereConfig({
       weatherMode: "rain",
@@ -169,16 +167,24 @@ describe("composerAtmosphere", () => {
     const glass = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]")!;
     const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]")!;
 
-    await vi.waitFor(() => {
-      expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("none");
-      expect(fixture.mainSurface.dataset.weftGlowActive).toBe("false");
-      expect(fixture.mainSurface.dataset.weftGlowState).toBe("idle");
-      expect(window.getComputedStyle(sky).display).toBe("none");
-      expect(window.getComputedStyle(inner).display).toBe("none");
-      expect(hasNonTransparentPixels(sky)).toBe(false);
-      expect(hasNonTransparentPixels(glass)).toBe(false);
-      expect(hasNonTransparentPixels(inner)).toBe(false);
-    });
+    for (const silentTheme of [null, "evie-craft", "dune-halftone", "dune-dunes"] as const) {
+      if (silentTheme === null) {
+        document.documentElement.removeAttribute("data-theme-id");
+      } else {
+        document.documentElement.setAttribute("data-theme-id", silentTheme);
+      }
+
+      await vi.waitFor(() => {
+        expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("none");
+        expect(fixture.mainSurface.dataset.weftGlowActive).toBe("false");
+        expect(fixture.mainSurface.dataset.weftGlowState).toBe("idle");
+        expect(window.getComputedStyle(sky).display).toBe("none");
+        expect(window.getComputedStyle(inner).display).toBe("none");
+        expect(hasNonTransparentPixels(sky)).toBe(false);
+        expect(hasNonTransparentPixels(glass)).toBe(false);
+        expect(hasNonTransparentPixels(inner)).toBe(false);
+      });
+    }
 
     // Switching to the Evie theme wakes atmosphere and orbiting glow back up immediately.
     document.documentElement.setAttribute("data-theme-id", "evie");
@@ -470,13 +476,13 @@ describe("composerAtmosphere", () => {
     });
   });
 
-  it("renders evie-craft snow glass seamlessly to the top edge without a 22px horizontal seam", async () => {
-    using fixture = createAtmosphereFixture();
-    document.documentElement.setAttribute("data-theme-id", "evie-craft");
-    fixture.mainSurface.style.borderRadius = "14px";
+  it("renders evie snow glass seamlessly to the top edge and aligns its bezel ring onto the 6px outer halo", async () => {
+    using fixture = createAtmosphereFixture({ themeId: "evie" });
     updateComposerAtmosphereConfig({ weatherMode: "snow", timeOverrideHour: 15.4 });
 
+    const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]")!;
     const glass = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]")!;
+    const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]")!;
     const hasTopStripFrost = () => {
       const ctx = glass.getContext("2d");
       if (!ctx || glass.width === 0 || glass.height === 0) return false;
@@ -493,47 +499,18 @@ describe("composerAtmosphere", () => {
     await vi.waitFor(() => {
       expect(hasNonTransparentPixels(glass)).toBe(true);
       expect(hasTopStripFrost()).toBe(true);
+      expect(window.getComputedStyle(sky).left).toBe("-40px");
+      expect(window.getComputedStyle(inner).top).toBe("-6px");
+      expect(window.getComputedStyle(inner).borderTopLeftRadius).toBe("28px");
     });
-  });
 
-  it("aligns evie-craft snow ridge and bezel ring onto the outer 4px hardware cradle rim (not trapped inside the groove)", async () => {
-    using fixture = createAtmosphereFixture();
-    const style = document.createElement("style");
-    style.textContent = evieCraftSkinCss;
-    document.head.appendChild(style);
-    using _cleanup = { [Symbol.dispose]: () => style.remove() };
-
+    // Switching away to evie-craft immediately silences and clears all weather planes.
     document.documentElement.setAttribute("data-theme-id", "evie-craft");
-    fixture.mainSurface.style.width = "100%";
-    updateComposerAtmosphereConfig({ weatherMode: "snow", timeOverrideHour: 15.4 });
-
-    const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]")!;
-    const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]")!;
-
     await vi.waitFor(() => {
-      expect(sky.style.left).toBe("-38px");
-      expect(sky.style.bottom).toBe("calc(100% - 20px)");
-      expect(inner.style.inset).toBe("-4px");
-      expect(inner.style.borderRadius).toBe("18px");
-    });
-
-    // Snow ridge baseline (OUTER_SKY_ABOVE inside sky canvas) must land flush on the outer cradle top edge.
-    const hostRect = fixture.host.getBoundingClientRect();
-    const skyRect = sky.getBoundingClientRect();
-    const innerRect = inner.getBoundingClientRect();
-    expect(Math.abs(skyRect.top + OUTER_SKY_ABOVE - hostRect.top)).toBeLessThanOrEqual(1);
-    expect(Math.abs(innerRect.top - hostRect.top)).toBeLessThanOrEqual(1);
-    expect(Math.abs(innerRect.left - hostRect.left)).toBeLessThanOrEqual(1);
-    expect(Math.abs(innerRect.right - hostRect.right)).toBeLessThanOrEqual(1);
-    expect(Math.abs(innerRect.bottom - hostRect.bottom)).toBeLessThanOrEqual(1);
-
-    // Switching to a theme without cradle padding resets bezelOut back to 0 cleanly.
-    style.remove();
-    document.documentElement.setAttribute("data-theme-id", "dune-halftone");
-    await vi.waitFor(() => {
-      expect(sky.style.left).toBe("-34px");
-      expect(sky.style.bottom).toBe("calc(100% - 24px)");
-      expect(inner.style.inset).toBe("0px");
+      expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("none");
+      expect(hasNonTransparentPixels(sky)).toBe(false);
+      expect(hasNonTransparentPixels(glass)).toBe(false);
+      expect(hasNonTransparentPixels(inner)).toBe(false);
     });
   });
 
