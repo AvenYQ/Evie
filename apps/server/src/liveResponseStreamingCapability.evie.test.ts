@@ -392,7 +392,9 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
     managedDirectory: "/unused",
     supported: false,
   }),
-  Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
+  Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+    removeRpcClient: () => Effect.void,
+  }),
   Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
   Layer.mock(CheckpointStore.CheckpointStore)({}),
   Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),

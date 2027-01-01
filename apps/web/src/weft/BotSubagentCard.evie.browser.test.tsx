@@ -33,12 +33,14 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { useState } from "react";
 import { useGT } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { ComposerCommandMenu } from "../components/chat/ComposerCommandMenu";
+import { createComposerMenuHighlight } from "../components/chat/composerMenuHighlight";
 import { TimelineRowCtx, type TimelineRowSharedState } from "../components/chat/timelineRowContext";
 import { V2LifecycleRow } from "../components/chat/V2LifecycleRow";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -338,6 +340,7 @@ function RecipientMenuHarness({
     { environmentId: envId, threadId: parentThreadId },
     { canDelegate: true, bots },
   ).map((recipient) => ({ ...recipient, id: `feature:evie.tasks.web:${recipient.id}` }));
+  const [highlight] = useState(createComposerMenuHighlight);
   const items = composerRecipientItems(recipients, query, gt);
   return (
     <ComposerCommandMenu
@@ -347,8 +350,8 @@ function RecipientMenuHarness({
       resolvedTheme="light"
       isLoading={false}
       triggerKind="path"
-      activeItemId={items[0]?.id ?? null}
-      onHighlightedItemChange={() => {}}
+      highlight={highlight}
+      searchKey={query}
       onSelect={() => {}}
       onDismiss={() => {}}
     />

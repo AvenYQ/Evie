@@ -23,6 +23,7 @@ import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -141,6 +142,13 @@ it.effect(
           publish: (event) => Effect.succeed({ ...event, sequence: 1 }),
         }),
         Layer.mock(BackgroundPolicy.BackgroundPolicy)({ shouldRunHostWork: Effect.succeed(true) }),
+        Layer.succeed(
+          OrchestrationMilestones.OrchestrationMilestones,
+          OrchestrationMilestones.OrchestrationMilestones.of({
+            start: () => Effect.void,
+            handle: () => Effect.void,
+          }),
+        ),
         Layer.mock(ServerSettings.ServerSettingsService)({
           start: Effect.void,
           getSettings: Effect.succeed({
