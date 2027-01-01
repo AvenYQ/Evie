@@ -13,7 +13,7 @@ import {
   subscribeLiveWeather,
   type EffectiveAtmosphereState,
 } from "./composerWeatherService";
-import { appliedThemeId, EVIE_CRAFT_THEME_ID } from "./evieThemes";
+import { appliedThemeId, EVIE_CRAFT_THEME_ID, isT3DefaultThemeId } from "./evieThemes";
 import type { SkyEvaluation } from "./solarSky";
 import {
   observeWeftThemeChanges,
@@ -224,6 +224,7 @@ class ComposerAtmosphereInstance {
   private isRunning = false;
   private isApproval = false;
   private isFocused = false;
+  private isSilentT3Default = false;
   private contextPercent: number | null = null;
   private lastThreadKey: string | null = null;
   private hasSyncedInitialState = false;
@@ -329,17 +330,23 @@ class ComposerAtmosphereInstance {
   }
 
   syncTheme(): void {
+    const wasSilent = this.isSilentT3Default;
     this.syncThemeAndState();
     this.renderer.invalidatePlates();
     this.syncDimensions();
+    if (wasSilent && !this.isSilentT3Default) {
+      this.renderer.resetForScene(this.atmosphere.scene, this.geom, this.atmosphere.windSpeedKmh);
+    }
     this.syncLoopAndRepaint();
   }
 
   private syncThemeAndState(): void {
     const isDark = document.documentElement.classList.contains("dark");
     const themeId = appliedThemeId();
+    const isSilentT3Default = isT3DefaultThemeId(themeId);
     const isCraft = themeId === EVIE_CRAFT_THEME_ID;
-    const isDoubleBezel = !isCraft && (themeId === null || themeId === "evie");
+    const isDoubleBezel = !isCraft && themeId === "evie";
+    this.isSilentT3Default = isSilentT3Default;
 
     this.form = this.surface.closest<HTMLFormElement>("form");
     const stack = this.surface.closest<HTMLElement>(STACK_SELECTOR);
@@ -360,7 +367,11 @@ class ComposerAtmosphereInstance {
       actionRoot.querySelector(RUNNING_ACTION_SELECTOR) !== null;
     const nextApproval = searchRoot.querySelector(APPROVAL_SELECTOR) !== null;
 
-    if (this.hasSyncedInitialState && threadKey === this.lastThreadKey) {
+    if (isSilentT3Default) {
+      this.bloomProgress = 1;
+      this.glowOpacity = 0;
+      this.approvalOpacity = 0;
+    } else if (this.hasSyncedInitialState && threadKey === this.lastThreadKey) {
       if (nextRunning || nextApproval) {
         this.bloomProgress = 1;
       } else if (
@@ -391,7 +402,7 @@ class ComposerAtmosphereInstance {
       isDoubleBezel,
     };
 
-    this.surface.dataset.weftAtmosphereScene = this.atmosphere.scene;
+    this.surface.dataset.weftAtmosphereScene = isSilentT3Default ? "none" : this.atmosphere.scene;
     const glowActive = this.isGlowTargetActive();
     this.surface.dataset.weftGlowActive = glowActive ? "true" : "false";
     this.surface.dataset.weftGlowState = this.resolveGlowStateLabel();
@@ -399,6 +410,7 @@ class ComposerAtmosphereInstance {
   }
 
   private resolveGlowStateLabel(): "working" | "approval" | "completing" | "idle" {
+    if (this.isSilentT3Default) return "idle";
     if (this.bloomProgress < 1) return "completing";
     if (this.isApprovalGlowTargetActive()) return "approval";
     if (this.isWorkingGlowTargetActive()) return "working";
@@ -406,12 +418,12 @@ class ComposerAtmosphereInstance {
   }
 
   private isWorkingGlowTargetActive(): boolean {
-    if (!this.config.glowEnabled || this.isApproval) return false;
+    if (this.isSilentT3Default || !this.config.glowEnabled || this.isApproval) return false;
     return this.isRunning || this.config.glowPreview;
   }
 
   private isApprovalGlowTargetActive(): boolean {
-    return this.config.glowEnabled && this.isApproval;
+    return !this.isSilentT3Default && this.config.glowEnabled && this.isApproval;
   }
 
   private isGlowTargetActive(): boolean {
@@ -420,6 +432,7 @@ class ComposerAtmosphereInstance {
 
   private isHighContextPulsing(): boolean {
     return (
+      !this.isSilentT3Default &&
       this.config.glowEnabled &&
       this.config.glowContextHorizon &&
       !this.isGlowTargetActive() &&
@@ -586,7 +599,7 @@ class ComposerAtmosphereInstance {
   }
 
   private needsContinuousLoop(): boolean {
-    if (this.disposed || document.hidden) return false;
+    if (this.disposed || document.hidden || this.isSilentT3Default) return false;
     const glowRunning = this.hasActiveGlowAnimation();
     if (this.reducedMotion) {
       const targetWorking = this.isWorkingGlowTargetActive() ? 1 : 0;
@@ -634,6 +647,14 @@ class ComposerAtmosphereInstance {
   };
 
   private renderAllPlanes(nowSec: number, dt: number): void {
+    if (this.isSilentT3Default) {
+      this.oCtx?.clearRect(0, 0, this.outerCanvas.width, this.outerCanvas.height);
+      this.gbCtx?.clearRect(0, 0, this.glassBackCanvas.width, this.glassBackCanvas.height);
+      this.gmCtx?.clearRect(0, 0, this.glassMidCanvas.width, this.glassMidCanvas.height);
+      this.bCtx?.clearRect(0, 0, this.bezelCanvas.width, this.bezelCanvas.height);
+      return;
+    }
+
     const frame: WindowPaneFrameInput = {
       scene: this.atmosphere.scene,
       sky: NEUTRAL_WEATHER_SKY,

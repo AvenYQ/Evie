@@ -1,6 +1,7 @@
 /* Evie Composer Atmosphere — Indoor Window Pane (室内一扇窗):
- * 1) Concentric double-bezel soft-halo shell for default & Evie themes (inner 22px + 4px bezel = 26px outer)
- *    while preserving Evie 工艺 (evie-craft) matte paper sheet & third-party skins untouched.
+ * 1) Concentric double-bezel soft-halo shell for Evie theme (inner 22px + 4px bezel = 26px outer)
+ *    while stock T3 Code theme uses the single-layer 16px Raycast-unified shell (t3-unified.css)
+ *    and Evie 工艺 (evie-craft) keeps its matte paper sheet & hardware cradle.
  * 2) Two physical weather optical planes (all pointer-events: none):
  *    - Plane 1: Exterior weather sky (.weft-atmo-sky-canvas) extending above/around top bezel.
  *    - Plane 2: Solid window frame bezel ring (.weft-atmo-inner-canvas, clipped strictly with evenodd)
@@ -49,8 +50,8 @@ html[data-weft][data-theme-id="evie"].dark {
   isolation: isolate;
 }
 
-/* Concentric double-bezel soft-halo shell for default & Evie themes only. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) {
+/* Concentric double-bezel soft-halo shell for Evie theme only (stock T3 Code uses single-layer 16px card). */
+html[data-weft][data-theme-id="evie"] {
   --weft-composer-radius: 22px;
   --weft-composer-surface: var(--weft-bezel-inner-bg);
   --weft-composer-border: var(--weft-bezel-inner-edge);
@@ -61,23 +62,19 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) {
 }
 
 /* Clear stock 16px shell/host outlines so no ghost square corners peek behind the 22/26px bezel. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
-  [data-slot="composer-shell"]::before,
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
-  [data-slot="composer-host"]::before,
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
-  [data-slot="composer-host"]::after {
+html[data-weft][data-theme-id="evie"] [data-slot="composer-shell"]::before,
+html[data-weft][data-theme-id="evie"] [data-slot="composer-host"]::before,
+html[data-weft][data-theme-id="evie"] [data-slot="composer-host"]::after {
   display: none !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"]) [data-slot="composer-host"] {
+html[data-weft][data-theme-id="evie"] [data-slot="composer-host"] {
   border-radius: 26px !important;
   box-shadow: none !important;
   background: transparent !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
-  [data-chat-composer-main-surface="true"] {
+html[data-weft][data-theme-id="evie"] [data-chat-composer-main-surface="true"] {
   border-radius: 22px !important;
   background: var(--weft-bezel-inner-bg) !important;
   box-shadow:
@@ -88,12 +85,11 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   transition: box-shadow 180ms ease;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
-  [data-chat-composer-main-surface="true"]::after {
+html[data-weft][data-theme-id="evie"] [data-chat-composer-main-surface="true"]::after {
   display: none !important;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
+html[data-weft][data-theme-id="evie"]
   [data-chat-composer-main-surface="true"]
   > [data-chat-composer-surface="true"] {
   position: relative;
@@ -112,7 +108,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   z-index: 1;
 }
 
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
+html[data-weft][data-theme-id="evie"]
   [data-chat-composer-form]:focus-within:not(
     :has(
       > [data-slot="composer-banner-attachment"]
@@ -128,7 +124,7 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
 }
 
 /* Keep fused-banner composers clean: outer form owns the bezel, main surface stays flat inside. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
+html[data-weft][data-theme-id="evie"]
   [data-chat-composer-form]:has(
     > [data-slot="composer-banner-attachment"]
       [data-composer-banner-surface="attached"][data-composer-banner-width="fill"]
@@ -151,8 +147,8 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
   z-index: 22;
 }
 
-/* Shift sky canvas up 6px & expand 6px each side to hug the outer 6px double bezel on default & Evie themes. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
+/* Shift sky canvas up 6px & expand 6px each side to hug the outer 6px double bezel on Evie theme. */
+html[data-weft][data-theme-id="evie"]
   [data-chat-composer-main-surface="true"]
   > .weft-atmo-sky-canvas {
   left: -40px;
@@ -192,8 +188,8 @@ html[data-weft][data-theme-id="evie-craft"]
   z-index: 5;
 }
 
-/* Expand bezel canvas 6px outward on unfused default & Evie themes so the evenodd bezel highlight hugs the outer 6px channel. */
-html[data-weft]:is(:not([data-theme-id]), [data-theme-id="evie"])
+/* Expand bezel canvas 6px outward on unfused Evie theme so the evenodd bezel highlight hugs the outer 6px channel. */
+html[data-weft][data-theme-id="evie"]
   [data-chat-composer-main-surface="true"]
   > .weft-atmo-inner-canvas {
   inset: -6px;

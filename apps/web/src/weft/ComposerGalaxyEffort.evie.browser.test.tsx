@@ -10,6 +10,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import "./weft.css";
+import "./t3-unified.css";
 
 import {
   ComposerEffortColumn,
@@ -220,8 +221,11 @@ describe("ComposerGalaxyEffortButton", () => {
     await expect.element(trigger).toHaveAttribute("data-galaxy-peak", "false");
   });
 
-  it("embeds the Galaxy Brain slider inside ComposerEffortColumn and syncs with ComposerGalaxyEffortBadge in a single unified control", async () => {
-    function UnifiedModelEffortHarness() {
+  it("renders rising signal bars and a segmented level bar on the stock T3 Code theme (zero cartoon brain)", async () => {
+    document.documentElement.dataset.weft = "";
+    document.documentElement.removeAttribute("data-theme-id");
+
+    function T3UnifiedEffortHarness() {
       const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
       const traits = makeTraitsInput(options, (next) => setOptions(next ?? []));
       return (
@@ -237,28 +241,87 @@ describe("ComposerGalaxyEffortButton", () => {
       );
     }
 
-    await using screen = await render(<UnifiedModelEffortHarness />, { router: false });
+    await using screen = await render(<T3UnifiedEffortHarness />, { router: false });
 
-    const badge = screen.getByTestId("composer-galaxy-effort-trigger");
+    const badge = screen.getByTestId("composer-t3-effort-trigger");
     await expect.element(badge).toHaveTextContent("Medium");
-    await expect.element(badge).toHaveAttribute("data-galaxy-peak", "false");
+    expect(screen.container.querySelector("[data-evie-galaxy-brain]")).toBeNull();
+    expect(
+      screen.container.querySelector('[data-testid="composer-galaxy-effort-card"]'),
+    ).toBeNull();
 
-    // Plain-text radio items and duplicate "Thinking Level" header are replaced by the embedded Galaxy Brain slider.
-    expect(screen.container.querySelector('[role="menuitemradio"]')).toBeNull();
-    expect(screen.container.textContent).not.toContain("Thinking Level");
-    const inlineCard = screen.getByTestId("composer-galaxy-effort-card");
-    await expect.element(inlineCard).toBeVisible();
-    await expect.element(inlineCard).toHaveAttribute("data-galaxy-embedded", "true");
-    expect(inlineCard.element().closest('[data-evie-galaxy-inline="true"]')).not.toBeNull();
+    const readFilledBars = () =>
+      Array.from(badge.element().querySelectorAll("[data-composer-effort-glyph] rect")).filter(
+        (rect) => rect.getAttribute("opacity") === "1",
+      ).length;
+    const totalBars = badge.element().querySelectorAll("[data-composer-effort-glyph] rect").length;
+    expect(totalBars).toBe(4);
+    expect(readFilledBars()).toBe(2);
 
-    const slider = screen.getByTestId("composer-galaxy-effort-slider");
-    expect((slider.element() as HTMLElement).offsetWidth).toBe(236);
-    (slider.element() as HTMLElement).focus();
-    await userEvent.keyboard("{End}");
+    const rail = screen.getByTestId("composer-t3-effort-segmented");
+    await expect.element(rail).toBeVisible();
+    const maxButton = rail.getByRole("radio", { name: "Max" });
+    await userEvent.click(maxButton);
 
     await expect.element(badge).toHaveTextContent("Max");
-    await expect.element(badge).toHaveAttribute("data-galaxy-peak", "true");
-    await expect.element(inlineCard).toHaveAttribute("data-galaxy-peak", "true");
+    await expect.element(maxButton).toHaveAttribute("aria-checked", "true");
+    expect(readFilledBars()).toBe(4);
+
+    (maxButton.element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowLeft}");
+
+    const highButton = rail.getByRole("radio", { name: "High" });
+    await expect.element(badge).toHaveTextContent("High");
+    await expect.element(highButton).toHaveAttribute("aria-checked", "true");
+    expect(readFilledBars()).toBe(3);
+
+    delete document.documentElement.dataset.weft;
+  });
+
+  it("embeds the Galaxy Brain slider inside ComposerEffortColumn and syncs with ComposerGalaxyEffortBadge on the evie theme", async () => {
+    document.documentElement.setAttribute("data-theme-id", "evie");
+    try {
+      function UnifiedModelEffortHarness() {
+        const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+        const traits = makeTraitsInput(options, (next) => setOptions(next ?? []));
+        return (
+          <div className="flex flex-col gap-4 p-8">
+            <div data-testid="unified-trigger">
+              <ComposerGalaxyEffortBadge traits={traits} />
+            </div>
+            <ComposerEffortColumn
+              traits={traits}
+              effortSlot={<ComposerGalaxyEffortInline traits={traits} />}
+            />
+          </div>
+        );
+      }
+
+      await using screen = await render(<UnifiedModelEffortHarness />, { router: false });
+
+      const badge = screen.getByTestId("composer-galaxy-effort-trigger");
+      await expect.element(badge).toHaveTextContent("Medium");
+      await expect.element(badge).toHaveAttribute("data-galaxy-peak", "false");
+
+      // Plain-text radio items and duplicate "Thinking Level" header are replaced by the embedded Galaxy Brain slider.
+      expect(screen.container.querySelector('[role="menuitemradio"]')).toBeNull();
+      expect(screen.container.textContent).not.toContain("Thinking Level");
+      const inlineCard = screen.getByTestId("composer-galaxy-effort-card");
+      await expect.element(inlineCard).toBeVisible();
+      await expect.element(inlineCard).toHaveAttribute("data-galaxy-embedded", "true");
+      expect(inlineCard.element().closest('[data-evie-galaxy-inline="true"]')).not.toBeNull();
+
+      const slider = screen.getByTestId("composer-galaxy-effort-slider");
+      expect((slider.element() as HTMLElement).offsetWidth).toBe(236);
+      (slider.element() as HTMLElement).focus();
+      await userEvent.keyboard("{End}");
+
+      await expect.element(badge).toHaveTextContent("Max");
+      await expect.element(badge).toHaveAttribute("data-galaxy-peak", "true");
+      await expect.element(inlineCard).toHaveAttribute("data-galaxy-peak", "true");
+    } finally {
+      document.documentElement.removeAttribute("data-theme-id");
+    }
   });
 });
 

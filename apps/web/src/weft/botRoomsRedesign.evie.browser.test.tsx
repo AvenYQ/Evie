@@ -1480,7 +1480,9 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
 
     const html = document.documentElement;
     const prevWeft = html.getAttribute("data-weft");
+    const prevThemeId = html.getAttribute("data-theme-id");
     html.setAttribute("data-weft", "");
+    html.setAttribute("data-theme-id", "evie");
 
     try {
       await using screen = await render(
@@ -1519,7 +1521,7 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
       expect(sendBtn.type).toBe("submit");
       expect(sendBtn.dataset.composerAction).toBe("steer");
 
-      // Composer Atmosphere mounts all 4 optical planes & activates working glow on the room composer.
+      // Composer Atmosphere mounts all 4 optical planes & activates working glow on the room composer under Evie theme.
       const stopAtmosphere = startComposerAtmosphere(screen.container);
       try {
         await vi.waitFor(() => {
@@ -1529,12 +1531,20 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
           expect(mainSurface!.querySelector(".weft-atmo-inner-canvas")).not.toBeNull();
           expect(mainSurface!.dataset.weftGlowState).toBe("working");
         });
+
+        // Stock T3 Code theme keeps the room composer single-layer (16px) and silent.
+        html.removeAttribute("data-theme-id");
+        await vi.waitFor(() => {
+          expect(mainSurface!.dataset.weftGlowState).toBe("idle");
+        });
       } finally {
         stopAtmosphere();
       }
     } finally {
       if (prevWeft === null) html.removeAttribute("data-weft");
       else html.setAttribute("data-weft", prevWeft);
+      if (prevThemeId === null) html.removeAttribute("data-theme-id");
+      else html.setAttribute("data-theme-id", prevThemeId);
     }
   });
 

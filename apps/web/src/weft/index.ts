@@ -3,6 +3,7 @@ import "./evie-streaming-reveal.css";
 import "./overview-stage.css";
 import "./sidebar-compact.css";
 import "./weft.css";
+import "./t3-unified.css";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { startWeftBootScene } from "./bootScene";
 import { setCometCaretEnabled, startCometCaret } from "./cometCaret";

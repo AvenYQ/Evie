@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import { ComposerControl, type ComposerControlSize } from "../components/chat/ComposerControl";
+import { EffortGlyph } from "../components/chat/EffortGlyph";
 import { composerFloatingLayerProps } from "../components/chat/composerEventScope";
 import {
   getTraitsSectionVisibility,
@@ -23,6 +24,7 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "~/lib/utils";
+import { useIsT3DefaultTheme } from "./useIsEvieTheme";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
@@ -943,9 +945,150 @@ function useGalaxyEffortState(traitsInput: TraitsSelectionInput) {
   };
 }
 
+const OFF_EFFORT_IDS: ReadonlySet<string> = new Set(["off", "none"]);
+
+function resolveT3SignalBars(
+  choices: ReadonlyArray<EffortChoice>,
+  activeIndex: number,
+  locked: boolean,
+): { readonly count: number; readonly filled: number } {
+  const startsAtOff = choices.length > 1 && OFF_EFFORT_IDS.has(choices[0]!.id);
+  const levelCount = startsAtOff ? choices.length - 1 : choices.length;
+  const count = Math.max(2, Math.min(5, levelCount));
+  if (locked) return { count, filled: count };
+  if (startsAtOff && activeIndex === 0) return { count, filled: 0 };
+  const stepIndex = startsAtOff ? activeIndex - 1 : activeIndex;
+  if (levelCount <= 5) {
+    return { count, filled: Math.max(1, Math.min(count, stepIndex + 1)) };
+  }
+  const ratio = levelCount <= 1 ? 1 : stepIndex / (levelCount - 1);
+  return {
+    count,
+    filled: Math.max(1, Math.min(count, Math.round(1 + ratio * (count - 1)))),
+  };
+}
+
+function T3SegmentedEffortCard({
+  descriptorLabel,
+  choices,
+  activeIndex,
+  locked,
+  lockedNote,
+  embedded = false,
+  onSelectIndex,
+}: {
+  readonly descriptorLabel: string;
+  readonly choices: ReadonlyArray<EffortChoice>;
+  readonly activeIndex: number;
+  readonly locked: boolean;
+  readonly lockedNote: string | null;
+  readonly embedded?: boolean;
+  readonly onSelectIndex: (index: number) => void;
+}) {
+  const gt = useGT();
+  const currentChoice = choices[activeIndex] ?? choices[0]!;
+  // Keep <= 4 levels on one crisp row; wrap 5-6 into 3 cols and 7+ into 4 cols so 360px popovers stay flush and never truncate labels.
+  const columns = choices.length <= 4 ? choices.length : choices.length <= 6 ? 3 : 4;
+
+  const handleOptionKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (locked) return;
+    let next: number | null = null;
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      next = Math.max(0, index - 1);
+    } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      next = Math.min(choices.length - 1, index + 1);
+    } else if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = choices.length - 1;
+    }
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (next !== activeIndex) {
+      onSelectIndex(next);
+    }
+    const buttons = event.currentTarget
+      .closest("[data-t3-effort-rail]")
+      ?.querySelectorAll<HTMLButtonElement>("[data-t3-effort-option]:not(:disabled)");
+    buttons?.[next]?.focus({ preventScroll: true });
+  };
+
+  return (
+    <div
+      data-testid="composer-t3-effort-card"
+      data-t3-effort-embedded={embedded ? "true" : undefined}
+      className={cn(
+        "flex select-none flex-col gap-2 text-popover-foreground",
+        embedded ? "w-full sm:max-w-[336px]" : "w-64 p-3",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 text-xs leading-4">
+        <span className="font-normal text-muted-foreground">
+          {embedded ? gt`Thinking effort` : descriptorLabel}
+        </span>
+        <span data-testid="composer-t3-effort-value" className="font-medium text-foreground">
+          {locked ? ULTRATHINK_PROMPT_LABEL : currentChoice.label}
+        </span>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label={descriptorLabel}
+        data-t3-effort-rail=""
+        data-t3-effort-columns={columns}
+        data-testid="composer-t3-effort-segmented"
+        className="grid gap-0.5"
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+      >
+        {choices.map((choice, index) => {
+          const selected = index === activeIndex;
+          const button = (
+            <button
+              key={choice.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={locked}
+              tabIndex={selected ? 0 : -1}
+              data-t3-effort-option=""
+              data-effort-row={embedded ? true : undefined}
+              data-effort-level={choice.label}
+              onClick={() => {
+                if (!locked && index !== activeIndex) {
+                  onSelectIndex(index);
+                }
+              }}
+              onKeyDown={(event) => handleOptionKeyDown(event, index)}
+              className="flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              <span className="truncate">{choice.label}</span>
+            </button>
+          );
+
+          if (!choice.description) return button;
+          return (
+            <Tooltip key={choice.id}>
+              <TooltipTrigger render={button} />
+              <TooltipPopup side="top" className="max-w-52">
+                {choice.description}
+              </TooltipPopup>
+            </Tooltip>
+          );
+        })}
+      </div>
+
+      {locked && lockedNote ? (
+        <div className="text-2xs leading-snug text-muted-foreground">{lockedNote}</div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
- * Inline brain + level indicator rendered inside the unified model picker trigger,
- * so model selection and reasoning effort share one seamless entry point.
+ * Inline effort indicator rendered inside the unified model picker trigger:
+ * - T3 Code default theme: crisp rising signal bars (`EffortGlyph`) + level label.
+ * - Other themes (e.g. `evie`): playful Galaxy Brain icon + level label.
  */
 export function ComposerGalaxyEffortBadge({
   traits: traitsInput,
@@ -961,8 +1104,25 @@ function ComposerGalaxyEffortBadgeInner({
 }: {
   readonly traits: TraitsSelectionInput;
 }) {
+  const isT3Default = useIsT3DefaultTheme();
   const state = useGalaxyEffortState(traitsInput);
   if (!state) return null;
+
+  if (isT3Default) {
+    const bars = resolveT3SignalBars(state.choices, state.activeIndex, state.locked);
+    return (
+      <span
+        data-testid="composer-t3-effort-trigger"
+        data-t3-effort-badge="true"
+        className="ms-1.5 inline-flex shrink-0 items-center gap-1 text-muted-foreground transition-colors group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground"
+      >
+        <EffortGlyph count={bars.count} filled={bars.filled} size="xs" />
+        <span data-composer-control-label className="max-w-20 truncate">
+          {state.locked ? ULTRATHINK_PROMPT_LABEL : state.currentChoice.label}
+        </span>
+      </span>
+    );
+  }
 
   return (
     <span
@@ -983,8 +1143,9 @@ function ComposerGalaxyEffortBadgeInner({
 }
 
 /**
- * Embedded Galaxy Brain draggable effort slider rendered directly inside the unified
- * model picker popover's right column in place of the plain-text level list.
+ * Embedded effort selector rendered directly inside the unified model picker popover:
+ * - T3 Code default theme: restrained segmented level bar.
+ * - Other themes (e.g. `evie`): Galaxy Brain draggable slider.
  */
 export function ComposerGalaxyEffortInline({
   traits: traitsInput,
@@ -1008,8 +1169,30 @@ function ComposerGalaxyEffortInlineInner({
   readonly traits: TraitsSelectionInput;
   readonly lockedNote: string;
 }) {
+  const isT3Default = useIsT3DefaultTheme();
   const state = useGalaxyEffortState(traitsInput);
   if (!state) return null;
+
+  const handleSelectIndex = (index: number) => {
+    const target = state.choices[index];
+    if (target && target.id !== state.currentValue) {
+      state.traits.changeSelect(state.descriptor, target.id);
+    }
+  };
+
+  if (isT3Default) {
+    return (
+      <T3SegmentedEffortCard
+        descriptorLabel={state.descriptor.label}
+        choices={state.choices}
+        activeIndex={state.activeIndex}
+        locked={state.locked}
+        lockedNote={state.locked ? lockedNote : null}
+        embedded
+        onSelectIndex={handleSelectIndex}
+      />
+    );
+  }
 
   return (
     <GalaxyBrainEffortCard
@@ -1020,12 +1203,7 @@ function ComposerGalaxyEffortInlineInner({
       locked={state.locked}
       lockedNote={state.locked ? lockedNote : null}
       embedded
-      onSelectIndex={(index) => {
-        const target = state.choices[index];
-        if (target && target.id !== state.currentValue) {
-          state.traits.changeSelect(state.descriptor, target.id);
-        }
-      }}
+      onSelectIndex={handleSelectIndex}
     />
   );
 }

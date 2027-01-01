@@ -1,4 +1,6 @@
 import "../index.css";
+import "./weft.css";
+import "./t3-unified.css";
 import evieCraftSkinCss from "../../../../weft/themes/evie-craft/skin.css?raw";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { startComposerAtmosphere } from "./composerAtmosphere";
@@ -9,7 +11,10 @@ import {
 import { setLiveWeatherSnapshotForTests } from "./composerWeatherService";
 import { OUTER_SKY_ABOVE } from "./windowPaneRenderer";
 
-function createAtmosphereFixture(options?: { readonly centered?: boolean }): {
+function createAtmosphereFixture(options?: {
+  readonly centered?: boolean;
+  readonly themeId?: string | null;
+}): {
   readonly overlay: HTMLDivElement;
   readonly stack: HTMLDivElement;
   readonly shell: HTMLDivElement;
@@ -24,7 +29,14 @@ function createAtmosphereFixture(options?: { readonly centered?: boolean }): {
   resetComposerAtmosphereConfigForTests();
   setLiveWeatherSnapshotForTests(null);
   document.documentElement.dataset.weft = "";
-  document.documentElement.removeAttribute("data-theme-id");
+  const themeId = options && "themeId" in options ? options.themeId : "evie";
+  if (themeId) {
+    document.documentElement.setAttribute("data-theme-id", themeId);
+    document.documentElement.style.setProperty("--app-theme-canvas", "#ffffff");
+  } else {
+    document.documentElement.removeAttribute("data-theme-id");
+    document.documentElement.style.removeProperty("--app-theme-canvas");
+  }
   document.documentElement.classList.remove("dark");
 
   const overlay = document.createElement("div");
@@ -107,6 +119,7 @@ function createAtmosphereFixture(options?: { readonly centered?: boolean }): {
       overlay.remove();
       delete document.documentElement.dataset.weft;
       document.documentElement.removeAttribute("data-theme-id");
+      document.documentElement.style.removeProperty("--app-theme-canvas");
       document.documentElement.classList.remove("dark");
       resetComposerAtmosphereConfigForTests();
       setLiveWeatherSnapshotForTests(null);
@@ -125,19 +138,56 @@ function hasNonTransparentPixels(canvas: HTMLCanvasElement): boolean {
 }
 
 describe("composerAtmosphere", () => {
-  it("applies the concentric double-bezel shell on default and evie themes, and yields to evie-craft", () => {
-    using fixture = createAtmosphereFixture();
+  it("applies the concentric double-bezel shell only on evie theme, keeping T3 Code default single-layer 16px and yielding to evie-craft", () => {
+    using fixture = createAtmosphereFixture({ themeId: null });
 
     const defaultStyle = window.getComputedStyle(fixture.mainSurface);
-    expect(defaultStyle.borderTopLeftRadius).toBe("22px");
-    expect(defaultStyle.boxShadow).not.toBe("none");
+    expect(defaultStyle.borderTopLeftRadius).toBe("16px");
+    expect(defaultStyle.borderTopWidth).toBe("1px");
 
     document.documentElement.setAttribute("data-theme-id", "evie");
-    expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).toBe("22px");
+    const evieStyle = window.getComputedStyle(fixture.mainSurface);
+    expect(evieStyle.borderTopLeftRadius).toBe("22px");
+    expect(evieStyle.boxShadow).not.toBe("none");
 
     // Non-Evie / craft themes keep their own composer geometry without forcing the 22px bezel.
     document.documentElement.setAttribute("data-theme-id", "evie-craft");
     expect(window.getComputedStyle(fixture.mainSurface).borderTopLeftRadius).not.toBe("22px");
+  });
+
+  it("keeps T3 Code default theme strictly silent (zero marquee glow, zero weather canvases) and restores atmosphere when switching to evie", async () => {
+    using fixture = createAtmosphereFixture({ themeId: null });
+    updateComposerAtmosphereConfig({
+      weatherMode: "rain",
+      glowEnabled: true,
+      glowPalette: "gemini",
+      glowPreview: true,
+    });
+    fixture.actionButton.dataset.composerAction = "stop";
+
+    const sky = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-sky]")!;
+    const glass = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-glass]")!;
+    const inner = fixture.mainSurface.querySelector<HTMLCanvasElement>("[data-weft-atmo-inner]")!;
+
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("none");
+      expect(fixture.mainSurface.dataset.weftGlowActive).toBe("false");
+      expect(fixture.mainSurface.dataset.weftGlowState).toBe("idle");
+      expect(window.getComputedStyle(sky).display).toBe("none");
+      expect(window.getComputedStyle(inner).display).toBe("none");
+      expect(hasNonTransparentPixels(sky)).toBe(false);
+      expect(hasNonTransparentPixels(glass)).toBe(false);
+      expect(hasNonTransparentPixels(inner)).toBe(false);
+    });
+
+    // Switching to the Evie theme wakes atmosphere and orbiting glow back up immediately.
+    document.documentElement.setAttribute("data-theme-id", "evie");
+    await vi.waitFor(() => {
+      expect(fixture.mainSurface.dataset.weftAtmosphereScene).toBe("rain");
+      expect(fixture.mainSurface.dataset.weftGlowActive).toBe("true");
+      expect(window.getComputedStyle(sky).display).not.toBe("none");
+      expect(hasNonTransparentPixels(inner)).toBe(true);
+    });
   });
 
   it("mounts exterior sky, glass back/mid, and bezel planes across weather scenes without floor reflection or solar clock state, and cleans up on dispose", async () => {
