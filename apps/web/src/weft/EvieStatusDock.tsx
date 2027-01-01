@@ -17,7 +17,15 @@ import {
   SquareIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { cn } from "~/lib/utils";
 import { useOpenLink } from "../browser/useOpenLink";
@@ -69,6 +77,8 @@ export interface EvieStatusDockProps {
   /** Subagent approvals slot rendered inside the capsule when no main-thread decision preempts it. */
   readonly childApprovalContent?: ReactNode;
   readonly onStop?: (() => void) | undefined;
+  /** Sends a chosen option or quick-reply action immediately so the agent continues in 1 click. */
+  readonly onSendPrompt?: ((prompt: string) => void) | undefined;
   readonly onFillPrompt?: ((prompt: string) => void) | undefined;
   /** Optional explicit smart brief override (primarily for isolated tests). */
   readonly smartBriefOverride?: SmartCapsuleBrief | null | undefined;
@@ -177,6 +187,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
   decisionHostRef,
   childApprovalContent,
   onStop,
+  onSendPrompt,
   onFillPrompt,
   smartBriefOverride,
 }: EvieStatusDockProps) {
@@ -540,7 +551,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
     }
   })();
 
-  const handleSmartAction = (action: SmartCapsuleAction) => {
+  const handleSmartAction = (action: SmartCapsuleAction, event?: MouseEvent<HTMLButtonElement>) => {
     switch (action.kind) {
       case "open-url":
         void openLink(action.payload);
@@ -558,7 +569,13 @@ export const EvieStatusDock = memo(function EvieStatusDock({
         return;
       case "reply-choice":
       case "fill-prompt":
-        onFillPrompt?.(action.payload);
+        if ((event?.shiftKey || event?.altKey) && onFillPrompt) {
+          onFillPrompt(action.payload);
+        } else if (onSendPrompt) {
+          onSendPrompt(action.payload);
+        } else {
+          onFillPrompt?.(action.payload);
+        }
         setExpanded(false);
         return;
     }
@@ -711,7 +728,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                             key={action.id}
                             type="button"
                             data-evie-dock-part="action-row"
-                            onClick={() => handleSmartAction(action)}
+                            onClick={(event) => handleSmartAction(action, event)}
                           >
                             <span data-evie-dock-part="action-row-icon">
                               <SmartActionIcon kind={action.kind} tone={action.tone} />
@@ -745,7 +762,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                             type="button"
                             data-evie-dock-part="action-row"
                             data-evie-dock-row-recommended={action.recommended ? "true" : undefined}
-                            onClick={() => handleSmartAction(action)}
+                            onClick={(event) => handleSmartAction(action, event)}
                           >
                             <span data-evie-dock-part="choice-index">{index + 1}</span>
                             <span data-evie-dock-part="action-row-main">
@@ -868,7 +885,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                     type="button"
                     data-evie-dock-action={action.kind}
                     data-evie-dock-action-recommended={action.recommended ? "true" : undefined}
-                    onClick={() => handleSmartAction(action)}
+                    onClick={(event) => handleSmartAction(action, event)}
                   >
                     <SmartActionIcon kind={action.kind} tone={action.tone} />
                     <span data-evie-dock-part="action-label">{action.label}</span>
@@ -930,7 +947,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                   <button
                     type="button"
                     data-evie-dock-action={inlineSmartActions[0].kind}
-                    onClick={() => handleSmartAction(inlineSmartActions[0]!)}
+                    onClick={(event) => handleSmartAction(inlineSmartActions[0]!, event)}
                   >
                     <SmartActionIcon
                       kind={inlineSmartActions[0].kind}

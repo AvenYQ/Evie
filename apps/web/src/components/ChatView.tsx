@@ -4637,6 +4637,31 @@ export default function ChatView(props: ChatViewProps) {
                         onStop={() => {
                           composerRef.current?.requestStop();
                         }}
+                        onSendPrompt={(text) => {
+                          const sendContext = composerRef.current?.getSendContext();
+                          if (!sendContext) {
+                            composerRef.current?.insertTextAtEnd(text, {
+                              ensureLeadingBoundary: true,
+                            });
+                            focusComposerStable();
+                            return;
+                          }
+                          void onComposerSendStable(undefined, "auto", "foreground", undefined, {
+                            prompt: text,
+                            sendContext: {
+                              ...sendContext,
+                              answeringPendingUserInput: false,
+                              prompt: text,
+                              images: [],
+                              files: [],
+                              terminalContexts: [],
+                              previewAnnotations: [],
+                              reviewComments: [],
+                              threadContexts: [],
+                              environmentContexts: [],
+                            },
+                          });
+                        }}
                         onFillPrompt={(text) => {
                           composerRef.current?.insertTextAtEnd(text, {
                             ensureLeadingBoundary: true,

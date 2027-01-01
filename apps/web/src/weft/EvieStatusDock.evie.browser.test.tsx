@@ -314,7 +314,8 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     }
   });
 
-  it("surfaces proactive preview/doc/choice shortcuts in Smart Assist mode, expands upward, prefills composer, and dismisses cleanly", async () => {
+  it("surfaces proactive preview/doc/choice shortcuts in Smart Assist mode, expands upward, sends directly on click (or prefills on Shift+click), and dismisses cleanly", async () => {
+    const onSendPrompt = vi.fn();
     const onFillPrompt = vi.fn();
     const brief = deriveSmartCapsuleBrief({
       sourceId: "msg-smart",
@@ -335,6 +336,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
           isPreparingWorktree={false}
           pendingApprovalCount={0}
           pendingUserInputCount={0}
+          onSendPrompt={onSendPrompt}
           onFillPrompt={onFillPrompt}
           smartBriefOverride={brief}
         />
@@ -374,7 +376,19 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     ).find((button) => button.textContent?.includes("选方案 A"));
     expect(choiceRow).toBeDefined();
     choiceRow!.click();
-    expect(onFillPrompt).toHaveBeenCalledWith("选方案 A");
+    expect(onSendPrompt).toHaveBeenCalledWith("选方案 A");
+    expect(onFillPrompt).not.toHaveBeenCalled();
+
+    // Re-open and verify Shift+click still allows prefilling the composer without immediate send.
+    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
+    await vi.waitFor(() => {
+      expect(dock.querySelector('[data-evie-dock-part="smart-body"]')).not.toBeNull();
+    });
+    const choiceRowB = Array.from(
+      dock.querySelectorAll<HTMLButtonElement>('[data-evie-dock-part="action-row"]'),
+    ).find((button) => button.textContent?.includes("选方案 B"));
+    choiceRowB!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+    expect(onFillPrompt).toHaveBeenCalledWith("选方案 B");
 
     // Dismiss hides the brief cleanly.
     dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="dismiss"]')!.click();
@@ -384,7 +398,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
   });
 
   it("widens immediately from a narrow working pill to untruncated choice buttons with no return icon and preserves pinned DOCX tags", async () => {
-    const onFillPrompt = vi.fn();
+    const onSendPrompt = vi.fn();
     const choiceBrief = deriveSmartCapsuleBrief({
       sourceId: "msg-choices",
       assistantText: "请选择 **方案 A（融合式）** 或 **方案 B（微胶囊）**。",
@@ -408,7 +422,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
           isPreparingWorktree={false}
           pendingApprovalCount={0}
           pendingUserInputCount={0}
-          onFillPrompt={onFillPrompt}
+          onSendPrompt={onSendPrompt}
           smartBriefOverride={null}
         />
       </div>,
@@ -431,7 +445,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
           isPreparingWorktree={false}
           pendingApprovalCount={0}
           pendingUserInputCount={0}
-          onFillPrompt={onFillPrompt}
+          onSendPrompt={onSendPrompt}
           smartBriefOverride={choiceBrief}
         />
       </div>,
@@ -460,7 +474,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     });
 
     choiceButtons[0]!.click();
-    expect(onFillPrompt).toHaveBeenCalledWith("选方案 A");
+    expect(onSendPrompt).toHaveBeenCalledWith("选方案 A");
 
     // Document brief displays clean stem + pinned DOCX format tag with word icon tint (never "打开 ...d...").
     await screen.rerender(
@@ -471,7 +485,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
           isPreparingWorktree={false}
           pendingApprovalCount={0}
           pendingUserInputCount={0}
-          onFillPrompt={onFillPrompt}
+          onSendPrompt={onSendPrompt}
           smartBriefOverride={docxBrief}
         />
       </div>,
