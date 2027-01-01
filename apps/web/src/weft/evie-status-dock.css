@@ -61,12 +61,38 @@
   bottom: calc(100% + 8px);
 }
 
-/* Persistent droplet frame: pixel-exact inset hairline, static GPU-cached shadow (no first-frame
-   blur jank), and one unified critically-damped fluid curve (zero artificial rubber bounce). */
+/* Persistent droplet frame: theme-synchronized surface/border/shadow across Light, Dark, T3 Default,
+   Evie, Evie Craft, Dune, T3 Chat, and custom skins; zero backdrop-filter, zero first-frame blur jank. */
 [data-evie-status-dock] [data-evie-dock-part="frame"] {
   --dock-fluid: cubic-bezier(0.32, 0.72, 0, 1);
-  --dock-hairline: var(--t3u-border-strong, color-mix(in srgb, var(--foreground) 11%, transparent));
-  --dock-drop: rgb(15 23 42 / 15%);
+  --dock-surface: var(
+    --t3u-composer-bg,
+    var(--app-theme-surface-raised, var(--surface-raised, var(--card, #ffffff)))
+  );
+  --dock-hairline: var(
+    --t3u-border-strong,
+    var(
+      --app-theme-toolbar-border,
+      var(--border, color-mix(in srgb, var(--foreground) 12%, transparent))
+    )
+  );
+  --dock-divider: var(
+    --t3u-border,
+    var(--app-theme-border, color-mix(in srgb, var(--foreground) 9%, transparent))
+  );
+  --dock-hover: var(--t3u-hover, color-mix(in srgb, var(--foreground) 5%, transparent));
+  --dock-active: var(--t3u-active, color-mix(in srgb, var(--foreground) 9%, transparent));
+  --dock-accent: var(--app-theme-accent, var(--foreground));
+  --dock-badge-bg: var(
+    --t3u-send-bg,
+    var(--app-theme-message-action, var(--primary, var(--foreground)))
+  );
+  --dock-badge-fg: var(
+    --t3u-send-fg,
+    var(--app-theme-message-action-foreground, var(--primary-foreground, var(--background)))
+  );
+  --dock-drop: color-mix(in srgb, var(--foreground) 14%, transparent);
+  --dock-drop-tight: color-mix(in srgb, var(--foreground) 6.5%, transparent);
   pointer-events: auto;
   position: relative;
   display: flex;
@@ -78,12 +104,13 @@
   will-change: transform, opacity;
   border: 0;
   border-radius: 20px;
-  background: var(--t3u-composer-bg, var(--app-theme-surface-raised, var(--card, #ffffff)));
+  background: var(--dock-surface);
   color: var(--foreground);
   box-shadow:
     inset 0 0 0 1px var(--dock-hairline),
-    0 12px 30px -10px var(--dock-drop),
-    0 2px 6px -2px rgb(15 23 42 / 6%);
+    inset 0 1px 0 rgb(255 255 255 / 62%),
+    0 12px 28px -10px var(--dock-drop),
+    0 2px 6px -2px var(--dock-drop-tight);
   transform: translate3d(0, 0, 0) scale(1);
   transform-origin: bottom center;
   transition:
@@ -91,6 +118,17 @@
     transform 300ms var(--dock-fluid),
     border-radius 320ms var(--dock-fluid),
     visibility 200ms;
+}
+
+/* Named light themes (Evie, Evie Craft, Dune, T3 Chat, custom): blend input & toolbar border for a crisp rim. */
+:where(html[data-theme-id]:not([data-theme-id=""]))
+  [data-evie-status-dock]
+  [data-evie-dock-part="frame"] {
+  --dock-hairline: color-mix(
+    in srgb,
+    var(--app-theme-input, var(--border)) 55%,
+    var(--app-theme-toolbar-border, var(--border))
+  );
 }
 
 /* Closing & compact morphs: unhurried, poised tuck matching the 380ms opening rhythm (370ms). */
@@ -135,15 +173,45 @@
   border-radius: 18px;
 }
 
-.dark [data-evie-status-dock] [data-evie-dock-part="frame"] {
-  --dock-hairline: var(--t3u-border-strong, color-mix(in srgb, var(--foreground) 13%, transparent));
-  --dock-drop: rgb(0 0 0 / 70%);
-  background: var(--t3u-composer-bg, #131316);
+:where(.dark) [data-evie-status-dock] [data-evie-dock-part="frame"] {
+  --dock-surface: var(
+    --t3u-composer-bg,
+    var(--app-theme-surface-raised, var(--surface-raised, var(--card, #16161b)))
+  );
+  --dock-hairline: var(
+    --t3u-border-strong,
+    var(
+      --app-theme-toolbar-border,
+      var(--border, color-mix(in srgb, var(--foreground) 13.5%, transparent))
+    )
+  );
+  --dock-divider: var(
+    --t3u-border,
+    var(--app-theme-border, color-mix(in srgb, var(--foreground) 10%, transparent))
+  );
+  --dock-hover: var(--t3u-hover, color-mix(in srgb, var(--foreground) 6.5%, transparent));
+  --dock-active: var(--t3u-active, color-mix(in srgb, var(--foreground) 11%, transparent));
+  --dock-drop: rgb(0 0 0 / 62%);
+  background: var(--dock-surface);
   box-shadow:
     inset 0 0 0 1px var(--dock-hairline),
     0 14px 34px -10px var(--dock-drop),
     0 2px 8px -2px rgb(0 0 0 / 32%),
-    inset 0 1px 0 rgb(255 255 255 / 4.5%);
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 5.5%, transparent);
+}
+
+/* Named dark themes (Evie Dark #22202C, Dune Dark #241F1A, Craft Dark #222224, T3 Chat, custom). */
+:where(
+    html.dark[data-theme-id]:not([data-theme-id=""]),
+    .dark[data-theme-id]:not([data-theme-id=""])
+  )
+  [data-evie-status-dock]
+  [data-evie-dock-part="frame"] {
+  --dock-hairline: color-mix(
+    in srgb,
+    var(--app-theme-input, var(--border)) 68%,
+    var(--app-theme-toolbar-border, var(--border))
+  );
 }
 
 [data-evie-status-dock][data-dock-kind="approval"] [data-evie-dock-part="frame"],
@@ -214,7 +282,7 @@
   top: 0;
   inset-inline: 10px;
   height: 1px;
-  background: var(--t3u-border, color-mix(in srgb, var(--foreground) 8.5%, transparent));
+  background: var(--dock-divider);
   pointer-events: none;
 }
 
@@ -279,7 +347,7 @@
 
 [data-evie-status-dock] [data-evie-dock-step="current"] {
   width: 11px;
-  background: color-mix(in srgb, var(--foreground) 88%, transparent);
+  background: color-mix(in srgb, var(--dock-accent) 88%, var(--foreground));
 }
 
 [data-evie-status-dock] [data-evie-dock-part="meta"] {
@@ -290,27 +358,27 @@
   color: color-mix(in srgb, var(--foreground) 50%, transparent);
 }
 
-/* Inline proactive action pills inside the 40px capsule header */
+/* Direction A: single-layer unified surface actions (zero loud white bricks inside dark capsules). */
 [data-evie-status-dock] [data-evie-dock-part="inline-actions"] {
   display: inline-flex;
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 [data-evie-status-dock] [data-evie-dock-action] {
   display: inline-flex;
   min-width: 0;
-  max-width: 215px;
+  max-width: 280px;
   height: 28px;
   align-items: center;
-  gap: 5px;
-  padding: 0 11px;
+  gap: 6px;
+  padding: 0 8px;
   border-radius: 9999px;
-  border: 1px solid var(--t3u-border, color-mix(in srgb, var(--foreground) 9%, transparent));
-  background: var(--t3u-hover, color-mix(in srgb, var(--foreground) 4.5%, transparent));
-  color: color-mix(in srgb, var(--foreground) 88%, transparent);
+  border: 1px solid transparent;
+  background: transparent;
+  color: color-mix(in srgb, var(--foreground) 90%, transparent);
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1;
@@ -323,23 +391,149 @@
 }
 
 [data-evie-status-dock] [data-evie-dock-action]:hover {
-  background: var(--t3u-active, color-mix(in srgb, var(--foreground) 9%, transparent));
-  border-color: var(--t3u-border-strong, color-mix(in srgb, var(--foreground) 14%, transparent));
+  background: var(--dock-hover);
   color: var(--foreground);
 }
 
 [data-evie-status-dock] [data-evie-dock-action]:active {
-  transform: scale(0.975);
+  background: var(--dock-active);
+  transform: scale(0.98);
 }
 
-[data-evie-status-dock] [data-evie-dock-action][data-evie-dock-action-primary="true"] {
-  border-color: transparent;
-  background: var(--t3u-send-bg, var(--foreground));
-  color: var(--t3u-send-fg, var(--background));
+/* Quiet choice segments when offering a 2-way inline decision (no white brick, no clunky icon). */
+[data-evie-status-dock]
+  [data-evie-dock-part="inline-actions"][data-evie-dock-inline-mode="choices"]
+  [data-evie-dock-action] {
+  padding: 0 11px;
+  border-color: var(--dock-divider);
+  background: var(--dock-hover);
 }
 
-[data-evie-status-dock] [data-evie-dock-action][data-evie-dock-action-primary="true"]:hover {
-  background: var(--t3u-send-hover, color-mix(in srgb, var(--foreground) 88%, var(--background)));
+[data-evie-status-dock]
+  [data-evie-dock-part="inline-actions"][data-evie-dock-inline-mode="choices"]
+  [data-evie-dock-action]:hover {
+  border-color: var(--dock-hairline);
+  background: var(--dock-active);
+}
+
+[data-evie-status-dock]
+  [data-evie-dock-part="inline-actions"][data-evie-dock-inline-mode="choices"]
+  [data-evie-dock-action][data-evie-dock-action-recommended="true"] {
+  border-color: color-mix(in srgb, var(--dock-accent) 32%, var(--dock-hairline));
+  background: color-mix(in srgb, var(--dock-accent) 9%, var(--dock-hover));
+  color: var(--foreground);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="action-label"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pinned compact format/port micro-tag: never truncated so extensions like DOCX/PDF/:5733 stay legible. */
+[data-evie-status-dock] [data-evie-dock-part="format-tag"] {
+  flex: none;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--dock-hover);
+  color: color-mix(in srgb, var(--foreground) 58%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="open-cue"] {
+  flex: none;
+  color: color-mix(in srgb, var(--foreground) 34%, transparent);
+  transition:
+    color 140ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-evie-status-dock] [data-evie-dock-action]:hover [data-evie-dock-part="open-cue"] {
+  color: color-mix(in srgb, var(--foreground) 78%, transparent);
+  transform: translate(1px, -1px);
+}
+
+/* Restrained semantic file-type icon tints: crisp deeper hues in daylight, soft luminous hues in dark mode. */
+[data-evie-status-dock] [data-evie-dock-tone="word"] {
+  color: color-mix(in srgb, #2563eb 80%, var(--foreground));
+}
+
+[data-evie-status-dock] [data-evie-dock-tone="pdf"] {
+  color: color-mix(in srgb, #dc2626 80%, var(--foreground));
+}
+
+[data-evie-status-dock] [data-evie-dock-tone="sheet"] {
+  color: color-mix(in srgb, #059669 80%, var(--foreground));
+}
+
+[data-evie-status-dock] [data-evie-dock-tone="slide"] {
+  color: color-mix(in srgb, #d97706 82%, var(--foreground));
+}
+
+[data-evie-status-dock] [data-evie-dock-tone="web"] {
+  color: color-mix(in srgb, #0284c7 80%, var(--foreground));
+}
+
+:where(.dark) [data-evie-status-dock] [data-evie-dock-tone="word"] {
+  color: color-mix(in srgb, #60a5fa 82%, var(--foreground));
+}
+
+:where(.dark) [data-evie-status-dock] [data-evie-dock-tone="pdf"] {
+  color: color-mix(in srgb, #f87171 80%, var(--foreground));
+}
+
+:where(.dark) [data-evie-status-dock] [data-evie-dock-tone="sheet"] {
+  color: color-mix(in srgb, #34d399 80%, var(--foreground));
+}
+
+:where(.dark) [data-evie-status-dock] [data-evie-dock-tone="slide"] {
+  color: color-mix(in srgb, #fbbf24 80%, var(--foreground));
+}
+
+:where(.dark) [data-evie-status-dock] [data-evie-dock-tone="web"] {
+  color: color-mix(in srgb, #38bdf8 78%, var(--foreground));
+}
+
+[data-evie-status-dock] [data-evie-dock-tone="markdown"],
+[data-evie-status-dock] [data-evie-dock-tone="diff"],
+[data-evie-status-dock] [data-evie-dock-tone="neutral"] {
+  color: color-mix(in srgb, var(--foreground) 68%, transparent);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="more-count"] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--dock-hover);
+  color: color-mix(in srgb, var(--foreground) 58%, transparent);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="more-count"]:hover {
+  background: var(--dock-active);
+  color: var(--foreground);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="divider"] {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--dock-divider);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="toggle"],
@@ -360,7 +554,7 @@
 
 [data-evie-status-dock] [data-evie-dock-part="toggle"]:hover,
 [data-evie-status-dock] [data-evie-dock-part="dismiss"]:hover {
-  background: var(--t3u-hover, color-mix(in srgb, var(--foreground) 6%, transparent));
+  background: var(--dock-hover);
   color: var(--foreground);
 }
 
@@ -408,8 +602,8 @@
   gap: 4px;
   padding: 8px 10px;
   border-radius: var(--t3u-r-popover, 12px);
-  border: 1px solid var(--t3u-border, color-mix(in srgb, var(--foreground) 8%, transparent));
-  background: var(--t3u-hover, color-mix(in srgb, var(--foreground) 4%, transparent));
+  border: 1px solid var(--dock-divider);
+  background: var(--dock-hover);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="summary-header"] {
@@ -443,8 +637,8 @@
   height: 22px;
   padding: 0 8px;
   border-radius: 9999px;
-  border: 1px solid var(--t3u-border, color-mix(in srgb, var(--foreground) 10%, transparent));
-  background: var(--t3u-composer-bg, var(--card, transparent));
+  border: 1px solid var(--dock-divider);
+  background: var(--dock-surface);
   color: color-mix(in srgb, var(--foreground) 76%, transparent);
   font-size: 11px;
   font-weight: 500;
@@ -456,8 +650,8 @@
 }
 
 [data-evie-status-dock] [data-evie-dock-part="refine-button"]:hover {
-  background: var(--t3u-active, color-mix(in srgb, var(--foreground) 8%, transparent));
-  border-color: var(--t3u-border-strong, color-mix(in srgb, var(--foreground) 15%, transparent));
+  background: var(--dock-active);
+  border-color: var(--dock-hairline);
   color: var(--foreground);
 }
 
@@ -501,21 +695,21 @@
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row"]:hover {
-  background: var(--t3u-hover, color-mix(in srgb, var(--foreground) 5%, transparent));
+  background: var(--dock-hover);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row"]:active {
-  background: var(--t3u-active, color-mix(in srgb, var(--foreground) 9%, transparent));
+  background: var(--dock-active);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row"][data-evie-dock-row-recommended="true"] {
-  border-color: var(--t3u-border, color-mix(in srgb, var(--foreground) 9%, transparent));
-  background: var(--t3u-hover, color-mix(in srgb, var(--foreground) 3.5%, transparent));
+  border-color: color-mix(in srgb, var(--dock-accent) 26%, var(--dock-divider));
+  background: var(--dock-hover);
 }
 
 [data-evie-status-dock]
   [data-evie-dock-part="action-row"][data-evie-dock-row-recommended="true"]:hover {
-  background: var(--t3u-active, color-mix(in srgb, var(--foreground) 8%, transparent));
+  background: var(--dock-active);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row-icon"],
@@ -527,8 +721,8 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--t3u-r-xs, 6px);
-  background: var(--t3u-hover, color-mix(in srgb, var(--foreground) 6%, transparent));
-  border: 1px solid var(--t3u-border, color-mix(in srgb, var(--foreground) 8%, transparent));
+  background: var(--dock-hover);
+  border: 1px solid var(--dock-divider);
   color: color-mix(in srgb, var(--foreground) 72%, transparent);
   font-size: 11px;
   font-weight: 500;
@@ -563,8 +757,8 @@
   flex: none;
   padding: 1px 6px;
   border-radius: 9999px;
-  background: var(--t3u-send-bg, var(--foreground));
-  color: var(--t3u-send-fg, var(--background));
+  background: var(--dock-badge-bg);
+  color: var(--dock-badge-fg);
   font-size: 10.5px;
   font-weight: 500;
   line-height: 1.4;
@@ -592,12 +786,122 @@
   color: color-mix(in srgb, var(--foreground) 46%, transparent);
 }
 
-/* Active work drawer */
+/* Active work drawer: live task progress checklist + subagents + compact header Stop control. */
 [data-evie-status-dock] [data-evie-dock-part="details"] {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 10px;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="details-header"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="details-title-group"] {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  padding: 10px 12px 8px;
+}
+
+[data-evie-status-dock]
+  [data-evie-dock-part="details-header"]
+  [data-evie-dock-part="section-label"] {
+  padding: 0;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-ratio"] {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--foreground) 54%, transparent);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-list"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 11rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-row"] {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: var(--t3u-r-xs, 6px);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--foreground) 86%, transparent);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-row"][data-evie-dock-task-status="completed"] {
+  color: color-mix(in srgb, var(--foreground) 46%, transparent);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-row"][data-evie-dock-task-status="running"] {
+  background: var(--dock-hover);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-row"][data-evie-dock-task-status="pending"] {
+  color: color-mix(in srgb, var(--foreground) 62%, transparent);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-icon"] {
+  display: inline-flex;
+  width: 16px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+[data-evie-status-dock]
+  [data-evie-dock-part="task-row"][data-evie-dock-task-status="completed"]
+  [data-evie-dock-part="task-icon"] {
+  color: var(--success-foreground, #15803d);
+}
+
+:where(.dark)
+  [data-evie-status-dock]
+  [data-evie-dock-part="task-row"][data-evie-dock-task-status="completed"]
+  [data-evie-dock-part="task-icon"] {
+  color: var(--success-foreground, #34d399);
+}
+
+[data-evie-status-dock]
+  [data-evie-dock-part="task-row"][data-evie-dock-task-status="running"]
+  [data-evie-dock-part="task-icon"] {
+  color: var(--dock-accent);
+}
+
+[data-evie-status-dock]
+  [data-evie-dock-part="task-row"][data-evie-dock-task-status="pending"]
+  [data-evie-dock-part="task-icon"] {
+  color: color-mix(in srgb, var(--foreground) 28%, transparent);
+}
+
+[data-evie-status-dock] [data-evie-dock-part="task-text"] {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="subagent-group"] {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="detail-row"] {
@@ -610,29 +914,52 @@
   color: color-mix(in srgb, var(--foreground) 76%, transparent);
 }
 
-[data-evie-status-dock] [data-evie-dock-part="work-actions"] {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 2px;
+[data-evie-status-dock] [data-evie-dock-part="inline-stop"] {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--error, #dc2626) 11%, transparent);
+  color: var(--error, #dc2626);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="inline-stop"]:hover {
+  background: color-mix(in srgb, var(--error, #dc2626) 19%, transparent);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="stop-button"] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 11px;
+  height: 24px;
+  padding: 0 9px;
   border-radius: 9999px;
-  background: color-mix(in srgb, var(--error, #dc2626) 14%, transparent);
-  color: var(--error-foreground, var(--error, #dc2626));
-  font-size: 12px;
+  background: color-mix(in srgb, var(--error, #dc2626) 11%, transparent);
+  color: var(--error, #dc2626);
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 140ms ease;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="stop-button"]:hover {
-  background: color-mix(in srgb, var(--error, #dc2626) 22%, transparent);
+  background: color-mix(in srgb, var(--error, #dc2626) 19%, transparent);
+}
+
+:where(.dark) [data-evie-status-dock] [data-evie-dock-part="inline-stop"],
+:where(.dark) [data-evie-status-dock] [data-evie-dock-part="stop-button"] {
+  background: color-mix(in srgb, var(--error, #f87171) 16%, transparent);
+  color: color-mix(in srgb, var(--error, #f87171) 84%, var(--foreground));
+}
+
+:where(.dark) [data-evie-status-dock] [data-evie-dock-part="inline-stop"]:hover,
+:where(.dark) [data-evie-status-dock] [data-evie-dock-part="stop-button"]:hover {
+  background: color-mix(in srgb, var(--error, #f87171) 25%, transparent);
 }
 
 @keyframes evie-dock-body-reveal {

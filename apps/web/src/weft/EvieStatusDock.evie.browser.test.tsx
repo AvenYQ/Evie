@@ -1,4 +1,5 @@
 import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { environmentThreadDetails } from "../state/threads";
@@ -9,7 +10,7 @@ import {
 } from "./evieAssistClient";
 import { EvieDitherWaitingSurface } from "./EvieDitherMedia";
 import { deriveSmartCapsuleBrief } from "./evieSmartCapsule.logic";
-import { EvieStatusDock } from "./EvieStatusDock";
+import { EvieStatusDock, resetEvieDockSessionForTest } from "./EvieStatusDock";
 import { EVIE_DOCK_DONE_HOLD_MS } from "./evieStatusDock.logic";
 
 describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media surfaces", () => {
@@ -92,7 +93,6 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     // Overlay height NEVER mutates when the capsule appears (zero background timeline shift).
     expect(overlay.getBoundingClientRect().height).toBe(baselineOverlayHeight);
 
-    const collapsedWidth = Number.parseFloat(frame.style.width);
     const dockRect = dock.getBoundingClientRect();
     const frameRect = frame.getBoundingClientRect();
     const headerRect = header.getBoundingClientRect();
@@ -110,33 +110,11 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
       Math.abs(frameRect.left + frameRect.width / 2 - (dockRect.left + dockRect.width / 2)),
     ).toBeLessThanOrEqual(1.5);
 
-    // Expanding while running grows UPWARD above the bottom-pinned bar and does NOT jump timeline clearance.
-    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
-    await vi.waitFor(() => {
-      expect(dock.dataset.dockExpanded).toBe("true");
-      expect(dock.querySelector('[data-evie-dock-part="stop-button"]')).not.toBeNull();
-      expect(Number.parseFloat(frame.style.width)).toBeGreaterThan(collapsedWidth);
-      expect(Number.parseFloat(frame.style.height)).toBeGreaterThan(40);
-    });
-    const detailsEl = dock.querySelector<HTMLElement>('[data-evie-dock-part="details"]')!;
-    expect(detailsEl.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      header.getBoundingClientRect().top + 1.5,
-    );
-    expect(overlay.getBoundingClientRect().height).toBe(baselineOverlayHeight);
-
-    // Pressing anywhere outside the droplet closes the non-blocking drawer cleanly.
-    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    await vi.waitFor(() => {
-      expect(dock.dataset.dockExpanded).toBeUndefined();
-      expect(Number.parseFloat(frame.style.height)).toBe(40);
-    });
-
-    // Re-expand and trigger Stop action.
-    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
-    await vi.waitFor(() => {
-      expect(dock.querySelector('[data-evie-dock-part="stop-button"]')).not.toBeNull();
-    });
-    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="stop-button"]')!.click();
+    // With no tasks or subagents, never show an empty expandable drawer — expose inline Stop directly.
+    expect(dock.querySelector('[data-evie-dock-part="toggle"]')).toBeNull();
+    const inlineStop = dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="inline-stop"]');
+    expect(inlineStop).not.toBeNull();
+    inlineStop!.click();
     expect(onStop).toHaveBeenCalledTimes(1);
 
     // Blocking approval expands in-place, raises overlay clearance to protect last message, and ignores outside clicks.
@@ -221,6 +199,118 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     expect(screen.container.querySelector('[data-evie-dock-part="frame"]')).toBe(frame);
   });
 
+  it("displays live 3/5 task progress ratio while running and expands upward into the full checklist + Stop control (closing on outside press)", async () => {
+    const onStop = vi.fn();
+    const threadRef = {
+      environmentId: EnvironmentId.make("env-task-dock"),
+      threadId: ThreadId.make("thread-task-dock"),
+    };
+    const activeRunId = RunId.make("run-tasks");
+    const mockStructure = {
+      runs: [
+        {
+          id: activeRunId,
+          ordinal: 1,
+          status: "running",
+          startedAt: null,
+          requestedAt: null,
+        },
+      ],
+      turnItems: [
+        {
+          id: "tool-1",
+          runId: activeRunId,
+          type: "command_execution",
+          status: "running",
+        },
+      ],
+      plans: [
+        {
+          id: "plan-1",
+          runId: activeRunId,
+          reportedByRunId: activeRunId,
+          kind: "todo_list",
+          status: "active",
+          steps: [
+            { id: "s1", text: "第一步已完成", status: "completed" },
+            { id: "s2", text: "第二步已完成", status: "completed" },
+            { id: "s3", text: "第三步已完成", status: "completed" },
+            { id: "s4", text: "第四步进行中", status: "running" },
+            { id: "s5", text: "第五步待处理", status: "pending" },
+          ],
+        },
+      ],
+    };
+
+    const structureSpy = vi
+      .spyOn(environmentThreadDetails, "structureValueAtom")
+      .mockImplementation(((_ref: unknown, select: (s: unknown) => unknown) =>
+        Atom.make(select(mockStructure))) as never);
+
+    try {
+      await using screen = await render(
+        <div style={{ width: "640px", position: "relative", paddingTop: "260px" }}>
+          <EvieStatusDock
+            threadRef={threadRef}
+            phase="running"
+            isPreparingWorktree={false}
+            pendingApprovalCount={0}
+            pendingUserInputCount={0}
+            onStop={onStop}
+            smartBriefOverride={null}
+          />
+        </div>,
+        { router: false },
+      );
+
+      const dock = screen.container.querySelector<HTMLElement>("[data-evie-status-dock]")!;
+      const frame = dock.querySelector<HTMLElement>('[data-evie-dock-part="frame"]')!;
+      const header = dock.querySelector<HTMLElement>('[data-evie-dock-part="header"]')!;
+
+      expect(dock.dataset.dockKind).toBe("working");
+      expect(header.querySelector('[data-evie-dock-part="task-ratio"]')?.textContent).toBe("3/5");
+
+      await vi.waitFor(() => {
+        expect(Number.parseFloat(frame.style.height)).toBe(40);
+      });
+      const collapsedWidth = Number.parseFloat(frame.style.width);
+
+      // Expand droplet upward to reveal full 5-step task checklist + header Stop button.
+      dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
+      await vi.waitFor(() => {
+        expect(dock.dataset.dockExpanded).toBe("true");
+        expect(Number.parseFloat(frame.style.width)).toBeGreaterThan(collapsedWidth);
+        expect(Number.parseFloat(frame.style.height)).toBeGreaterThan(100);
+      });
+
+      const detailsEl = dock.querySelector<HTMLElement>('[data-evie-dock-part="details"]')!;
+      expect(detailsEl.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        header.getBoundingClientRect().top + 1.5,
+      );
+      const taskRows = detailsEl.querySelectorAll<HTMLElement>('[data-evie-dock-part="task-row"]');
+      expect(taskRows.length).toBe(5);
+      expect(taskRows[3]!.dataset.evieDockTaskStatus).toBe("running");
+      expect(taskRows[3]!.textContent).toContain("第四步进行中");
+
+      // Outside pointer press closes the task drawer cleanly.
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      await vi.waitFor(() => {
+        expect(dock.dataset.dockExpanded).toBeUndefined();
+        expect(Number.parseFloat(frame.style.height)).toBe(40);
+      });
+
+      // Re-open and verify Stop button triggers onStop.
+      dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
+      await vi.waitFor(() => {
+        expect(dock.querySelector('[data-evie-dock-part="stop-button"]')).not.toBeNull();
+      });
+      dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="stop-button"]')!.click();
+      expect(onStop).toHaveBeenCalledTimes(1);
+    } finally {
+      structureSpy.mockRestore();
+    }
+  });
+
   it("surfaces proactive preview/doc/choice shortcuts in Smart Assist mode, expands upward, prefills composer, and dismisses cleanly", async () => {
     const onFillPrompt = vi.fn();
     const brief = deriveSmartCapsuleBrief({
@@ -254,9 +344,13 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     expect(dock.dataset.dockKind).toBe("assist");
 
     const inlineButtons = dock.querySelectorAll<HTMLButtonElement>("[data-evie-dock-action]");
-    expect(inlineButtons.length).toBe(2);
-    expect(inlineButtons[0]!.textContent).toContain("打开预览 :5733");
-    expect(inlineButtons[1]!.textContent).toContain("设计方案.md");
+    expect(inlineButtons.length).toBe(1);
+    expect(inlineButtons[0]!.textContent).toContain("打开预览");
+    expect(inlineButtons[0]!.querySelector('[data-evie-dock-part="format-tag"]')?.textContent).toBe(
+      ":5733",
+    );
+    expect(dock.querySelector('[data-evie-dock-part="more-count"]')?.textContent).toBe("+4");
+    expect(dock.querySelector('[data-evie-dock-part="divider"]')).not.toBeNull();
 
     // Expand upward drawer to inspect takeaway summary and click a predicted choice chip.
     dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
@@ -286,11 +380,118 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     });
   });
 
-  it("auto-refines settled replies via fast model when a direct HTTP generator is available and displays unified numbered choices with droplet expansion", async () => {
+  it("widens immediately from a narrow working pill to untruncated choice buttons with no return icon and preserves pinned DOCX tags", async () => {
+    const onFillPrompt = vi.fn();
+    const choiceBrief = deriveSmartCapsuleBrief({
+      sourceId: "msg-choices",
+      assistantText: "请选择 **方案 A（融合式）** 或 **方案 B（微胶囊）**。",
+      changedFiles: [],
+      latestRunFailed: false,
+      locale: "zh-CN",
+    })!;
+    const docxBrief = deriveSmartCapsuleBrief({
+      sourceId: "msg-docx",
+      assistantText: "文档已就绪：[sample-report-2027.docx](/tmp/sample-report-2027.docx)",
+      changedFiles: [],
+      latestRunFailed: false,
+      locale: "zh-CN",
+    })!;
+
+    await using screen = await render(
+      <div style={{ width: "640px" }}>
+        <EvieStatusDock
+          threadRef={null}
+          phase="running"
+          isPreparingWorktree={false}
+          pendingApprovalCount={0}
+          pendingUserInputCount={0}
+          onFillPrompt={onFillPrompt}
+          smartBriefOverride={null}
+        />
+      </div>,
+      { router: false },
+    );
+
+    const dock = screen.container.querySelector<HTMLElement>("[data-evie-status-dock]")!;
+    const frame = dock.querySelector<HTMLElement>('[data-evie-dock-part="frame"]')!;
+    await vi.waitFor(() => {
+      expect(Number.parseFloat(frame.style.width)).toBeGreaterThan(80);
+    });
+    const narrowWidth = Number.parseFloat(frame.style.width);
+
+    // Transition directly from narrow working pill to 2 inline choice buttons (regression for initial "选方案..." clipping).
+    await screen.rerender(
+      <div style={{ width: "640px" }}>
+        <EvieStatusDock
+          threadRef={null}
+          phase="ready"
+          isPreparingWorktree={false}
+          pendingApprovalCount={0}
+          pendingUserInputCount={0}
+          onFillPrompt={onFillPrompt}
+          smartBriefOverride={choiceBrief}
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      expect(Number.parseFloat(frame.style.width)).toBeGreaterThan(narrowWidth);
+    });
+    const choiceButtons = dock.querySelectorAll<HTMLButtonElement>("[data-evie-dock-action]");
+    expect(choiceButtons.length).toBe(2);
+    expect(choiceButtons[0]!.querySelector("svg")).toBeNull();
+    expect(choiceButtons[1]!.querySelector("svg")).toBeNull();
+    expect(choiceButtons[0]!.textContent).toBe("选方案 A");
+    expect(choiceButtons[1]!.textContent).toBe("选方案 B");
+
+    // Wait for frame width CSS transition to complete (or check target frame width directly covers full untruncated labels).
+    const label0 = choiceButtons[0]!.querySelector<HTMLElement>(
+      '[data-evie-dock-part="action-label"]',
+    )!;
+    const label1 = choiceButtons[1]!.querySelector<HTMLElement>(
+      '[data-evie-dock-part="action-label"]',
+    )!;
+    await vi.waitFor(() => {
+      expect(label0.scrollWidth).toBeLessThanOrEqual(label0.clientWidth + 1);
+      expect(label1.scrollWidth).toBeLessThanOrEqual(label1.clientWidth + 1);
+    });
+
+    choiceButtons[0]!.click();
+    expect(onFillPrompt).toHaveBeenCalledWith("选方案 A");
+
+    // Document brief displays clean stem + pinned DOCX format tag with word icon tint (never "打开 ...d...").
+    await screen.rerender(
+      <div style={{ width: "640px" }}>
+        <EvieStatusDock
+          threadRef={null}
+          phase="ready"
+          isPreparingWorktree={false}
+          pendingApprovalCount={0}
+          pendingUserInputCount={0}
+          onFillPrompt={onFillPrompt}
+          smartBriefOverride={docxBrief}
+        />
+      </div>,
+    );
+    const docButton = dock.querySelector<HTMLButtonElement>("[data-evie-dock-action]")!;
+    expect(docButton.querySelector('[data-evie-dock-part="action-label"]')?.textContent).toBe(
+      "sample-report-2027",
+    );
+    expect(docButton.querySelector('[data-evie-dock-part="format-tag"]')?.textContent).toBe("DOCX");
+    expect(docButton.querySelector('[data-evie-dock-tone="word"]')).not.toBeNull();
+  });
+
+  it("stays quiet on historical idle threads with zero fast-model calls, and auto-refines freshly completed live runs", async () => {
     using _clock = fakeTimers();
     clearEvieSmartCapsuleCacheForTest();
+    const bootMs = Date.UTC(2027, 0, 1, 12, 0, 0);
+    resetEvieDockSessionForTest(bootMs);
     const onFillPrompt = vi.fn();
-    const threadRef = {
+    const oldThreadRef = {
+      environmentId: EnvironmentId.make("env-smart-dock"),
+      threadId: ThreadId.make("thread-old-idle"),
+    };
+    const liveThreadRef = {
       environmentId: EnvironmentId.make("env-smart-dock"),
       threadId: ThreadId.make("thread-smart-dock"),
     };
@@ -319,8 +520,37 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
       smartCapsule: mockSmartCapsule,
     });
 
-    const mockProjection = {
-      runs: [{ id: RunId.make("run-1"), status: "completed", startedAt: null, requestedAt: null }],
+    const oldProjection = {
+      runs: [
+        {
+          id: RunId.make("run-old"),
+          status: "completed",
+          startedAt: null,
+          requestedAt: null,
+          completedAt: DateTime.makeUnsafe(bootMs - 60_000),
+        },
+      ],
+      turnItems: [
+        {
+          id: MessageId.make("asst-old"),
+          runId: RunId.make("run-old"),
+          type: "assistant_message",
+          status: "completed",
+          text: "昨天的预览在 http://127.0.0.1:5733 ，旧文档 [old.docx](/tmp/old.docx)。",
+        },
+      ],
+    };
+
+    const liveProjection = {
+      runs: [
+        {
+          id: RunId.make("run-1"),
+          status: "completed",
+          startedAt: null,
+          requestedAt: null,
+          completedAt: DateTime.makeUnsafe(bootMs + 1_000),
+        },
+      ],
       turnItems: [
         {
           id: MessageId.make("user-1"),
@@ -339,19 +569,23 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
       ],
     };
 
+    const projectionForRef = (ref: { readonly threadId: string } | null) =>
+      ref?.threadId === oldThreadRef.threadId ? oldProjection : liveProjection;
+
     const threadAtomSpy = vi
       .spyOn(environmentThreadDetails, "threadAtom")
-      .mockReturnValue(Atom.make({ projection: mockProjection } as never) as never);
+      .mockImplementation(((ref: { readonly threadId: string }) =>
+        Atom.make({ projection: projectionForRef(ref) } as never)) as never);
     const structureSpy = vi
       .spyOn(environmentThreadDetails, "structureValueAtom")
-      .mockImplementation(((_ref: unknown, select: (s: unknown) => unknown) =>
-        Atom.make(select(mockProjection))) as never);
+      .mockImplementation(((ref: { readonly threadId: string }, select: (s: unknown) => unknown) =>
+        Atom.make(select(projectionForRef(ref)))) as never);
 
     try {
       await using screen = await render(
         <div style={{ width: "640px" }}>
           <EvieStatusDock
-            threadRef={threadRef}
+            threadRef={oldThreadRef}
             phase="ready"
             isPreparingWorktree={false}
             pendingApprovalCount={0}
@@ -362,8 +596,26 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
         { router: false },
       );
 
-      // Layer 1 renders at 0ms before the fast model returns.
+      // Historical idle thread stays completely silent and never triggers fast-model RPCs.
       const dock = screen.container.querySelector<HTMLElement>("[data-evie-status-dock]")!;
+      expect(dock.dataset.dockVisible).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(mockSmartCapsule).toHaveBeenCalledTimes(0);
+
+      // Switching to a freshly completed background run activates Layer 1 immediately & auto-refines.
+      await screen.rerender(
+        <div style={{ width: "640px" }}>
+          <EvieStatusDock
+            threadRef={liveThreadRef}
+            phase="ready"
+            isPreparingWorktree={false}
+            pendingApprovalCount={0}
+            pendingUserInputCount={0}
+            onFillPrompt={onFillPrompt}
+          />
+        </div>,
+      );
+
       expect(dock.dataset.dockVisible).toBe("true");
       expect(dock.dataset.dockRefined).toBeUndefined();
       expect(dock.textContent).toContain(":5733");
@@ -376,7 +628,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
       });
 
       expect(dock.textContent).toContain("打开本地预览");
-      expect(dock.textContent).toContain("直接删除旧接口");
+      expect(dock.querySelector('[data-evie-dock-part="more-count"]')?.textContent).toBe("+2");
 
       // Expand droplet upward and verify unified numbered choices + recommended badge + prefill click.
       dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
@@ -394,11 +646,95 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
       expect(recommendedRow).not.toBeNull();
       recommendedRow!.click();
       expect(onFillPrompt).toHaveBeenCalledWith("直接删除旧接口，不留兼容层。");
+
+      // Once user leaves that finished thread and returns later, it stays settled and silent.
+      await screen.rerender(
+        <div style={{ width: "640px" }}>
+          <EvieStatusDock
+            threadRef={oldThreadRef}
+            phase="ready"
+            isPreparingWorktree={false}
+            pendingApprovalCount={0}
+            pendingUserInputCount={0}
+            onFillPrompt={onFillPrompt}
+          />
+        </div>,
+      );
+      await screen.rerender(
+        <div style={{ width: "640px" }}>
+          <EvieStatusDock
+            threadRef={liveThreadRef}
+            phase="ready"
+            isPreparingWorktree={false}
+            pendingApprovalCount={0}
+            pendingUserInputCount={0}
+            onFillPrompt={onFillPrompt}
+          />
+        </div>,
+      );
+      expect(dock.dataset.dockVisible).toBeUndefined();
     } finally {
       threadAtomSpy.mockRestore();
       structureSpy.mockRestore();
       setEvieAssistTransportForTest(null);
       clearEvieSmartCapsuleCacheForTest();
+      resetEvieDockSessionForTest();
+    }
+  });
+
+  it("synchronizes Smart Capsule surface color with active light and dark themes instead of staying hardcoded black", async () => {
+    const html = document.documentElement;
+    const prevThemeId = html.dataset.themeId;
+    const prevDark = html.classList.contains("dark");
+    const prevRaised = html.style.getPropertyValue("--app-theme-surface-raised");
+    const prevBorder = html.style.getPropertyValue("--app-theme-toolbar-border");
+    const prevInput = html.style.getPropertyValue("--app-theme-input");
+
+    try {
+      // Evie Light theme surface (#f6f5f9).
+      html.classList.remove("dark");
+      html.dataset.themeId = "evie";
+      html.style.setProperty("--app-theme-surface-raised", "#f6f5f9");
+      html.style.setProperty("--app-theme-toolbar-border", "#e9e7f0");
+      html.style.setProperty("--app-theme-input", "#dcd8e6");
+
+      await using screen = await render(
+        <div style={{ width: "640px" }}>
+          <EvieStatusDock
+            threadRef={null}
+            phase="running"
+            isPreparingWorktree={false}
+            pendingApprovalCount={0}
+            pendingUserInputCount={0}
+            smartBriefOverride={null}
+          />
+        </div>,
+        { router: false },
+      );
+
+      const frame = screen.container.querySelector<HTMLElement>('[data-evie-dock-part="frame"]')!;
+      expect(getComputedStyle(frame).backgroundColor).toBe("rgb(246, 245, 249)");
+
+      // Switch to Evie Dark theme surface (#22202c) — must follow theme, never hardcoded #131316 (rgb(19, 19, 22)).
+      html.classList.add("dark");
+      html.style.setProperty("--app-theme-surface-raised", "#22202c");
+      html.style.setProperty("--app-theme-toolbar-border", "#2a2738");
+      html.style.setProperty("--app-theme-input", "#38344a");
+
+      expect(getComputedStyle(frame).backgroundColor).toBe("rgb(34, 32, 44)");
+    } finally {
+      if (prevThemeId === undefined) {
+        delete html.dataset.themeId;
+      } else {
+        html.dataset.themeId = prevThemeId;
+      }
+      html.classList.toggle("dark", prevDark);
+      if (prevRaised) html.style.setProperty("--app-theme-surface-raised", prevRaised);
+      else html.style.removeProperty("--app-theme-surface-raised");
+      if (prevBorder) html.style.setProperty("--app-theme-toolbar-border", prevBorder);
+      else html.style.removeProperty("--app-theme-toolbar-border");
+      if (prevInput) html.style.setProperty("--app-theme-input", prevInput);
+      else html.style.removeProperty("--app-theme-input");
     }
   });
 

@@ -56,6 +56,33 @@ function spawnClosingGhost(
   }
 }
 
+/** Measures an element's untruncated flex width even when its parent frame is currently narrower. */
+function measureNaturalFlexElementWidth(el: HTMLElement): number {
+  const style = el.ownerDocument.defaultView?.getComputedStyle(el);
+  const padX = style
+    ? (Number.parseFloat(style.paddingLeft) || 0) +
+      (Number.parseFloat(style.paddingRight) || 0) +
+      (Number.parseFloat(style.borderLeftWidth) || 0) +
+      (Number.parseFloat(style.borderRightWidth) || 0)
+    : 0;
+  const gap = style ? Number.parseFloat(style.columnGap || style.gap) || 0 : 0;
+
+  let innerWidth = 0;
+  let count = 0;
+  for (const child of el.children) {
+    if (!(child instanceof Element)) continue;
+    count += 1;
+    if (child instanceof HTMLElement) {
+      // Truncated flex text spans (`overflow: hidden; white-space: nowrap`) report full text width via `scrollWidth`.
+      innerWidth += Math.max(child.offsetWidth, child.scrollWidth);
+    } else {
+      innerWidth += child.getBoundingClientRect().width;
+    }
+  }
+  const gaps = count > 1 ? (count - 1) * gap : 0;
+  return Math.ceil(padX + innerWidth + gaps);
+}
+
 /** Measures the header's natural collapsed width independent of the frame's animated width. */
 function measureNaturalHeaderWidth(header: HTMLElement, maxWidth: number): number {
   const style = header.ownerDocument.defaultView?.getComputedStyle(header);
@@ -73,25 +100,34 @@ function measureNaturalHeaderWidth(header: HTMLElement, maxWidth: number): numbe
 
     if (part === "title") {
       const inner = child.querySelector<HTMLElement>('[data-evie-dock-measure="text"]');
-      contentWidth += inner ? inner.offsetWidth : child.scrollWidth;
+      contentWidth += inner ? Math.max(inner.offsetWidth, inner.scrollWidth) : child.scrollWidth;
     } else if (part === "inline-actions") {
-      const buttons = child.children;
+      const groupStyle = child.ownerDocument.defaultView?.getComputedStyle(child);
+      const groupGap = groupStyle
+        ? Number.parseFloat(groupStyle.columnGap || groupStyle.gap) || 4
+        : 4;
       let actionsWidth = 0;
-      for (const btn of buttons) {
-        if (btn instanceof HTMLElement) {
-          actionsWidth += Math.min(215, Math.max(btn.offsetWidth, btn.scrollWidth + 2));
-        }
+      let itemCount = 0;
+      for (const item of child.children) {
+        if (!(item instanceof HTMLElement)) continue;
+        itemCount += 1;
+        actionsWidth += Math.min(
+          280,
+          Math.max(item.offsetWidth, measureNaturalFlexElementWidth(item)),
+        );
       }
-      if (buttons.length > 1) actionsWidth += (buttons.length - 1) * 6;
+      if (itemCount > 1) actionsWidth += (itemCount - 1) * groupGap;
       contentWidth += actionsWidth;
+    } else if (part === "divider") {
+      contentWidth += child.offsetWidth || 1;
     } else {
-      contentWidth += child.offsetWidth;
+      contentWidth += Math.max(child.offsetWidth, child.scrollWidth);
     }
   }
 
   const totalGaps = visibleCount > 1 ? (visibleCount - 1) * gap : 0;
-  // Add a 2px safety cushion so subpixel font rounding never causes premature ellipsis.
-  const natural = Math.ceil(padLeft + padRight + contentWidth + totalGaps + 2);
+  // Add a 4px safety cushion so subpixel font rounding never triggers premature ellipsis.
+  const natural = Math.ceil(padLeft + padRight + contentWidth + totalGaps + 4);
   return Math.min(maxWidth, Math.max(40, natural));
 }
 

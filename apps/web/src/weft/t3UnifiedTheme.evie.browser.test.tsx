@@ -175,9 +175,9 @@ describe("T3 Code default theme unification (Plan A)", () => {
     expect(getComputedStyle(stopBtn).backgroundColor).toBe("rgb(24, 24, 27)");
     expect(getComputedStyle(sendBtn).boxShadow).toBe("none");
 
-    // 4. Dark mode flips composer surface & monochrome send/stop cleanly.
+    // 4. Dark mode flips composer surface to obsidian charcoal (#16161b on #0e0e11 canvas) & monochrome send/stop cleanly.
     document.documentElement.classList.add("dark");
-    expect(getComputedStyle(mainSurface).backgroundColor).toBe("rgb(19, 19, 22)");
+    expect(getComputedStyle(mainSurface).backgroundColor).toBe("rgb(22, 22, 27)");
     expect(getComputedStyle(sendBtn).backgroundColor).toBe("rgb(244, 244, 245)");
     expect(getComputedStyle(stopBtn).backgroundColor).toBe("rgb(244, 244, 245)");
 

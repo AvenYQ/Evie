@@ -527,7 +527,7 @@ export function buildEvieSmartCapsulePrompt(input: {
     `- Write every 'headline', 'label', 'detail', and 'replyText' in natural, concise ${languageName}, with no em dashes and no filler prefixes.`,
     "- headline: 1 crisp sentence (<= 40 Chinese chars / <= 84 Latin chars) highlighting the concrete result or pending decision.",
     "- Each pick has: candidateId (exact id from <candidates>), short action-verb label (<= 16 Chinese chars / <= 28 Latin chars), and optional short detail (<= 32 Chinese chars / <= 60 Latin chars).",
-    "- For 'suggestions' (0 to 3 items): include kind='reply-choice' when <latest_assistant_reply> explicitly or implicitly asks the user to choose a direction, confirm a decision, or pick between approaches; include kind='fill-prompt' ONLY for a concrete next step mentioned or directly implied (such as fixing a failure or committing verified changes). Never emit generic fluff like 'Continue' or 'Thanks'.",
+    "- For 'suggestions' (0 to 3 items): include kind='reply-choice' ONLY when <latest_assistant_reply> is genuinely waiting for the user to choose a direction, confirm a decision, or pick between approaches right now. NEVER turn quoted text, changelog notes, or past-tense bugfix mentions (e.g. 'fixed 选方案 A / 选方案 B clipping') into choice buttons. Include kind='fill-prompt' ONLY for a concrete next step mentioned or directly implied (such as fixing a failure or committing verified changes). Never emit generic fluff like 'Continue' or 'Thanks'.",
     "- Put recommended=true on at most one suggestion when the assistant clearly recommends it.",
     "- If the reply is trivial chitchat with no deliverable, no useful candidate, and no decision/next step, return empty headline, empty picks, and empty suggestions.",
     "",

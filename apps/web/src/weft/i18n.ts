@@ -336,6 +336,8 @@ export interface WeftMessages {
   readonly dockExpand: string;
   readonly dockCollapse: string;
   readonly dockStop: string;
+  readonly dockTaskProgress: string;
+  readonly dockSubagentsSection: string;
   readonly dockDismiss: string;
   readonly dockKeyTakeaway: string;
   readonly dockSmartRefined: string;
@@ -695,6 +697,8 @@ const EN_MESSAGES: WeftMessages = {
   dockExpand: "Show active details",
   dockCollapse: "Hide active details",
   dockStop: "Stop",
+  dockTaskProgress: "Task progress",
+  dockSubagentsSection: "Subagents",
   dockDismiss: "Dismiss suggestions",
   dockKeyTakeaway: "Key takeaway",
   dockSmartRefined: "Smart brief",
@@ -1049,6 +1053,8 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     dockExpand: "展开运行详情",
     dockCollapse: "收起运行详情",
     dockStop: "停止",
+    dockTaskProgress: "任务进度",
+    dockSubagentsSection: "子代理",
     dockDismiss: "收起建议",
     dockKeyTakeaway: "本轮重点",
     dockSmartRefined: "智能提炼",

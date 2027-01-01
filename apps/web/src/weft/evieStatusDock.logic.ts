@@ -1,7 +1,9 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2PlanStep } from "@t3tools/contracts/orchestrationV2";
 import type { BotAvatarState } from "@t3tools/tasks-web/avatar";
 import * as DateTime from "effect/DateTime";
+import { findLatestTaskList } from "../session-logic";
 import type { DotMatrixPattern } from "./dotMatrixSignal.logic";
 import type { SmartCapsuleBrief } from "./evieSmartCapsule.logic";
 import type { SessionPhase } from "../types";
@@ -23,6 +25,12 @@ export interface DockRunningSubagent {
   readonly title: string;
 }
 
+export interface DockTaskStep {
+  readonly id: string;
+  readonly text: string;
+  readonly status: OrchestrationV2PlanStep["status"];
+}
+
 export interface DockRunMeta {
   readonly activeRunId: RunId | null;
   readonly activeRunStartedAtMs: number | null;
@@ -32,10 +40,12 @@ export interface DockRunMeta {
   readonly activeRunIsWriting: boolean;
   readonly latestRunFailed: boolean;
   readonly latestRunId: RunId | null;
+  readonly latestRunCompletedAtMs: number | null;
   readonly latestUserMessageId: string | null;
   readonly latestAssistantMessageId: string | null;
   readonly latestRunChangedFiles: ReadonlyArray<string>;
   readonly runningSubagents: ReadonlyArray<DockRunningSubagent>;
+  readonly activeTasks: ReadonlyArray<DockTaskStep>;
 }
 
 export interface ResolvedEvieDockState {
@@ -47,6 +57,8 @@ export interface ResolvedEvieDockState {
   readonly detail: string | null;
   readonly count: number;
   readonly subagents: ReadonlyArray<DockRunningSubagent>;
+  readonly tasks: ReadonlyArray<DockTaskStep>;
+  readonly completedTaskCount: number;
   readonly startedAtMs: number | null;
   readonly isActive: boolean;
   readonly smartBrief: SmartCapsuleBrief | null;
@@ -82,10 +94,12 @@ export function selectDockRunMeta(structure: ThreadStructure | null): DockRunMet
       activeRunIsWriting: false,
       latestRunFailed: false,
       latestRunId: null,
+      latestRunCompletedAtMs: null,
       latestUserMessageId: null,
       latestAssistantMessageId: null,
       latestRunChangedFiles: [],
       runningSubagents: [],
+      activeTasks: [],
     };
   }
   let activeRun: ThreadStructure["runs"][number] | null = null;
@@ -145,7 +159,21 @@ export function selectDockRunMeta(structure: ThreadStructure | null): DockRunMet
     }
   }
 
+  const latestPlan = Array.isArray(structure.plans) ? findLatestTaskList(structure) : null;
+  const activeTasks: ReadonlyArray<DockTaskStep> =
+    latestPlan &&
+    latestPlan.steps.length > 0 &&
+    (activeRunId !== null ||
+      latestPlan.steps.some((step) => step.status === "running" || step.status === "pending"))
+      ? latestPlan.steps.map((step) => ({
+          id: step.id,
+          text: step.text,
+          status: step.status,
+        }))
+      : [];
+
   const rawStart = activeRun?.startedAt ?? activeRun?.requestedAt ?? null;
+  const rawCompleted = latestNonRolledBack?.completedAt ?? null;
   return {
     activeRunId,
     activeRunStartedAtMs: rawStart !== null ? DateTime.toEpochMillis(rawStart) : null,
@@ -153,10 +181,12 @@ export function selectDockRunMeta(structure: ThreadStructure | null): DockRunMet
     activeRunIsWriting,
     latestRunFailed: activeRun === null && latestNonRolledBack?.status === "failed",
     latestRunId,
+    latestRunCompletedAtMs: rawCompleted !== null ? DateTime.toEpochMillis(rawCompleted) : null,
     latestUserMessageId,
     latestAssistantMessageId,
     latestRunChangedFiles: changedFiles.reverse(),
     runningSubagents: runningSubagents.reverse(),
+    activeTasks,
   };
 }
 
@@ -169,7 +199,13 @@ export function resolveEvieDockState(input: {
   readonly runMeta: DockRunMeta;
   readonly recentlyDone: { readonly elapsedMs: number | null } | null;
   readonly smartBrief?: SmartCapsuleBrief | null;
+  /** False on historical idle threads so post-run pills stay quiet until a live process runs. */
+  readonly armed?: boolean;
 }): ResolvedEvieDockState | null {
+  const allowPostRun = input.armed !== false;
+  const tasks = input.runMeta.activeTasks;
+  const completedTaskCount = tasks.filter((step) => step.status === "completed").length;
+
   const totalApprovals = input.pendingApprovalCount + input.childApprovalCount;
   if (totalApprovals > 0) {
     return {
@@ -180,6 +216,8 @@ export function resolveEvieDockState(input: {
       detail: null,
       count: totalApprovals,
       subagents: input.runMeta.runningSubagents,
+      tasks,
+      completedTaskCount,
       startedAtMs: null,
       isActive: false,
       smartBrief: null,
@@ -195,13 +233,15 @@ export function resolveEvieDockState(input: {
       detail: null,
       count: input.pendingUserInputCount,
       subagents: input.runMeta.runningSubagents,
+      tasks,
+      completedTaskCount,
       startedAtMs: null,
       isActive: false,
       smartBrief: null,
     };
   }
 
-  if (input.runMeta.latestRunFailed) {
+  if (allowPostRun && input.runMeta.latestRunFailed) {
     return {
       kind: "blocked",
       avatarState: "blocked",
@@ -210,6 +250,8 @@ export function resolveEvieDockState(input: {
       detail: null,
       count: 0,
       subagents: [],
+      tasks: [],
+      completedTaskCount: 0,
       startedAtMs: null,
       isActive: false,
       smartBrief: input.smartBrief ?? null,
@@ -225,6 +267,8 @@ export function resolveEvieDockState(input: {
       detail: null,
       count: 0,
       subagents: [],
+      tasks,
+      completedTaskCount,
       startedAtMs: null,
       isActive: true,
       smartBrief: null,
@@ -245,6 +289,8 @@ export function resolveEvieDockState(input: {
         detail: null,
         count: subagents.length,
         subagents,
+        tasks,
+        completedTaskCount,
         startedAtMs,
         isActive: true,
         smartBrief: null,
@@ -260,6 +306,8 @@ export function resolveEvieDockState(input: {
         detail: null,
         count: subagents.length,
         subagents,
+        tasks,
+        completedTaskCount,
         startedAtMs,
         isActive: true,
         smartBrief: null,
@@ -275,6 +323,8 @@ export function resolveEvieDockState(input: {
         detail: null,
         count: 0,
         subagents: [],
+        tasks,
+        completedTaskCount,
         startedAtMs,
         isActive: true,
         smartBrief: null,
@@ -289,10 +339,16 @@ export function resolveEvieDockState(input: {
       detail: null,
       count: 0,
       subagents: [],
+      tasks,
+      completedTaskCount,
       startedAtMs,
       isActive: true,
       smartBrief: null,
     };
+  }
+
+  if (!allowPostRun) {
+    return null;
   }
 
   if (input.smartBrief && input.smartBrief.actions.length > 0) {
@@ -307,6 +363,8 @@ export function resolveEvieDockState(input: {
           : null,
       count: input.smartBrief.actions.length,
       subagents: [],
+      tasks: [],
+      completedTaskCount: 0,
       startedAtMs: null,
       isActive: false,
       smartBrief: input.smartBrief,
@@ -325,6 +383,8 @@ export function resolveEvieDockState(input: {
           : null,
       count: 0,
       subagents: [],
+      tasks: [],
+      completedTaskCount: 0,
       startedAtMs: null,
       isActive: false,
       smartBrief: null,

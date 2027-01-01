@@ -13,10 +13,23 @@ export type SmartActionKind =
   | "reply-choice"
   | "fill-prompt";
 
+export type SmartActionTone =
+  | "word"
+  | "pdf"
+  | "sheet"
+  | "slide"
+  | "markdown"
+  | "web"
+  | "diff"
+  | "neutral";
+
 export interface SmartCapsuleAction {
   readonly id: string;
   readonly kind: SmartActionKind;
   readonly label: string;
+  /** Pinned format/port micro-tag (e.g. "DOCX", "PDF", ":5733") that never truncates. */
+  readonly formatTag?: string | undefined;
+  readonly tone?: SmartActionTone | undefined;
   readonly detail?: string | undefined;
   readonly primary?: boolean | undefined;
   readonly recommended?: boolean | undefined;
@@ -34,6 +47,8 @@ export interface SmartCapsuleCandidateEntry {
   readonly id: string;
   readonly kind: EvieSmartCapsuleCandidateKind;
   readonly label: string;
+  readonly formatTag?: string | undefined;
+  readonly tone?: SmartActionTone | undefined;
   readonly target: string;
   readonly payload: string;
 }
@@ -45,6 +60,8 @@ const MD_FILE_LINK_RE = /(?<!!)\[([^\]\n]{1,80})\]\(((?:file:\/\/\/|\/)[^)\s]+)\
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|ico|avif)(?:$|\?)/i;
 const DOC_EXT_RE = /\.(?:md|markdown|pdf|docx?|pptx?|xlsx?|csv|html?|txt)$/i;
 const TRAILING_PUNCT_RE = /[.,;:!?。，；：！？、'"`]+$/;
+const WIDE_CHAR_RE =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
 
 function cleanUrl(raw: string): string {
   return raw.replace(TRAILING_PUNCT_RE, "");
@@ -64,17 +81,102 @@ function isLocalPreviewUrl(url: URL): boolean {
   return LOCAL_HOST_RE.test(url.hostname);
 }
 
-function formatExternalUrlLabel(url: URL, msg: WeftMessages): string {
+function charDisplayUnits(ch: string): number {
+  return WIDE_CHAR_RE.test(ch) ? 2 : 1;
+}
+
+/**
+ * Middle-truncates overly long filename stems while preserving both prefix and meaningful suffix
+ * (e.g. dates, years, or version numbers like `sample-re…2027`), keeping extensions separate.
+ */
+export function formatMiddleTruncatedStem(rawStem: string, maxUnits = 24): string {
+  const stem = rawStem.trim();
+  const chars = Array.from(stem);
+  const totalUnits = chars.reduce((sum, ch) => sum + charDisplayUnits(ch), 0);
+  if (totalUnits <= maxUnits) return stem;
+
+  const targetUnits = Math.max(8, maxUnits - 1);
+  const headBudget = Math.ceil(targetUnits * 0.62);
+  const tailBudget = targetUnits - headBudget;
+
+  let head = "";
+  let usedHead = 0;
+  for (const ch of chars) {
+    const w = charDisplayUnits(ch);
+    if (usedHead + w > headBudget) break;
+    head += ch;
+    usedHead += w;
+  }
+
+  let tail = "";
+  let usedTail = 0;
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const ch = chars[i]!;
+    const w = charDisplayUnits(ch);
+    if (usedTail + w > tailBudget) break;
+    tail = ch + tail;
+    usedTail += w;
+  }
+
+  return `${head.trimEnd()}…${tail.trimStart()}`;
+}
+
+function splitFileDisplay(fileName: string): {
+  readonly stem: string;
+  readonly formatTag: string | undefined;
+  readonly tone: SmartActionTone;
+} {
+  const trimmed = fileName.trim();
+  const lastDot = trimmed.lastIndexOf(".");
+  if (lastDot <= 0 || lastDot === trimmed.length - 1) {
+    return {
+      stem: formatMiddleTruncatedStem(trimmed),
+      formatTag: undefined,
+      tone: "neutral",
+    };
+  }
+  const rawStem = trimmed.slice(0, lastDot);
+  const ext = trimmed.slice(lastDot + 1).toLowerCase();
+  let tone: SmartActionTone = "neutral";
+  let formatTag = ext.toUpperCase();
+
+  if (ext === "doc" || ext === "docx") {
+    tone = "word";
+  } else if (ext === "pdf") {
+    tone = "pdf";
+  } else if (ext === "xls" || ext === "xlsx" || ext === "csv") {
+    tone = "sheet";
+  } else if (ext === "ppt" || ext === "pptx") {
+    tone = "slide";
+  } else if (ext === "md" || ext === "markdown") {
+    tone = "markdown";
+    formatTag = "MD";
+  } else if (ext === "htm" || ext === "html") {
+    tone = "web";
+    formatTag = "HTML";
+  }
+
+  return {
+    stem: formatMiddleTruncatedStem(rawStem),
+    formatTag: formatTag.length <= 6 ? formatTag : undefined,
+    tone,
+  };
+}
+
+function formatExternalUrlDisplay(
+  url: URL,
+  msg: WeftMessages,
+): { readonly label: string; readonly formatTag: string | undefined } {
   const prMatch = /^\/[^/]+\/[^/]+\/pull\/(\d+)/.exec(url.pathname);
   if (url.hostname === "github.com" && prMatch?.[1]) {
-    return msg.dockActionOpenPr(prMatch[1]);
+    return { label: msg.dockActionOpenPr(prMatch[1]), formatTag: "PR" };
   }
   const releaseMatch = /^\/[^/]+\/[^/]+\/releases\/tag\/([^/]+)/.exec(url.pathname);
   if (url.hostname === "github.com" && releaseMatch?.[1]) {
-    return msg.dockActionOpenRelease;
+    return { label: msg.dockActionOpenRelease, formatTag: "TAG" };
   }
   const host = url.hostname.replace(/^www\./i, "");
-  return msg.dockActionOpenTarget(host);
+  return { label: formatMiddleTruncatedStem(host, 24), formatTag: undefined };
 }
 
 function stripMarkdownNoise(text: string): string {
@@ -166,18 +268,34 @@ interface ExtractedOption {
   readonly prompt: string;
 }
 
+const DECISION_CUE_RE =
+  /[？?]|(?:请选|选择|选哪|选一个|倾向|偏好|拍板|你觉得|你想|决定|先做哪|\b(?:which|choose|prefer|pick|decide)\b)/i;
+const RETROSPECTIVE_DONE_RE =
+  /(?:已完成|已实现|已落地|已废弃|已移除|已删除|修复|done|completed|implemented|removed|deprecated)/i;
+
+function stripQuotedAndCodeSpans(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/g, "\n")
+    .replace(/`[^`\n]+`/g, " ")
+    .replace(/[「『“"][^」』”"\n]{1,80}[」』”"]/g, " ");
+}
+
 function extractExplicitChoices(
   markdown: string,
   msg: WeftMessages,
 ): ReadonlyArray<ExtractedOption> {
+  const scrubbed = stripQuotedAndCodeSpans(markdown);
   const found = new Map<string, ExtractedOption>();
-  const patterns: ReadonlyArray<{
-    readonly regex: RegExp;
+  const specs: ReadonlyArray<{
+    readonly lineRegex: RegExp;
+    readonly inlineSentenceRegex: RegExp;
     readonly format: (token: string) => { readonly label: string; readonly prompt: string };
   }> = [
     {
-      regex:
-        /(?:^|[\s*（(【「“]|选\s*)\*{0,2}(方案\s*[A-D1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)]|[：:]\s*([^\n。；，]{2,26}))?/gm,
+      lineRegex:
+        /^[ \t]*(?:[-*+]|\d+[.)]|#{1,4})[ \t]+\*{0,2}(方案\s*[A-D1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)]|[：:]\s*([^\n。；，]{2,26}))?/gm,
+      inlineSentenceRegex:
+        /(?:请选择|选择|选哪|选一个|倾向|偏好|你想|你要|你更|采用|先做)[^\n。！？?!]{0,20}\*{0,2}(方案\s*[A-D1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)])?[^\n。！？?!]{0,18}(?:还是|或者|或)[^\n。！？?!]{0,12}\*{0,2}(方案\s*[A-D1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)])?/g,
       format: (token) => {
         const clean = token.replace(/\s+/g, " ").trim();
         return {
@@ -187,8 +305,10 @@ function extractExplicitChoices(
       },
     },
     {
-      regex:
-        /(?:^|[\s*（(【「“]|选\s*)\*{0,2}(包\s*[1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)]|[：:]\s*([^\n。；，]{2,26}))?/gm,
+      lineRegex:
+        /^[ \t]*(?:[-*+]|\d+[.)]|#{1,4})[ \t]+\*{0,2}(包\s*[1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)]|[：:]\s*([^\n。；，]{2,26}))?/gm,
+      inlineSentenceRegex:
+        /(?:请选择|选择|选哪|选一个|倾向|偏好|你想|你要|你更|先做)[^\n。！？?!]{0,20}\*{0,2}(包\s*[1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)])?[^\n。！？?!]{0,18}(?:还是|或者|或)[^\n。！？?!]{0,12}\*{0,2}(包\s*[1-3])\*{0,2}(?:[（(]([^）)\n]{2,26})[）)])?/g,
       format: (token) => {
         const clean = token.replace(/\s+/g, " ").trim();
         const label = msg.dockActionPackToken(clean);
@@ -196,8 +316,10 @@ function extractExplicitChoices(
       },
     },
     {
-      regex:
-        /\b\*{0,2}((?:Option|Plan)\s+[A-D1-3])\*{0,2}(?:\s*\(([^)\n]{2,28})\)|\s*:\s*([^\n.;,]{2,28}))?/g,
+      lineRegex:
+        /^[ \t]*(?:[-*+]|\d+[.)]|#{1,4})[ \t]+\*{0,2}((?:Option|Plan)\s+[A-D1-3])\*{0,2}(?:\s*\(([^)\n]{2,28})\)|\s*:\s*([^\n.;,]{2,28}))?/gm,
+      inlineSentenceRegex:
+        /\b(?:choose|pick|prefer|select|between|want)\b[^\n.!?]{0,24}\*{0,2}((?:Option|Plan)\s+[A-D1-3])\*{0,2}(?:\s*\(([^)\n]{2,28})\))?[^\n.!?]{0,18}\bor\b[^\n.!?]{0,12}\*{0,2}((?:Option|Plan)\s+[A-D1-3])\*{0,2}(?:\s*\(([^)\n]{2,28})\))?/gi,
       format: (token) => {
         const clean = token.replace(/\s+/g, " ").trim();
         return {
@@ -208,19 +330,56 @@ function extractExplicitChoices(
     },
   ];
 
-  for (const spec of patterns) {
-    const bucket = new Map<string, ExtractedOption>();
-    for (const match of markdown.matchAll(spec.regex)) {
+  const hasDecisionCue = DECISION_CUE_RE.test(scrubbed);
+
+  for (const spec of specs) {
+    // Path 1: Dedicated option list/heading items (e.g. "- **方案 A（...）**：...").
+    const lineBucket = new Map<
+      string,
+      { readonly opt: ExtractedOption; readonly rawLine: string }
+    >();
+    for (const match of scrubbed.matchAll(spec.lineRegex)) {
       const rawToken = match[1]?.trim();
       if (!rawToken) continue;
       const key = rawToken.replace(/\s+/g, "").toLowerCase();
-      if (bucket.has(key)) continue;
+      if (lineBucket.has(key)) continue;
       const detail = stripMarkdownNoise(match[2] ?? match[3] ?? "") || undefined;
       const { label, prompt } = spec.format(rawToken);
-      bucket.set(key, { key, label, detail, prompt });
+      lineBucket.set(key, { opt: { key, label, detail, prompt }, rawLine: match[0] });
     }
-    if (bucket.size >= 2) {
-      for (const [k, v] of bucket) {
+    if (lineBucket.size >= 2) {
+      const allRetrospective = [...lineBucket.values()].every((entry) =>
+        RETROSPECTIVE_DONE_RE.test(entry.rawLine),
+      );
+      if (!allRetrospective || hasDecisionCue) {
+        for (const [k, v] of lineBucket) {
+          if (found.size >= 3) break;
+          found.set(k, v.opt);
+        }
+        break;
+      }
+    }
+
+    // Path 2: Explicit inline choice prompt ("请选择 方案 A 还是 方案 B").
+    const inlineBucket = new Map<string, ExtractedOption>();
+    for (const match of scrubbed.matchAll(spec.inlineSentenceRegex)) {
+      if (RETROSPECTIVE_DONE_RE.test(match[0])) continue;
+      const pairs: ReadonlyArray<readonly [string | undefined, string | undefined]> = [
+        [match[1], match[2]],
+        [match[3], match[4]],
+      ];
+      for (const [rawToken, rawDetail] of pairs) {
+        const token = rawToken?.trim();
+        if (!token) continue;
+        const key = token.replace(/\s+/g, "").toLowerCase();
+        if (inlineBucket.has(key)) continue;
+        const detail = stripMarkdownNoise(rawDetail ?? "") || undefined;
+        const { label, prompt } = spec.format(token);
+        inlineBucket.set(key, { key, label, detail, prompt });
+      }
+    }
+    if (inlineBucket.size >= 2) {
+      for (const [k, v] of inlineBucket) {
         if (found.size >= 3) break;
         found.set(k, v);
       }
@@ -278,11 +437,13 @@ export function deriveSmartCapsuleBrief(input: {
   }
 
   for (const url of localUrls.slice(0, 2)) {
-    const portSuffix = url.port ? ` :${url.port}` : "";
+    const portTag = url.port ? `:${url.port}` : undefined;
     actions.push({
       id: `url:${url.href}`,
       kind: "open-url",
-      label: msg.dockActionOpenPreview(portSuffix),
+      label: msg.dockActionOpenPreview(""),
+      formatTag: portTag,
+      tone: "web",
       detail: url.href,
       primary: actions.length === 0,
       payload: url.href,
@@ -293,12 +454,13 @@ export function deriveSmartCapsuleBrief(input: {
   const extractedFiles = extractDocumentLinks(text, input.changedFiles);
   const docFiles = extractedFiles.filter((item) => item.isDoc);
   for (const doc of docFiles.slice(0, 2)) {
-    const shortName =
-      doc.displayName.length > 26 ? `${doc.displayName.slice(0, 24)}…` : doc.displayName;
+    const display = splitFileDisplay(doc.displayName);
     actions.push({
       id: `doc:${doc.path}`,
       kind: "open-doc",
-      label: msg.dockActionOpenTarget(shortName),
+      label: display.stem,
+      formatTag: display.formatTag,
+      tone: display.tone,
       detail: doc.path,
       primary: actions.length === 0,
       payload: doc.path,
@@ -320,10 +482,13 @@ export function deriveSmartCapsuleBrief(input: {
 
   // 4. External reference URLs (PRs, releases, docs/project sites).
   for (const url of externalUrls.slice(0, 2)) {
+    const extDisplay = formatExternalUrlDisplay(url, msg);
     actions.push({
       id: `url:${url.href}`,
       kind: "open-url",
-      label: formatExternalUrlLabel(url, msg),
+      label: extDisplay.label,
+      formatTag: extDisplay.formatTag,
+      tone: "web",
       detail: url.href,
       primary: actions.length === 0,
       payload: url.href,
@@ -338,6 +503,7 @@ export function deriveSmartCapsuleBrief(input: {
       id: "open-diff",
       kind: "open-diff",
       label: msg.dockActionViewDiff(uniqueFiles.length),
+      tone: "diff",
       detail: uniqueFiles.slice(0, 3).map(basenameOf).join(" · "),
       primary: actions.length === 0,
       payload: "diff",
@@ -401,11 +567,13 @@ export function extractSmartCapsuleCandidates(input: {
   let urlIndex = 0;
   for (const url of localUrls.slice(0, 3)) {
     urlIndex += 1;
-    const portSuffix = url.port ? ` :${url.port}` : "";
+    const portTag = url.port ? `:${url.port}` : undefined;
     candidates.push({
       id: `U${urlIndex}`,
       kind: "open-url",
-      label: msg.dockActionOpenPreview(portSuffix),
+      label: msg.dockActionOpenPreview(""),
+      formatTag: portTag,
+      tone: "web",
       target: url.href,
       payload: url.href,
     });
@@ -415,12 +583,13 @@ export function extractSmartCapsuleCandidates(input: {
   let fileIndex = 0;
   for (const entry of extractedFiles.slice(0, 4)) {
     fileIndex += 1;
-    const shortName =
-      entry.displayName.length > 26 ? `${entry.displayName.slice(0, 24)}…` : entry.displayName;
+    const display = splitFileDisplay(entry.displayName);
     candidates.push({
       id: `F${fileIndex}`,
       kind: entry.isDoc ? "open-doc" : "open-file",
-      label: msg.dockActionOpenTarget(shortName),
+      label: display.stem,
+      formatTag: display.formatTag,
+      tone: display.tone,
       target: entry.path,
       payload: entry.path,
     });
@@ -428,10 +597,13 @@ export function extractSmartCapsuleCandidates(input: {
 
   for (const url of externalUrls.slice(0, 2)) {
     urlIndex += 1;
+    const extDisplay = formatExternalUrlDisplay(url, msg);
     candidates.push({
       id: `U${urlIndex}`,
       kind: "open-url",
-      label: formatExternalUrlLabel(url, msg),
+      label: extDisplay.label,
+      formatTag: extDisplay.formatTag,
+      tone: "web",
       target: url.href,
       payload: url.href,
     });
@@ -444,6 +616,7 @@ export function extractSmartCapsuleCandidates(input: {
       id: "D1",
       kind: "open-diff",
       label: msg.dockActionViewDiff(uniqueFiles.length),
+      tone: "diff",
       target: `${uniqueFiles.length} files (${previewList})`,
       payload: "diff",
     });
@@ -457,6 +630,15 @@ export function toWireSmartCapsuleCandidates(
   entries: ReadonlyArray<SmartCapsuleCandidateEntry>,
 ): ReadonlyArray<EvieSmartCapsuleCandidate> {
   return entries.map(({ id, kind, label, target }) => ({ id, kind, label, target }));
+}
+
+function cleanModelActionLabel(raw: string, formatTag: string | undefined): string {
+  let label = raw.trim().replace(/^(?:(?:打开|查看)\s*|(?:open|view)\s+)/i, "");
+  if (formatTag && !formatTag.startsWith(":")) {
+    const suffixRe = new RegExp(`\\.${formatTag}$`, "i");
+    label = label.replace(suffixRe, "");
+  }
+  return formatMiddleTruncatedStem(label || raw.trim(), 24);
 }
 
 /**
@@ -479,10 +661,16 @@ export function mergeSmartCapsuleModelResult(input: {
     const dedupeKey = `${grounded.kind}:${grounded.payload}`;
     if (usedPayloads.has(dedupeKey)) continue;
     usedPayloads.add(dedupeKey);
+    const cleanedLabel =
+      grounded.kind === "open-doc" || grounded.kind === "open-file"
+        ? cleanModelActionLabel(pick.label, grounded.formatTag)
+        : pick.label.trim();
     actions.push({
       id: `ai-pick:${grounded.id}`,
       kind: grounded.kind,
-      label: pick.label,
+      label: cleanedLabel,
+      formatTag: grounded.formatTag,
+      tone: grounded.tone,
       detail: pick.detail ?? grounded.target,
       primary: actions.length === 0,
       payload: grounded.payload,

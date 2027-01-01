@@ -5,10 +5,14 @@ import { useLocale } from "gt-react";
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
+  CheckIcon,
   ChevronDownIcon,
-  CornerDownLeftIcon,
+  CircleIcon,
+  FileSpreadsheetIcon,
   FileTextIcon,
   GitCompareArrowsIcon,
+  GlobeIcon,
+  PresentationIcon,
   ScanSearchIcon,
   SquareIcon,
   XIcon,
@@ -39,6 +43,7 @@ import {
   mergeSmartCapsuleModelResult,
   toWireSmartCapsuleCandidates,
   type SmartActionKind,
+  type SmartActionTone,
   type SmartCapsuleAction,
   type SmartCapsuleBrief,
 } from "./evieSmartCapsule.logic";
@@ -73,6 +78,17 @@ const EMPTY_APPROVALS: ReadonlyArray<unknown> = Object.freeze([]);
 const AUTO_SMART_SETTLE_MS = 260;
 const MIN_AI_ANALYZE_CHARS = 24;
 
+let dockBootEpochMs = Date.now();
+const dismissedBriefIds = new Set<string>();
+const settledBriefIds = new Set<string>();
+
+/** Resets in-memory session arming state for deterministic tests. */
+export function resetEvieDockSessionForTest(bootEpochMs = Date.now()): void {
+  dockBootEpochMs = bootEpochMs;
+  dismissedBriefIds.clear();
+  settledBriefIds.clear();
+}
+
 function readTurnMessageText(
   threadRef: ScopedThreadRef | null,
   messageId: string | null,
@@ -92,17 +108,51 @@ function readTurnMessageText(
   return null;
 }
 
-function SmartActionIcon({ kind }: { readonly kind: SmartActionKind }) {
+function SmartActionIcon({
+  kind,
+  tone,
+}: {
+  readonly kind: SmartActionKind;
+  readonly tone?: SmartActionTone | undefined;
+}) {
   switch (kind) {
     case "open-url":
-      return <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0" />;
+      return (
+        <GlobeIcon aria-hidden data-evie-dock-tone={tone ?? "web"} className="size-3.5 shrink-0" />
+      );
     case "open-doc":
     case "open-file":
-      return <FileTextIcon aria-hidden className="size-3.5 shrink-0" />;
+      if (tone === "sheet") {
+        return (
+          <FileSpreadsheetIcon
+            aria-hidden
+            data-evie-dock-tone="sheet"
+            className="size-3.5 shrink-0"
+          />
+        );
+      }
+      if (tone === "slide") {
+        return (
+          <PresentationIcon aria-hidden data-evie-dock-tone="slide" className="size-3.5 shrink-0" />
+        );
+      }
+      return (
+        <FileTextIcon
+          aria-hidden
+          data-evie-dock-tone={tone ?? "neutral"}
+          className="size-3.5 shrink-0"
+        />
+      );
     case "open-diff":
-      return <GitCompareArrowsIcon aria-hidden className="size-3.5 shrink-0" />;
+      return (
+        <GitCompareArrowsIcon
+          aria-hidden
+          data-evie-dock-tone="diff"
+          className="size-3.5 shrink-0"
+        />
+      );
     case "reply-choice":
-      return <CornerDownLeftIcon aria-hidden className="size-3 shrink-0" />;
+      return null;
     case "fill-prompt":
       return <ArrowRightIcon aria-hidden className="size-3 shrink-0" />;
   }
@@ -147,6 +197,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
   const isCurrentlyRunning =
     phase === "running" || isPreparingWorktree || runMeta.activeRunId !== null;
   const threadScopeKey = threadRef ? `${threadRef.environmentId}:${threadRef.threadId}` : "";
+  const smartSourceId = `${threadScopeKey}:${runMeta.latestAssistantMessageId ?? runMeta.latestRunId ?? "latest"}`;
   const [tick, setTick] = useState<{ readonly nowMs: number; readonly elapsedSec: number }>({
     nowMs: 0,
     elapsedSec: 0,
@@ -154,10 +205,14 @@ export const EvieStatusDock = memo(function EvieStatusDock({
   const [lifecycle, setLifecycle] = useState<{
     readonly scopeKey: string;
     readonly running: boolean;
+    readonly armedByLiveRun: boolean;
+    readonly lastSettledSourceId: string | null;
     readonly recentlyDone: { readonly elapsedMs: number | null; readonly nonce: number } | null;
   }>({
     scopeKey: threadScopeKey,
     running: isCurrentlyRunning,
+    armedByLiveRun: isCurrentlyRunning,
+    lastSettledSourceId: null,
     recentlyDone: null,
   });
   const [expanded, setExpanded] = useState(false);
@@ -165,9 +220,14 @@ export const EvieStatusDock = memo(function EvieStatusDock({
   const [dismissedBriefId, setDismissedBriefId] = useState<string | null>(null);
 
   if (lifecycle.scopeKey !== threadScopeKey) {
+    if (!lifecycle.running && lifecycle.lastSettledSourceId !== null) {
+      settledBriefIds.add(lifecycle.lastSettledSourceId);
+    }
     setLifecycle({
       scopeKey: threadScopeKey,
       running: isCurrentlyRunning,
+      armedByLiveRun: isCurrentlyRunning,
+      lastSettledSourceId: null,
       recentlyDone: null,
     });
     if (expanded) setExpanded(false);
@@ -177,6 +237,8 @@ export const EvieStatusDock = memo(function EvieStatusDock({
       setLifecycle({
         scopeKey: threadScopeKey,
         running: true,
+        armedByLiveRun: true,
+        lastSettledSourceId: null,
         recentlyDone: null,
       });
       if (expanded) setExpanded(false);
@@ -191,12 +253,22 @@ export const EvieStatusDock = memo(function EvieStatusDock({
       setLifecycle({
         scopeKey: threadScopeKey,
         running: false,
+        armedByLiveRun: true,
+        lastSettledSourceId: smartSourceId,
         recentlyDone: runMeta.latestRunFailed
           ? null
           : { elapsedMs, nonce: (lifecycle.recentlyDone?.nonce ?? 0) + 1 },
       });
       if (expanded) setExpanded(false);
     }
+  } else if (
+    !isCurrentlyRunning &&
+    runMeta.latestRunCompletedAtMs !== null &&
+    runMeta.latestRunCompletedAtMs >= dockBootEpochMs &&
+    !settledBriefIds.has(smartSourceId) &&
+    lifecycle.lastSettledSourceId !== smartSourceId
+  ) {
+    setLifecycle((current) => ({ ...current, lastSettledSourceId: smartSourceId }));
   }
 
   const doneNonce = lifecycle.recentlyDone?.nonce ?? null;
@@ -213,19 +285,30 @@ export const EvieStatusDock = memo(function EvieStatusDock({
 
   const hasPendingDecision =
     pendingApprovalCount > 0 || childApprovals.length > 0 || pendingUserInputCount > 0;
-  const smartSourceId = `${threadScopeKey}:${runMeta.latestAssistantMessageId ?? runMeta.latestRunId ?? "latest"}`;
+  const isFreshBackgroundCompletion =
+    runMeta.latestRunCompletedAtMs !== null &&
+    runMeta.latestRunCompletedAtMs >= dockBootEpochMs &&
+    !settledBriefIds.has(smartSourceId);
+  const isCapsuleArmed =
+    isCurrentlyRunning ||
+    hasPendingDecision ||
+    lifecycle.armedByLiveRun ||
+    isFreshBackgroundCompletion ||
+    (smartBriefOverride !== undefined && smartBriefOverride !== null);
+  const isDismissed = dismissedBriefId === smartSourceId || dismissedBriefIds.has(smartSourceId);
+
   const settledAssistantText =
-    smartBriefOverride === undefined && !isCurrentlyRunning
+    smartBriefOverride === undefined && isCapsuleArmed && !isCurrentlyRunning
       ? readTurnMessageText(threadRef, runMeta.latestAssistantMessageId, "assistant_message")
       : null;
   const settledUserPrompt =
-    smartBriefOverride === undefined && !isCurrentlyRunning
+    smartBriefOverride === undefined && isCapsuleArmed && !isCurrentlyRunning
       ? readTurnMessageText(threadRef, runMeta.latestUserMessageId, "user_message")
       : null;
 
   // Layer 1 (0ms): deterministic local whitelist and immediate proactive brief.
   const smartCandidates =
-    smartBriefOverride === undefined && !isCurrentlyRunning
+    smartBriefOverride === undefined && isCapsuleArmed && !isCurrentlyRunning
       ? extractSmartCapsuleCandidates({
           assistantText: settledAssistantText,
           changedFiles: runMeta.latestRunChangedFiles,
@@ -235,7 +318,8 @@ export const EvieStatusDock = memo(function EvieStatusDock({
   const baseSmartBrief: SmartCapsuleBrief | null =
     smartBriefOverride !== undefined
       ? smartBriefOverride
-      : !isCurrentlyRunning &&
+      : isCapsuleArmed &&
+          !isCurrentlyRunning &&
           (runMeta.latestAssistantMessageId !== null ||
             runMeta.latestRunChangedFiles.length > 0 ||
             runMeta.latestRunFailed)
@@ -278,13 +362,14 @@ export const EvieStatusDock = memo(function EvieStatusDock({
 
   const shouldAutoRefine =
     smartBriefOverride === undefined &&
+    isCapsuleArmed &&
     !isCurrentlyRunning &&
     !hasPendingDecision &&
     threadRef !== null &&
     hasMeaningfulReply &&
     canAutoEnhance &&
     resolvedAiResult === null &&
-    dismissedBriefId !== smartSourceId;
+    !isDismissed;
 
   const changedFilesKey = runMeta.latestRunChangedFiles.join("\0");
   const environmentId = threadRef?.environmentId ?? null;
@@ -359,7 +444,11 @@ export const EvieStatusDock = memo(function EvieStatusDock({
         : baseSmartBrief;
 
   const activeSmartBrief =
-    mergedSmartBrief && mergedSmartBrief.sourceId !== dismissedBriefId ? mergedSmartBrief : null;
+    mergedSmartBrief &&
+    mergedSmartBrief.sourceId !== dismissedBriefId &&
+    !dismissedBriefIds.has(mergedSmartBrief.sourceId)
+      ? mergedSmartBrief
+      : null;
 
   const dock = resolveEvieDockState({
     phase,
@@ -370,6 +459,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
     runMeta,
     recentlyDone: lifecycle.recentlyDone,
     smartBrief: activeSmartBrief,
+    armed: isCapsuleArmed,
   });
 
   // Persistent water-droplet ResizeObserver + closing ghost crossfade (layout phase avoids 0x0 first paint).
@@ -378,8 +468,11 @@ export const EvieStatusDock = memo(function EvieStatusDock({
 
   const isDecision = dock?.kind === "approval" || dock?.kind === "input";
   const isAssist = dock?.kind === "assist";
+  const hasTasks = (dock?.tasks.length ?? 0) > 0;
   const hasSubagents = (dock?.subagents.length ?? 0) > 0;
-  const hasWorkDrawer = dock?.isActive === true && (hasSubagents || onStop !== undefined);
+  // Never show an empty expandable work drawer with only a lonely Stop button.
+  const hasWorkDrawer = dock?.isActive === true && (hasTasks || hasSubagents);
+  const showInlineStop = dock?.isActive === true && !hasWorkDrawer && onStop !== undefined;
   const canManualRefine =
     smartBriefOverride === undefined &&
     !canAutoEnhance &&
@@ -389,7 +482,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
     environmentId !== null;
   const hasSmartDrawer =
     dock?.smartBrief != null &&
-    (dock.smartBrief.summary !== null || dock.smartBrief.actions.length > 2 || canManualRefine);
+    (dock.smartBrief.summary !== null || dock.smartBrief.actions.length > 1 || canManualRefine);
   const showExpandedBody =
     dock !== null &&
     (isDecision
@@ -498,10 +591,24 @@ export const EvieStatusDock = memo(function EvieStatusDock({
       });
   };
 
+  const allSmartActions = dock?.smartBrief?.actions ?? [];
+  const isChoicePairLead =
+    isAssist &&
+    allSmartActions.length >= 2 &&
+    allSmartActions[0]?.kind === "reply-choice" &&
+    allSmartActions[1]?.kind === "reply-choice";
+
+  // Direction A: show 1 calm unified primary item (+N count for overflow), or a clean 2-choice pair.
   const inlineSmartActions =
     dock?.smartBrief != null && (isAssist || dock.kind === "blocked")
-      ? dock.smartBrief.actions.slice(0, isAssist ? 2 : 1)
+      ? isChoicePairLead
+        ? allSmartActions.slice(0, 2)
+        : allSmartActions.slice(0, 1)
       : [];
+  const hiddenSmartCount =
+    isAssist && dock?.smartBrief != null
+      ? Math.max(0, allSmartActions.length - inlineSmartActions.length)
+      : 0;
 
   const openActions = dock?.smartBrief
     ? dock.smartBrief.actions.filter((action) => !isReplyActionKind(action.kind))
@@ -607,10 +714,15 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                             onClick={() => handleSmartAction(action)}
                           >
                             <span data-evie-dock-part="action-row-icon">
-                              <SmartActionIcon kind={action.kind} />
+                              <SmartActionIcon kind={action.kind} tone={action.tone} />
                             </span>
                             <span data-evie-dock-part="action-row-main">
-                              <span data-evie-dock-part="action-row-label">{action.label}</span>
+                              <span data-evie-dock-part="action-row-title-line">
+                                <span data-evie-dock-part="action-row-label">{action.label}</span>
+                                {action.formatTag ? (
+                                  <span data-evie-dock-part="format-tag">{action.formatTag}</span>
+                                ) : null}
+                              </span>
                             </span>
                             {action.detail ? (
                               <span data-evie-dock-part="action-row-detail">{action.detail}</span>
@@ -660,18 +772,18 @@ export const EvieStatusDock = memo(function EvieStatusDock({
 
               {!isDecision && showExpandedBody && hasWorkDrawer ? (
                 <div data-evie-dock-body="true" data-evie-dock-part="details">
-                  {dock.subagents.map((sub) => (
-                    <div key={sub.id} data-evie-dock-part="detail-row">
-                      <EvieDotMatrixSignal
-                        pattern="wait"
-                        live
-                        className="size-3 shrink-0 opacity-75"
-                      />
-                      <span className="truncate">{sub.title}</span>
+                  <div data-evie-dock-part="details-header">
+                    <div data-evie-dock-part="details-title-group">
+                      <span data-evie-dock-part="section-label">
+                        {hasTasks ? t.dockTaskProgress : t.dockSubagentsSection}
+                      </span>
+                      {hasTasks ? (
+                        <span data-evie-dock-part="task-ratio">
+                          {dock.completedTaskCount}/{dock.tasks.length}
+                        </span>
+                      ) : null}
                     </div>
-                  ))}
-                  {onStop ? (
-                    <div data-evie-dock-part="work-actions">
+                    {onStop ? (
                       <button
                         type="button"
                         data-evie-dock-part="stop-button"
@@ -683,6 +795,47 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                         <SquareIcon className="size-2.5 fill-current" />
                         <span>{t.dockStop}</span>
                       </button>
+                    ) : null}
+                  </div>
+
+                  {hasTasks ? (
+                    <ul data-evie-dock-part="task-list">
+                      {dock.tasks.map((step) => (
+                        <li
+                          key={step.id}
+                          data-evie-dock-part="task-row"
+                          data-evie-dock-task-status={step.status}
+                        >
+                          <span data-evie-dock-part="task-icon" aria-hidden>
+                            {step.status === "completed" ? (
+                              <CheckIcon className="size-3.5" />
+                            ) : step.status === "running" ? (
+                              <EvieDotMatrixSignal pattern="work" live className="size-3" />
+                            ) : (
+                              <CircleIcon className="size-3" />
+                            )}
+                          </span>
+                          <span data-evie-dock-part="task-text">{step.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  {hasSubagents ? (
+                    <div data-evie-dock-part="subagent-group">
+                      {hasTasks ? (
+                        <span data-evie-dock-part="section-label">{t.dockSubagentsSection}</span>
+                      ) : null}
+                      {dock.subagents.map((sub) => (
+                        <div key={sub.id} data-evie-dock-part="detail-row">
+                          <EvieDotMatrixSignal
+                            pattern="wait"
+                            live
+                            className="size-3 shrink-0 opacity-75"
+                          />
+                          <span className="truncate">{sub.title}</span>
+                        </div>
+                      ))}
                     </div>
                   ) : null}
                 </div>
@@ -705,25 +858,53 @@ export const EvieStatusDock = memo(function EvieStatusDock({
             </span>
 
             {isAssist && inlineSmartActions.length > 0 ? (
-              <div data-evie-dock-part="inline-actions">
-                {inlineSmartActions.map((action, index) => (
+              <div
+                data-evie-dock-part="inline-actions"
+                data-evie-dock-inline-mode={isChoicePairLead ? "choices" : "single"}
+              >
+                {inlineSmartActions.map((action) => (
                   <button
                     key={action.id}
                     type="button"
                     data-evie-dock-action={action.kind}
-                    data-evie-dock-action-primary={index === 0 ? "true" : undefined}
+                    data-evie-dock-action-recommended={action.recommended ? "true" : undefined}
                     onClick={() => handleSmartAction(action)}
                   >
-                    <SmartActionIcon kind={action.kind} />
-                    <span className="truncate">{action.label}</span>
+                    <SmartActionIcon kind={action.kind} tone={action.tone} />
+                    <span data-evie-dock-part="action-label">{action.label}</span>
+                    {action.formatTag ? (
+                      <span data-evie-dock-part="format-tag">{action.formatTag}</span>
+                    ) : null}
+                    {action.kind !== "reply-choice" && action.kind !== "fill-prompt" ? (
+                      <ArrowUpRightIcon
+                        aria-hidden
+                        data-evie-dock-part="open-cue"
+                        className="size-3 shrink-0"
+                      />
+                    ) : null}
                   </button>
                 ))}
+                {hiddenSmartCount > 0 ? (
+                  <button
+                    type="button"
+                    data-evie-dock-part="more-count"
+                    aria-label={t.dockMoreActions}
+                    onClick={onToggleExpand}
+                  >
+                    +{hiddenSmartCount}
+                  </button>
+                ) : null}
               </div>
             ) : (
               <>
                 <span data-evie-dock-part="title">
                   <span data-evie-dock-measure="text">{title}</span>
                 </span>
+                {hasTasks && dock.isActive ? (
+                  <span data-evie-dock-part="task-ratio">
+                    {dock.completedTaskCount}/{dock.tasks.length}
+                  </span>
+                ) : null}
                 {dock.progressStage !== null ? (
                   <span
                     data-evie-dock-part="progress"
@@ -749,15 +930,32 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                   <button
                     type="button"
                     data-evie-dock-action={inlineSmartActions[0].kind}
-                    data-evie-dock-action-primary="true"
                     onClick={() => handleSmartAction(inlineSmartActions[0]!)}
                   >
-                    <SmartActionIcon kind={inlineSmartActions[0].kind} />
-                    <span className="truncate">{inlineSmartActions[0].label}</span>
+                    <SmartActionIcon
+                      kind={inlineSmartActions[0].kind}
+                      tone={inlineSmartActions[0].tone}
+                    />
+                    <span data-evie-dock-part="action-label">{inlineSmartActions[0].label}</span>
                   </button>
                 ) : null}
               </>
             )}
+
+            {isAssist && (showToggleButton || dock.smartBrief) ? (
+              <span data-evie-dock-part="divider" aria-hidden />
+            ) : null}
+
+            {showInlineStop ? (
+              <button
+                type="button"
+                data-evie-dock-part="inline-stop"
+                aria-label={t.dockStop}
+                onClick={onStop}
+              >
+                <SquareIcon className="size-2.5 fill-current" />
+              </button>
+            ) : null}
 
             {showToggleButton ? (
               <button
@@ -784,6 +982,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                 data-evie-dock-part="dismiss"
                 aria-label={t.dockDismiss}
                 onClick={() => {
+                  dismissedBriefIds.add(dock.smartBrief!.sourceId);
                   setDismissedBriefId(dock.smartBrief!.sourceId);
                   setExpanded(false);
                 }}

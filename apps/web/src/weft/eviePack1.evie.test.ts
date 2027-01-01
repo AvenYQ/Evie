@@ -5,6 +5,7 @@ import { getDotMatrixCells, resolveDotMatrixPattern } from "./dotMatrixSignal.lo
 import {
   deriveSmartCapsuleBrief,
   extractSmartCapsuleCandidates,
+  formatMiddleTruncatedStem,
   mergeSmartCapsuleModelResult,
 } from "./evieSmartCapsule.logic";
 import { formatDockElapsed, resolveEvieDockState, type DockRunMeta } from "./evieStatusDock.logic";
@@ -16,10 +17,12 @@ const EMPTY_META: DockRunMeta = {
   activeRunIsWriting: false,
   latestRunFailed: false,
   latestRunId: null,
+  latestRunCompletedAtMs: null,
   latestUserMessageId: null,
   latestAssistantMessageId: null,
   latestRunChangedFiles: [],
   runningSubagents: [],
+  activeTasks: [],
 };
 
 describe("dotMatrixSignal.logic", () => {
@@ -212,6 +215,35 @@ describe("evieStatusDock.logic", () => {
       smartBrief: null,
     });
     expect(idle).toBeNull();
+
+    // Unarmed historical idle threads stay quiet even with prior failures or smart briefs,
+    // while live processes (running / approval / input) still wake immediately.
+    expect(
+      resolveEvieDockState({
+        phase: "ready",
+        isPreparingWorktree: false,
+        pendingApprovalCount: 0,
+        childApprovalCount: 0,
+        pendingUserInputCount: 0,
+        runMeta: { ...EMPTY_META, latestRunFailed: true },
+        recentlyDone: null,
+        smartBrief: sampleBrief,
+        armed: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveEvieDockState({
+        phase: "ready",
+        isPreparingWorktree: false,
+        pendingApprovalCount: 1,
+        childApprovalCount: 0,
+        pendingUserInputCount: 0,
+        runMeta: EMPTY_META,
+        recentlyDone: null,
+        smartBrief: sampleBrief,
+        armed: false,
+      })?.kind,
+    ).toBe("approval");
   });
 
   it("formats elapsed durations cleanly and hides sub-second noise", () => {
@@ -244,12 +276,26 @@ describe("evieSmartCapsule.logic", () => {
     expect(brief!.summary).toContain("已完成改版并通过验证");
     expect(brief!.actions[0]).toMatchObject({
       kind: "open-url",
-      label: "打开预览 :5733",
+      label: "打开预览",
+      formatTag: ":5733",
+      tone: "web",
       payload: "http://127.0.0.1:5733/",
       primary: true,
     });
     expect(
-      brief!.actions.some((a) => a.kind === "open-doc" && a.label.includes("架构评审报告.md")),
+      brief!.actions.some(
+        (a) =>
+          a.kind === "open-doc" &&
+          a.label === "架构评审报告" &&
+          a.formatTag === "MD" &&
+          a.tone === "markdown",
+      ),
+    ).toBe(true);
+    expect(
+      brief!.actions.some(
+        (a) =>
+          a.kind === "open-doc" && a.label === "spec" && a.formatTag === "PDF" && a.tone === "pdf",
+      ),
     ).toBe(true);
     expect(brief!.actions.some((a) => a.kind === "reply-choice" && a.label === "选方案 A")).toBe(
       true,
@@ -282,6 +328,22 @@ describe("evieSmartCapsule.logic", () => {
         locale: "zh-CN",
       }),
     ).toBeNull();
+
+    // Real-world regression: quoted / unquoted / changelog / past-tense mentions of 方案 A / 方案 B must NEVER emit fake choices.
+    const changelogBrief = deriveSmartCapsuleBrief({
+      sourceId: "msg-changelog-regression",
+      assistantText: [
+        "本批已完成：",
+        "- 修复从窄胶囊切到「选方案 A / 选方案 B」时首帧只显示「选方案」三个字的宽度测量 bug。",
+        "- 也修复了无引号的选方案 A / 选方案 B 样式。",
+        "- 测试覆盖了 `方案 A` 和 `方案 B` 的样式。",
+        "- 之前我们对比过方案 A 和方案 B，最终落地了方案 A。",
+      ].join("\n"),
+      changedFiles: [],
+      latestRunFailed: false,
+      locale: "zh-CN",
+    });
+    expect(changelogBrief).toBeNull();
   });
 
   it("grounds fast-model picks strictly against the verified candidate whitelist and preserves remaining deliverables", () => {
@@ -335,7 +397,9 @@ describe("evieSmartCapsule.logic", () => {
     expect(merged!.summary).toBe("方案与预览已就绪，待确认是否删除旧接口");
     expect(merged!.actions[0]).toMatchObject({
       kind: "open-doc",
-      label: "打开方案文档",
+      label: "方案文档",
+      formatTag: "MD",
+      tone: "markdown",
       payload: "/tmp/方案.md",
       primary: true,
     });
@@ -350,6 +414,35 @@ describe("evieSmartCapsule.logic", () => {
       merged!.actions.some((a) => a.kind === "open-url" && a.payload === "http://127.0.0.1:5733/"),
     ).toBe(true);
     expect(merged!.actions.some((a) => a.kind === "open-diff")).toBe(true);
+  });
+
+  it("splits document extensions into pinned format tags with semantic tones and middle-truncates long stems", () => {
+    const brief = deriveSmartCapsuleBrief({
+      sourceId: "msg-docx",
+      assistantText:
+        "报告已生成 [sample-report-2027.docx](/tmp/sample-report-2027.docx) 与 [quarterly-financial-summary-final-2027.xlsx](/tmp/quarterly-financial-summary-final-2027.xlsx)。",
+      changedFiles: [],
+      latestRunFailed: false,
+      locale: "zh-CN",
+    });
+
+    expect(brief).not.toBeNull();
+    expect(brief!.actions[0]).toMatchObject({
+      kind: "open-doc",
+      label: "sample-report-2027",
+      formatTag: "DOCX",
+      tone: "word",
+      payload: "/tmp/sample-report-2027.docx",
+    });
+    expect(brief!.actions[1]).toMatchObject({
+      kind: "open-doc",
+      formatTag: "XLSX",
+      tone: "sheet",
+      payload: "/tmp/quarterly-financial-summary-final-2027.xlsx",
+    });
+    expect(brief!.actions[1]!.label).toContain("…");
+    expect(brief!.actions[1]!.label.endsWith("2027")).toBe(true);
+    expect(formatMiddleTruncatedStem("short-doc", 24)).toBe("short-doc");
   });
 });
 
