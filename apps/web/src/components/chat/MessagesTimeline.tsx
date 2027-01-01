@@ -1,4 +1,8 @@
 import { ThemedEmptyPlaceholder } from "~/weft/EvieEmptyGreeting";
+import { EvieViewedImageThumbnails } from "~/weft/EvieViewedImageThumbnails";
+import { inlineViewedImageRows } from "~/weft/evieInlineViewedImages";
+import { isWeftMotionSurfaceActive, useEvieTimelineMotion } from "~/weft/useEvieTimelineMotion";
+import type { ViewedImage } from "@t3tools/client-runtime/work-log/presentation";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
@@ -806,7 +810,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
     collapsePeerAgentTurns: isClaimedBotChat,
   });
-  const rows = useStableRows(rawRows, listIdentityKey);
+  const stableRows = useStableRows(rawRows, listIdentityKey);
+  const { rows, viewedImagesByRowId } = inlineViewedImageRows({
+    rows: stableRows,
+    timelineEntries,
+    toolCallVisibility,
+    enabled: isWeftMotionSurfaceActive(),
+  });
+  const userMessageRows = rows.filter(
+    (row) => row.kind === "message" && row.message.role === "user",
+  );
+  const soloUserSend = userMessageRows.length === 1 ? userMessageRows[0] : undefined;
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -917,6 +931,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // The list can attach twice on a cold open; a restore holding the first viewport would
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
+  useEvieTimelineMotion({
+    scroller: attachedViewport?.scrollNode ?? null,
+    identity: listIdentityKey,
+    rows,
+    isWorking,
+    suspended: findActive || restoringThreadPosition,
+    synced: !syncing,
+    firstSendCreatedAt: soloUserSend?.kind === "message" ? soloUserSend.message.createdAt : null,
+  });
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
@@ -1861,7 +1884,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <TimelineRowContent row={item} viewedImages={viewedImagesByRowId.get(item.id)} />
           </AudioPreviewUnmountContext>
         </div>
       </div>
@@ -1870,6 +1893,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const listExtraData = {
     identity: listIdentityKey,
     sharedState,
+    viewedImagesByRowId,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
   };
@@ -2202,7 +2226,13 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+const TimelineRowContent = memo(function TimelineRowContent({
+  row,
+  viewedImages,
+}: {
+  row: TimelineRow;
+  viewedImages?: ReadonlyArray<ViewedImage> | undefined;
+}) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2216,6 +2246,13 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   const isExpandedToolGroupHeader =
     (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
     row.expanded === true;
+  // Turn-fold renders its thumbnails inline beside the timestamp above its bottom hairline.
+  const trailingThumbnails =
+    viewedImages && viewedImages.length > 0 && row.kind !== "turn-fold" ? (
+      <div className="mt-0.75 shrink-0">
+        <EvieViewedImageThumbnails images={viewedImages} />
+      </div>
+    ) : null;
 
   return (
     <div
@@ -2245,6 +2282,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           row.kind === "assistant-meta"
           ? "group/assistant"
           : null,
+        trailingThumbnails && "flex items-start gap-2 *:first:min-w-0 *:first:flex-1",
       )}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind}
@@ -2277,7 +2315,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
         </WorkLogBlock>
       ) : null}
-      {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
+      {row.kind === "turn-fold" ? (
+        <TurnFoldTimelineRow key={row.id} row={row} viewedImages={viewedImages} />
+      ) : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
@@ -2295,6 +2335,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
       {row.kind === "peer-exchange" ? <PeerExchangeTimelineRow row={row} /> : null}
+      {trailingThumbnails}
     </div>
   );
 });
@@ -2485,7 +2526,13 @@ function WorkHistorySkeleton() {
   );
 }
 
-function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
+function TurnFoldTimelineRow({
+  row,
+  viewedImages,
+}: {
+  row: Extract<TimelineRow, { kind: "turn-fold" }>;
+  viewedImages?: ReadonlyArray<ViewedImage> | undefined;
+}) {
   const ctx = use(TimelineRowCtx);
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
@@ -2501,11 +2548,12 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           agents={row.agents}
           label={error ? `${row.label} · ${error}` : row.label}
         />
-        <TimelineRowTimestamp
-          createdAt={row.createdAt}
-          timestampFormat={ctx.timestampFormat}
-          className="ms-auto"
-        />
+        <div className="-me-0.5 ms-auto flex shrink-0 items-center gap-1.5">
+          <TimelineRowTimestamp createdAt={row.createdAt} timestampFormat={ctx.timestampFormat} />
+          {viewedImages && viewedImages.length > 0 ? (
+            <EvieViewedImageThumbnails images={viewedImages} />
+          ) : null}
+        </div>
       </div>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>

@@ -43,6 +43,7 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { exportAssistantReplyAsMarkdown } from "../../weft/exportMarkdown";
+import { shouldUseDomCharacterReveal } from "../../weft/useEvieTimelineMotion";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -114,7 +115,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               threadRef={ctx.threadRef ?? undefined}
               isStreaming={Boolean(row.message.streaming)}
               streamingId={row.message.id}
-              characterReveal={blurInTextEnabled}
+              characterReveal={shouldUseDomCharacterReveal(blurInTextEnabled)}
               lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
               skills={ctx.skills}
               headingLevelOffset={MESSAGE_HEADING_LEVEL}
@@ -291,6 +292,7 @@ function AssistantMessageMeta({
 
   return (
     <div
+      data-assistant-meta=""
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         alwaysVisible

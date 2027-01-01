@@ -75,6 +75,8 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { EvieTranslatedInlineLabel } from "../../weft/EvieTranslatedContent";
+import { EvieStableActivity } from "../../weft/EvieStableActivity";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
@@ -547,12 +549,12 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
-  const label =
+  const statusLabel =
     (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
     row.label ??
-    liveAnswerPreview ??
-    gt`Thinking`;
-  const activity = (
+    liveAnswerPreview;
+  const label = statusLabel ?? gt`Thinking`;
+  const liveRow = (
     <LiveActivityRow
       label={label}
       dir={textDirection(label)}
@@ -571,6 +573,17 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     />
   );
   const { groupId } = row;
+  const activity = (
+    <EvieStableActivity
+      threadKey={ctx.threadRef ? scopedThreadKey(ctx.threadRef) : ""}
+      scope={groupId ?? "none"}
+      activityKey={statusLabel ?? "reasoning"}
+      isThinking
+      turnStartedAt={row.createdAt}
+    >
+      {liveRow}
+    </EvieStableActivity>
+  );
   if (groupId === undefined) return activity;
   return (
     <button
@@ -770,85 +783,99 @@ export function LiveWorkEntryTimelineRow({
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
       {thoughtLine ? (
-        <WorkLogRow
-          icon={
-            <span className="flex size-4 items-center justify-center text-icon-muted">
-              <ToolActivityIconView
-                icon={undefined}
-                fallbackName="brain"
-                className="block size-4 shrink-0 stroke-2"
-                muted
-              />
-            </span>
-          }
+        <div
+          key={row.thought?.id}
+          data-evie-motion="thought"
+          data-evie-motion-key={row.thought?.id}
+          className="w-full min-w-0"
+        >
+          <WorkLogRow
+            icon={
+              <span className="flex size-4 items-center justify-center text-icon-muted">
+                <ToolActivityIconView
+                  icon={undefined}
+                  fallbackName="brain"
+                  className="block size-4 shrink-0 stroke-2"
+                  muted
+                />
+              </span>
+            }
+            label={
+              <span className="line-clamp-4 w-fit text-start" dir={textDirection(thoughtLine)}>
+                <EvieTranslatedInlineLabel
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  kind="thinking"
+                  text={thoughtLine}
+                  isStreaming={row.active}
+                  render={(displayText) => (
+                    <ChatMarkdown
+                      inline
+                      text={escapeAsterisksOutsideMath(displayText)}
+                      cwd={ctx.markdownCwd}
+                      parseRawHtml={false}
+                      extensions={thoughtPreviewMarkdown(gt`Thought`, "text")}
+                    />
+                  )}
+                />
+              </span>
+            }
+            wrapLabel
+          />
+        </div>
+      ) : null}
+      <EvieStableActivity
+        threadKey={ctx.threadRef ? scopedThreadKey(ctx.threadRef) : ""}
+        scope={row.groupId}
+        activityKey={row.entry.itemType === "reasoning" ? "reasoning" : row.entry.id}
+        isThinking={row.entry.itemType === "reasoning"}
+      >
+        <LiveActivityRow
           label={
-            <span className="line-clamp-4 w-fit text-start" dir={textDirection(thoughtLine)}>
+            thoughtIsStatus ? (
+              row.active ? (
+                gt`Thinking`
+              ) : (
+                gt`Thought`
+              )
+            ) : thoughtPreview !== null ? (
               <EvieTranslatedInlineLabel
                 environmentId={ctx.activeThreadEnvironmentId}
                 kind="thinking"
-                text={thoughtLine}
+                text={thoughtPreview}
                 isStreaming={row.active}
                 render={(displayText) => (
                   <ChatMarkdown
                     inline
-                    text={escapeAsterisksOutsideMath(displayText)}
+                    text={displayText}
                     cwd={ctx.markdownCwd}
                     parseRawHtml={false}
-                    extensions={thoughtPreviewMarkdown(gt`Thought`, "text")}
+                    extensions={
+                      row.active
+                        ? thoughtPreviewMarkdown(gt`Thinking`)
+                        : thoughtPreviewMarkdown(gt`Thought`)
+                    }
                   />
                 )}
               />
-            </span>
-          }
-          wrapLabel
-        />
-      ) : null}
-      <LiveActivityRow
-        label={
-          thoughtIsStatus ? (
-            row.active ? (
-              gt`Thinking`
+            ) : threadLabel ? (
+              <ThreadReadLabel label={threadLabel} linked={false} />
             ) : (
-              gt`Thought`
+              <EvieTranslatedInlineLabel
+                environmentId={ctx.activeThreadEnvironmentId}
+                kind="step"
+                text={label}
+                isStreaming={row.active}
+                render={(displayText) => displayText}
+              />
             )
-          ) : thoughtPreview !== null ? (
-            <EvieTranslatedInlineLabel
-              environmentId={ctx.activeThreadEnvironmentId}
-              kind="thinking"
-              text={thoughtPreview}
-              isStreaming={row.active}
-              render={(displayText) => (
-                <ChatMarkdown
-                  inline
-                  text={displayText}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    row.active
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
-                />
-              )}
-            />
-          ) : threadLabel ? (
-            <ThreadReadLabel label={threadLabel} linked={false} />
-          ) : (
-            <EvieTranslatedInlineLabel
-              environmentId={ctx.activeThreadEnvironmentId}
-              kind="step"
-              text={label}
-              isStreaming={row.active}
-              render={(displayText) => displayText}
-            />
-          )
-        }
-        dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
-        iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
-        failed={failed}
-        active={row.active}
-      />
+          }
+          dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
+          iconName={workEntryIconName(row.entry)}
+          toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+          failed={failed}
+          active={row.active}
+        />
+      </EvieStableActivity>
     </button>
   );
 }

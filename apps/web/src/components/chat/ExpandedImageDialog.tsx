@@ -1,15 +1,7 @@
 import { memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useGT } from "gt-react";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ImageIcon,
-  MessageSquarePlusIcon,
-  PencilIcon,
-  TextIcon,
-  XIcon,
-} from "lucide-react";
+import { ImageIcon, MessageSquarePlusIcon, PencilIcon, TextIcon, XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -28,6 +20,13 @@ import {
   SnapShotContentsButton,
   snapShotAccessibilityDetails,
 } from "./SnapShotAttachmentDetails";
+import { EvieImageArrow, EvieImageHeader, EvieImageNames } from "../../weft/EvieImageGallery";
+import {
+  captureThumbnailAt,
+  createGallerySwipe,
+  createImageFlight,
+} from "../../weft/evieImageFlight";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { ZoomableImage, type ZoomableImageHandle } from "./ZoomableImage";
 import {
   type EditedImage,
@@ -47,6 +46,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
+  thumbnail?: HTMLImageElement | null | undefined;
   onClose: () => void;
   onAttachFile?: AttachPreviewFile | undefined;
 }
@@ -140,11 +140,13 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
 
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
+  thumbnail,
   onClose,
   onAttachFile,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
-  const [imageOffset, setImageOffset] = useState(0);
+  const [index, setIndex] = useState(preview.index);
+  const [fittedIndex, setFittedIndex] = useState<number | null>(null);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
@@ -165,17 +167,19 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
   // this, focus stays on the removed dialog, and the composer that owned the opener
   // reads that as a blur and rests. Preserve mouse focus when Escape closes it.
-  const close = () => {
+  const finishClose = () => {
     flushSync(onClose);
     const { target, focusVisible } = returnFocus;
     if (target?.isConnected) target.focus({ preventScroll: true, focusVisible });
   };
+  const [flight] = useState(() =>
+    createImageFlight(thumbnail ?? null, preview.index, preview.images.length),
+  );
+  const close = () => flight.leave(finishClose);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   // Only a press that starts and ends on the empty area closes; a drag across it does not.
   const emptyAreaPressRef = useRef(false);
   const imageCount = preview.images.length;
-  const index =
-    imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
   const previewItem = preview.images[index];
   const editedImage = editedImages[index];
   const item =
@@ -229,13 +233,16 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   // A save cannot be cancelled. Its own watcher takes that Back, so drawing watches again if it fails.
   useCloseOnBack(editStatus.saving, () => {});
 
-  const navigateImage = (direction: -1 | 1) => {
-    if (editing) {
-      if (editStatus.dirty) return;
-      exitEdit();
-    }
-    setImageOffset((current) => current + direction);
+  const canShow = (next: number) =>
+    next >= 0 && next < imageCount && !(editing && editStatus.dirty);
+  const showImage = (next: number) => {
+    if (next === index || !canShow(next)) return;
+    if (editing) exitEdit();
+    flight.depart(next);
+    setIndex(next);
   };
+  const showImageStable = useStableCallback((direction: -1 | 1) => showImage(index + direction));
+  const [handleGallerySwipe] = useState(() => createGallerySwipe(showImageStable));
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
@@ -249,13 +256,13 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       event.stopPropagation();
-      navigateImage(-1);
+      showImage(index - 1);
       return;
     }
     if (event.key !== "ArrowRight") return;
     event.preventDefault();
     event.stopPropagation();
-    navigateImage(1);
+    showImage(index + 1);
   };
 
   if (!item) return null;
@@ -300,9 +307,21 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         mediaControlsPlacement="inside"
         showCloseButton={false}
         bottomStickOnMobile={false}
-        className="row-start-1 h-full max-h-[92vh] w-[92vw] max-w-[92vw] items-center justify-center overflow-visible [--media-width:92vw] [--media-height:min(calc((100vh-var(--native-titlebar-height,0px))*0.86),calc(100vh-var(--native-titlebar-height,0px)-160px))] sm:[--media-width:calc(92vw-96px)]"
+        data-evie-media-lightbox="true"
+        data-image-flight={flight.fromThumbnail ? "" : undefined}
+        className="row-start-1 h-full max-h-none w-full max-w-none items-center justify-center overflow-visible [--media-width:92vw] [--media-height:min(calc((100vh-var(--native-titlebar-height,0px))*0.86),calc(100vh-var(--native-titlebar-height,0px)-160px))] sm:[--media-width:calc(92vw-96px)]"
         onKeyDown={onKeyDown}
-        initialFocus={closeButtonRef}
+        onWheel={(event) => {
+          const zoomed = event.target instanceof Element && event.target.closest('[role="region"]');
+          if (!editing && !(zoomed && zoomed.scrollWidth > zoomed.clientWidth)) {
+            handleGallerySwipe(event);
+          }
+        }}
+        initialFocus={() =>
+          closeButtonRef.current?.closest<HTMLElement>(
+            '[data-slot="media-dialog-popup"], [data-slot="dialog-popup"]',
+          ) ?? true
+        }
         finalFocus={() => returnFocus.target}
         onPointerDown={(event) => {
           emptyAreaPressRef.current = event.target === event.currentTarget;
@@ -333,36 +352,39 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             </Button>
           </div>
         )}
-        {imageCount > 1 && (
+        <div
+          data-media-chrome=""
+          className={cn(
+            "absolute end-0 top-0 z-20 flex max-w-full items-center gap-1",
+            editing && "invisible",
+          )}
+        >
+          <span className="sr-only" aria-live="polite" aria-atomic="true">
+            {item.name}
+          </span>
           <Button
             type="button"
+            ref={closeButtonRef}
             size="icon"
-            variant="media-navigation"
-            className="left-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
-            aria-label={gt`Previous media`}
-            disabled={editing && editStatus.dirty}
-            onClick={() => navigateImage(-1)}
+            variant="media-action"
+            onClick={close}
+            aria-label={isVideo ? gt`Close video preview` : gt`Close image preview`}
           >
-            <ChevronLeftIcon className="size-5" />
+            <XIcon aria-hidden="true" />
           </Button>
-        )}
+        </div>
         <MediaActions source={actionsSource} showTooltip={false}>
-          <div className="relative isolate z-10 flex max-h-full max-w-[var(--media-width)] flex-col items-center">
-            <div
-              className={cn(
-                "mb-2 flex w-full min-w-[min(14rem,var(--media-width))] items-center gap-2 contain-inline-size",
-                editing && "invisible",
-              )}
+          <div
+            data-image-slide=""
+            className="relative isolate z-10 flex max-h-full max-w-[var(--media-width)] flex-col items-center"
+          >
+            <EvieImageHeader
+              name={item.name}
+              index={index}
+              count={imageCount}
+              ready={isVideo || imageUnavailable || fittedIndex === index}
+              hidden={editing}
             >
-              <span
-                dir="auto"
-                className="mr-auto truncate text-sm font-medium text-white/90"
-                aria-live="polite"
-                aria-atomic="true"
-              >
-                {item.name}
-                {imageCount > 1 ? ` (${index + 1}/${imageCount})` : ""}
-              </span>
               {accessibilityDetails && item.source ? (
                 <SharedTooltipTrigger
                   render={
@@ -416,17 +438,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   <PencilIcon aria-hidden="true" />
                 </SharedTooltipTrigger>
               ) : null}
-              <Button
-                type="button"
-                ref={closeButtonRef}
-                size="icon"
-                variant="media-action"
-                onClick={close}
-                aria-label={isVideo ? gt`Close video preview` : gt`Close image preview`}
-              >
-                <XIcon aria-hidden="true" />
-              </Button>
-            </div>
+            </EvieImageHeader>
             {item.type === "video" ? (
               <ExpandedVideo key={index} item={item} />
             ) : showingAccessibilityDetails ? (
@@ -452,6 +464,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 src={item.src}
                 name={item.name}
                 mimeType={itemMimeType(item)}
+                onFitted={(viewport) => {
+                  setFittedIndex(index);
+                  flight.arrive(viewport);
+                }}
+                reservedHeight={imageCount > 1 ? 232 : 160}
                 onError={() => {
                   setFailedImageSrc(item.src);
                   setEditing(false);
@@ -475,17 +492,27 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           </div>
         </MediaActions>
         {imageCount > 1 && (
-          <Button
-            type="button"
-            size="icon"
-            variant="media-navigation"
-            className="right-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
-            aria-label={gt`Next media`}
-            disabled={editing && editStatus.dirty}
-            onClick={() => navigateImage(1)}
-          >
-            <ChevronRightIcon className="size-5" />
-          </Button>
+          <>
+            <EvieImageArrow
+              side="left"
+              label={gt`Previous media`}
+              disabled={!canShow(index - 1)}
+              onClick={() => showImage(index - 1)}
+            />
+            <EvieImageArrow
+              side="right"
+              label={gt`Next media`}
+              disabled={!canShow(index + 1)}
+              onClick={() => showImage(index + 1)}
+            />
+            {editing ? null : (
+              <EvieImageNames
+                names={preview.images.map((image) => image.name)}
+                index={index}
+                onSelect={showImage}
+              />
+            )}
+          </>
         )}
       </DialogPopup>
     </Dialog>
@@ -496,6 +523,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 type ExpandedImagePreviewState = {
   readonly threadKey: string;
   readonly preview: ExpandedImagePreview;
+  readonly thumbnail: HTMLImageElement | null;
   readonly fromTimeline: boolean;
 } | null;
 
@@ -521,7 +549,9 @@ export function openExpandedImagePreview(
   preview: ExpandedImagePreview,
   fromTimeline = false,
 ): void {
-  setExpandedImagePreview({ threadKey, preview, fromTimeline });
+  const thumbnail =
+    captureThumbnailAt(window.event?.target) ?? captureThumbnailAt(document.activeElement);
+  setExpandedImagePreview({ threadKey, preview, thumbnail, fromTimeline });
 }
 
 function closeExpandedImagePreview(): void {
@@ -543,11 +573,12 @@ export function ExpandedImageDialogHost({
 }) {
   const state = useAtomValue(expandedImagePreviewAtom);
   if (state?.threadKey !== threadKey) return null;
-  const { preview, fromTimeline } = state;
+  const { preview, thumbnail, fromTimeline } = state;
   return (
     <ExpandedImageDialog
       key={expandedImageKey(preview)}
       preview={preview}
+      thumbnail={thumbnail}
       onClose={closeExpandedImagePreview}
       onAttachFile={fromTimeline ? onAttachFile : undefined}
     />

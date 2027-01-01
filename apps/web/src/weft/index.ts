@@ -1,5 +1,6 @@
 import "./evie-assist.css";
 import "./evie-streaming-reveal.css";
+import "./timeline-motion.css";
 import "./overview-stage.css";
 import "./sidebar-compact.css";
 import "./weft.css";
