@@ -2,6 +2,8 @@ import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/ba
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import { environmentThreadDetails } from "../state/threads";
 import { fakeTimers, render } from "../../test/render";
 import {
@@ -9,6 +11,7 @@ import {
   setEvieAssistTransportForTest,
 } from "./evieAssistClient";
 import { EvieDitherWaitingSurface } from "./EvieDitherMedia";
+import { EvieDockUserInputFooter } from "./EvieDockUserInputFooter";
 import { deriveSmartCapsuleBrief } from "./evieSmartCapsule.logic";
 import { EvieStatusDock, resetEvieDockSessionForTest } from "./EvieStatusDock";
 import { EVIE_DOCK_DONE_HOLD_MS } from "./evieStatusDock.logic";
@@ -474,11 +477,20 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
       </div>,
     );
     const docButton = dock.querySelector<HTMLButtonElement>("[data-evie-dock-action]")!;
-    expect(docButton.querySelector('[data-evie-dock-part="action-label"]')?.textContent).toBe(
-      "sample-report-2027",
-    );
-    expect(docButton.querySelector('[data-evie-dock-part="format-tag"]')?.textContent).toBe("DOCX");
-    expect(docButton.querySelector('[data-evie-dock-tone="word"]')).not.toBeNull();
+    const docLabel = docButton.querySelector<HTMLElement>('[data-evie-dock-part="action-label"]')!;
+    const docTag = docButton.querySelector<HTMLElement>('[data-evie-dock-part="format-tag"]')!;
+    const docIcon = docButton.querySelector<SVGElement>('[data-evie-dock-tone="word"]')!;
+    expect(docLabel.textContent).toBe("sample-report-2027");
+    expect(docTag.textContent).toBe("DOCX");
+    expect(docIcon).not.toBeNull();
+    const labelRect = docLabel.getBoundingClientRect();
+    const tagRect = docTag.getBoundingClientRect();
+    const iconRect = docIcon.getBoundingClientRect();
+    const labelMid = labelRect.top + labelRect.height / 2;
+    const tagMid = tagRect.top + tagRect.height / 2;
+    const iconMid = iconRect.top + iconRect.height / 2;
+    expect(Math.abs(labelMid - tagMid)).toBeLessThanOrEqual(1);
+    expect(Math.abs(iconMid - tagMid)).toBeLessThanOrEqual(1);
   });
 
   it("stays quiet on historical idle threads with zero fast-model calls, and auto-refines freshly completed live runs", async () => {
@@ -736,6 +748,95 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
       if (prevInput) html.style.setProperty("--app-theme-input", prevInput);
       else html.style.removeProperty("--app-theme-input");
     }
+  });
+
+  it("renders question custom input, Previous, and Submit right inside the Smart Capsule so selection and submission never split", async () => {
+    const onSubmit = vi.fn();
+    const onPrevious = vi.fn();
+
+    function QuestionDockHarness() {
+      const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null);
+      const [answer, setAnswer] = useState("");
+      const [picked, setPicked] = useState(false);
+
+      return (
+        <div style={{ width: "640px", position: "relative", paddingTop: "260px" }}>
+          <EvieStatusDock
+            threadRef={null}
+            phase="running"
+            isPreparingWorktree={false}
+            pendingApprovalCount={0}
+            pendingUserInputCount={1}
+            decisionHostRef={setPortalHost}
+            smartBriefOverride={null}
+          />
+          {portalHost
+            ? createPortal(
+                <div>
+                  <button type="button" data-test-option="a" onClick={() => setPicked(true)}>
+                    选项 A
+                  </button>
+                  <EvieDockUserInputFooter
+                    allowCustomAnswer
+                    hasOptions
+                    customAnswer={answer}
+                    selectedCount={picked ? 1 : 0}
+                    multiSelect
+                    pendingAction={{
+                      questionIndex: 1,
+                      isLastQuestion: true,
+                      canAdvance: picked || answer.trim().length > 0,
+                      isResponding: false,
+                      isComplete: picked || answer.trim().length > 0,
+                    }}
+                    disabled={false}
+                    voiceInputActive={false}
+                    onChangeCustomAnswer={setAnswer}
+                    onPrevious={onPrevious}
+                    onSubmit={onSubmit}
+                  />
+                </div>,
+                portalHost,
+              )
+            : null}
+        </div>
+      );
+    }
+
+    await using screen = await render(<QuestionDockHarness />, { router: false });
+
+    const dock = screen.container.querySelector<HTMLElement>("[data-evie-status-dock]")!;
+    expect(dock.dataset.dockKind).toBe("input");
+    expect(dock.dataset.dockExpanded).toBe("true");
+
+    await vi.waitFor(() => {
+      expect(dock.querySelector('[data-evie-dock-part="input-footer"]')).not.toBeNull();
+    });
+
+    const prevBtn = dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="input-prev"]')!;
+    const submitBtn = dock.querySelector<HTMLButtonElement>(
+      '[data-evie-dock-part="input-submit"]',
+    )!;
+    const customInput = dock.querySelector<HTMLInputElement>(
+      '[data-evie-dock-part="input-custom"]',
+    )!;
+
+    // Submit starts disabled until an option or custom answer is provided.
+    expect(submitBtn.disabled).toBe(true);
+    prevBtn.click();
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+
+    // Selecting an option inside the capsule enables the in-capsule Submit button immediately.
+    dock.querySelector<HTMLButtonElement>('[data-test-option="a"]')!.click();
+    await vi.waitFor(() => {
+      expect(submitBtn.disabled).toBe(false);
+    });
+    submitBtn.click();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    // Pressing Enter inside the in-capsule custom input submits directly too.
+    customInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onSubmit).toHaveBeenCalledTimes(2);
   });
 
   it("mounts a crisp static Bayer waiting canvas immediately for failed frames and delays live frames", async () => {

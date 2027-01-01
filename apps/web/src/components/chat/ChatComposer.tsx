@@ -313,6 +313,7 @@ import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerApprovalCard } from "~/weft/ComposerApprovalCard";
+import { EvieDockUserInputFooter } from "~/weft/EvieDockUserInputFooter";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
@@ -1704,7 +1705,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (!activePendingProgress ||
       (supportsQuestionAttachments &&
         activePendingProgress.activeQuestion?.allowCustomAnswer !== false));
-  const composerFooterHasWideActions = activePendingProgress !== null;
+  const dockOwnsPendingInput = Boolean(
+    props.decisionPortalEnabled && props.decisionPortalHost && activePendingProgress,
+  );
+  const composerFooterHasWideActions = activePendingProgress !== null && !dockOwnsPendingInput;
 
   const editPromptFromTraits = (edit: (prompt: string) => string) => {
     const currentPrompt = getComposerDraft(composerDraftTarget)?.prompt ?? "";
@@ -1762,7 +1766,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? gt`Open composer to compact and send`
         : gt`Send message`;
   const showMobilePendingAnswerActions =
-    isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
+    isMobileViewport &&
+    !isComposerCollapsedMobile &&
+    activePendingProgress !== null &&
+    !dockOwnsPendingInput;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -5320,6 +5327,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onAdvance={onAdvanceActivePendingUserInput}
                     onDismiss={onDismissActivePendingUserInput}
                   />
+                  {pendingPrimaryAction && activePendingProgress?.activeQuestion ? (
+                    <EvieDockUserInputFooter
+                      allowCustomAnswer={
+                        activePendingProgress.activeQuestion.allowCustomAnswer !== false
+                      }
+                      hasOptions={activePendingProgress.activeQuestion.options.length > 0}
+                      customAnswer={activePendingProgress.customAnswer}
+                      selectedCount={activePendingProgress.selectedOptionValues.length}
+                      multiSelect={activePendingProgress.activeQuestion.multiSelect === true}
+                      pendingAction={pendingPrimaryAction}
+                      disabled={
+                        !canOperateThread ||
+                        primaryActionEnvironmentUnavailable ||
+                        primaryActionSendDisabledReason !== null
+                      }
+                      voiceInputActive={voiceInputActive}
+                      onChangeCustomAnswer={(value) => {
+                        const len = value.length;
+                        onChangeActivePendingUserInputCustomAnswer(
+                          activePendingProgress.activeQuestion!.id,
+                          value,
+                          len,
+                          len,
+                          false,
+                        );
+                      }}
+                      onPrevious={onPreviousActivePendingUserInputQuestion}
+                      onSubmit={() => {
+                        void submitComposerRef.current();
+                      }}
+                    />
+                  ) : null}
                 </FileLinkOpenerContext>
               </div>,
               props.decisionPortalHost,
@@ -5626,7 +5665,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           ? gt`Send feedback to decline this request`
                           : gt`Send a message to decline and redirect the agent`
                         : activePendingProgress
-                          ? isChoiceOnlyPendingQuestion
+                          ? isChoiceOnlyPendingQuestion ||
+                            (dockOwnsPendingInput &&
+                              activePendingProgress.activeQuestion?.options.length !== 0)
                             ? gt`Choose an option above`
                             : activePendingProgress.activeQuestion?.options.length === 0
                               ? gt`Type your answer`
@@ -5800,7 +5841,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
-                    pendingAction={pendingPrimaryAction}
+                    pendingAction={dockOwnsPendingInput ? null : pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}
                     runId={activeThread?.runtime?.activeRunId ?? null}

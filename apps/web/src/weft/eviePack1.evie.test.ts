@@ -8,7 +8,12 @@ import {
   formatMiddleTruncatedStem,
   mergeSmartCapsuleModelResult,
 } from "./evieSmartCapsule.logic";
-import { formatDockElapsed, resolveEvieDockState, type DockRunMeta } from "./evieStatusDock.logic";
+import {
+  formatDockElapsed,
+  resolveEvieDockState,
+  selectDockRunMeta,
+  type DockRunMeta,
+} from "./evieStatusDock.logic";
 
 const EMPTY_META: DockRunMeta = {
   activeRunId: null,
@@ -253,6 +258,70 @@ describe("evieStatusDock.logic", () => {
     expect(formatDockElapsed(45_200)).toBe("45s");
     expect(formatDockElapsed(60_000)).toBe("1m");
     expect(formatDockElapsed(125_000)).toBe("2m 5s");
+  });
+
+  it("ignores a finished 4/4 task checklist from a previous run when a new run starts, and shows only the active run's tasks", () => {
+    const run1 = RunId.make("run-prev");
+    const run2 = RunId.make("run-next");
+    const staleStructure = {
+      runs: [
+        {
+          id: run1,
+          ordinal: 1,
+          status: "completed",
+          startedAt: null,
+          requestedAt: null,
+          completedAt: null,
+        },
+        {
+          id: run2,
+          ordinal: 2,
+          status: "running",
+          startedAt: null,
+          requestedAt: null,
+          completedAt: null,
+        },
+      ],
+      turnItems: [],
+      plans: [
+        {
+          id: "plan-prev",
+          runId: run1,
+          reportedByRunId: run1,
+          kind: "todo_list",
+          status: "active",
+          steps: [
+            { id: "1", text: "Commit", status: "completed" },
+            { id: "2", text: "Push", status: "completed" },
+            { id: "3", text: "Build", status: "completed" },
+            { id: "4", text: "Verify", status: "completed" },
+          ],
+        },
+      ],
+    };
+
+    const metaNewRun = selectDockRunMeta(staleStructure as never);
+    expect(metaNewRun.activeRunId).toBe(run2);
+    expect(metaNewRun.activeTasks).toEqual([]);
+
+    // Once the active run itself reports/updates a checklist, it appears immediately.
+    const liveStructure = {
+      ...staleStructure,
+      plans: [
+        {
+          ...staleStructure.plans[0]!,
+          reportedByRunId: run2,
+          steps: [
+            { id: "1", text: "Step 1", status: "completed" },
+            { id: "2", text: "Step 2", status: "running" },
+            { id: "3", text: "Step 3", status: "pending" },
+          ],
+        },
+      ],
+    };
+    const metaLivePlan = selectDockRunMeta(liveStructure as never);
+    expect(metaLivePlan.activeTasks).toHaveLength(3);
+    expect(metaLivePlan.activeTasks[1]?.status).toBe("running");
   });
 });
 

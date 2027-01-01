@@ -160,11 +160,14 @@ export function selectDockRunMeta(structure: ThreadStructure | null): DockRunMet
   }
 
   const latestPlan = Array.isArray(structure.plans) ? findLatestTaskList(structure) : null;
+  const planReporterId = latestPlan ? (latestPlan.reportedByRunId ?? latestPlan.runId) : null;
+  // Bind task checklist strictly to the active run so a finished 4/4 list from a previous turn
+  // never flashes when a new turn begins thinking.
   const activeTasks: ReadonlyArray<DockTaskStep> =
     latestPlan &&
     latestPlan.steps.length > 0 &&
-    (activeRunId !== null ||
-      latestPlan.steps.some((step) => step.status === "running" || step.status === "pending"))
+    activeRunId !== null &&
+    planReporterId === activeRunId
       ? latestPlan.steps.map((step) => ({
           id: step.id,
           text: step.text,

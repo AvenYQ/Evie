@@ -338,6 +338,13 @@ export interface WeftMessages {
   readonly dockStop: string;
   readonly dockTaskProgress: string;
   readonly dockSubagentsSection: string;
+  readonly dockInputPrevious: string;
+  readonly dockInputNext: string;
+  readonly dockInputSubmit: string;
+  readonly dockInputSubmitting: string;
+  readonly dockCustomAnswerPlaceholder: string;
+  readonly dockTypeAnswerPlaceholder: string;
+  readonly dockSelectedCount: (count: number) => string;
   readonly dockDismiss: string;
   readonly dockKeyTakeaway: string;
   readonly dockSmartRefined: string;
@@ -699,6 +706,13 @@ const EN_MESSAGES: WeftMessages = {
   dockStop: "Stop",
   dockTaskProgress: "Task progress",
   dockSubagentsSection: "Subagents",
+  dockInputPrevious: "Previous",
+  dockInputNext: "Next",
+  dockInputSubmit: "Submit",
+  dockInputSubmitting: "Submitting…",
+  dockCustomAnswerPlaceholder: "Other answer (optional)…",
+  dockTypeAnswerPlaceholder: "Type your answer…",
+  dockSelectedCount: (count) => `${count} selected`,
   dockDismiss: "Dismiss suggestions",
   dockKeyTakeaway: "Key takeaway",
   dockSmartRefined: "Smart brief",
@@ -1055,6 +1069,13 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     dockStop: "停止",
     dockTaskProgress: "任务进度",
     dockSubagentsSection: "子代理",
+    dockInputPrevious: "上一步",
+    dockInputNext: "下一步",
+    dockInputSubmit: "提交",
+    dockInputSubmitting: "提交中…",
+    dockCustomAnswerPlaceholder: "补充其他回答（可选）…",
+    dockTypeAnswerPlaceholder: "输入你的回答…",
+    dockSelectedCount: (count) => `已选 ${count} 项`,
     dockDismiss: "收起建议",
     dockKeyTakeaway: "本轮重点",
     dockSmartRefined: "智能提炼",
