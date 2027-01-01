@@ -1469,6 +1469,31 @@ html.dark [data-weft-composer-quota="true"] {
   place-items: center;
 }
 
+/* Fused model + quota group: when the active provider owns the dual-arc quota ring,
+   the ring replaces the model picker's duplicate leading provider icon and sits flush beside
+   the model label (`[QuotaRing(Icon)] Model · Effort`). When a fallback provider owns the ring
+   (e.g. local/replay model or multi-model mode), keep the picker icon intact and place the ring
+   cleanly after the picker. */
+[data-weft-model-quota-group="true"]:has(
+    > [data-weft-composer-quota="true"][data-weft-quota-matches-active="true"]
+  )
+  [data-chat-provider-model-picker-icon] {
+  display: none;
+}
+
+[data-weft-model-quota-group="true"]:has(
+    > [data-weft-composer-quota="true"][data-weft-quota-matches-active="true"]
+  )
+  [data-chat-provider-model-picker="true"] {
+  padding-inline-start: 4px;
+}
+
+[data-weft-model-quota-group="true"]
+  > [data-weft-composer-quota="true"][data-weft-quota-matches-active="false"] {
+  order: 2;
+  margin-inline-start: 2px;
+}
+
 /* Hide the footer divider when inline resting controls take over (footer slot is empty). */
 [data-chat-composer-footer-controls="true"]:empty + [data-composer-footer-divider="true"] {
   display: none;

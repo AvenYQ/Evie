@@ -24,7 +24,7 @@ import {
   ComposerGalaxyEffortInline,
   hasComposerGalaxyEffort,
 } from "./ComposerGalaxyEffort";
-import { ComposerUsageQuotaButton } from "./ComposerUsageQuotaButton";
+import { ComposerModelQuotaGroup, ComposerUsageQuotaButton } from "./ComposerUsageQuotaButton";
 
 const FIXED_NOW_MINUTE = "2026-12-05T13:50";
 const FIXED_NOW_MS = Date.parse("2026-12-05T13:50:00Z");
@@ -374,5 +374,72 @@ describe("ComposerUsageQuotaButton", () => {
     expect(
       screen.container.querySelector('[data-testid="composer-usage-quota-button"]'),
     ).toBeNull();
+  });
+
+  it("fuses the dual-arc quota ring onto the matching model picker icon and keeps fallback icons intact", async () => {
+    const OTHER_PROVIDER_ID = ProviderInstanceId.make("replay-fallback");
+
+    await using matching = await render(
+      <div className="flex justify-end p-16">
+        <ComposerModelQuotaGroup
+          environmentId={ENVIRONMENT_ID}
+          cwd={null}
+          providerInstanceId={ANTIGRAVITY_ID}
+          model="gemini-4-neon"
+          providers={[makeProviderWithQuota()]}
+          sources={[]}
+          dailyUsage={SAMPLE_DAILY_USAGE}
+          nowMinute={FIXED_NOW_MINUTE}
+        >
+          <button type="button" data-chat-provider-model-picker="true">
+            <span data-chat-provider-model-picker-icon data-testid="picker-icon">
+              A
+            </span>
+            <span>Neon</span>
+          </button>
+        </ComposerModelQuotaGroup>
+      </div>,
+      { locale: "zh" },
+    );
+
+    const fusedBtn = matching.getByTestId("composer-usage-quota-button");
+    await expect.element(fusedBtn).toHaveAttribute("data-weft-quota-matches-active", "true");
+    expect(
+      getComputedStyle(matching.getByTestId("picker-icon").element() as HTMLElement).display,
+    ).toBe("none");
+
+    // Clicking the fused ring still opens the live usage + 98-day heatmap popover.
+    await userEvent.click(fusedBtn);
+    await expect.element(page.getByTestId("composer-usage-quota-popover")).toBeVisible();
+
+    await using fallback = await render(
+      <div className="flex justify-end p-16">
+        <ComposerModelQuotaGroup
+          environmentId={ENVIRONMENT_ID}
+          cwd={null}
+          providerInstanceId={OTHER_PROVIDER_ID}
+          model="replay-showcase"
+          providers={[makeProviderWithQuota()]}
+          sources={[]}
+          dailyUsage={SAMPLE_DAILY_USAGE}
+          nowMinute={FIXED_NOW_MINUTE}
+        >
+          <button type="button" data-chat-provider-model-picker="true">
+            <span data-chat-provider-model-picker-icon data-testid="fallback-picker-icon">
+              R
+            </span>
+            <span>Showcase</span>
+          </button>
+        </ComposerModelQuotaGroup>
+      </div>,
+      { locale: "zh" },
+    );
+
+    const fallbackBtn = fallback.getByTestId("composer-usage-quota-button");
+    await expect.element(fallbackBtn).toHaveAttribute("data-weft-quota-matches-active", "false");
+    expect(
+      getComputedStyle(fallback.getByTestId("fallback-picker-icon").element() as HTMLElement)
+        .display,
+    ).not.toBe("none");
   });
 });

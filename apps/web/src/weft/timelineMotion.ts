@@ -9,6 +9,8 @@ const EXIT_MS = 100;
 /** A newly appended row can mount slightly after appearing in the data model. */
 const MOUNT_GRACE_MS = 1_000;
 const FOLD_SETTLE_MS = 300;
+/** Suppress row FLIP/fade animations while the user is actively scrolling the timeline. */
+const USER_SCROLL_QUIET_MS = 240;
 
 interface RowSnapshot {
   readonly element: HTMLElement;
@@ -97,8 +99,15 @@ export function attachTimelineMotion(scroller: HTMLElement, readState: () => Tim
   let lastScrollTop = scroller.scrollTop;
   let lastContentHeight = scroller.scrollHeight;
   let lastFoldAt = Number.NEGATIVE_INFINITY;
-  let deferredMeasureTimer: ReturnType<typeof setTimeout> | undefined;
+  let userScrollingUntil = Number.NEGATIVE_INFINITY;
   let stale = false;
+
+  const cancelTransientRowAnimations = () => {
+    for (const { movable } of snapshots.values()) {
+      slideElement(movable, 0);
+      fadeElement(movable, 0, 1);
+    }
+  };
 
   const measureRows = () => {
     const next = new Map<string, RowSnapshot>();
@@ -177,7 +186,6 @@ export function attachTimelineMotion(scroller: HTMLElement, readState: () => Tim
   };
 
   const recapture = () => {
-    clearTimeout(deferredMeasureTimer);
     stale = false;
     snapshots = measureRows();
     lastScrollTop = scroller.scrollTop;
@@ -190,12 +198,15 @@ export function attachTimelineMotion(scroller: HTMLElement, readState: () => Tim
   const observeTick = (mutations: ReadonlyArray<MutationRecord>) => {
     if (mutations.length > 0 && mutations.every(revealer.isOwnMutation)) return;
     const state = readState();
+    const now = performance.now();
     revealer.sync(state);
 
     if (!state.animate) {
-      clearTimeout(deferredMeasureTimer);
-      deferredMeasureTimer = setTimeout(recapture, 150);
-      stale ||= state.calm === true;
+      stale = true;
+      return;
+    }
+    if (now < userScrollingUntil) {
+      stale = true;
       return;
     }
     if (stale) {
@@ -203,14 +214,12 @@ export function attachTimelineMotion(scroller: HTMLElement, readState: () => Tim
       return;
     }
 
-    clearTimeout(deferredMeasureTimer);
     const nextSnapshots = measureRows();
     const currentScrollTop = scroller.scrollTop;
     const currentContentHeight = scroller.scrollHeight;
     const viewHeight = scroller.clientHeight;
     const isVisible = (top: number, height: number, baseScroll: number) =>
       top + height > baseScroll && top < baseScroll + viewHeight;
-    const now = performance.now();
 
     let exitCount = 0;
     for (const [key, prev] of snapshots) {
@@ -317,7 +326,14 @@ export function attachTimelineMotion(scroller: HTMLElement, readState: () => Tim
   let lastGestureAt = Number.NEGATIVE_INFINITY;
   const recordGesture = (event: Event) => {
     if (event instanceof PointerEvent && event.buttons === 0) return;
-    lastGestureAt = performance.now();
+    const now = performance.now();
+    lastGestureAt = now;
+    if (event.type === "wheel" || event.type === "touchmove") {
+      userScrollingUntil = now + USER_SCROLL_QUIET_MS;
+      cancelTransientRowAnimations();
+      revealer.snapFinished();
+      stale = true;
+    }
   };
 
   const onScroll = () => {
@@ -325,6 +341,15 @@ export function attachTimelineMotion(scroller: HTMLElement, readState: () => Tim
     lastScrollTop = scroller.scrollTop;
     const now = performance.now();
     if (smoothFollow.isActive()) return;
+    if (Math.abs(jump) >= 0.5) {
+      if (now - lastGestureAt < 500 || now - lastFoldAt > FOLD_SETTLE_MS) {
+        userScrollingUntil = now + USER_SCROLL_QUIET_MS;
+        cancelTransientRowAnimations();
+        revealer.snapFinished();
+        stale = true;
+        return;
+      }
+    }
     if (now - lastFoldAt > FOLD_SETTLE_MS || now - lastGestureAt < 500) return;
     const viewHeight = scroller.clientHeight;
     if (Math.abs(jump) < 0.5 || Math.abs(jump) > viewHeight) return;
@@ -374,7 +399,6 @@ export function attachTimelineMotion(scroller: HTMLElement, readState: () => Tim
   };
 
   const stop = () => {
-    clearTimeout(deferredMeasureTimer);
     smoothFollow.dispose();
     revealer.stop();
     observer.disconnect();

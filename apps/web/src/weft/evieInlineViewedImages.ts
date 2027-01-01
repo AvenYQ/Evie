@@ -17,10 +17,18 @@ export interface InlineViewedImagesResult {
 
 const EMPTY_IMAGES_MAP: ReadonlyMap<string, ReadonlyArray<ViewedImage>> = new Map();
 
+interface CachedInlineResult {
+  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly toolCallVisibility: ToolCallVisibility;
+  readonly enabled: boolean;
+  readonly result: InlineViewedImagesResult;
+}
+
+const inlineViewedImagesCache = new WeakMap<MessagesTimelineRow[], CachedInlineResult>();
+
 /**
- * Folds standalone `viewed-images` timeline rows onto the trailing edge of the work row that
- * read them, and attaches completed viewed images to collapsed `turn-fold` headers so read
- * screenshots stay one click away without adding extra vertical rows.
+ * Folds standalone `viewed-images` rows onto work headers / collapsed turn-folds, cached by input
+ * identity so scroll-driven parent re-renders preserve stable `rows` and map references.
  */
 export function inlineViewedImageRows(input: {
   readonly rows: MessagesTimelineRow[];
@@ -33,6 +41,16 @@ export function inlineViewedImageRows(input: {
     return { rows, viewedImagesByRowId: EMPTY_IMAGES_MAP };
   }
 
+  const cached = inlineViewedImagesCache.get(rows);
+  if (
+    cached !== undefined &&
+    cached.timelineEntries === timelineEntries &&
+    cached.toolCallVisibility === toolCallVisibility &&
+    cached.enabled === enabled
+  ) {
+    return cached.result;
+  }
+
   let hasViewedImagesRow = false;
   let hasCollapsedTurnFold = false;
   for (const row of rows) {
@@ -40,7 +58,9 @@ export function inlineViewedImageRows(input: {
     else if (row.kind === "turn-fold" && !row.expanded) hasCollapsedTurnFold = true;
   }
   if (!hasViewedImagesRow && (!hasCollapsedTurnFold || toolCallVisibility !== "showAll")) {
-    return { rows, viewedImagesByRowId: EMPTY_IMAGES_MAP };
+    const result = { rows, viewedImagesByRowId: EMPTY_IMAGES_MAP };
+    inlineViewedImagesCache.set(rows, { timelineEntries, toolCallVisibility, enabled, result });
+    return result;
   }
 
   const viewedImagesByRowId = new Map<string, ReadonlyArray<ViewedImage>>();
@@ -87,8 +107,10 @@ export function inlineViewedImageRows(input: {
     }
   }
 
-  return {
+  const result: InlineViewedImagesResult = {
     rows: hasViewedImagesRow ? nextRows : rows,
-    viewedImagesByRowId,
+    viewedImagesByRowId: viewedImagesByRowId.size === 0 ? EMPTY_IMAGES_MAP : viewedImagesByRowId,
   };
+  inlineViewedImagesCache.set(rows, { timelineEntries, toolCallVisibility, enabled, result });
+  return result;
 }

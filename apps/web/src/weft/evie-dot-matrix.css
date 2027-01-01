@@ -1,0 +1,32 @@
+/* Crisp 16x16 LED dot-matrix activity marks for timeline tool & thinking rows.
+   Zero JS rAF loop; paused automatically offscreen and in background tabs via --visible-animation-state. */
+
+svg[data-evie-dot-matrix="live"] [data-dot-cell="live"] {
+  animation: evie-dot-matrix-pulse 1260ms cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+}
+
+svg[data-evie-dot-matrix="rest"] [data-dot-cell="rest"] {
+  opacity: 0.88;
+}
+
+@keyframes evie-dot-matrix-pulse {
+  0%,
+  76%,
+  100% {
+    opacity: 0.2;
+  }
+  18% {
+    opacity: 1;
+  }
+  52% {
+    opacity: 0.36;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  svg[data-evie-dot-matrix="live"] [data-dot-cell="live"] {
+    animation: none;
+    opacity: 0.82;
+  }
+}

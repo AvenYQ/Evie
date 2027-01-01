@@ -35,6 +35,7 @@ import {
   ComposerGalaxyEffortInline,
   hasComposerGalaxyEffort,
 } from "../../weft/ComposerGalaxyEffort";
+import { ComposerModelQuotaGroup } from "../../weft/ComposerUsageQuotaButton";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -290,7 +291,26 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {composerModelPicker}
+      <ComposerModelQuotaGroup
+        environmentId={environmentId}
+        cwd={props.workspaceCwd}
+        providerInstanceId={
+          providerCatalogPending
+            ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+            : selectedInstanceId
+        }
+        model={
+          providerCatalogPending
+            ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
+            : selectedModelForPickerWithCustomFallback
+        }
+        collapsed={composerControlsCollapsed}
+        multiModel={Boolean(
+          multipleModelsEnabled && multipleModelSelections && multipleModelSelections.length > 1,
+        )}
+      >
+        {composerModelPicker}
+      </ComposerModelQuotaGroup>
 
       <>
         {restingBlockDefs.map((def, index) => {

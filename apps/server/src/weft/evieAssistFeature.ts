@@ -30,6 +30,8 @@ import {
   type EvieEnhancePromptInput,
   type EvieExtractThreadTodosInput,
   type EvieExtractThreadTodosResult,
+  type EvieSmartCapsuleInput,
+  type EvieSmartCapsuleResult,
   type EvieThreadRecapInput,
   type EvieThreadRecapResult,
   type EvieTranslateInput,
@@ -64,10 +66,12 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   buildEviePromptEnhancePrompt,
+  buildEvieSmartCapsulePrompt,
   buildEvieThreadRecapPrompt,
   buildEvieTodoExtractPrompt,
   buildEvieTranslationPrompt,
   buildEvieTriagePrompt,
+  parseEvieSmartCapsuleResponse,
   parseEvieThreadRecapResponse,
   parseEvieTodoExtractResponse,
   parseEvieTriageResponse,
@@ -254,6 +258,77 @@ class BoundedTriageCache {
 }
 
 const serverTriageCache = new BoundedTriageCache();
+
+class BoundedSmartCapsuleCache {
+  private readonly entries = new Map<string, EvieSmartCapsuleResult>();
+  private readonly inFlight = new Map<
+    string,
+    Deferred.Deferred<EvieSmartCapsuleResult, EvieAssistError>
+  >();
+
+  get(key: string): EvieSmartCapsuleResult | undefined {
+    const value = this.entries.get(key);
+    if (value === undefined) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+
+  set(key: string, value: EvieSmartCapsuleResult): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    this.entries.set(key, value);
+    while (this.entries.size > MAX_SERVER_TRANSLATION_CACHE_ENTRIES) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  getInFlight(key: string): Deferred.Deferred<EvieSmartCapsuleResult, EvieAssistError> | undefined {
+    return this.inFlight.get(key);
+  }
+
+  setInFlight(
+    key: string,
+    deferred: Deferred.Deferred<EvieSmartCapsuleResult, EvieAssistError>,
+  ): void {
+    this.inFlight.set(key, deferred);
+  }
+
+  deleteInFlight(key: string): void {
+    this.inFlight.delete(key);
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.inFlight.clear();
+  }
+}
+
+const serverSmartCapsuleCache = new BoundedSmartCapsuleCache();
+
+export function resetEvieSmartCapsuleCacheForTest(): void {
+  serverSmartCapsuleCache.clear();
+}
+
+function hashSmartCapsuleKey(input: {
+  readonly sourceId: string;
+  readonly userPrompt?: string | undefined;
+  readonly assistantText: string;
+  readonly candidates: EvieSmartCapsuleInput["candidates"];
+  readonly latestRunFailed: boolean;
+  readonly targetLocale: string;
+}): string {
+  const payload = JSON.stringify({
+    s: input.sourceId,
+    u: input.userPrompt ?? "",
+    a: input.assistantText,
+    c: input.candidates.map((c) => [c.id, c.kind, c.target]),
+    f: input.latestRunFailed,
+    l: input.targetLocale.toLowerCase(),
+  });
+  return `capsule:${NodeCrypto.createHash("sha256").update(payload).digest("hex")}`;
+}
 
 interface CachedThreadRecapEntry {
   readonly expiresAtMs: number;
@@ -1568,6 +1643,94 @@ export const recapThread = Effect.fn("EvieAssist.recapThread")(function* (
   return result;
 });
 
+export const analyzeSmartCapsule = Effect.fn("EvieAssist.analyzeSmartCapsule")(function* (
+  input: EvieSmartCapsuleInput,
+) {
+  const targetLocale = input.targetLocale?.trim() || "zh";
+  const sanitizedCandidates = input.candidates.slice(0, 10).map((candidate) => ({
+    id: candidate.id.trim().slice(0, 32),
+    kind: candidate.kind,
+    label: truncateSafe(redactSensitiveContext(candidate.label.trim()), 80),
+    target: truncateSafe(redactSensitiveContext(candidate.target.trim()), 260),
+  }));
+  const sanitizedAssistantText = truncateSafe(
+    redactSensitiveContext(input.assistantText.trim()),
+    2_200,
+  );
+  const sanitizedUserPrompt = input.userPrompt?.trim()
+    ? truncateSafe(redactSensitiveContext(input.userPrompt.trim()), 500)
+    : undefined;
+  const latestRunFailed = input.latestRunFailed === true;
+
+  const cacheKey = hashSmartCapsuleKey({
+    sourceId: input.sourceId.trim(),
+    userPrompt: sanitizedUserPrompt,
+    assistantText: sanitizedAssistantText,
+    candidates: sanitizedCandidates,
+    latestRunFailed,
+    targetLocale,
+  });
+
+  const cached = serverSmartCapsuleCache.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const pending = serverSmartCapsuleCache.getInFlight(cacheKey);
+  if (pending !== undefined) {
+    return yield* Deferred.await(pending);
+  }
+
+  const deferred = yield* Deferred.make<EvieSmartCapsuleResult, EvieAssistError>();
+  serverSmartCapsuleCache.setInFlight(cacheKey, deferred);
+
+  const validCandidateIds = new Set(sanitizedCandidates.map((candidate) => candidate.id));
+  let settled = false;
+
+  return yield* runTextGenerationPrompt({
+    prompt: buildEvieSmartCapsulePrompt({
+      userPrompt: sanitizedUserPrompt,
+      assistantText: sanitizedAssistantText,
+      candidates: sanitizedCandidates,
+      latestRunFailed,
+      targetLocale,
+    }),
+    projectId: input.projectId,
+    purpose: "translate",
+    explicitSelection: input.modelSelection,
+  }).pipe(
+    Effect.map((generated) =>
+      parseEvieSmartCapsuleResponse(generated.transcription, validCandidateIds),
+    ),
+    Effect.onExit((exit) =>
+      Effect.gen(function* () {
+        settled = true;
+        serverSmartCapsuleCache.deleteInFlight(cacheKey);
+        if (Exit.isSuccess(exit)) {
+          serverSmartCapsuleCache.set(cacheKey, exit.value);
+          yield* Deferred.succeed(deferred, exit.value).pipe(Effect.ignore);
+          return;
+        }
+        const error = toAssistError(Cause.squash(exit.cause), "Smart capsule analysis failed.");
+        yield* Deferred.fail(deferred, error).pipe(Effect.ignore);
+      }),
+    ),
+    Effect.ensuring(
+      Effect.suspend(() => {
+        if (settled) return Effect.void;
+        serverSmartCapsuleCache.deleteInFlight(cacheKey);
+        return Deferred.fail(
+          deferred,
+          new EvieAssistError({
+            message: "Smart capsule analysis cancelled.",
+            code: "cancelled",
+          }),
+        ).pipe(Effect.ignore);
+      }),
+    ),
+  );
+});
+
 const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
   id: "evie-assist-rpc-v1",
   ownerId: EVIE_ASSIST_FEATURE_ID,
@@ -1582,6 +1745,7 @@ const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [EVIE_ASSIST_RPC_METHODS.threadResources]: AuthOrchestrationReadScope,
     [EVIE_ASSIST_RPC_METHODS.extractThreadTodos]: AuthOrchestrationReadScope,
     [EVIE_ASSIST_RPC_METHODS.recapThread]: AuthOrchestrationReadScope,
+    [EVIE_ASSIST_RPC_METHODS.smartCapsule]: AuthOrchestrationReadScope,
   },
   handlers: () =>
     EvieAssistRpcGroup.toLayer({
@@ -1592,6 +1756,7 @@ const EVIE_ASSIST_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
       [EVIE_ASSIST_RPC_METHODS.threadResources]: (payload) => getThreadResources(payload.threadId),
       [EVIE_ASSIST_RPC_METHODS.extractThreadTodos]: (payload) => extractThreadTodos(payload),
       [EVIE_ASSIST_RPC_METHODS.recapThread]: (payload) => recapThread(payload),
+      [EVIE_ASSIST_RPC_METHODS.smartCapsule]: (payload) => analyzeSmartCapsule(payload),
     }),
 });
 

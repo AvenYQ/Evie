@@ -18,11 +18,13 @@ import {
   createContext,
   memo,
   use,
+  useRef,
   useState,
   type ComponentProps,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type SyntheticEvent,
 } from "react";
 
 import {
@@ -38,6 +40,7 @@ import { readProject, readThreadShell } from "../../state/entities";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { EvieDitherImageReveal, EvieDitherWaitingSurface } from "../../weft/EvieDitherMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
 
@@ -258,13 +261,32 @@ export function ChatMarkdownImage(props: {
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [revealImage, setRevealImage] = useState<HTMLImageElement | null>(null);
+  const mountedAtRef = useRef<number | null>(null);
+  const revealedSrcRef = useRef<string | null>(null);
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
+  const waitedEnoughToReveal = () => {
+    const now = Date.now();
+    if (mountedAtRef.current === null) mountedAtRef.current = now;
+    return now - mountedAtRef.current >= 60;
+  };
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
+    if (mountedAtRef.current === null) mountedAtRef.current = Date.now();
     if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
+    if (
+      props.standalone &&
+      image.complete &&
+      image.naturalWidth > 0 &&
+      revealedSrcRef.current !== src &&
+      waitedEnoughToReveal()
+    ) {
+      revealedSrcRef.current = src;
+      setRevealImage(image);
+    }
     markdownImageItems.set(image, {
       src,
       name: props.alt.trim() || "image",
@@ -274,9 +296,13 @@ export function ChatMarkdownImage(props: {
     return cancelDetachedImage(image);
   };
   const imageEvents = (loadingSrc: string) => ({
-    onLoad: () => {
+    onLoad: (event: SyntheticEvent<HTMLImageElement>) => {
       setLoadedSrc(loadingSrc);
       setFailedSrc(null);
+      if (props.standalone && revealedSrcRef.current !== loadingSrc && waitedEnoughToReveal()) {
+        revealedSrcRef.current = loadingSrc;
+        setRevealImage(event.currentTarget);
+      }
     },
     onError: () => {
       setFailedSrc(loadingSrc);
@@ -285,25 +311,35 @@ export function ChatMarkdownImage(props: {
   });
 
   if (settled) {
+    const imgElement = (
+      <img
+        {...props.imageProps}
+        ref={markLoadedIfComplete}
+        src={src}
+        alt={props.alt}
+        data-markdown-copy={props.copyMarkdown}
+        decoding="async"
+        loading="lazy"
+        className={cn(
+          CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
+          props.className,
+          props.onImageExpand && "cursor-zoom-in",
+        )}
+        style={props.style}
+        {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
+        {...imageEvents(src)}
+      />
+    );
     return (
       <MediaActions source={props.actionsSource}>
-        <img
-          {...props.imageProps}
-          ref={markLoadedIfComplete}
-          src={src}
-          alt={props.alt}
-          data-markdown-copy={props.copyMarkdown}
-          decoding="async"
-          loading="lazy"
-          className={cn(
-            CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
-            props.className,
-            props.onImageExpand && "cursor-zoom-in",
-          )}
-          style={props.style}
-          {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
-          {...imageEvents(src)}
-        />
+        {revealImage ? (
+          <span data-evie-dither-frame="">
+            {imgElement}
+            <EvieDitherImageReveal image={revealImage} onDone={() => setRevealImage(null)} />
+          </span>
+        ) : (
+          imgElement
+        )}
       </MediaActions>
     );
   }
@@ -342,21 +378,29 @@ export function ChatMarkdownImage(props: {
           : { role: "status" as const, "aria-label": gt`Loading image` })}
       >
         {failed ? (
-          <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
-            <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
-          </span>
-        ) : src !== null ? (
-          <img
-            ref={markLoadedIfComplete}
-            src={src}
-            alt={props.alt}
-            decoding="async"
-            loading="lazy"
-            draggable={false}
-            className="invisible absolute inset-0 size-full"
-            {...imageEvents(src)}
-          />
-        ) : null}
+          <>
+            <EvieDitherWaitingSurface staticOnly />
+            <span className="relative z-1 flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
+              <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
+            </span>
+          </>
+        ) : (
+          <>
+            <EvieDitherWaitingSurface />
+            {src !== null ? (
+              <img
+                ref={markLoadedIfComplete}
+                src={src}
+                alt={props.alt}
+                decoding="async"
+                loading="lazy"
+                draggable={false}
+                className="invisible absolute inset-0 size-full"
+                {...imageEvents(src)}
+              />
+            ) : null}
+          </>
+        )}
       </span>
     </MediaActions>
   );

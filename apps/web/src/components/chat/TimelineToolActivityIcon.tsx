@@ -5,6 +5,8 @@ import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
 import { use, useState } from "react";
 import { EvieActivityMark } from "../../weft/EvieActivityMark";
+import { EvieDotMatrixSignal } from "../../weft/EvieDotMatrixSignal";
+import { resolveDotMatrixPattern } from "../../weft/dotMatrixSignal.logic";
 import {
   BotIcon,
   CheckIcon,
@@ -219,6 +221,11 @@ function WorkEntryIcon({
   className: string;
   live?: boolean | undefined;
 }) {
+  if (live && name !== "brain" && name !== "t3-code") {
+    return (
+      <EvieDotMatrixSignal pattern={resolveDotMatrixPattern(name)} live className={className} />
+    );
+  }
   switch (name) {
     case "pull-request":
       return <PullRequestGlyph.pullRequest className={className} aria-hidden />;

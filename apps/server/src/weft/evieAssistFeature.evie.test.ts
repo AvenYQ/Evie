@@ -52,14 +52,20 @@ import {
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import {
   EVIE_ASSIST_SERVER_FEATURE,
+  analyzeSmartCapsule,
   benchmarkAssistModels,
   enhancePrompt,
   pickFastAssistModelSelection,
   resetEvieAssistHealthStateForTest,
+  resetEvieSmartCapsuleCacheForTest,
   translateText,
   triageThread,
 } from "./evieAssistFeature.ts";
-import { parseEvieTriageResponse, sanitizeEvieGeneratedText } from "./evieAssistPrompts.ts";
+import {
+  parseEvieSmartCapsuleResponse,
+  parseEvieTriageResponse,
+  sanitizeEvieGeneratedText,
+} from "./evieAssistPrompts.ts";
 
 const instanceId = ProviderInstanceId.make("codex-evie-assist-test");
 const driver = ProviderDriverKind.make("codex");
@@ -1322,6 +1328,128 @@ describe("Evie assist contracts & server feature", () => {
         expect(seenPrompt).toContain("[REDACTED]");
         expect(seenPrompt).toContain("Prioritize release and deploy threads");
         expect(seenPrompt).toContain("Release v0.1.17");
+      }),
+  );
+
+  it.effect(
+    "analyzeSmartCapsule enforces candidate whitelist anti-hallucination, redacts secrets, and caches identical inputs",
+    () =>
+      Effect.gen(function* () {
+        resetEvieSmartCapsuleCacheForTest();
+
+        expect(
+          parseEvieSmartCapsuleResponse(
+            JSON.stringify({
+              headline: "新方案文档已生成 — 待确认是否删除旧接口",
+              picks: [
+                { candidateId: "F1", label: "打开设计方案", detail: "docs/plan.md" },
+                { candidateId: "U99", label: "伪造网址", detail: "https://evil.example" },
+                { candidateId: "F1", label: "重复项" },
+              ],
+              suggestions: [
+                {
+                  kind: "reply-choice",
+                  label: "直接删旧接口",
+                  detail: "保持代码最干净",
+                  replyText: "直接删旧接口，不用留兼容层。",
+                  recommended: true,
+                },
+                {
+                  kind: "reply-choice",
+                  label: "先留兼容过渡",
+                  replyText: "先保留一层兼容过渡。",
+                  recommended: true,
+                },
+              ],
+            }),
+            new Set(["F1", "U1"]),
+          ),
+        ).toEqual({
+          headline: "新方案文档已生成 - 待确认是否删除旧接口",
+          picks: [{ candidateId: "F1", label: "打开设计方案", detail: "docs/plan.md" }],
+          suggestions: [
+            {
+              kind: "reply-choice",
+              label: "直接删旧接口",
+              detail: "保持代码最干净",
+              replyText: "直接删旧接口，不用留兼容层。",
+              recommended: true,
+            },
+            {
+              kind: "reply-choice",
+              label: "先留兼容过渡",
+              replyText: "先保留一层兼容过渡。",
+            },
+          ],
+        });
+
+        let calls = 0;
+        let seenPrompt = "";
+        const mockTextGen = makeMockTextGeneration((prompt) => {
+          calls += 1;
+          seenPrompt = prompt;
+          return Effect.succeed(
+            JSON.stringify({
+              headline: "本地预览与方案文档已就绪",
+              picks: [
+                { candidateId: "U1", label: "打开预览 :5733" },
+                { candidateId: "HALLUCINATED", label: "打开假文件" },
+              ],
+              suggestions: [
+                {
+                  kind: "reply-choice",
+                  label: "采用自动智能触发",
+                  replyText: "采用自动智能触发，直接落地。",
+                  recommended: true,
+                },
+              ],
+            }),
+          );
+        });
+
+        const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+          textGenerationModelSelection: modelSelection,
+        });
+
+        const input = {
+          sourceId: "env-1:thread-1:msg-1",
+          userPrompt: "帮我检查 API_KEY=supersecretvalue999 后的方案",
+          assistantText:
+            "已完成修改，请在 http://127.0.0.1:5733 查看预览，决定是否采用自动智能触发。",
+          candidates: [
+            {
+              id: "U1",
+              kind: "open-url" as const,
+              label: "打开预览 :5733",
+              target: "http://127.0.0.1:5733/",
+            },
+          ],
+          targetLocale: "zh",
+        };
+
+        const run = analyzeSmartCapsule(input).pipe(
+          Effect.provide(Layer.mergeAll(mockTextGen, settingsLayer, NodeServices.layer)),
+        );
+
+        const first = yield* run;
+        const second = yield* run;
+
+        expect(first).toEqual({
+          headline: "本地预览与方案文档已就绪",
+          picks: [{ candidateId: "U1", label: "打开预览 :5733" }],
+          suggestions: [
+            {
+              kind: "reply-choice",
+              label: "采用自动智能触发",
+              replyText: "采用自动智能触发，直接落地。",
+              recommended: true,
+            },
+          ],
+        });
+        expect(second).toEqual(first);
+        expect(calls).toBe(1);
+        expect(seenPrompt).not.toContain("supersecretvalue999");
+        expect(seenPrompt).toContain("[REDACTED]");
       }),
   );
 });

@@ -8,6 +8,7 @@ import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { EvieStatusDock } from "../weft/EvieStatusDock";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -739,6 +740,7 @@ export default function ChatView(props: ChatViewProps) {
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
+  const [dockDecisionHost, setDockDecisionHost] = useState<HTMLDivElement | null>(null);
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
     routeThreadRef,
@@ -4605,13 +4607,44 @@ export default function ChatView(props: ChatViewProps) {
                         "in-data-[mobile-composer-route-transition=true]:[view-transition-name:t3-mobile-composer]",
                     )}
                   >
-                    <ChildThreadApprovals
-                      threadRef={activeThreadRef}
-                      onOpenThread={onOpenRelatedThreadStable}
-                      suppressShortcuts={
-                        pendingApprovals.length > 0 || pendingUserInputs.length > 0
-                      }
-                    />
+                    {isDraftHeroState ? (
+                      <ChildThreadApprovals
+                        threadRef={activeThreadRef}
+                        onOpenThread={onOpenRelatedThreadStable}
+                        suppressShortcuts={
+                          pendingApprovals.length > 0 || pendingUserInputs.length > 0
+                        }
+                      />
+                    ) : (
+                      <EvieStatusDock
+                        threadRef={activeThreadRef}
+                        phase={phase}
+                        isPreparingWorktree={isPreparingWorktree}
+                        pendingApprovalCount={pendingApprovals.length}
+                        pendingUserInputCount={pendingUserInputs.length}
+                        embedded={embedded}
+                        decisionHostRef={setDockDecisionHost}
+                        childApprovalContent={
+                          <ChildThreadApprovals
+                            threadRef={activeThreadRef}
+                            onOpenThread={onOpenRelatedThreadStable}
+                            suppressShortcuts={
+                              pendingApprovals.length > 0 || pendingUserInputs.length > 0
+                            }
+                            embeddedInDock
+                          />
+                        }
+                        onStop={() => {
+                          composerRef.current?.requestStop();
+                        }}
+                        onFillPrompt={(text) => {
+                          composerRef.current?.insertTextAtEnd(text, {
+                            ensureLeadingBoundary: true,
+                          });
+                          focusComposerStable();
+                        }}
+                      />
+                    )}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4825,6 +4858,8 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.canMoveEditToStash
                                 }
                                 onMoveEditingQueuedMessageToStash={queuedRunEdit.removeEditedRun}
+                                decisionPortalHost={dockDecisionHost}
+                                decisionPortalEnabled={!isDraftHeroState}
                               />
                             )}
                           </div>

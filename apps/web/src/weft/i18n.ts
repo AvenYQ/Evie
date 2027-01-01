@@ -321,6 +321,45 @@ export interface WeftMessages {
   readonly recapTitle: string;
   readonly recapNextAction: string;
   readonly recapDismiss: string;
+  // Unified status dock
+  readonly dockApproval: string;
+  readonly dockApprovalCount: (count: number) => string;
+  readonly dockInput: string;
+  readonly dockBlocked: string;
+  readonly dockPreparing: string;
+  readonly dockThinking: string;
+  readonly dockWorking: string;
+  readonly dockWriting: string;
+  readonly dockSubagents: (count: number) => string;
+  readonly dockDone: string;
+  readonly dockWorkedFor: (duration: string) => string;
+  readonly dockExpand: string;
+  readonly dockCollapse: string;
+  readonly dockStop: string;
+  readonly dockDismiss: string;
+  readonly dockKeyTakeaway: string;
+  readonly dockSmartRefined: string;
+  readonly dockQuickOpen: string;
+  readonly dockSuggestedReplies: string;
+  readonly dockRecommended: string;
+  readonly dockDeepAnalyze: string;
+  readonly dockAnalyzing: string;
+  readonly dockMoreActions: string;
+  readonly dockPrefillHint: string;
+  readonly dockActionFixError: string;
+  readonly dockActionFixErrorDetail: string;
+  readonly dockActionFixErrorPrompt: string;
+  readonly dockActionOpenPreview: (portSuffix: string) => string;
+  readonly dockActionOpenTarget: (target: string) => string;
+  readonly dockActionOpenPr: (prNumber: string) => string;
+  readonly dockActionOpenRelease: string;
+  readonly dockActionChooseToken: (token: string) => string;
+  readonly dockActionChoosePrompt: (token: string) => string;
+  readonly dockActionPackToken: (token: string) => string;
+  readonly dockActionViewDiff: (count: number) => string;
+  readonly dockActionCommit: string;
+  readonly dockActionCommitDetail: string;
+  readonly dockActionCommitPrompt: string;
 }
 
 const EN_MESSAGES: WeftMessages = {
@@ -642,6 +681,44 @@ const EN_MESSAGES: WeftMessages = {
   recapTitle: "Thread recap",
   recapNextAction: "Next:",
   recapDismiss: "Dismiss recap",
+  dockApproval: "Waiting for approval",
+  dockApprovalCount: (count) => `${count} approvals waiting`,
+  dockInput: "Waiting for your answer",
+  dockBlocked: "Run interrupted or failed",
+  dockPreparing: "Preparing workspace…",
+  dockThinking: "Thinking",
+  dockWorking: "Working",
+  dockWriting: "Writing reply",
+  dockSubagents: (count) => (count === 1 ? "1 subagent" : `${count} subagents`),
+  dockDone: "Done",
+  dockWorkedFor: (duration) => `in ${duration}`,
+  dockExpand: "Show active details",
+  dockCollapse: "Hide active details",
+  dockStop: "Stop",
+  dockDismiss: "Dismiss suggestions",
+  dockKeyTakeaway: "Key takeaway",
+  dockSmartRefined: "Smart brief",
+  dockQuickOpen: "Quick open",
+  dockSuggestedReplies: "Suggested replies",
+  dockRecommended: "Recommended",
+  dockDeepAnalyze: "AI refine",
+  dockAnalyzing: "Refining…",
+  dockMoreActions: "More actions",
+  dockPrefillHint: "Fill in composer",
+  dockActionFixError: "Diagnose & fix error",
+  dockActionFixErrorDetail: "Ask Evie to diagnose and resolve the failure",
+  dockActionFixErrorPrompt: "Please diagnose why the last run failed and fix it.",
+  dockActionOpenPreview: (portSuffix) => `Open preview${portSuffix}`,
+  dockActionOpenTarget: (target) => `Open ${target}`,
+  dockActionOpenPr: (prNumber) => `Open PR #${prNumber}`,
+  dockActionOpenRelease: "Open Release",
+  dockActionChooseToken: (token) => `Choose ${token}`,
+  dockActionChoosePrompt: (token) => `Go with ${token}`,
+  dockActionPackToken: (token) => `Start ${token}`,
+  dockActionViewDiff: (count) => `View diff (${count})`,
+  dockActionCommit: "Looks good, commit",
+  dockActionCommitDetail: "Prefills the composer for confirmation",
+  dockActionCommitPrompt: "Looks good, please commit these changes.",
 };
 
 const CATALOG: Readonly<Record<string, WeftMessages>> = {
@@ -958,6 +1035,44 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     recapTitle: "对话回看摘要",
     recapNextAction: "下一步：",
     recapDismiss: "收起摘要",
+    dockApproval: "等待审批",
+    dockApprovalCount: (count) => `${count} 项待审批`,
+    dockInput: "等待你的回答",
+    dockBlocked: "运行遇到问题",
+    dockPreparing: "正在准备工作区…",
+    dockThinking: "思考中",
+    dockWorking: "正在处理",
+    dockWriting: "正在撰写回复",
+    dockSubagents: (count) => `${count} 个子代理`,
+    dockDone: "已完成",
+    dockWorkedFor: (duration) => `用时 ${duration}`,
+    dockExpand: "展开运行详情",
+    dockCollapse: "收起运行详情",
+    dockStop: "停止",
+    dockDismiss: "收起建议",
+    dockKeyTakeaway: "本轮重点",
+    dockSmartRefined: "智能提炼",
+    dockQuickOpen: "快速打开",
+    dockSuggestedReplies: "快捷回复",
+    dockRecommended: "推荐",
+    dockDeepAnalyze: "AI 深度提炼",
+    dockAnalyzing: "提炼中…",
+    dockMoreActions: "更多重点与操作",
+    dockPrefillHint: "填入输入框",
+    dockActionFixError: "排查并修复报错",
+    dockActionFixErrorDetail: "让 Evie 根据上轮失败信息继续修复",
+    dockActionFixErrorPrompt: "请帮我分析上一轮失败原因并直接修复。",
+    dockActionOpenPreview: (portSuffix) => `打开预览${portSuffix}`,
+    dockActionOpenTarget: (target) => `打开 ${target}`,
+    dockActionOpenPr: (prNumber) => `查看 PR #${prNumber}`,
+    dockActionOpenRelease: "查看 Release",
+    dockActionChooseToken: (token) => `选${token}`,
+    dockActionChoosePrompt: (token) => `选${token}`,
+    dockActionPackToken: (token) => `先做${token}`,
+    dockActionViewDiff: (count) => `查看改动 (${count})`,
+    dockActionCommit: "验收通过，提交代码",
+    dockActionCommitDetail: "填入输入框待确认发送",
+    dockActionCommitPrompt: "验收没问题，帮我提交这些改动。",
   },
   de: {
     ...EN_MESSAGES,

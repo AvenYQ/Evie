@@ -23,6 +23,10 @@
       "types": "./src/bots/Bots.tsx",
       "import": "./src/bots/Bots.tsx"
     },
+    "./avatar": {
+      "types": "./src/bots/avatar/index.ts",
+      "import": "./src/bots/avatar/index.ts"
+    },
     "./botStudio": {
       "types": "./src/bots/BotPage.tsx",
       "import": "./src/bots/BotPage.tsx"

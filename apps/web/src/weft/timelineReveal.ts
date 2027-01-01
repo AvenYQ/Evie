@@ -14,8 +14,8 @@ const HIGHLIGHT_NAMES = [
 
 /** Extra room below the newest revealed line for line-height descenders or table cell padding. */
 const LINE_SLACK_PX = 6;
-/** Only the most recent assistant replies can still be actively streaming. */
-const TRACKED_REPLIES = 3;
+/** Freshness window for starting a zero-reflow reveal on a newly arrived reply. */
+const FRESH_ARRIVAL_MS = 1_000;
 
 interface ReplyRevealEntry {
   body: HTMLElement;
@@ -61,6 +61,8 @@ export function supportsCssHighlightReveal(): boolean {
  */
 export function createTimelineRevealer(scroller: HTMLElement) {
   const entries = new Map<string, ReplyRevealEntry>();
+  /** Replies already shown to completion never re-dim when virtualized scroll remounts them. */
+  const settledIds = new Set<string>();
   const highlights = supportsCssHighlightReveal()
     ? HIGHLIGHT_NAMES.map(() => new Highlight())
     : null;
@@ -148,9 +150,13 @@ export function createTimelineRevealer(scroller: HTMLElement) {
     if (!highlights) return false;
     for (const highlight of highlights) highlight.clear();
     let anyActive = false;
-    for (const entry of entries.values()) {
+    for (const [id, entry] of entries) {
       if (entry.revealed >= entry.total + REVEAL_FEATHER_CHARS) {
         releaseBody(entry);
+        if (entry.finished) {
+          settledIds.add(id);
+          entries.delete(id);
+        }
       } else {
         anyActive = true;
         if (!entry.body.hasAttribute("data-evie-reveal")) {
@@ -187,14 +193,36 @@ export function createTimelineRevealer(scroller: HTMLElement) {
   const revealAllNow = () => {
     cancelAnimationFrame(rafId);
     rafId = 0;
-    for (const entry of entries.values()) {
+    for (const [id, entry] of entries) {
       entry.revealed = entry.total + REVEAL_FEATHER_CHARS;
       releaseBody(entry);
+      if (entry.finished) {
+        settledIds.add(id);
+        entries.delete(id);
+      }
     }
     if (highlights) {
       for (const name of HIGHLIGHT_NAMES) CSS.highlights.delete(name);
     }
     scroller.removeAttribute("data-evie-revealing");
+  };
+
+  /** Immediately completes finished replies when the reader starts scrolling so text never dims mid-scroll. */
+  const snapFinished = () => {
+    let snapped = false;
+    for (const [id, entry] of entries) {
+      if (!entry.finished) continue;
+      entry.revealed = entry.total + REVEAL_FEATHER_CHARS;
+      releaseBody(entry);
+      settledIds.add(id);
+      entries.delete(id);
+      snapped = true;
+    }
+    if (!snapped) return;
+    if (!paintAll() && rafId !== 0) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
   };
 
   const sync = (state: TimelineMotionState) => {
@@ -207,24 +235,35 @@ export function createTimelineRevealer(scroller: HTMLElement) {
     const now = performance.now();
     const replyNodes = [
       ...scroller.querySelectorAll<HTMLElement>('[data-message-role="assistant"]'),
-    ]
-      .map((row) => ({
-        id: row.dataset.timelineRowId,
-        body: row.querySelector<HTMLElement>(".chat-markdown"),
-      }))
-      .slice(-TRACKED_REPLIES);
+    ].map((row) => ({
+      id: row.dataset.timelineRowId,
+      body: row.querySelector<HTMLElement>(".chat-markdown"),
+    }));
 
     let changed = false;
     const seen = new Set<string>();
     for (const { id, body } of replyNodes) {
       if (id === undefined || !body) continue;
-      seen.add(id);
       const existing = entries.get(id);
-      const { textNodes, total } = collectTextNodes(body);
       const finished = !body.hasAttribute("data-streaming");
 
       if (!existing) {
-        const shouldHideInitially = state.arrivals.has(id) && !document.hidden;
+        if (settledIds.has(id) && finished) continue;
+        const arrivedAt = state.arrivals.get(id);
+        const isFreshArrival = arrivedAt !== undefined && now - arrivedAt < FRESH_ARRIVAL_MS;
+        const shouldHideInitially =
+          !settledIds.has(id) &&
+          !document.hidden &&
+          arrivedAt !== undefined &&
+          (!finished || isFreshArrival);
+
+        if (!shouldHideInitially && finished) {
+          settledIds.add(id);
+          continue;
+        }
+
+        const { textNodes, total } = collectTextNodes(body);
+        seen.add(id);
         const initialSpeed = computeRevealSpeed({
           remainingChars: total,
           gapMs: null,
@@ -246,6 +285,9 @@ export function createTimelineRevealer(scroller: HTMLElement) {
         changed = true;
         continue;
       }
+
+      seen.add(id);
+      const { textNodes, total } = collectTextNodes(body);
 
       if (existing.body !== body) {
         releaseBody(existing);
@@ -273,6 +315,7 @@ export function createTimelineRevealer(scroller: HTMLElement) {
     for (const [id, entry] of entries) {
       if (seen.has(id)) continue;
       releaseBody(entry);
+      if (entry.finished) settledIds.add(id);
       entries.delete(id);
     }
 
@@ -294,9 +337,11 @@ export function createTimelineRevealer(scroller: HTMLElement) {
       activeReply.body.isConnected &&
       Math.abs(topInFlow(activeReply.body) - activeReply.topInFlow) >= 1,
     sync,
+    snapFinished,
     forget: () => {
       revealAllNow();
       entries.clear();
+      settledIds.clear();
       activeReply = null;
     },
     isOwnMutation: ({ type, target }: MutationRecord) =>

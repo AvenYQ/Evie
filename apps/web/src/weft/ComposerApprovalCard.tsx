@@ -232,6 +232,7 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
   disabled,
   onRespondToApproval,
   onDeclineWithFeedback,
+  embeddedInDock = false,
 }: {
   approval: PendingApproval;
   remainingCount: number;
@@ -243,6 +244,7 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
   ) => Promise<unknown>;
   /** Moves focus to the composer, where sending a message declines and redirects the agent. */
   onDeclineWithFeedback: () => void;
+  embeddedInDock?: boolean;
 }) {
   const t = useApprovalMessages();
   const m = useMessages();
@@ -326,6 +328,146 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
     }
   };
 
+  const cardInner = (
+    <div className="flex min-w-0 flex-col text-sm">
+      <div className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate">
+          {approval.appName
+            ? `${approval.appName} · ${t.kind[approval.requestKind]}`
+            : t.kind[approval.requestKind]}
+        </span>
+        {remainingCount > 0 ? (
+          <span className="flex-none tabular-nums">{t.remaining(remainingCount)}</span>
+        ) : null}
+      </div>
+      <p className="mt-0.5 font-semibold text-foreground">{t.question[approval.requestKind]}</p>
+      {approval.reason ? (
+        <p className="mt-0.5 text-xs text-muted-foreground select-text wrap-anywhere">
+          {approval.reason}
+        </p>
+      ) : null}
+      {approval.detail ? (
+        <code
+          tabIndex={0}
+          className="mt-2 block max-h-32 overflow-auto rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-xs leading-5 whitespace-pre-wrap text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        >
+          {approval.detail}
+        </code>
+      ) : null}
+
+      {live ? (
+        <div
+          ref={listRef}
+          role="listbox"
+          aria-label={t.choices}
+          className="mt-2 grid gap-px"
+          onKeyDown={onListKeyDown}
+        >
+          {choices.map((choice, index) => {
+            const isSelected = index === selected;
+            const isDecline = choice.decision === "decline";
+            const label = submitted === choice.decision ? t.submitting : choice.label;
+            return (
+              <div key={choice.decision} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  aria-description={choice.warning}
+                  data-choice-index={index}
+                  tabIndex={isSelected ? 0 : -1}
+                  disabled={locked}
+                  onClick={() => choose(index)}
+                  onFocus={() => setSelected(index)}
+                  className={cn(
+                    "group/choice flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-start text-sm text-foreground outline-none",
+                    "hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/20",
+                    "disabled:cursor-default disabled:opacity-60",
+                    isSelected && "bg-foreground/[0.07] hover:bg-foreground/[0.07]",
+                  )}
+                >
+                  {index < 9 ? (
+                    <kbd
+                      className={cn(
+                        "inline-flex size-5 flex-none items-center justify-center rounded-md border font-sans text-xs tabular-nums",
+                        isSelected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border text-muted-foreground",
+                      )}
+                    >
+                      {index + 1}
+                    </kbd>
+                  ) : null}
+                  {choice.warning ? (
+                    <TriangleAlertIcon aria-hidden className="size-3.5 flex-none text-warning" />
+                  ) : null}
+                  <span className="min-w-0 flex-1 wrap-break-word">{label}</span>
+                  {isDecline ? (
+                    <span className="flex-none text-xs text-muted-foreground">Esc</span>
+                  ) : null}
+                </button>
+                {isDecline ? (
+                  <InlineButton
+                    tone="muted"
+                    disabled={locked}
+                    onClick={() => void respond("decline")}
+                  >
+                    {t.declineOnly}
+                  </InlineButton>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground">{t.expired}</p>
+      )}
+
+      {failed ? (
+        <p role="alert" className="mt-1.5 px-2 text-xs text-destructive">
+          {t.failed}
+        </p>
+      ) : null}
+
+      {approval.fullAccessOverride ? (
+        <Popover>
+          <PopoverTrigger
+            openOnHover
+            render={<InlineButton tone="muted" className="mt-1.5 self-start" />}
+          >
+            {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+          </PopoverTrigger>
+          <PopoverPopup
+            aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
+            tooltipStyle
+            side="top"
+            className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
+          >
+            {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
+          </PopoverPopup>
+        </Popover>
+      ) : null}
+    </div>
+  );
+
+  if (embeddedInDock) {
+    return (
+      <div
+        data-weft-approval-card={live ? "live" : "expired"}
+        data-weft-approval-hitstop={hitstopActive ? "active" : "idle"}
+        className={cn(
+          "transition-[box-shadow,transform] duration-75 motion-reduce:transition-none",
+          hitstopActive && "scale-[0.996]",
+        )}
+        role="region"
+        aria-label={t.question[approval.requestKind]}
+        aria-busy={isResponding}
+      >
+        {cardInner}
+      </div>
+    );
+  }
+
   return (
     <ComposerBanner.Attachment>
       <ComposerBanner.Root
@@ -342,128 +484,7 @@ export const ComposerApprovalCard = memo(function ComposerApprovalCard({
         aria-label={t.question[approval.requestKind]}
         aria-busy={isResponding}
       >
-        <div className="flex min-w-0 flex-col text-sm">
-          <div className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
-            <span className="min-w-0 truncate">
-              {approval.appName
-                ? `${approval.appName} · ${t.kind[approval.requestKind]}`
-                : t.kind[approval.requestKind]}
-            </span>
-            {remainingCount > 0 ? (
-              <span className="flex-none tabular-nums">{t.remaining(remainingCount)}</span>
-            ) : null}
-          </div>
-          <p className="mt-0.5 font-semibold text-foreground">{t.question[approval.requestKind]}</p>
-          {approval.reason ? (
-            <p className="mt-0.5 text-xs text-muted-foreground select-text wrap-anywhere">
-              {approval.reason}
-            </p>
-          ) : null}
-          {approval.detail ? (
-            <code
-              tabIndex={0}
-              className="mt-2 block max-h-32 overflow-auto rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-xs leading-5 whitespace-pre-wrap text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-            >
-              {approval.detail}
-            </code>
-          ) : null}
-
-          {live ? (
-            <div
-              ref={listRef}
-              role="listbox"
-              aria-label={t.choices}
-              className="mt-2 grid gap-px"
-              onKeyDown={onListKeyDown}
-            >
-              {choices.map((choice, index) => {
-                const isSelected = index === selected;
-                const isDecline = choice.decision === "decline";
-                const label = submitted === choice.decision ? t.submitting : choice.label;
-                return (
-                  <div key={choice.decision} className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      aria-description={choice.warning}
-                      data-choice-index={index}
-                      tabIndex={isSelected ? 0 : -1}
-                      disabled={locked}
-                      onClick={() => choose(index)}
-                      onFocus={() => setSelected(index)}
-                      className={cn(
-                        "group/choice flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-start text-sm text-foreground outline-none",
-                        "hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/20",
-                        "disabled:cursor-default disabled:opacity-60",
-                        isSelected && "bg-foreground/[0.07] hover:bg-foreground/[0.07]",
-                      )}
-                    >
-                      {index < 9 ? (
-                        <kbd
-                          className={cn(
-                            "inline-flex size-5 flex-none items-center justify-center rounded-md border font-sans text-xs tabular-nums",
-                            isSelected
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-border text-muted-foreground",
-                          )}
-                        >
-                          {index + 1}
-                        </kbd>
-                      ) : null}
-                      {choice.warning ? (
-                        <TriangleAlertIcon
-                          aria-hidden
-                          className="size-3.5 flex-none text-warning"
-                        />
-                      ) : null}
-                      <span className="min-w-0 flex-1 wrap-break-word">{label}</span>
-                      {isDecline ? (
-                        <span className="flex-none text-xs text-muted-foreground">Esc</span>
-                      ) : null}
-                    </button>
-                    {isDecline ? (
-                      <InlineButton
-                        tone="muted"
-                        disabled={locked}
-                        onClick={() => void respond("decline")}
-                      >
-                        {t.declineOnly}
-                      </InlineButton>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="mt-2 text-xs text-muted-foreground">{t.expired}</p>
-          )}
-
-          {failed ? (
-            <p role="alert" className="mt-1.5 px-2 text-xs text-destructive">
-              {t.failed}
-            </p>
-          ) : null}
-
-          {approval.fullAccessOverride ? (
-            <Popover>
-              <PopoverTrigger
-                openOnHover
-                render={<InlineButton tone="muted" className="mt-1.5 self-start" />}
-              >
-                {m(FULL_ACCESS_OVERRIDE_QUESTION)}
-              </PopoverTrigger>
-              <PopoverPopup
-                aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
-                tooltipStyle
-                side="top"
-                className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
-              >
-                {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
-              </PopoverPopup>
-            </Popover>
-          ) : null}
-        </div>
+        {cardInner}
       </ComposerBanner.Root>
     </ComposerBanner.Attachment>
   );

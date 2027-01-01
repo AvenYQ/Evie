@@ -1,0 +1,21 @@
+/* Crisp pixel-aligned Bayer ordered dither canvas for media loading & progressive reveal. */
+
+canvas[data-evie-dither-canvas] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+[data-evie-dither-frame] {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  vertical-align: bottom;
+}

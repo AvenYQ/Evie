@@ -1,10 +1,56 @@
 /* ==========================================================================
    Evie Timeline Motion & Media Preview Polish
+   - Opaque, mask-free timeline scroller (prevents macOS Skia Graphite / Metal
+     CoreAnimation overlay promotion flicker & mid-viewport text dimming)
    - Zero-reflow CSS Highlight streaming text reveal (3-step alpha feather)
    - Assistant meta fade-in after text reveal settles
    - 1s stabilized activity row cross-slide transitions & linear shimmer
    - Media preview backdrop blur & shared-element flight starting-style bypass
    ========================================================================== */
+
+/* On macOS Electron (Skia Graphite / Metal), combining a transparent overflow scroller with a
+   full-viewport CSS mask-image (`topbar-scroll-fade`) toggles CoreAnimation overlay promotion
+   while scrolling and dims mid-viewport text until scroll settles. Keep the scroller opaque and
+   unmasked, and paint the 24px top fade as a lightweight static gradient on its non-scrolling
+   viewport wrapper while preserving `.topbar-scroll-fade` for sticky code-block header offsets. */
+html[data-weft] .messages-timeline-scroll {
+  background-color: var(--background);
+  contain: layout paint;
+  isolation: isolate;
+}
+
+html[data-weft] .messages-timeline-scroll.topbar-scroll-fade {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+html[data-weft]
+  [data-assistant-citation-viewport]:has(> .messages-timeline-scroll.topbar-scroll-fade)::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inset-inline-end: var(--app-scrollbar-width);
+  height: var(--workspace-titlebar-scroll-fade-height);
+  pointer-events: none;
+  z-index: 5;
+  background: linear-gradient(
+    to bottom,
+    var(--background) 0%,
+    color-mix(in srgb, var(--background) 72%, transparent) 38%,
+    transparent 100%
+  );
+}
+
+/* Pre-blend assistant prose against the opaque canvas so glyphs stay alpha=1 during composited
+   scrolling instead of shifting perceived brightness across scroll start/stop transitions. */
+html[data-weft] .chat-markdown[data-chat-prose]:not(.user-message-markdown) {
+  color: color-mix(
+    in srgb,
+    var(--foreground) calc(90% + var(--appearance-contrast-boost, 0%) / 10),
+    var(--background)
+  );
+}
 
 @keyframes evie-activity-out {
   to {

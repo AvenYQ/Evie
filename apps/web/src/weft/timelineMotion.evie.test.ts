@@ -231,6 +231,12 @@ describe("Evie timeline motion & media polish logic", () => {
     expect(inlined.viewedImagesByRowId.get(`turn-fold:${runId}`)).toEqual([
       { path: "/repo/folded-shot.png", pending: false },
     ]);
+
+    // Repeat calls with identical inputs must preserve referential stability so scroll-triggered
+    // parent re-renders do not invalidate LegendList's data/extraData caches.
+    const repeated = inlineViewedImageRows({ rows, timelineEntries, enabled: true });
+    expect(repeated.rows).toBe(inlined.rows);
+    expect(repeated.viewedImagesByRowId).toBe(inlined.viewedImagesByRowId);
   });
 
   it("computes shared-element flight keyframes and deduplicates momentum trackpad swipes", () => {

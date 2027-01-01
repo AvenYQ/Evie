@@ -1,137 +1,52 @@
-/* Evie's pure-vector mini Visor robot on tool rows and thinking rows. */
+/* Evie's 16px LED dot-matrix mark on tool rows and thinking rows. */
 svg[data-evie-tool-mark][data-evie-tool-mark] {
   overflow: visible;
-  /* Full colour even inside rows that dim their icons. */
   opacity: 1;
   filter: none;
 
-  & [data-part] {
+  & [data-part="matrix"] {
     transform-box: fill-box;
-  }
-  & [data-part="sparks"] {
-    fill: #38bdf8;
-  }
-  & [data-part="robot"] {
-    transform-origin: 50% 82%;
-  }
-  & [data-part="eyes"] {
     transform-origin: 50% 50%;
-  }
-  & [data-part="spark"] {
-    transform-origin: 50% 50%;
-    opacity: 0;
   }
 }
 
 /* Paused off screen, in background tabs and under reduced motion (observeVisibleAnimation). */
-[data-evie-tool-mark="live"][data-evie-mood="work"] {
-  & [data-part="robot"] {
-    animation: evie-mark-work-bob 1.15s cubic-bezier(0.45, 0, 0.35, 1) infinite;
-  }
-  & [data-part="eyes"] {
-    animation: evie-mark-work-eyes 1.15s ease-in-out infinite;
-  }
-}
-
-[data-evie-tool-mark="live"][data-evie-mood="think"] {
-  & [data-part="robot"] {
-    animation: evie-mark-tilt 2s ease-in-out infinite;
-  }
-  & [data-part="eyes"] {
-    animation: evie-mark-scan 2s ease-in-out infinite;
-  }
-  & [data-part="spark"] {
-    animation: evie-mark-twinkle 2s ease-in-out infinite;
-  }
-  & [data-part="spark"]:nth-of-type(2) {
-    animation-delay: 1s;
-  }
-}
-
-/* Outranks the mood blocks, whose animation shorthand would reset the play state. */
-[data-evie-tool-mark="live"][data-evie-mood] [data-part][data-part] {
+[data-evie-tool-mark="live"] [data-part="cell"] {
+  animation: evie-tool-matrix-pulse 1260ms cubic-bezier(0.45, 0, 0.55, 1) infinite;
   animation-play-state: var(--visible-animation-state, paused);
 }
 
-/* Done: one crisp satisfied settle-nod, then still. */
-[data-evie-tool-mark="settled"] [data-part="robot"] {
-  animation: evie-mark-settle 0.48s cubic-bezier(0.3, 1.5, 0.5, 1) 1;
+/* Done: one crisp satisfied settle-pop, then completely still. */
+[data-evie-tool-mark="settled"] [data-part="matrix"] {
+  animation: evie-tool-matrix-settle 380ms cubic-bezier(0.3, 1.5, 0.5, 1) 1;
 }
 
-@keyframes evie-mark-work-bob {
+@keyframes evie-tool-matrix-pulse {
   0%,
+  76%,
   100% {
-    transform: rotate(0) translateY(0) scale(1, 1);
+    opacity: 0.22;
   }
-  34% {
-    transform: rotate(5deg) translateY(2.5px) scale(1.03, 0.96);
+  18% {
+    opacity: 1;
   }
   52% {
-    transform: rotate(-1.5deg) translateY(-2px) scale(0.99, 1.02);
-  }
-  68% {
-    transform: rotate(5deg) translateY(2.5px) scale(1.03, 0.96);
+    opacity: 0.38;
   }
 }
 
-@keyframes evie-mark-work-eyes {
-  0%,
-  100% {
-    transform: translateX(0);
-  }
-  34% {
-    transform: translateX(2.8px) translateY(1px);
-  }
-  68% {
-    transform: translateX(-2.2px) translateY(1px);
-  }
-}
-
-@keyframes evie-mark-settle {
+@keyframes evie-tool-matrix-settle {
   0% {
-    transform: translateY(0) scale(1, 1);
+    transform: scale(0.86);
+    opacity: 0.72;
   }
-  38% {
-    transform: translateY(-4px) scale(0.97, 1.04);
-  }
-  72% {
-    transform: translateY(1.5px) scale(1.03, 0.97);
-  }
-  100% {
-    transform: translateY(0) scale(1, 1);
-  }
-}
-
-@keyframes evie-mark-tilt {
-  0%,
-  100% {
-    transform: rotate(-5deg) translateY(0);
-  }
-  50% {
-    transform: rotate(5deg) translateY(-1.5px);
-  }
-}
-
-@keyframes evie-mark-scan {
-  0%,
-  100% {
-    transform: translateX(-4px);
-  }
-  50% {
-    transform: translateX(4px);
-  }
-}
-
-@keyframes evie-mark-twinkle {
-  0%,
-  100% {
-    opacity: 0;
-    transform: scale(0.2) rotate(0);
-  }
-  30%,
   55% {
+    transform: scale(1.1);
     opacity: 1;
-    transform: scale(1) rotate(45deg);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
   }
 }
 

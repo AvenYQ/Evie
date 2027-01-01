@@ -9,6 +9,8 @@ import {
   type EvieEnhancePromptResult,
   type EvieExtractThreadTodosInput,
   type EvieExtractThreadTodosResult,
+  type EvieSmartCapsuleInput,
+  type EvieSmartCapsuleResult,
   type EvieThreadRecapInput,
   type EvieThreadRecapResult,
   type EvieThreadResourcesInput,
@@ -64,6 +66,10 @@ export interface EvieAssistTransport {
     environmentId: EnvironmentId,
     input: EvieThreadRecapInput,
   ) => Promise<EvieThreadRecapResult>;
+  readonly smartCapsule?: (
+    environmentId: EnvironmentId,
+    input: EvieSmartCapsuleInput,
+  ) => Promise<EvieSmartCapsuleResult>;
 }
 
 const defaultTransport: EvieAssistTransport = {
@@ -115,6 +121,13 @@ const defaultTransport: EvieAssistTransport = {
       EvieAssistRpcGroup,
       (client) => client[EVIE_ASSIST_RPC_METHODS.recapThread](input),
       { method: EVIE_ASSIST_RPC_METHODS.recapThread, input },
+    ),
+  smartCapsule: (environmentId, input) =>
+    requestExperimentalFeatureRpc(
+      environmentId,
+      EvieAssistRpcGroup,
+      (client) => client[EVIE_ASSIST_RPC_METHODS.smartCapsule](input),
+      { method: EVIE_ASSIST_RPC_METHODS.smartCapsule, input },
     ),
 };
 
@@ -493,4 +506,117 @@ export async function fetchThreadRecap(
     ...rest,
     ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
   });
+}
+
+const MAX_SMART_CAPSULE_CACHE_ENTRIES = 128;
+const smartCapsuleCache = new Map<string, EvieSmartCapsuleResult>();
+const inFlightSmartCapsules = new Map<string, Promise<EvieSmartCapsuleResult>>();
+
+function smartCapsuleCacheKey(sourceId: string, targetLocale: string): string {
+  return `${sourceId}::${targetLocale.trim().toLowerCase() || "zh"}`;
+}
+
+export function clearEvieSmartCapsuleCacheForTest(): void {
+  smartCapsuleCache.clear();
+  inFlightSmartCapsules.clear();
+}
+
+export function getCachedEvieSmartCapsule(
+  sourceId: string,
+  targetLocale: string,
+): EvieSmartCapsuleResult | null {
+  const key = smartCapsuleCacheKey(sourceId, targetLocale);
+  const hit = smartCapsuleCache.get(key);
+  if (!hit) return null;
+  smartCapsuleCache.delete(key);
+  smartCapsuleCache.set(key, hit);
+  return hit;
+}
+
+/**
+ * Auto-smart trigger gate: returns true only when a direct HTTP fast Text Generator is enabled
+ * on this environment (or the connected primary machine), or a test transport overrides
+ * `smartCapsule` — avoiding silent CLI cold starts or main-subscription burn on every turn.
+ */
+export function hasFastDirectSmartCapsuleGenerator(environmentId: EnvironmentId): boolean {
+  if (activeTransport !== defaultTransport && activeTransport.smartCapsule !== undefined) {
+    return true;
+  }
+  if (hasEnabledTextGenerator(environmentId)) return true;
+  const primaryId = readPrimaryEnvironmentId();
+  if (!primaryId || primaryId === environmentId) return false;
+  const primaryEnv = readEnvironment(primaryId);
+  return primaryEnv?.connection.phase === "connected" && hasEnabledTextGenerator(primaryId);
+}
+
+export async function requestEvieSmartCapsule(
+  environmentId: EnvironmentId,
+  input: EvieSmartCapsuleInput,
+): Promise<EvieSmartCapsuleResult> {
+  const runner = activeTransport.smartCapsule ?? defaultTransport.smartCapsule;
+  if (!runner) {
+    throw new Error("Smart capsule transport is unavailable.");
+  }
+  const locale = input.targetLocale?.trim() || "zh";
+  const key = smartCapsuleCacheKey(input.sourceId, locale);
+  const cached = getCachedEvieSmartCapsule(input.sourceId, locale);
+  if (cached !== null) return cached;
+
+  const existing = inFlightSmartCapsules.get(key);
+  if (existing) return existing;
+
+  let sanitizedSelection = sanitizeAssistModelSelectionForEnvironment(
+    environmentId,
+    input.modelSelection,
+  );
+  let targetEnvironmentId = environmentId;
+  let borrowedPrimary = false;
+
+  if (input.modelSelection && !sanitizedSelection) {
+    const primaryId = readPrimaryEnvironmentId();
+    if (primaryId && primaryId !== environmentId) {
+      const primaryEnv = readEnvironment(primaryId);
+      const primarySanitized =
+        primaryEnv?.connection.phase === "connected"
+          ? sanitizeAssistModelSelectionForEnvironment(primaryId, input.modelSelection)
+          : null;
+      if (primarySanitized) {
+        sanitizedSelection = primarySanitized;
+        targetEnvironmentId = primaryId;
+        borrowedPrimary = true;
+      }
+    }
+  }
+
+  if (!borrowedPrimary) {
+    const resolved = resolveFastAssistExecutionEnvironment(environmentId, sanitizedSelection);
+    targetEnvironmentId = resolved.targetEnvironmentId;
+    borrowedPrimary = resolved.borrowedPrimary;
+  }
+
+  const { modelSelection: _ignored, projectId, ...rest } = input;
+  const payload: EvieSmartCapsuleInput = {
+    ...rest,
+    targetLocale: locale,
+    ...(borrowedPrimary ? {} : { projectId }),
+    ...(sanitizedSelection ? { modelSelection: sanitizedSelection } : {}),
+  };
+
+  const promise = runner(targetEnvironmentId, payload)
+    .then((result) => {
+      if (smartCapsuleCache.has(key)) smartCapsuleCache.delete(key);
+      smartCapsuleCache.set(key, result);
+      while (smartCapsuleCache.size > MAX_SMART_CAPSULE_CACHE_ENTRIES) {
+        const oldest = smartCapsuleCache.keys().next().value;
+        if (oldest === undefined) break;
+        smartCapsuleCache.delete(oldest);
+      }
+      return result;
+    })
+    .finally(() => {
+      inFlightSmartCapsules.delete(key);
+    });
+
+  inFlightSmartCapsules.set(key, promise);
+  return promise;
 }

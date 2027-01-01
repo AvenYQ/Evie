@@ -1,0 +1,799 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EvieSmartCapsuleResult } from "@t3tools/shared/evieAssistContracts";
+import { useLocale } from "gt-react";
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  CornerDownLeftIcon,
+  FileTextIcon,
+  GitCompareArrowsIcon,
+  ScanSearchIcon,
+  SquareIcon,
+  XIcon,
+} from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+import { cn } from "~/lib/utils";
+import { useOpenLink } from "../browser/useOpenLink";
+import { openFileLinkFromChat } from "../components/files/FilePreviewDialog";
+import { useRightPanelStore } from "../rightPanelStore";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useThreadStructureValue } from "../state/entities";
+import { childThreadApprovalsAtom, environmentThreadDetails } from "../state/threads";
+import type { SessionPhase } from "../types";
+import {
+  getCachedEvieSmartCapsule,
+  hasFastDirectSmartCapsuleGenerator,
+  requestEvieSmartCapsule,
+} from "./evieAssistClient";
+import { getDedicatedAssistModelSelection, useEvieAssistConfig } from "./evieAssistConfig";
+import { attachEvieDockPhysics, useCloseOnOutsidePress } from "./evieDockPhysics";
+import { useEvieDress } from "./evieEasterEggs";
+import { EvieDotMatrixSignal } from "./EvieDotMatrixSignal";
+import { EvieRobot } from "./EvieRobot";
+import {
+  deriveSmartCapsuleBrief,
+  extractSmartCapsuleCandidates,
+  mergeSmartCapsuleModelResult,
+  toWireSmartCapsuleCandidates,
+  type SmartActionKind,
+  type SmartCapsuleAction,
+  type SmartCapsuleBrief,
+} from "./evieSmartCapsule.logic";
+import {
+  EVIE_DOCK_DONE_HOLD_MS,
+  formatDockElapsed,
+  resolveEvieDockState,
+  selectDockRunMeta,
+} from "./evieStatusDock.logic";
+import { useWeftMessages } from "./i18n";
+import { useIsEvieTheme } from "./useIsEvieTheme";
+import "./evie-status-dock.css";
+
+export interface EvieStatusDockProps {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly phase: SessionPhase;
+  readonly isPreparingWorktree: boolean;
+  readonly pendingApprovalCount: number;
+  readonly pendingUserInputCount: number;
+  readonly embedded?: boolean;
+  /** Portal host callback so ChatComposer renders approvals/questions directly inside this capsule. */
+  readonly decisionHostRef?: ((node: HTMLDivElement | null) => void) | undefined;
+  /** Subagent approvals slot rendered inside the capsule when no main-thread decision preempts it. */
+  readonly childApprovalContent?: ReactNode;
+  readonly onStop?: (() => void) | undefined;
+  readonly onFillPrompt?: ((prompt: string) => void) | undefined;
+  /** Optional explicit smart brief override (primarily for isolated tests). */
+  readonly smartBriefOverride?: SmartCapsuleBrief | null | undefined;
+}
+
+const EMPTY_APPROVALS: ReadonlyArray<unknown> = Object.freeze([]);
+const AUTO_SMART_SETTLE_MS = 260;
+const MIN_AI_ANALYZE_CHARS = 24;
+
+function readTurnMessageText(
+  threadRef: ScopedThreadRef | null,
+  messageId: string | null,
+  expectedType: "assistant_message" | "user_message",
+): string | null {
+  if (threadRef === null || messageId === null) return null;
+  const projection = appAtomRegistry.get(
+    environmentThreadDetails.threadAtom(threadRef),
+  )?.projection;
+  if (!projection) return null;
+  for (let index = projection.turnItems.length - 1; index >= 0; index -= 1) {
+    const item = projection.turnItems[index]!;
+    if (item.id === messageId && item.type === expectedType) {
+      return typeof item.text === "string" ? item.text : null;
+    }
+  }
+  return null;
+}
+
+function SmartActionIcon({ kind }: { readonly kind: SmartActionKind }) {
+  switch (kind) {
+    case "open-url":
+      return <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0" />;
+    case "open-doc":
+    case "open-file":
+      return <FileTextIcon aria-hidden className="size-3.5 shrink-0" />;
+    case "open-diff":
+      return <GitCompareArrowsIcon aria-hidden className="size-3.5 shrink-0" />;
+    case "reply-choice":
+      return <CornerDownLeftIcon aria-hidden className="size-3 shrink-0" />;
+    case "fill-prompt":
+      return <ArrowRightIcon aria-hidden className="size-3 shrink-0" />;
+  }
+}
+
+function isReplyActionKind(kind: SmartActionKind): boolean {
+  return kind === "reply-choice" || kind === "fill-prompt";
+}
+
+/**
+ * Standalone bottom-anchored Evie Smart Capsule above the composer: persistent ResizeObserver
+ * droplet frame morphing smoothly upward across calm 3-stage progress, in-place approvals/choices,
+ * and hybrid local + fast-model proactive deliverables.
+ */
+export const EvieStatusDock = memo(function EvieStatusDock({
+  threadRef,
+  phase,
+  isPreparingWorktree,
+  pendingApprovalCount,
+  pendingUserInputCount,
+  embedded = false,
+  decisionHostRef,
+  childApprovalContent,
+  onStop,
+  onFillPrompt,
+  smartBriefOverride,
+}: EvieStatusDockProps) {
+  const t = useWeftMessages();
+  const locale = useLocale();
+  const isEvieTheme = useIsEvieTheme();
+  const dress = useEvieDress();
+  const openLink = useOpenLink(threadRef);
+  const assistConfig = useEvieAssistConfig();
+  const frameRef = useRef<HTMLDivElement | null>(null);
+
+  const runMeta = useThreadStructureValue(threadRef, selectDockRunMeta);
+  const childApprovals = useAtomValue(
+    childThreadApprovalsAtom(threadRef),
+    (list) => list ?? EMPTY_APPROVALS,
+  );
+
+  const isCurrentlyRunning =
+    phase === "running" || isPreparingWorktree || runMeta.activeRunId !== null;
+  const threadScopeKey = threadRef ? `${threadRef.environmentId}:${threadRef.threadId}` : "";
+  const [tick, setTick] = useState<{ readonly nowMs: number; readonly elapsedSec: number }>({
+    nowMs: 0,
+    elapsedSec: 0,
+  });
+  const [lifecycle, setLifecycle] = useState<{
+    readonly scopeKey: string;
+    readonly running: boolean;
+    readonly recentlyDone: { readonly elapsedMs: number | null; readonly nonce: number } | null;
+  }>({
+    scopeKey: threadScopeKey,
+    running: isCurrentlyRunning,
+    recentlyDone: null,
+  });
+  const [expanded, setExpanded] = useState(false);
+  const [decisionCollapsed, setDecisionCollapsed] = useState(false);
+  const [dismissedBriefId, setDismissedBriefId] = useState<string | null>(null);
+
+  if (lifecycle.scopeKey !== threadScopeKey) {
+    setLifecycle({
+      scopeKey: threadScopeKey,
+      running: isCurrentlyRunning,
+      recentlyDone: null,
+    });
+    if (expanded) setExpanded(false);
+    if (decisionCollapsed) setDecisionCollapsed(false);
+  } else if (isCurrentlyRunning !== lifecycle.running) {
+    if (isCurrentlyRunning) {
+      setLifecycle({
+        scopeKey: threadScopeKey,
+        running: true,
+        recentlyDone: null,
+      });
+      if (expanded) setExpanded(false);
+      if (decisionCollapsed) setDecisionCollapsed(false);
+    } else {
+      const elapsedMs =
+        runMeta.activeRunStartedAtMs !== null && tick.nowMs > runMeta.activeRunStartedAtMs
+          ? tick.nowMs - runMeta.activeRunStartedAtMs
+          : tick.elapsedSec > 0
+            ? tick.elapsedSec * 1_000
+            : null;
+      setLifecycle({
+        scopeKey: threadScopeKey,
+        running: false,
+        recentlyDone: runMeta.latestRunFailed
+          ? null
+          : { elapsedMs, nonce: (lifecycle.recentlyDone?.nonce ?? 0) + 1 },
+      });
+      if (expanded) setExpanded(false);
+    }
+  }
+
+  const doneNonce = lifecycle.recentlyDone?.nonce ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the celebratory done pill after EVIE_DOCK_DONE_HOLD_MS
+  useEffect(() => {
+    if (doneNonce === null) return undefined;
+    const timer = window.setTimeout(() => {
+      setLifecycle((current) =>
+        current.recentlyDone?.nonce === doneNonce ? { ...current, recentlyDone: null } : current,
+      );
+    }, EVIE_DOCK_DONE_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [doneNonce]);
+
+  const hasPendingDecision =
+    pendingApprovalCount > 0 || childApprovals.length > 0 || pendingUserInputCount > 0;
+  const smartSourceId = `${threadScopeKey}:${runMeta.latestAssistantMessageId ?? runMeta.latestRunId ?? "latest"}`;
+  const settledAssistantText =
+    smartBriefOverride === undefined && !isCurrentlyRunning
+      ? readTurnMessageText(threadRef, runMeta.latestAssistantMessageId, "assistant_message")
+      : null;
+  const settledUserPrompt =
+    smartBriefOverride === undefined && !isCurrentlyRunning
+      ? readTurnMessageText(threadRef, runMeta.latestUserMessageId, "user_message")
+      : null;
+
+  // Layer 1 (0ms): deterministic local whitelist and immediate proactive brief.
+  const smartCandidates =
+    smartBriefOverride === undefined && !isCurrentlyRunning
+      ? extractSmartCapsuleCandidates({
+          assistantText: settledAssistantText,
+          changedFiles: runMeta.latestRunChangedFiles,
+          locale,
+        })
+      : [];
+  const baseSmartBrief: SmartCapsuleBrief | null =
+    smartBriefOverride !== undefined
+      ? smartBriefOverride
+      : !isCurrentlyRunning &&
+          (runMeta.latestAssistantMessageId !== null ||
+            runMeta.latestRunChangedFiles.length > 0 ||
+            runMeta.latestRunFailed)
+        ? deriveSmartCapsuleBrief({
+            sourceId: smartSourceId,
+            assistantText: settledAssistantText,
+            changedFiles: runMeta.latestRunChangedFiles,
+            latestRunFailed: runMeta.latestRunFailed,
+            locale,
+          })
+        : null;
+
+  // Layer 2 (async fast model): auto-smart trigger when a direct HTTP Text Generator is ready.
+  const [aiState, setAiState] = useState<{
+    readonly sourceId: string;
+    readonly status: "idle" | "refining" | "done" | "error";
+    readonly result: EvieSmartCapsuleResult | null;
+  }>({ sourceId: smartSourceId, status: "idle", result: null });
+
+  if (aiState.sourceId !== smartSourceId) {
+    setAiState({ sourceId: smartSourceId, status: "idle", result: null });
+  }
+
+  const cachedAiResult =
+    smartBriefOverride === undefined && !isCurrentlyRunning
+      ? getCachedEvieSmartCapsule(smartSourceId, locale)
+      : null;
+  const resolvedAiResult =
+    cachedAiResult ?? (aiState.sourceId === smartSourceId ? aiState.result : null);
+  const isAiRefining = aiState.sourceId === smartSourceId && aiState.status === "refining";
+
+  const canAutoEnhance =
+    threadRef !== null && hasFastDirectSmartCapsuleGenerator(threadRef.environmentId);
+  const hasMeaningfulReply =
+    settledAssistantText !== null && settledAssistantText.trim().length >= MIN_AI_ANALYZE_CHARS;
+  const dedicatedModelSelection = threadRef
+    ? (getDedicatedAssistModelSelection(assistConfig, "triage", threadRef.environmentId) ??
+      getDedicatedAssistModelSelection(assistConfig, "translate", threadRef.environmentId))
+    : null;
+
+  const shouldAutoRefine =
+    smartBriefOverride === undefined &&
+    !isCurrentlyRunning &&
+    !hasPendingDecision &&
+    threadRef !== null &&
+    hasMeaningfulReply &&
+    canAutoEnhance &&
+    resolvedAiResult === null &&
+    dismissedBriefId !== smartSourceId;
+
+  const changedFilesKey = runMeta.latestRunChangedFiles.join("\0");
+  const environmentId = threadRef?.environmentId ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-smart background fast-model refinement via EvieAssist RPC when a direct HTTP generator is available
+  useEffect(() => {
+    if (!shouldAutoRefine || environmentId === null || settledAssistantText === null) {
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setAiState((current) =>
+        current.sourceId === smartSourceId && current.status === "idle"
+          ? { ...current, status: "refining" }
+          : current,
+      );
+      const wireCandidates = toWireSmartCapsuleCandidates(
+        extractSmartCapsuleCandidates({
+          assistantText: settledAssistantText,
+          changedFiles: changedFilesKey ? changedFilesKey.split("\0") : [],
+          locale,
+        }),
+      );
+      void requestEvieSmartCapsule(environmentId, {
+        sourceId: smartSourceId,
+        ...(settledUserPrompt ? { userPrompt: settledUserPrompt } : {}),
+        assistantText: settledAssistantText,
+        candidates: wireCandidates,
+        latestRunFailed: runMeta.latestRunFailed,
+        targetLocale: locale,
+        ...(dedicatedModelSelection ? { modelSelection: dedicatedModelSelection } : {}),
+      })
+        .then((result) => {
+          if (cancelled) return;
+          setAiState({ sourceId: smartSourceId, status: "done", result });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setAiState((current) =>
+            current.sourceId === smartSourceId ? { ...current, status: "error" } : current,
+          );
+        });
+    }, AUTO_SMART_SETTLE_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    shouldAutoRefine,
+    environmentId,
+    smartSourceId,
+    settledUserPrompt,
+    settledAssistantText,
+    changedFilesKey,
+    runMeta.latestRunFailed,
+    locale,
+    dedicatedModelSelection,
+  ]);
+
+  const mergedSmartBrief: SmartCapsuleBrief | null =
+    smartBriefOverride !== undefined
+      ? smartBriefOverride
+      : resolvedAiResult !== null
+        ? mergeSmartCapsuleModelResult({
+            sourceId: smartSourceId,
+            baseBrief: baseSmartBrief,
+            candidates: smartCandidates,
+            modelResult: resolvedAiResult,
+          })
+        : baseSmartBrief;
+
+  const activeSmartBrief =
+    mergedSmartBrief && mergedSmartBrief.sourceId !== dismissedBriefId ? mergedSmartBrief : null;
+
+  const dock = resolveEvieDockState({
+    phase,
+    isPreparingWorktree,
+    pendingApprovalCount,
+    childApprovalCount: childApprovals.length,
+    pendingUserInputCount,
+    runMeta,
+    recentlyDone: lifecycle.recentlyDone,
+    smartBrief: activeSmartBrief,
+  });
+
+  // Persistent water-droplet ResizeObserver + closing ghost crossfade (layout phase avoids 0x0 first paint).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches ResizeObserver & MutationObserver physics once to the persistent droplet frame
+  useLayoutEffect(() => attachEvieDockPhysics(frameRef.current), []);
+
+  const isDecision = dock?.kind === "approval" || dock?.kind === "input";
+  const isAssist = dock?.kind === "assist";
+  const hasSubagents = (dock?.subagents.length ?? 0) > 0;
+  const hasWorkDrawer = dock?.isActive === true && (hasSubagents || onStop !== undefined);
+  const canManualRefine =
+    smartBriefOverride === undefined &&
+    !canAutoEnhance &&
+    !isAiRefining &&
+    resolvedAiResult === null &&
+    hasMeaningfulReply &&
+    environmentId !== null;
+  const hasSmartDrawer =
+    dock?.smartBrief != null &&
+    (dock.smartBrief.summary !== null || dock.smartBrief.actions.length > 2 || canManualRefine);
+  const showExpandedBody =
+    dock !== null &&
+    (isDecision
+      ? !decisionCollapsed
+      : expanded && (hasWorkDrawer || hasSmartDrawer || dock.kind === "blocked"));
+
+  // Auto-collapse non-blocking drawers when pressing anywhere outside the capsule.
+  useCloseOnOutsidePress(frameRef, !isDecision && showExpandedBody, () => setExpanded(false));
+
+  const needsClock = dock?.isActive === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives isolated 1s elapsed timer only while the thread is actively working
+  useEffect(() => {
+    if (!needsClock) return undefined;
+    const startedAt = Date.now();
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setTick({ nowMs: now, elapsedSec: Math.floor((now - startedAt) / 1_000) });
+    }, 1_000);
+    return () => window.clearInterval(id);
+  }, [needsClock]);
+
+  const avatarSize = embedded ? 26 : 32;
+  const elapsedLabel =
+    dock?.isActive === true
+      ? dock.startedAtMs !== null && tick.nowMs > dock.startedAtMs
+        ? formatDockElapsed(tick.nowMs - dock.startedAtMs)
+        : tick.elapsedSec > 0
+          ? formatDockElapsed(tick.elapsedSec * 1_000)
+          : null
+      : null;
+
+  const title = (() => {
+    if (!dock) return "";
+    switch (dock.kind) {
+      case "approval":
+        return dock.count > 1 ? t.dockApprovalCount(dock.count) : t.dockApproval;
+      case "input":
+        return t.dockInput;
+      case "blocked":
+        return t.dockBlocked;
+      case "preparing":
+        return t.dockPreparing;
+      case "thinking":
+        return t.dockThinking;
+      case "working":
+        return t.dockWorking;
+      case "writing":
+        return t.dockWriting;
+      case "waiting-subagents":
+        return t.dockSubagents(dock.count);
+      case "assist":
+        return t.dockDone;
+      case "done":
+        return t.dockDone;
+    }
+  })();
+
+  const handleSmartAction = (action: SmartCapsuleAction) => {
+    switch (action.kind) {
+      case "open-url":
+        void openLink(action.payload);
+        return;
+      case "open-doc":
+      case "open-file":
+        if (threadRef) {
+          openFileLinkFromChat(threadRef, action.payload, undefined);
+        }
+        return;
+      case "open-diff":
+        if (threadRef) {
+          useRightPanelStore.getState().open(threadRef, "diff");
+        }
+        return;
+      case "reply-choice":
+      case "fill-prompt":
+        onFillPrompt?.(action.payload);
+        setExpanded(false);
+        return;
+    }
+  };
+
+  const handleManualRefine = () => {
+    if (environmentId === null || settledAssistantText === null || isAiRefining) return;
+    const activeSource = smartSourceId;
+    setAiState({ sourceId: activeSource, status: "refining", result: null });
+    void requestEvieSmartCapsule(environmentId, {
+      sourceId: activeSource,
+      ...(settledUserPrompt ? { userPrompt: settledUserPrompt } : {}),
+      assistantText: settledAssistantText,
+      candidates: toWireSmartCapsuleCandidates(smartCandidates),
+      latestRunFailed: runMeta.latestRunFailed,
+      targetLocale: locale,
+      ...(dedicatedModelSelection ? { modelSelection: dedicatedModelSelection } : {}),
+    })
+      .then((result) => {
+        setAiState((current) =>
+          current.sourceId === activeSource
+            ? { sourceId: activeSource, status: "done", result }
+            : current,
+        );
+      })
+      .catch(() => {
+        setAiState((current) =>
+          current.sourceId === activeSource ? { ...current, status: "error" } : current,
+        );
+      });
+  };
+
+  const inlineSmartActions =
+    dock?.smartBrief != null && (isAssist || dock.kind === "blocked")
+      ? dock.smartBrief.actions.slice(0, isAssist ? 2 : 1)
+      : [];
+
+  const openActions = dock?.smartBrief
+    ? dock.smartBrief.actions.filter((action) => !isReplyActionKind(action.kind))
+    : [];
+  const replyActions = dock?.smartBrief
+    ? dock.smartBrief.actions.filter((action) => isReplyActionKind(action.kind))
+    : [];
+  const showSectionHeadings = openActions.length > 0 && replyActions.length > 0;
+
+  const metaText =
+    dock && (dock.kind === "done" || dock.kind === "assist") && dock.detail
+      ? t.dockWorkedFor(dock.detail)
+      : elapsedLabel;
+
+  const showToggleButton = dock !== null && (isDecision || hasWorkDrawer || hasSmartDrawer);
+  const toggleExpandedState = isDecision ? !decisionCollapsed : expanded;
+  const onToggleExpand = () => {
+    if (isDecision) {
+      setDecisionCollapsed((prev) => !prev);
+    } else {
+      setExpanded((prev) => !prev);
+    }
+  };
+
+  const showChildApprovalsInside =
+    dock?.kind === "approval" &&
+    pendingApprovalCount === 0 &&
+    pendingUserInputCount === 0 &&
+    childApprovalContent != null;
+
+  const isVisible = dock !== null;
+
+  return (
+    <div
+      data-evie-status-dock=""
+      data-dock-visible={isVisible ? "true" : undefined}
+      data-dock-kind={dock?.kind}
+      data-dock-avatar-state={dock?.avatarState}
+      data-dock-compact={embedded ? "true" : undefined}
+      data-dock-expanded={showExpandedBody ? "true" : undefined}
+      data-dock-decision={isDecision ? "true" : undefined}
+      data-dock-refined={dock?.smartBrief?.refinedByModel ? "true" : undefined}
+      data-dock-refining={isAiRefining ? "true" : undefined}
+      role={isVisible ? "status" : undefined}
+      aria-live={isVisible ? "polite" : undefined}
+      aria-hidden={!isVisible || undefined}
+      inert={!isVisible || undefined}
+    >
+      <div ref={frameRef} data-evie-dock-part="frame">
+        {/* Upper body-slot stays anchored right above the bar at target width so expanded text never reflows. */}
+        <div data-evie-dock-part="body-slot">
+          {dock ? (
+            <>
+              {isDecision ? (
+                <div
+                  data-evie-dock-body="true"
+                  data-evie-dock-part="decision-body"
+                  hidden={decisionCollapsed}
+                >
+                  <div ref={decisionHostRef} data-evie-dock-part="decision-portal" />
+                  {showChildApprovalsInside ? childApprovalContent : null}
+                </div>
+              ) : null}
+
+              {!isDecision && showExpandedBody && dock.smartBrief && hasSmartDrawer ? (
+                <div data-evie-dock-body="true" data-evie-dock-part="smart-body">
+                  {dock.smartBrief.summary || canManualRefine || isAiRefining ? (
+                    <div data-evie-dock-part="summary">
+                      <div data-evie-dock-part="summary-header">
+                        <span data-evie-dock-part="summary-label">
+                          {dock.smartBrief.refinedByModel ? t.dockSmartRefined : t.dockKeyTakeaway}
+                        </span>
+                        {isAiRefining ? (
+                          <span data-evie-dock-part="refine-status">{t.dockAnalyzing}</span>
+                        ) : canManualRefine ? (
+                          <button
+                            type="button"
+                            data-evie-dock-part="refine-button"
+                            onClick={handleManualRefine}
+                          >
+                            <ScanSearchIcon aria-hidden className="size-3 shrink-0" />
+                            <span>{t.dockDeepAnalyze}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                      {dock.smartBrief.summary ? (
+                        <p data-evie-dock-part="summary-text">{dock.smartBrief.summary}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {openActions.length > 0 ? (
+                    <div data-evie-dock-part="action-group">
+                      {showSectionHeadings ? (
+                        <span data-evie-dock-part="section-label">{t.dockQuickOpen}</span>
+                      ) : null}
+                      <div data-evie-dock-part="action-list">
+                        {openActions.map((action) => (
+                          <button
+                            key={action.id}
+                            type="button"
+                            data-evie-dock-part="action-row"
+                            onClick={() => handleSmartAction(action)}
+                          >
+                            <span data-evie-dock-part="action-row-icon">
+                              <SmartActionIcon kind={action.kind} />
+                            </span>
+                            <span data-evie-dock-part="action-row-main">
+                              <span data-evie-dock-part="action-row-label">{action.label}</span>
+                            </span>
+                            {action.detail ? (
+                              <span data-evie-dock-part="action-row-detail">{action.detail}</span>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {replyActions.length > 0 ? (
+                    <div data-evie-dock-part="action-group">
+                      {showSectionHeadings ? (
+                        <span data-evie-dock-part="section-label">{t.dockSuggestedReplies}</span>
+                      ) : null}
+                      <div data-evie-dock-part="action-list">
+                        {replyActions.map((action, index) => (
+                          <button
+                            key={action.id}
+                            type="button"
+                            data-evie-dock-part="action-row"
+                            data-evie-dock-row-recommended={action.recommended ? "true" : undefined}
+                            onClick={() => handleSmartAction(action)}
+                          >
+                            <span data-evie-dock-part="choice-index">{index + 1}</span>
+                            <span data-evie-dock-part="action-row-main">
+                              <span data-evie-dock-part="action-row-title-line">
+                                <span data-evie-dock-part="action-row-label">{action.label}</span>
+                                {action.recommended ? (
+                                  <span data-evie-dock-part="recommended-badge">
+                                    {t.dockRecommended}
+                                  </span>
+                                ) : null}
+                              </span>
+                              {action.detail ? (
+                                <span data-evie-dock-part="action-row-sub">{action.detail}</span>
+                              ) : null}
+                            </span>
+                            <span data-evie-dock-part="action-row-detail">{t.dockPrefillHint}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {!isDecision && showExpandedBody && hasWorkDrawer ? (
+                <div data-evie-dock-body="true" data-evie-dock-part="details">
+                  {dock.subagents.map((sub) => (
+                    <div key={sub.id} data-evie-dock-part="detail-row">
+                      <EvieDotMatrixSignal
+                        pattern="wait"
+                        live
+                        className="size-3 shrink-0 opacity-75"
+                      />
+                      <span className="truncate">{sub.title}</span>
+                    </div>
+                  ))}
+                  {onStop ? (
+                    <div data-evie-dock-part="work-actions">
+                      <button
+                        type="button"
+                        data-evie-dock-part="stop-button"
+                        onClick={() => {
+                          onStop();
+                          setExpanded(false);
+                        }}
+                      >
+                        <SquareIcon className="size-2.5 fill-current" />
+                        <span>{t.dockStop}</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+
+        {/* Bottom-pinned bar rides frame's live 100% width so avatar and controls glide seamlessly with the walls. */}
+        {dock ? (
+          <div data-evie-dock-part="header">
+            <span data-evie-dock-part="avatar" style={{ width: avatarSize, height: avatarSize }}>
+              <EvieRobot
+                size={avatarSize}
+                state={dock.avatarState}
+                live={dock.isActive || dock.avatarState === "done" || dock.kind === "blocked"}
+                interactive
+                dress={isEvieTheme ? dress : null}
+              />
+            </span>
+
+            {isAssist && inlineSmartActions.length > 0 ? (
+              <div data-evie-dock-part="inline-actions">
+                {inlineSmartActions.map((action, index) => (
+                  <button
+                    key={action.id}
+                    type="button"
+                    data-evie-dock-action={action.kind}
+                    data-evie-dock-action-primary={index === 0 ? "true" : undefined}
+                    onClick={() => handleSmartAction(action)}
+                  >
+                    <SmartActionIcon kind={action.kind} />
+                    <span className="truncate">{action.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <>
+                <span data-evie-dock-part="title">
+                  <span data-evie-dock-measure="text">{title}</span>
+                </span>
+                {dock.progressStage !== null ? (
+                  <span
+                    data-evie-dock-part="progress"
+                    data-dock-stage={dock.progressStage}
+                    aria-hidden
+                  >
+                    {([1, 2, 3] as const).map((step) => (
+                      <span
+                        key={step}
+                        data-evie-dock-step={
+                          step < dock.progressStage!
+                            ? "done"
+                            : step === dock.progressStage!
+                              ? "current"
+                              : "pending"
+                        }
+                      />
+                    ))}
+                  </span>
+                ) : null}
+                {metaText ? <span data-evie-dock-part="meta">{metaText}</span> : null}
+                {dock.kind === "blocked" && inlineSmartActions[0] ? (
+                  <button
+                    type="button"
+                    data-evie-dock-action={inlineSmartActions[0].kind}
+                    data-evie-dock-action-primary="true"
+                    onClick={() => handleSmartAction(inlineSmartActions[0]!)}
+                  >
+                    <SmartActionIcon kind={inlineSmartActions[0].kind} />
+                    <span className="truncate">{inlineSmartActions[0].label}</span>
+                  </button>
+                ) : null}
+              </>
+            )}
+
+            {showToggleButton ? (
+              <button
+                type="button"
+                data-evie-dock-part="toggle"
+                aria-expanded={toggleExpandedState}
+                aria-label={
+                  toggleExpandedState ? t.dockCollapse : isAssist ? t.dockMoreActions : t.dockExpand
+                }
+                onClick={onToggleExpand}
+              >
+                <ChevronDownIcon
+                  className={cn(
+                    "size-3.5 transition-transform duration-300 ease-out",
+                    !toggleExpandedState && "rotate-180",
+                  )}
+                />
+              </button>
+            ) : null}
+
+            {isAssist && dock.smartBrief ? (
+              <button
+                type="button"
+                data-evie-dock-part="dismiss"
+                aria-label={t.dockDismiss}
+                onClick={() => {
+                  setDismissedBriefId(dock.smartBrief!.sourceId);
+                  setExpanded(false);
+                }}
+              >
+                <XIcon className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+});

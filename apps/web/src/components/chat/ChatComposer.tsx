@@ -228,7 +228,6 @@ import {
   ComposerPromptEnhancerButton,
   useComposerPromptEnhancer,
 } from "../../weft/ComposerPromptEnhancer";
-import { ComposerUsageQuotaButton } from "../../weft/ComposerUsageQuotaButton";
 import { EvieComposerProjectSlot } from "../../weft/evieComposerProjectSlot";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import {
@@ -607,6 +606,9 @@ export interface ChatComposerProps {
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
   onRespondToApproval?: ComponentProps<typeof ComposerApprovalCard>["onRespondToApproval"];
+  /** Optional portal host inside EvieStatusDock so approvals & questions expand in-place there. */
+  decisionPortalHost?: HTMLElement | null;
+  decisionPortalEnabled?: boolean;
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
@@ -5276,10 +5278,58 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
+      {weftApprovalCard && onRespondToApproval && props.decisionPortalEnabled
+        ? props.decisionPortalHost
+          ? createPortal(
+              <ComposerApprovalCard
+                key={weftApprovalCard.requestId}
+                approval={weftApprovalCard}
+                remainingCount={
+                  pendingApprovals.filter((approval) => !heldRequestIds.has(approval.requestId))
+                    .length - 1
+                }
+                isResponding={respondingRequestIds.includes(weftApprovalCard.requestId)}
+                disabled={!canOperateThread}
+                onRespondToApproval={onRespondToApproval}
+                onDeclineWithFeedback={focusComposer}
+                embeddedInDock
+              />,
+              props.decisionPortalHost,
+            )
+          : null
+        : null}
+      {showComposerTopDrawer && pendingUserInputs.length > 0 && props.decisionPortalEnabled
+        ? props.decisionPortalHost
+          ? createPortal(
+              <div data-chat-composer-top-drawer="true">
+                <FileLinkOpenerContext value={openFileLinkFromChat}>
+                  <ComposerPendingUserInputPanel
+                    embedded={embedded}
+                    pendingUserInputs={pendingUserInputs}
+                    cwd={gitCwd ?? undefined}
+                    threadRef={routeThreadRef}
+                    disabled={!canOperateThread}
+                    respondingRequestIds={
+                      activePendingIsResponding && activePendingUserInput
+                        ? [...respondingRequestIds, activePendingUserInput.requestId]
+                        : respondingRequestIds
+                    }
+                    answers={activePendingDraftAnswers}
+                    questionIndex={activePendingQuestionIndex}
+                    onToggleOption={onSelectActivePendingUserInputOption}
+                    onAdvance={onAdvanceActivePendingUserInput}
+                    onDismiss={onDismissActivePendingUserInput}
+                  />
+                </FileLinkOpenerContext>
+              </div>,
+              props.decisionPortalHost,
+            )
+          : null
+        : null}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
-          {weftApprovalCard && onRespondToApproval ? (
+          {weftApprovalCard && onRespondToApproval && !props.decisionPortalEnabled ? (
             <ComposerApprovalCard
               key={weftApprovalCard.requestId}
               approval={weftApprovalCard}
@@ -5294,7 +5344,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             />
           ) : null}
           <ReadAloudBar />
-          {showComposerTopDrawer ? (
+          {showComposerTopDrawer && !props.decisionPortalEnabled ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
                 {pendingUserInputs.length > 0 ? (
@@ -5778,12 +5828,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    <ComposerUsageQuotaButton
-                      environmentId={environmentId}
-                      cwd={gitCwd}
-                      providerInstanceId={selectedInstanceId}
-                      model={selectedModel}
-                    />
                     <ComposerPromptEnhancerButton controller={promptEnhancer} />
                     {speechControls}
                     <VoiceInputSetup

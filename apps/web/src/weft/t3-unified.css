@@ -141,6 +141,8 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   border-color: var(--t3u-border-strong) !important;
   border-radius: var(--t3u-r-surface) !important;
   background: var(--t3u-composer-bg) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   box-shadow: var(--t3u-composer-shadow) !important;
   transition:
     border-color 150ms ease,
@@ -277,7 +279,14 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-draft-projec
   inset-inline-start: 8px;
 }
 
-/* Context strip below composer: matching 8px rounded rect, calm 12.5px/450, unified hover. */
+/* Context strip below composer: solid canvas backing (no backdrop-filter blur pass over the
+   scrolling timeline) with matching 8px rounded rect, calm 12.5px/450, unified hover. */
+html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-slot="composer-context-strip"] {
+  background: var(--background);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   [data-slot="composer-context-strip"]
   [data-composer-context-control]:not([data-slot="separator"]) {
@@ -659,11 +668,23 @@ html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])
   background: var(--t3u-active);
 }
 
-/* Thread Details Card: unified 16px surface, unified single-layer row hover (no split double-stack). */
+/* Thread Details Card & Scroll-to-End button: solid Raycast surfaces (zero backdrop-filter
+   sampling over the scrolling timeline) with unified 16px/8px radii and single-layer row hover. */
 html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-thread-details-card] {
   border-radius: var(--t3u-r-surface);
   border: 1px solid var(--t3u-border-strong);
+  background: var(--t3u-composer-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow: var(--t3u-popover-shadow);
+}
+
+html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""]) [data-scroll-to-end="true"] {
+  background: var(--t3u-composer-bg);
+  border-color: var(--t3u-border-strong);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--t3u-composer-shadow);
 }
 
 html[data-weft]:is(:not([data-theme-id]), [data-theme-id=""])

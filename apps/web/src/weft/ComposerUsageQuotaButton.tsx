@@ -6,7 +6,7 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsage
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 import { useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { composerFloatingLayerProps } from "../components/chat/composerEventScope";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
@@ -24,6 +24,10 @@ export interface ComposerUsageQuotaButtonProps {
   readonly cwd: string | null;
   readonly providerInstanceId: ProviderInstanceId | null | undefined;
   readonly model: string | null | undefined;
+  /** `"fused"` places the ring flush beside the model picker so matching providers share one icon. */
+  readonly variant?: "standalone" | "fused";
+  /** Disable icon fusion (e.g. while multi-model selection renders stacked provider icons). */
+  readonly allowFusion?: boolean;
   /** Optional explicit provider list (primarily for isolated tests). */
   readonly providers?: ReadonlyArray<ServerProvider>;
   /** Optional explicit usage limit source snapshots (primarily for isolated tests). */
@@ -35,15 +39,18 @@ export interface ComposerUsageQuotaButtonProps {
 }
 
 /**
- * Pure dual-arc quota ring icon placed in the composer action bar (between permissions and
- * prompt enhancer ✦) with zero numeric percentage underneath. Clicking opens the live
- * usage & 98-day activity heatmap popover.
+ * Pure dual-arc quota ring icon with zero numeric percentage underneath. When rendered inside
+ * `ComposerModelQuotaGroup` (`variant="fused"`), it fuses directly onto the active provider's
+ * model picker icon so the same provider logo is never duplicated. Clicking opens the live usage
+ * & 98-day activity heatmap popover.
  */
 export function ComposerUsageQuotaButton({
   environmentId,
   cwd,
   providerInstanceId,
   model,
+  variant = "standalone",
+  allowFusion = true,
   providers: explicitProviders,
   sources: explicitSources,
   dailyUsage,
@@ -88,6 +95,12 @@ export function ComposerUsageQuotaButton({
 
   if (!activeCard) return null;
 
+  const matchesActiveProvider =
+    variant === "fused" &&
+    allowFusion &&
+    normalizedInstanceId !== null &&
+    activeCard.instanceId === normalizedInstanceId;
+
   const pct =
     activeCard.longWindow?.remainingPercent ?? activeCard.primary?.remainingPercent ?? null;
   const usageLabel = gt`Usage limits`;
@@ -107,6 +120,8 @@ export function ComposerUsageQuotaButton({
                   type="button"
                   data-testid="composer-usage-quota-button"
                   data-weft-composer-quota="true"
+                  data-weft-quota-variant={variant}
+                  data-weft-quota-matches-active={matchesActiveProvider ? "true" : "false"}
                   aria-label={gt`Usage limits and activity heatmap`}
                   className={cn(
                     "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-[background-color,transform] duration-150 ease-out hover:bg-accent/70 hover:text-foreground active:scale-[0.95] active:duration-65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent",
@@ -143,5 +158,55 @@ export function ComposerUsageQuotaButton({
         </div>
       </PopoverPopup>
     </Popover>
+  );
+}
+
+/**
+ * Combines the dual-arc quota ring with the model/effort picker trigger so matching providers
+ * render `[QuotaRing(ProviderIcon)] Model · Effort` instead of duplicating the provider logo.
+ * In collapsed narrow resting mode, passes the picker through unmodified to keep layout math exact.
+ */
+export function ComposerModelQuotaGroup({
+  environmentId,
+  cwd,
+  providerInstanceId,
+  model,
+  collapsed = false,
+  multiModel = false,
+  providers,
+  sources,
+  dailyUsage,
+  nowMinute,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string | null;
+  readonly providerInstanceId: ProviderInstanceId | null | undefined;
+  readonly model: string | null | undefined;
+  readonly collapsed?: boolean;
+  readonly multiModel?: boolean;
+  readonly providers?: ReadonlyArray<ServerProvider>;
+  readonly sources?: UsageLimitSourceSnapshots;
+  readonly dailyUsage?: ReadonlyArray<DailyTotals>;
+  readonly nowMinute?: string;
+  readonly children: ReactNode;
+}) {
+  if (collapsed) return <>{children}</>;
+  return (
+    <span data-weft-model-quota-group="true" className="inline-flex min-w-0 shrink items-center">
+      <ComposerUsageQuotaButton
+        environmentId={environmentId}
+        cwd={cwd}
+        providerInstanceId={providerInstanceId}
+        model={model}
+        variant="fused"
+        allowFusion={!multiModel}
+        {...(providers ? { providers } : {})}
+        {...(sources ? { sources } : {})}
+        {...(dailyUsage ? { dailyUsage } : {})}
+        {...(nowMinute ? { nowMinute } : {})}
+      />
+      {children}
+    </span>
   );
 }

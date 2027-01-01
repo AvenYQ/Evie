@@ -14,6 +14,7 @@ export const EVIE_ASSIST_RPC_METHODS = {
   threadResources: `${EVIE_ASSIST_RPC_NAMESPACE}.threadResources`,
   extractThreadTodos: `${EVIE_ASSIST_RPC_NAMESPACE}.extractThreadTodos`,
   recapThread: `${EVIE_ASSIST_RPC_NAMESPACE}.recapThread`,
+  smartCapsule: `${EVIE_ASSIST_RPC_NAMESPACE}.smartCapsule`,
 } as const;
 
 export class EvieAssistError extends Schema.TaggedError<
@@ -216,6 +217,60 @@ export const EvieThreadRecapResult = Schema.Struct({
 });
 export type EvieThreadRecapResult = typeof EvieThreadRecapResult.Type;
 
+export const EvieSmartCapsuleCandidateKind = Schema.Literals([
+  "open-url",
+  "open-doc",
+  "open-file",
+  "open-diff",
+]);
+export type EvieSmartCapsuleCandidateKind = typeof EvieSmartCapsuleCandidateKind.Type;
+
+export const EvieSmartCapsuleCandidate = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: EvieSmartCapsuleCandidateKind,
+  label: Schema.String,
+  target: Schema.String,
+});
+export type EvieSmartCapsuleCandidate = typeof EvieSmartCapsuleCandidate.Type;
+
+export const EvieSmartCapsuleInput = Schema.Struct({
+  sourceId: TrimmedNonEmptyString,
+  userPrompt: Schema.optional(Schema.String),
+  assistantText: TrimmedNonEmptyString,
+  candidates: Schema.Array(EvieSmartCapsuleCandidate),
+  latestRunFailed: Schema.optional(Schema.Boolean),
+  targetLocale: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
+  modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+});
+export type EvieSmartCapsuleInput = typeof EvieSmartCapsuleInput.Type;
+
+export const EvieSmartCapsulePick = Schema.Struct({
+  candidateId: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+  detail: Schema.optional(Schema.String),
+});
+export type EvieSmartCapsulePick = typeof EvieSmartCapsulePick.Type;
+
+export const EvieSmartCapsuleSuggestionKind = Schema.Literals(["reply-choice", "fill-prompt"]);
+export type EvieSmartCapsuleSuggestionKind = typeof EvieSmartCapsuleSuggestionKind.Type;
+
+export const EvieSmartCapsuleSuggestion = Schema.Struct({
+  kind: EvieSmartCapsuleSuggestionKind,
+  label: TrimmedNonEmptyString,
+  detail: Schema.optional(Schema.String),
+  replyText: TrimmedNonEmptyString,
+  recommended: Schema.optional(Schema.Boolean),
+});
+export type EvieSmartCapsuleSuggestion = typeof EvieSmartCapsuleSuggestion.Type;
+
+export const EvieSmartCapsuleResult = Schema.Struct({
+  headline: Schema.String,
+  picks: Schema.Array(EvieSmartCapsulePick),
+  suggestions: Schema.Array(EvieSmartCapsuleSuggestion),
+});
+export type EvieSmartCapsuleResult = typeof EvieSmartCapsuleResult.Type;
+
 export const EvieAssistRpcGroup = RpcGroup.make(
   Rpc.make(EVIE_ASSIST_RPC_METHODS.enhancePrompt, {
     payload: EvieEnhancePromptInput,
@@ -250,6 +305,11 @@ export const EvieAssistRpcGroup = RpcGroup.make(
   Rpc.make(EVIE_ASSIST_RPC_METHODS.recapThread, {
     payload: EvieThreadRecapInput,
     success: EvieThreadRecapResult,
+    error: EvieAssistError,
+  }),
+  Rpc.make(EVIE_ASSIST_RPC_METHODS.smartCapsule, {
+    payload: EvieSmartCapsuleInput,
+    success: EvieSmartCapsuleResult,
     error: EvieAssistError,
   }),
 );

@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { fakeTimers, render } from "../../test/render";
 import { EvieRobot } from "./EvieRobot";
 
-describe("EvieRobot interactive eyes and whole-face hardware parallax", () => {
-  it("tracks nearby pointer movement across chassis tilt, visor shift, and eyes, then rests at 0 when pointer leaves", async () => {
+describe("EvieRobot backed by shared Bloub dot-matrix avatar engine", () => {
+  it("tracks nearby pointer movement, mounts the bloub-matrix engine, and resets when pointer leaves", async () => {
     const container = document.createElement("div");
     container.style.padding = "120px";
     await using screen = await render(<EvieRobot size={80} interactive />, {
@@ -13,6 +13,11 @@ describe("EvieRobot interactive eyes and whole-face hardware parallax", () => {
     });
 
     const robot = screen.container.querySelector<HTMLElement>("[data-evie-robot]")!;
+    expect(robot.dataset.evieEngine).toBe("bloub-matrix");
+    const botAvatar = robot.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+    expect(botAvatar.dataset.avatarEngine).toBe("bloub-matrix");
+    expect(botAvatar.dataset.avatarIcon).toBe("squircle");
+
     const rect = robot.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
@@ -36,13 +41,14 @@ describe("EvieRobot interactive eyes and whole-face hardware parallax", () => {
     expect(robot.style.getPropertyValue("--ev-tilt-y")).toBe("0deg");
   });
 
-  it("cycles playful expressions on click, startles on rapid 3-poke, and shifts to attentive when typing", async () => {
+  it("cycles playful expressions on click, startles on rapid 3-poke, and forwards all 6 agent states", async () => {
     using _clock = fakeTimers();
-    await using screen = await render(<EvieRobot size={80} interactive typing={false} />, {
+    await using screen = await render(<EvieRobot size={36} interactive typing={false} />, {
       router: false,
     });
     const robot = screen.container.querySelector<HTMLElement>("[data-evie-robot]")!;
     expect(robot.dataset.evieExpression).toBe("calm");
+    expect(robot.dataset.evieState).toBe("idle");
 
     // Rapid 3 clicks trigger surprised startle reaction.
     robot.click();
@@ -58,9 +64,18 @@ describe("EvieRobot interactive eyes and whole-face hardware parallax", () => {
       expect(robot.dataset.evieExpression).toBe("calm");
     });
 
-    // Typing shifts gaze to attentive.
-    await screen.rerender(<EvieRobot size={80} interactive typing />);
+    // Typing shifts gaze to attentive/waiting.
+    await screen.rerender(<EvieRobot size={36} interactive typing />);
     expect(robot.dataset.evieExpression).toBe("attentive");
     expect(robot.dataset.evieTyping).toBe("true");
+    expect(robot.dataset.evieState).toBe("waiting");
+
+    // Explicit agent lifecycle states forward directly to BotAvatar.
+    for (const state of ["thinking", "working", "waiting", "done", "blocked", "idle"] as const) {
+      await screen.rerender(<EvieRobot size={36} state={state} />);
+      expect(robot.dataset.evieState).toBe(state);
+      const inner = robot.querySelector<HTMLElement>("[data-evie-bot-avatar]")!;
+      expect(inner.dataset.avatarState).toBe(state);
+    }
   });
 });

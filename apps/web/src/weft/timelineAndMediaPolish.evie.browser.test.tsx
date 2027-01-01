@@ -67,6 +67,87 @@ describe("Evie timeline motion & media polish (browser)", () => {
     }
   });
 
+  it("keeps the timeline scroller opaque and mask-free, and never re-dims finished replies across virtualized remounts", async () => {
+    using _root = setupWeftRoot();
+    document.documentElement.classList.add("dark");
+
+    await using screen = await render(
+      <div data-assistant-citation-viewport="true" className="relative h-80">
+        <div
+          data-testid="timeline-scroller"
+          className="messages-timeline-scroll topbar-scroll-fade h-full overflow-y-auto"
+        >
+          <div data-timeline-row-id="msg-settled" data-message-role="assistant">
+            <div data-testid="assistant-prose" data-chat-prose="" className="chat-markdown">
+              <p>Already completed reply that must never dim while scrolling.</p>
+            </div>
+          </div>
+        </div>
+      </div>,
+      { router: false },
+    );
+
+    try {
+      const scroller = screen.getByTestId("timeline-scroller").element() as HTMLElement;
+      const prose = screen.getByTestId("assistant-prose").element() as HTMLElement;
+      const scrollerStyle = getComputedStyle(scroller);
+      expect(scrollerStyle.maskImage).toBe("none");
+      expect(scrollerStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      expect(scrollerStyle.contain).toBe("layout paint");
+      expect(scrollerStyle.isolation).toBe("isolate");
+      // Pre-blended prose color has no alpha channel so composited scrolling never shifts brightness.
+      expect(getComputedStyle(prose).color).not.toContain(" / ");
+
+      const revealer = createTimelineRevealer(scroller);
+      try {
+        // Simulate a streaming reply that finishes, snaps on scroll, unmounts, and remounts while
+        // its id is still in state.arrivals.
+        prose.setAttribute("data-streaming", "");
+        revealer.sync({
+          animate: true,
+          revealEnabled: true,
+          ids: new Set(["msg-settled"]),
+          arrivals: new Map([["msg-settled", 1]]),
+        });
+        expect(prose.hasAttribute("data-evie-reveal")).toBe(true);
+
+        prose.removeAttribute("data-streaming");
+        revealer.sync({
+          animate: true,
+          revealEnabled: true,
+          ids: new Set(["msg-settled"]),
+          arrivals: new Map([["msg-settled", 1]]),
+        });
+        revealer.snapFinished();
+        expect(prose.hasAttribute("data-evie-reveal")).toBe(false);
+        expect(CSS.highlights.has("evie-reveal-wait")).toBe(false);
+
+        // Virtualized unmount + remount must NOT re-apply reveal dimming.
+        const row = prose.parentElement!;
+        row.remove();
+        revealer.sync({
+          animate: true,
+          revealEnabled: true,
+          ids: new Set(["msg-settled"]),
+          arrivals: new Map([["msg-settled", 1]]),
+        });
+        scroller.append(row);
+        revealer.sync({
+          animate: true,
+          revealEnabled: true,
+          ids: new Set(["msg-settled"]),
+          arrivals: new Map([["msg-settled", 1]]),
+        });
+        expect(prose.hasAttribute("data-evie-reveal")).toBe(false);
+        expect(CSS.highlights.has("evie-reveal-wait")).toBe(false);
+      } finally {
+        revealer.stop();
+      }
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  });
+
   it("glides smooth scrollTo calls via damped spring and yields immediately to user wheel input", async () => {
     using _root = setupWeftRoot();
     const scroller = document.createElement("div");
