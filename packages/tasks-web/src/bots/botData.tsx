@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, type useGT } from "gt-react";
 import { gtFallback } from "../i18n/gtFallback.ts";
 import { type Bot, type TaskAgent, type TaskAgentId } from "@t3tools/tasks-contracts/v1";
@@ -15,6 +16,7 @@ import { allSidebarThreadsClaimKey } from "../../../../apps/web/src/product/side
 import { syncBotPrivateWorkspaces } from "../../../../apps/web/src/product/sidebarProjectClaims.ts";
 import { writeLocalStorageValue } from "../../../../apps/web/src/hooks/useLocalStorage.ts";
 import {
+  peekTasksWebAccess,
   readTasksWebAccess,
   readTasksWebClient,
   subscribeTasksWebAccess,
@@ -366,6 +368,34 @@ export function useBots(environmentId: EnvironmentId) {
     () => EMPTY,
   );
   return { ...list, enabled: enabled && !list.unsupported };
+}
+
+/**
+ * Resolves the Bot owning `threadRef` from the shared per-environment bot store, or `null` for
+ * ordinary chats, null thread refs, and environments where Tasks/Bots have not been enabled.
+ */
+export function useBotForThread(threadRef: ScopedThreadRef | null): Bot | null {
+  const environmentId = threadRef?.environmentId ?? null;
+  const threadId = threadRef?.threadId ?? null;
+  const enabled = useSyncExternalStore(
+    subscribeTasksWebAccess,
+    () => (environmentId !== null ? peekTasksWebAccess(environmentId).canReadAgents : false),
+    () => false,
+  );
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      environmentId !== null && enabled ? subscribeBots(environmentId, listener) : noBots(),
+    [environmentId, enabled],
+  );
+  const list = useSyncExternalStore(
+    subscribe,
+    () => (environmentId !== null && enabled ? storeFor(environmentId).list : EMPTY),
+    () => EMPTY,
+  );
+  return useMemo(() => {
+    if (!enabled || !list.loaded || list.unsupported || threadId === null) return null;
+    return list.bots.find((candidate) => candidate.threadId === threadId) ?? null;
+  }, [enabled, list, threadId]);
 }
 
 /** One computer's part of the Bots section. */

@@ -1,4 +1,19 @@
-import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
+import {
+  resetBotAvatarProximityForTests,
+  resetBotsStoreForTests,
+  seedTasksWebEnvironmentForTests,
+} from "@t3tools/tasks-web/bots";
+import type { TasksWebRpcClient } from "@t3tools/tasks-web/rpc";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -873,6 +888,135 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     vi.advanceTimersByTime(200);
     await vi.waitFor(() => {
       expect(live.container.querySelector("canvas[data-evie-dither-wait='live']")).not.toBeNull();
+    });
+  });
+
+  it("uses the owning Bot's animated avatar inside the Smart Capsule on Bot chats and restores EvieRobot on ordinary chats", async () => {
+    const envId = EnvironmentId.make("env-dock-bot-avatar");
+    const projectId = ProjectId.make("proj-dock-bot-avatar");
+    const botThreadId = ThreadId.make("bot-chat:chief-of-staff");
+    const plainThreadId = ThreadId.make("thread-plain-chat");
+
+    const chiefBot: Bot = {
+      agent: {
+        id: TaskAgentId.make("chief-of-staff"),
+        projectId,
+        name: "首席幕僚",
+        enabled: true,
+        startStatuses: ["To Do"],
+        startTags: ["bot:chief-of-staff"],
+        startRunStatuses: [],
+        config: {
+          instructions: "Act as Chief of Staff",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5",
+          },
+          readOnly: false,
+        } as Bot["agent"]["config"],
+        createdAt: "2027-01-01T00:00:00.000Z",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+        archivedAt: null,
+      },
+      threadId: botThreadId,
+      projectId,
+      allowedProjectIds: [projectId],
+      appearance: {
+        avatarEngine: "bloub-plush",
+        avatarIcon: TrimmedNonEmptyString.make("cloud"),
+        avatarColor: TrimmedNonEmptyString.make("#E09F3E"),
+        shape: "cloud",
+        color: "yellow",
+        accessory: "none",
+      },
+      memoryMode: "evie",
+      chatHasTasks: false,
+      activeTaskRunThreadIds: [],
+    };
+
+    const client = {
+      bots: {
+        list: async () => [chiefBot],
+        privateWorkspaces: async () => [],
+        listMentionOrigins: async () => ({ origins: [] }),
+      },
+      tasks: {
+        subscribe: (_onChange: unknown, onReady?: () => void) => {
+          onReady?.();
+          return () => undefined;
+        },
+      },
+    } as unknown as TasksWebRpcClient;
+
+    using stack = new DisposableStack();
+    stack.use(seedTasksWebEnvironmentForTests(envId, client, "enabled"));
+    stack.defer(() => {
+      resetBotAvatarProximityForTests();
+      resetBotsStoreForTests();
+    });
+
+    await using screen = await render(
+      <div style={{ width: "640px", position: "relative", paddingTop: "120px" }}>
+        <EvieStatusDock
+          threadRef={{ environmentId: envId, threadId: botThreadId }}
+          phase="running"
+          isPreparingWorktree={false}
+          pendingApprovalCount={0}
+          pendingUserInputCount={0}
+          smartBriefOverride={null}
+        />
+      </div>,
+      { router: false },
+    );
+
+    const dock = screen.container.querySelector<HTMLElement>("[data-evie-status-dock]")!;
+    const avatarSlot = dock.querySelector<HTMLElement>('[data-evie-dock-part="avatar"]')!;
+
+    // Bot chat swaps EvieRobot out for the owning Bot's own animated BotAvatar.
+    await vi.waitFor(() => {
+      expect(avatarSlot.dataset.evieDockAvatarKind).toBe("bot");
+      expect(avatarSlot.dataset.evieDockBotId).toBe("chief-of-staff");
+      const botAvatar = avatarSlot.querySelector<HTMLElement>("[data-evie-bot-avatar]");
+      expect(botAvatar).not.toBeNull();
+      expect(botAvatar?.dataset.avatarEngine).toBe("bloub-plush");
+      expect(botAvatar?.dataset.avatarState).toBe("thinking");
+      expect(botAvatar?.dataset.avatarLive).toBe("true");
+    });
+    expect(avatarSlot.querySelector("[data-evie-robot]")).toBeNull();
+
+    // Verify centered geometry inside the 40px pill frame with zero vertical overflow.
+    const frameRect = dock
+      .querySelector<HTMLElement>('[data-evie-dock-part="frame"]')!
+      .getBoundingClientRect();
+    const botAvatarRect = avatarSlot
+      .querySelector<HTMLElement>("[data-evie-bot-avatar]")!
+      .getBoundingClientRect();
+    expect(botAvatarRect.width).toBe(30);
+    expect(botAvatarRect.height).toBe(30);
+    expect(
+      Math.abs(
+        botAvatarRect.top + botAvatarRect.height / 2 - (frameRect.top + frameRect.height / 2),
+      ),
+    ).toBeLessThanOrEqual(1.5);
+
+    // Switching to an ordinary project thread cleanly restores EvieRobot.
+    await screen.rerender(
+      <div style={{ width: "640px", position: "relative", paddingTop: "120px" }}>
+        <EvieStatusDock
+          threadRef={{ environmentId: envId, threadId: plainThreadId }}
+          phase="running"
+          isPreparingWorktree={false}
+          pendingApprovalCount={0}
+          pendingUserInputCount={0}
+          smartBriefOverride={null}
+        />
+      </div>,
+    );
+
+    await vi.waitFor(() => {
+      expect(avatarSlot.dataset.evieDockAvatarKind).toBe("evie");
+      expect(avatarSlot.dataset.evieDockBotId).toBeUndefined();
+      expect(avatarSlot.querySelector("[data-evie-robot]")).not.toBeNull();
     });
   });
 });

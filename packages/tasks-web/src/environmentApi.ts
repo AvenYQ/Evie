@@ -116,6 +116,16 @@ export function readTasksWebAccess(environmentId: EnvironmentId): TasksWebAccess
   return resolveTasksWebAccess(probes.get(environmentId) ?? { availability: "loading" });
 }
 
+/**
+ * Passive read of Tasks access without starting an RPC probe. Used by secondary chrome like the
+ * Smart Capsule so isolated renders never trigger background probes, while live views still react
+ * immediately once the sidebar or chat subheader probes the environment.
+ */
+export function peekTasksWebAccess(environmentId: EnvironmentId): TasksWebAccess {
+  const probe = probes.get(environmentId);
+  return resolveTasksWebAccess(probe ?? { availability: "unavailable" });
+}
+
 /** The environment's Tasks client; every call checks the current access first. */
 export function readTasksWebClient(environmentId: EnvironmentId): TasksWebRpcClient {
   let client = clients.get(environmentId);

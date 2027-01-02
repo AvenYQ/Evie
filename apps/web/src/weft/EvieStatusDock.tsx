@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { EvieSmartCapsuleResult } from "@t3tools/shared/evieAssistContracts";
+import { BotAvatar } from "@t3tools/tasks-web/avatar";
+import { useBotForThread } from "@t3tools/tasks-web/botData";
 import { useLocale } from "gt-react";
 import {
   ArrowRightIcon,
@@ -195,6 +197,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
   const locale = useLocale();
   const isEvieTheme = useIsEvieTheme();
   const dress = useEvieDress();
+  const threadBot = useBotForThread(threadRef);
   const openLink = useOpenLink(threadRef);
   const assistConfig = useEvieAssistConfig();
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -516,6 +519,7 @@ export const EvieStatusDock = memo(function EvieStatusDock({
   }, [needsClock]);
 
   const avatarSize = embedded ? 26 : 32;
+  const botAvatarSize = embedded ? 25 : 30;
   const elapsedLabel =
     dock?.isActive === true
       ? dock.startedAtMs !== null && tick.nowMs > dock.startedAtMs
@@ -864,14 +868,32 @@ export const EvieStatusDock = memo(function EvieStatusDock({
         {/* Bottom-pinned bar rides frame's live 100% width so avatar and controls glide seamlessly with the walls. */}
         {dock ? (
           <div data-evie-dock-part="header">
-            <span data-evie-dock-part="avatar" style={{ width: avatarSize, height: avatarSize }}>
-              <EvieRobot
-                size={avatarSize}
-                state={dock.avatarState}
-                live={dock.isActive || dock.avatarState === "done" || dock.kind === "blocked"}
-                interactive
-                dress={isEvieTheme ? dress : null}
-              />
+            <span
+              data-evie-dock-part="avatar"
+              data-evie-dock-avatar-kind={threadBot ? "bot" : "evie"}
+              data-evie-dock-bot-id={threadBot?.agent.id}
+              style={{ width: avatarSize, height: avatarSize }}
+            >
+              {threadBot ? (
+                <BotAvatar
+                  key={threadBot.agent.id}
+                  botId={threadBot.agent.id}
+                  appearance={threadBot.appearance}
+                  size={botAvatarSize}
+                  state={dock.avatarState}
+                  live={dock.isActive || dock.avatarState === "done" || dock.kind === "blocked"}
+                  interactive
+                  brushable={false}
+                />
+              ) : (
+                <EvieRobot
+                  size={avatarSize}
+                  state={dock.avatarState}
+                  live={dock.isActive || dock.avatarState === "done" || dock.kind === "blocked"}
+                  interactive
+                  dress={isEvieTheme ? dress : null}
+                />
+              )}
             </span>
 
             {isAssist && inlineSmartActions.length > 0 ? (

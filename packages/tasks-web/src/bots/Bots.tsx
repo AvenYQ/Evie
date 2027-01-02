@@ -146,6 +146,7 @@ import {
   botsChanged,
   errorReason,
   resetBotsStoreForTests,
+  useBotForThread,
   useBots,
   useBotSectionLists,
   useBotStatus,
@@ -262,6 +263,7 @@ export {
   seedTasksWebEnvironmentForTests,
   shouldAcknowledgeBotVisit,
   useAcknowledgeBotVisit,
+  useBotForThread,
   useBotSubagentRuns,
   visibleFooterBotSubagentRuns,
 };
