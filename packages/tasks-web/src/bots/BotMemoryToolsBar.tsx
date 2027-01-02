@@ -6,7 +6,6 @@ import {
   type BotMemoryAuditResult,
   type BotMemorySearchResult,
 } from "@t3tools/tasks-contracts/v1";
-import { SearchIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
@@ -93,10 +92,7 @@ export function BotMemoryToolsBar(props: {
   };
 
   return (
-    <div
-      data-testid="bot-memory-tools-bar"
-      className="flex flex-col gap-2 rounded-xl border border-border/60 bg-background/80 p-3 text-[13px]"
-    >
+    <div data-testid="bot-memory-tools-bar" className="flex flex-col gap-2.5 text-[13px]">
       {truncatedCount > 0 ? (
         <div
           data-testid="bot-memory-truncation-banner"
@@ -124,33 +120,38 @@ export function BotMemoryToolsBar(props: {
           placeholder={zhEn(isZh, "搜索已保存的记忆…", "Search saved memories…")}
           className="flex-1 text-[13px] sm:text-[13px]"
         />
-        <Button size="xs" variant="outline" disabled={searching} onClick={() => void runSearch()}>
-          <SearchIcon className="size-3" aria-hidden />
+        <Button
+          size="compact"
+          variant="outline"
+          disabled={searching}
+          onClick={() => void runSearch()}
+        >
+          {searching ? zhEn(isZh, "搜索中", "Searching") : zhEn(isZh, "搜索", "Search")}
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="inline-flex cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground">
+      <div className="flex items-center justify-between gap-2">
+        <label className="inline-flex min-w-0 cursor-pointer items-center gap-2 text-[11.5px] text-muted-foreground">
           <Switch
             size="sm"
             checked={onlyOutOfContext}
             onCheckedChange={setOnlyOutOfContext}
-            aria-label={zhEn(isZh, "仅搜未自动带入的条目", "Not auto-loaded only")}
+            aria-label={zhEn(isZh, "仅搜未载入", "Not auto-loaded only")}
           />
-          <span>{zhEn(isZh, "仅搜未自动带入的条目", "Not auto-loaded only")}</span>
+          <span className="truncate">{zhEn(isZh, "仅搜未载入", "Not auto-loaded only")}</span>
         </label>
 
-        <Button
-          size="xs"
-          variant="ghost"
+        <button
+          type="button"
           data-testid="bot-memory-audit-btn"
           disabled={auditing || props.entries.length < 2}
           onClick={() => void runAudit()}
+          className="shrink-0 cursor-pointer text-[11.5px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-45"
         >
           {auditing
             ? zhEn(isZh, "检查中…", "Auditing…")
-            : zhEn(isZh, "检查重复记忆", "Audit duplicates")}
-        </Button>
+            : zhEn(isZh, "检查重复", "Audit duplicates")}
+        </button>
       </div>
 
       {searchResult ? (

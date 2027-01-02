@@ -182,7 +182,7 @@ describe("Evie Bot Marketplace & Chinese cockpit localization", () => {
       ).not.toContain(forbiddenOnOverview);
     }
 
-    // Sibling tabs hold their own focused controls cleanly in Chinese.
+    // Sibling tabs hold their own focused controls cleanly in Chinese with progressive disclosure.
     await userEvent.click(screen.getByTestId("bot-inspector-tab-tasks"));
     const tasksText = panel.element().textContent ?? "";
     expect(tasksText).toContain("定时任务");
@@ -192,13 +192,32 @@ describe("Evie Bot Marketplace & Chinese cockpit localization", () => {
     await userEvent.click(screen.getByTestId("bot-inspector-tab-memory"));
     const memoryText = panel.element().textContent ?? "";
     expect(memoryText).toContain("从对话提炼");
+    expect(memoryText).toContain("更多选项");
     expect(memoryText).not.toContain("内存");
     expect(memoryText).not.toContain("MEMORY.md");
     expect(memoryText).not.toContain("Extract from chat");
+    // Progressive disclosure: with < 4 memories, filter pill rows and advanced tools stay hidden until requested.
+    expect(panel.element().querySelector('[data-testid="bot-memory-scope-filter-all"]')).toBeNull();
+    expect(panel.element().querySelector('[data-testid="bot-memory-draft-scope"]')).toBeNull();
+    expect(panel.element().querySelector('[data-testid="bot-memory-tools-bar"]')).toBeNull();
+
+    // Typing in the inline add-memory input reveals the aligned 3-way scope bar cleanly.
+    const memoryInput = screen.getByPlaceholder("告诉它要记住什么…");
+    await userEvent.fill(memoryInput, "汇报优先给结论");
+    await expect.element(screen.getByTestId("bot-memory-draft-scope")).toBeVisible();
+    await userEvent.clear(memoryInput);
+    expect(panel.element().querySelector('[data-testid="bot-memory-draft-scope"]')).toBeNull();
+
+    // Clicking "更多选项" reveals capacity & search/audit tools on demand without layout-shift click loss.
+    await userEvent.click(screen.getByTestId("bot-memory-more-tools-toggle"));
+    await expect.element(screen.getByTestId("bot-memory-tools-bar")).toBeVisible();
+    expect(panel.element().textContent ?? "").toContain("记忆容量");
 
     await userEvent.click(screen.getByTestId("bot-inspector-tab-materials"));
     const materialsText = panel.element().textContent ?? "";
     expect(materialsText).toContain("指令");
+    expect(materialsText).toContain("工作区");
+    expect(materialsText).toContain("技能");
     expect(materialsText).not.toContain("灵魂设定");
     expect(materialsText).not.toContain("SOUL.md");
   });

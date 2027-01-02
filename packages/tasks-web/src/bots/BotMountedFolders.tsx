@@ -199,9 +199,7 @@ export function BotMountedFolders({
       data-testid={`bot-mounted-folders-${variant}`}
       className={cn(
         "flex flex-col gap-2",
-        variant === "studio"
-          ? "border-t border-border/50 px-3.5 py-3"
-          : "border-t border-border/50 pt-2.5",
+        variant === "studio" && "border-t border-border/50 px-3.5 py-3",
       )}
     >
       <div className="flex items-center justify-between gap-2">
@@ -216,16 +214,15 @@ export function BotMountedFolders({
           </div>
         </div>
         {!isScratch ? (
-          <Button
-            size="xs"
-            variant="ghost"
+          <button
+            type="button"
             disabled={controlsDisabled || atLimit}
             data-testid="bot-mount-folder-button"
             onClick={() => void handleAddClick()}
-            className="h-6 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
+            className="shrink-0 cursor-pointer text-[12px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-45"
           >
             {gt`Mount folder`}
-          </Button>
+          </button>
         ) : null}
       </div>
 
@@ -309,14 +306,14 @@ export function BotMountedFolders({
             className="text-[13px] sm:text-[13px]"
           />
           <Button
-            size="xs"
+            size="compact"
             type="submit"
             disabled={controlsDisabled || manualPath.trim().length === 0}
           >
             {gt`Add`}
           </Button>
           <Button
-            size="xs"
+            size="compact"
             type="button"
             variant="ghost"
             onClick={() => {

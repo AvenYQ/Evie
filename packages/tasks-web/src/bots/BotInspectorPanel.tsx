@@ -6,11 +6,9 @@ import {
   CheckCircle2Icon,
   ChevronRightIcon,
   CircleIcon,
-  CopyIcon,
   ExternalLinkIcon,
   FileTextIcon,
   PlayIcon,
-  PlusIcon,
   SearchIcon,
   SettingsIcon,
   Trash2Icon,
@@ -1250,50 +1248,33 @@ function TasksAndRoutinesTab({
   };
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {/* SECTION 1 — Task Queue */}
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11.5px]">
-            {(
-              [
-                { id: "open", label: gt`Open (${{ count: openCount }})` },
-                { id: "all", label: gt`All` },
-                { id: "done", label: gt`Done (${{ count: doneCount }})` },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setFilter(item.id)}
-                className={cn(
-                  "cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
-                  filter === item.id
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[12px] font-medium text-muted-foreground">
+            {openCount > 0 ? gt`Tasks (${{ count: openCount }})` : gt`Tasks`}
+          </span>
           {(canAssign || canMutateTasks) && !creatingTask ? (
-            <Button size="xs" variant="outline" onClick={() => setCreatingTask(true)}>
+            <button
+              type="button"
+              onClick={() => setCreatingTask(true)}
+              className="cursor-pointer text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+            >
               {gt`New task`}
-            </Button>
+            </button>
           ) : null}
         </div>
 
         {creatingTask ? (
-          <div className="flex flex-col gap-2.5 rounded-xl border border-border/65 bg-background/90 p-3">
+          <div className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-background/80 p-3">
             {canAssign && canMutateTasks ? (
-              <div className="flex rounded-lg bg-muted/70 p-0.5 text-[11.5px]">
+              <div className="grid grid-cols-2 gap-0.5 rounded-lg bg-muted/65 p-0.5 text-[11.5px]">
                 <button
                   type="button"
                   onClick={() => setTaskMode("assign")}
                   className={cn(
-                    "flex-1 cursor-pointer rounded-md px-2 py-1 font-medium transition-colors",
+                    "cursor-pointer rounded-md px-2 py-1 font-medium transition-colors",
                     taskMode === "assign"
                       ? "bg-background text-foreground shadow-2xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -1305,7 +1286,7 @@ function TasksAndRoutinesTab({
                   type="button"
                   onClick={() => setTaskMode("todo")}
                   className={cn(
-                    "flex-1 cursor-pointer rounded-md px-2 py-1 font-medium transition-colors",
+                    "cursor-pointer rounded-md px-2 py-1 font-medium transition-colors",
                     taskMode === "todo"
                       ? "bg-background text-foreground shadow-2xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -1344,12 +1325,12 @@ function TasksAndRoutinesTab({
               />
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] text-muted-foreground">
+              <span className="truncate text-[11.5px] text-muted-foreground">
                 {taskMode === "assign"
                   ? gt`Runs asynchronously and reports back here`
                   : gt`Tracked in this bot's checklist`}
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <Button size="xs" variant="ghost" onClick={() => setCreatingTask(false)}>
                   {gt`Cancel`}
                 </Button>
@@ -1365,17 +1346,41 @@ function TasksAndRoutinesTab({
           </div>
         ) : null}
 
-        {tasksLoading && tasks.length === 0 ? (
-          <p className="py-3 text-center text-[11.5px] text-muted-foreground">{gt`Loading tasks...`}</p>
-        ) : filteredTasks.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border/65 bg-background/50 p-4 text-center text-[11.5px] text-muted-foreground">
-            {filter === "done"
-              ? gt`No completed tasks yet.`
-              : gt`No open tasks yet. Dispatch a background task or add a checklist item above.`}
+        {tasks.length > 0 && (doneCount > 0 || filter !== "open" || tasks.length >= 4) ? (
+          <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-muted/65 p-0.5 text-[11.5px]">
+            {(
+              [
+                { id: "open", label: gt`Open (${{ count: openCount }})` },
+                { id: "all", label: gt`All` },
+                { id: "done", label: gt`Done (${{ count: doneCount }})` },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setFilter(item.id)}
+                className={cn(
+                  "cursor-pointer rounded-md px-2 py-1 font-medium transition-colors",
+                  filter === item.id
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {filteredTasks.map((task) => {
+        ) : null}
+
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-background/80">
+          {tasksLoading && tasks.length === 0 ? (
+            <p className="px-3.5 py-4 text-center text-[12px] text-muted-foreground">{gt`Loading tasks...`}</p>
+          ) : filteredTasks.length === 0 ? (
+            <p className="px-3.5 py-4 text-center text-[12px] text-muted-foreground">
+              {filter === "done" ? gt`No completed tasks yet.` : gt`No open tasks yet.`}
+            </p>
+          ) : (
+            filteredTasks.map((task) => {
               const done = sameTaskStatus(task.status, "Done");
               const expanded = expandedTaskId === task.id;
               const { assignedBots, plainTags } = splitTaskTagsAndBots(
@@ -1387,9 +1392,9 @@ function TasksAndRoutinesTab({
               return (
                 <div
                   key={task.id}
-                  className="group/wb-task flex flex-col gap-1.5 rounded-xl border border-border/60 bg-background/80 p-2.5 transition-colors hover:border-border/90"
+                  className="group/wb-task flex flex-col gap-1.5 px-3.5 py-2.5 transition-colors hover:bg-accent/30"
                 >
-                  <div className="flex items-start gap-2">
+                  <div className="flex items-start gap-2.5">
                     <button
                       type="button"
                       disabled={!canMutateTasks || taskBusy}
@@ -1416,16 +1421,16 @@ function TasksAndRoutinesTab({
                       >
                         {task.title}
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium",
+                            "inline-flex items-center gap-1 font-medium",
                             runActive
-                              ? "bg-sky-500/12 text-sky-600 dark:text-sky-400"
+                              ? "text-sky-600 dark:text-sky-400"
                               : sameTaskStatus(task.status, "Failed") ||
                                   sameTaskStatus(task.status, "Blocked")
-                                ? "bg-destructive/12 text-destructive"
-                                : "bg-muted/80 text-muted-foreground",
+                                ? "text-destructive"
+                                : "text-muted-foreground",
                           )}
                         >
                           {runActive ? (
@@ -1433,45 +1438,31 @@ function TasksAndRoutinesTab({
                           ) : null}
                           {task.status}
                         </span>
-                        {assignedBots.map((assignee) => {
-                          const isRunningThisBot =
-                            runActive && task.latestRun?.agentId === assignee.agentId;
-                          return (
-                            <span
-                              key={assignee.agentId}
-                              data-testid="task-assignee-bot-pill"
-                              className={cn(
-                                "inline-flex max-w-44 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11.5px] font-medium",
-                                isRunningThisBot
-                                  ? "bg-sky-500/12 text-sky-600 dark:text-sky-400"
-                                  : "bg-muted/75 text-foreground/85",
-                              )}
-                            >
-                              {assignee.bot ? (
-                                <BotAvatar
-                                  botId={assignee.bot.agent.id}
-                                  appearance={assignee.bot.appearance}
-                                  size={13}
-                                />
-                              ) : (
-                                <BotIcon
-                                  aria-hidden
-                                  className="size-3 shrink-0 text-muted-foreground"
-                                />
-                              )}
-                              <span className="truncate">
-                                {assignee.bot?.agent.name ?? gt`Removed bot`}
-                              </span>
-                            </span>
-                          );
-                        })}
-                        {plainTags.slice(0, 3).map((tag) => (
+                        {assignedBots.map((assignee) => (
                           <span
-                            key={tag}
-                            className="rounded-full bg-muted/60 px-1.5 py-0.5 text-[11.5px]"
+                            key={assignee.agentId}
+                            data-testid="task-assignee-bot-pill"
+                            className="inline-flex max-w-44 items-center gap-1 text-foreground/80"
                           >
-                            #{tag}
+                            {assignee.bot ? (
+                              <BotAvatar
+                                botId={assignee.bot.agent.id}
+                                appearance={assignee.bot.appearance}
+                                size={13}
+                              />
+                            ) : (
+                              <BotIcon
+                                aria-hidden
+                                className="size-3 shrink-0 text-muted-foreground"
+                              />
+                            )}
+                            <span className="truncate">
+                              {assignee.bot?.agent.name ?? gt`Removed bot`}
+                            </span>
                           </span>
+                        ))}
+                        {plainTags.slice(0, 3).map((tag) => (
+                          <span key={tag}>#{tag}</span>
                         ))}
                         <span>{formatRelativeTimeLabel(task.updatedAt, m)}</span>
                       </div>
@@ -1593,24 +1584,32 @@ function TasksAndRoutinesTab({
                   </div>
                 </div>
               );
-            })}
-          </div>
-        )}
+            })
+          )}
+        </div>
       </section>
 
       {/* SECTION 2 — Scheduled Tasks */}
-      <section className="flex flex-col gap-3 border-t border-border/50 pt-4">
-        <div className="flex items-center justify-between">
-          <span className="text-[13px] font-medium text-foreground">{gt`Scheduled tasks`}</span>
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[12px] font-medium text-muted-foreground">
+            {schedules.length > 0
+              ? gt`Scheduled tasks (${{ count: schedules.length }})`
+              : gt`Scheduled tasks`}
+          </span>
           {canManageSchedules && !creatingRoutine ? (
-            <Button size="xs" variant="outline" onClick={() => setCreatingRoutine(true)}>
+            <button
+              type="button"
+              onClick={() => setCreatingRoutine(true)}
+              className="cursor-pointer text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+            >
               {gt`New schedule`}
-            </Button>
+            </button>
           ) : null}
         </div>
 
         {creatingRoutine ? (
-          <div className="flex flex-col gap-2.5 rounded-xl border border-border/65 bg-background/90 p-3">
+          <div className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-background/80 p-3">
             <Input
               size="compact"
               value={routineTitle}
@@ -1619,7 +1618,7 @@ function TasksAndRoutinesTab({
               onChange={(event) => setRoutineTitle(event.target.value)}
               className="text-[13px] sm:text-[13px]"
             />
-            <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-muted/70 p-0.5 text-[11.5px]">
+            <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-muted/65 p-0.5 text-[11.5px]">
               {(
                 [
                   { id: "weekdays", label: gt`Weekdays` },
@@ -1645,14 +1644,14 @@ function TasksAndRoutinesTab({
             </div>
 
             {cadence === "interval" ? (
-              <div className="flex items-center gap-1.5">
+              <div className="grid grid-cols-5 gap-1">
                 {INTERVAL_HOURS.map((hours) => (
                   <button
                     key={hours}
                     type="button"
                     onClick={() => setIntervalHours(hours)}
                     className={cn(
-                      "flex-1 cursor-pointer rounded-lg border py-1 text-[11.5px] font-medium transition-colors",
+                      "cursor-pointer rounded-lg border py-1 text-[11.5px] font-medium transition-colors",
                       intervalHours === hours
                         ? "border-foreground/25 bg-accent text-foreground"
                         : "border-border/60 bg-background/60 text-muted-foreground hover:text-foreground",
@@ -1665,14 +1664,14 @@ function TasksAndRoutinesTab({
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 {cadence === "weekly" ? (
-                  <div className="flex flex-1 items-center gap-1">
+                  <div className="grid flex-1 grid-cols-7 gap-1">
                     {WEEKDAY_OPTIONS.map((day) => (
                       <button
                         key={day.value}
                         type="button"
                         onClick={() => setWeekday(day.value)}
                         className={cn(
-                          "flex size-7 cursor-pointer items-center justify-center rounded-lg border text-[11.5px] font-medium transition-colors",
+                          "flex h-7 cursor-pointer items-center justify-center rounded-lg border text-[11.5px] font-medium transition-colors",
                           weekday === day.value
                             ? "border-foreground/25 bg-accent text-foreground"
                             : "border-border/60 bg-background/60 text-muted-foreground hover:text-foreground",
@@ -1721,22 +1720,22 @@ function TasksAndRoutinesTab({
           </div>
         ) : null}
 
-        {schedulesLoading && schedules.length === 0 ? (
-          <p className="py-2 text-center text-[11.5px] text-muted-foreground">
-            {gt`Loading scheduled tasks...`}
-          </p>
-        ) : schedules.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border/65 bg-background/50 p-3.5 text-center text-[11.5px] text-muted-foreground">
-            {gt`No scheduled tasks yet.`}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {schedules.map((task) => (
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-background/80">
+          {schedulesLoading && schedules.length === 0 ? (
+            <p className="px-3.5 py-4 text-center text-[12px] text-muted-foreground">
+              {gt`Loading scheduled tasks...`}
+            </p>
+          ) : schedules.length === 0 ? (
+            <p className="px-3.5 py-4 text-center text-[12px] text-muted-foreground">
+              {gt`No scheduled tasks yet.`}
+            </p>
+          ) : (
+            schedules.map((task) => (
               <div
                 key={task.id}
-                className="flex flex-col gap-2 rounded-xl border border-border/60 bg-background/80 p-3"
+                className="group/wb-sched flex flex-col gap-1.5 px-3.5 py-3 transition-colors hover:bg-accent/30"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span
@@ -1777,7 +1776,7 @@ function TasksAndRoutinesTab({
                     }}
                   />
                 </div>
-                <p className="line-clamp-2 text-[11.5px] leading-[1.45] text-muted-foreground">
+                <p className="line-clamp-2 text-[12px] leading-[1.45] text-muted-foreground">
                   {task.prompt}
                 </p>
                 <div className="flex items-center justify-between pt-0.5">
@@ -1786,7 +1785,7 @@ function TasksAndRoutinesTab({
                       ? gt`Last ran ${{ time: formatRelativeTimeLabel(task.lastRunAt, m) }}`
                       : gt`Never ran yet`}
                   </span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover/wb-sched:opacity-100 focus-within:opacity-100">
                     <Tooltip>
                       <TooltipTrigger
                         render={
@@ -1806,7 +1805,7 @@ function TasksAndRoutinesTab({
                               );
                             }}
                           >
-                            <PlayIcon className="size-3" />
+                            <PlayIcon className="size-3 text-muted-foreground" />
                           </Button>
                         }
                       />
@@ -1833,9 +1832,9 @@ function TasksAndRoutinesTab({
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
+            ))
+          )}
+        </div>
       </section>
 
       {/* SECTION 3 — Background Runs History (task runs + cross-thread subagents) */}
@@ -1846,13 +1845,13 @@ function TasksAndRoutinesTab({
             data-testid="bot-tasks-background-runs-toggle"
             aria-expanded={runsExpanded}
             onClick={() => setRunsExpandedChoice(!runsExpanded)}
-            className="flex w-full cursor-pointer items-center justify-between px-3 py-2.5 text-[13px] font-medium text-foreground/90"
+            className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             <span className="inline-flex items-center gap-1.5">
               <ChevronRightIcon
                 aria-hidden
                 className={cn(
-                  "size-3.5 text-muted-foreground transition-transform duration-250 ease-drawer motion-reduce:transition-none",
+                  "size-3.5 transition-transform duration-250 ease-drawer motion-reduce:transition-none",
                   runsExpanded && "rotate-90",
                 )}
               />
@@ -2041,8 +2040,8 @@ function MemoryTab({
   const [draftText, setDraftText] = useState("");
   const [draftScope, setDraftScope] = useState<BotMemoryScope>("bot");
   const [searchQuery, setSearchQuery] = useState("");
-  const [ownerFilter, setOwnerFilter] = useState<"all" | "user" | "bot">("all");
   const [scopeFilter, setScopeFilter] = useState<"all" | BotMemoryScope>("all");
+  const [toolsExpandedChoice, setToolsExpandedChoice] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
 
   const mutate = async (work: () => Promise<unknown>, shared = false) => {
@@ -2111,18 +2110,21 @@ function MemoryTab({
 
   const context = botMemoryContext(entries);
   const budgetPct = Math.min(100, Math.round((context.used / BOT_MEMORY_CONTEXT_BUDGET) * 100));
+  const truncatedCount = Math.max(0, context.entries.length - context.selected.length);
+  const showFilters = context.entries.length >= 4;
+  const showScopePicker = draftText.trim().length > 0;
+  const toolsExpanded = toolsExpandedChoice ?? truncatedCount > 0;
 
   const filteredEntries = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
     return context.entries.filter((entry) => {
-      if (ownerFilter === "user" && entry.owner !== "user") return false;
-      if (ownerFilter === "bot" && entry.owner === "user") return false;
       const entryScope: BotMemoryScope = entry.scope ?? "bot";
-      if (scopeFilter !== "all" && entryScope !== scopeFilter) return false;
-      if (needle.length > 0 && !entry.text.toLowerCase().includes(needle)) return false;
+      if (showFilters && scopeFilter !== "all" && entryScope !== scopeFilter) return false;
+      if (showFilters && needle.length > 0 && !entry.text.toLowerCase().includes(needle))
+        return false;
       return true;
     });
-  }, [context.entries, ownerFilter, scopeFilter, searchQuery]);
+  }, [context.entries, scopeFilter, searchQuery, showFilters]);
 
   const copyMemoryMarkdown = () => {
     if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
@@ -2159,307 +2161,299 @@ function MemoryTab({
   }
 
   return (
-    <div className="flex flex-col gap-3.5">
-      {/* Budget & Actions */}
-      <div className="rounded-xl border border-border/60 bg-background/80 p-3">
-        <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
-          <span className="text-[13px] font-medium text-foreground">
-            {gt({ context: "bot memory" })`Memory`}
+    <div className="flex flex-col gap-4">
+      {/* Pending Proposals (0 height when none) */}
+      {proposals.length > 0 ? (
+        <section className="flex flex-col gap-2">
+          <span className="px-0.5 text-[12px] font-medium text-muted-foreground">
+            {gt`Suggested memories (${{ count: proposals.length }})`}
           </span>
-          <span className="tabular-nums">
-            {context.used.toLocaleString()} / {BOT_MEMORY_CONTEXT_BUDGET.toLocaleString()}
-          </span>
-        </div>
-        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            style={{ width: `${budgetPct}%` }}
-            className="h-full rounded-full bg-foreground/75 transition-[width] duration-300"
-          />
-        </div>
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1">
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!canExtract || extracting}
-              onClick={onExtractMemory}
-            >
-              {extracting ? gt`Extracting...` : gt`Extract from chat`}
-            </Button>
-            <Tooltip>
-              <TooltipTrigger
-                render={
+          <div className="divide-y divide-amber-500/20 overflow-hidden rounded-xl border border-amber-500/30 bg-amber-500/8">
+            {proposals.map((proposal) => (
+              <div key={proposal.id} className="flex flex-col gap-2 p-3">
+                <p className="whitespace-pre-wrap text-[13px] leading-[1.5] text-foreground">
+                  {proposal.text}
+                </p>
+                {proposal.reason ? (
+                  <p className="text-[11.5px] text-muted-foreground">{proposal.reason}</p>
+                ) : null}
+                {proposal.quote ? (
+                  <blockquote className="border-l-2 border-border pl-2.5 text-[11.5px] text-muted-foreground">
+                    “{proposal.quote}”
+                  </blockquote>
+                ) : null}
+                <div className="flex items-center justify-end gap-1.5">
                   <Button
-                    size="icon-xs"
+                    size="xs"
                     variant="ghost"
-                    aria-label={gt`Copy memories`}
-                    onClick={copyMemoryMarkdown}
+                    disabled={!canWrite || busy}
+                    onClick={() =>
+                      void mutate(() =>
+                        client.rejectProposal({ agentId: bot.agent.id, id: proposal.id }),
+                      )
+                    }
                   >
-                    <CopyIcon className="size-3 text-muted-foreground" />
+                    {gt`Dismiss`}
                   </Button>
-                }
-              />
-              <TooltipPopup side="top">{gt`Copy memories`}</TooltipPopup>
-            </Tooltip>
+                  <Button
+                    size="xs"
+                    disabled={!canWrite || busy}
+                    onClick={() =>
+                      void mutate(() =>
+                        client.acceptProposal({ agentId: bot.agent.id, id: proposal.id }),
+                      )
+                    }
+                  >
+                    {gt`Approve`}
+                  </Button>
+                </div>
+              </div>
+            ))}
           </div>
-          {canSaveBot ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => switchMemoryMode("agent")}
-              className="cursor-pointer text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {gt`Use agent memory`}
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Add Locked Rule (3-Layer Scope: Bot / Project / Global) */}
-      {canWrite ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <Input
-              size="compact"
-              value={draftText}
-              disabled={busy}
-              placeholder={
-                draftScope === "global"
-                  ? gt`Add a shared rule for all bots (About you)...`
-                  : draftScope === "project"
-                    ? gt`Add a shared rule for this project's bots...`
-                    : gt`Add a locked rule or durable fact...`
-              }
-              aria-label={gt`Add locked memory`}
-              onChange={(event) => setDraftText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  addLockedMemory();
-                }
-              }}
-              className="text-[13px] sm:text-[13px]"
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || draftText.trim().length === 0}
-              onClick={addLockedMemory}
-            >
-              <PlusIcon className="size-3.5" />
-            </Button>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
-            <div
-              role="radiogroup"
-              aria-label={gt`Memory visibility`}
-              data-testid="bot-memory-draft-scope"
-              className="inline-flex items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11.5px]"
-            >
-              {(
-                [
-                  { id: "bot", label: gt`This bot` },
-                  { id: "project", label: gt`Project` },
-                  { id: "global", label: gt`All bots` },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={draftScope === option.id}
-                  data-testid={`bot-memory-draft-scope-${option.id}`}
-                  onClick={() => setDraftScope(option.id)}
-                  className={cn(
-                    "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors",
-                    draftScope === option.id
-                      ? "bg-background text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <span className="text-[11.5px] text-muted-foreground">
-              {draftScope === "global"
-                ? gt`Teach once, synced to every bot`
-                : draftScope === "project"
-                  ? gt`Shared across bots in this project`
-                  : gt`Start chat with “记住：” to lock`}
-            </span>
-          </div>
-        </div>
+        </section>
       ) : null}
 
-      {/* Pending Proposals */}
-      {proposals.length > 0 ? (
-        <div className="flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/8 p-3">
-          <div className="text-[13px] font-medium text-foreground">
-            {gt`Suggested memories (${{ count: proposals.length }})`}
-          </div>
-          {proposals.map((proposal) => (
-            <div
-              key={proposal.id}
-              className="flex flex-col gap-2 rounded-xl border border-border/70 bg-background p-2.5"
-            >
-              <p className="whitespace-pre-wrap text-[13px] text-foreground">{proposal.text}</p>
-              {proposal.reason ? (
-                <p className="text-[11.5px] text-muted-foreground">{proposal.reason}</p>
-              ) : null}
-              {proposal.quote ? (
-                <blockquote className="rounded-md border-l-2 border-border bg-muted/45 px-2 py-1 text-[11.5px] text-muted-foreground">
-                  “{proposal.quote}”
-                </blockquote>
-              ) : null}
-              <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={!canWrite || busy}
-                  onClick={() =>
-                    void mutate(() =>
-                      client.rejectProposal({ agentId: bot.agent.id, id: proposal.id }),
-                    )
-                  }
+      {/* Main Memory Section: Aligned Header + Single Unified Card (Inline Add + Progressive Filters + Memory List) */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[12px] font-medium text-muted-foreground">
+            {context.entries.length > 0
+              ? gt`Saved memories (${{ count: context.entries.length }})`
+              : gt({ context: "bot memory" })`Memory`}
+          </span>
+          <button
+            type="button"
+            disabled={!canExtract || extracting}
+            onClick={onExtractMemory}
+            className="cursor-pointer text-[12px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-45"
+          >
+            {extracting ? gt`Extracting...` : gt`Extract from chat`}
+          </button>
+        </div>
+
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-background/80">
+          {/* Inline Quick-Add Row (zero nested border; scope picker reveals cleanly as user types) */}
+          {canWrite ? (
+            <div className="flex flex-col gap-2.5 px-3.5 py-2.5 transition-colors focus-within:bg-accent/20">
+              <div className="flex items-center gap-2">
+                <Input
+                  unstyled
+                  value={draftText}
+                  disabled={busy}
+                  placeholder={gt`Tell this bot something to remember...`}
+                  aria-label={gt`Add locked memory`}
+                  onChange={(event) => setDraftText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      addLockedMemory();
+                    }
+                  }}
+                  className="min-w-0 flex-1 [&_input]:h-auto [&_input]:px-0 [&_input]:py-0.5 [&_input]:text-[13px] [&_input]:leading-[1.45]"
+                />
+                <button
+                  type="button"
+                  disabled={busy || draftText.trim().length === 0}
+                  onClick={addLockedMemory}
+                  className={cn(
+                    "shrink-0 cursor-pointer text-[12px] font-medium transition-colors disabled:cursor-default",
+                    draftText.trim().length > 0
+                      ? "text-foreground hover:opacity-80"
+                      : "text-muted-foreground/55",
+                  )}
                 >
-                  {gt`Dismiss`}
-                </Button>
-                <Button
-                  size="xs"
-                  disabled={!canWrite || busy}
-                  onClick={() =>
-                    void mutate(() =>
-                      client.acceptProposal({ agentId: bot.agent.id, id: proposal.id }),
-                    )
-                  }
+                  {gt`Add`}
+                </button>
+              </div>
+              {showScopePicker ? (
+                <div
+                  role="radiogroup"
+                  aria-label={gt`Memory visibility`}
+                  data-testid="bot-memory-draft-scope"
+                  className="grid grid-cols-3 gap-0.5 rounded-lg bg-muted/65 p-0.5 text-[11.5px]"
                 >
-                  {gt`Approve`}
-                </Button>
+                  {(
+                    [
+                      { id: "bot", label: gt`This bot` },
+                      { id: "project", label: gt`Project` },
+                      { id: "global", label: gt`All bots` },
+                    ] as const
+                  ).map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={draftScope === option.id}
+                      data-testid={`bot-memory-draft-scope-${option.id}`}
+                      onClick={() => setDraftScope(option.id)}
+                      className={cn(
+                        "cursor-pointer rounded-md px-2 py-1 font-medium transition-colors",
+                        draftScope === option.id
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Progressive Filter & Search (only appears once 4+ memories exist, flush equal grid) */}
+          {showFilters ? (
+            <div className="flex flex-col gap-2 px-3.5 py-2.5">
+              <div className="relative flex items-center gap-2">
+                <SearchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <Input
+                  unstyled
+                  value={searchQuery}
+                  placeholder={gt`Search memories...`}
+                  aria-label={gt`Search memories`}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  className="min-w-0 flex-1 [&_input]:h-auto [&_input]:px-0 [&_input]:py-0.5 [&_input]:text-[13px] [&_input]:leading-[1.45]"
+                />
+              </div>
+              <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-muted/65 p-0.5 text-[11.5px]">
+                {(
+                  [
+                    { id: "all", label: gt`All` },
+                    { id: "global", label: gt`All bots` },
+                    { id: "project", label: gt`Project` },
+                    { id: "bot", label: gt`This bot` },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`bot-memory-scope-filter-${item.id}`}
+                    onClick={() => setScopeFilter(item.id)}
+                    className={cn(
+                      "cursor-pointer rounded-md px-1.5 py-1 font-medium transition-colors",
+                      scopeFilter === item.id
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
-          ))}
+          ) : null}
+
+          {/* Memory Entries */}
+          {loading ? (
+            <p className="px-3.5 py-5 text-center text-[12px] text-muted-foreground">{gt`Loading memories...`}</p>
+          ) : filteredEntries.length === 0 ? (
+            <p className="px-3.5 py-5 text-center text-[12px] text-muted-foreground">
+              {context.entries.length === 0
+                ? gt`No saved memories yet.`
+                : gt`No matching memories.`}
+            </p>
+          ) : (
+            filteredEntries.map((entry) => (
+              <EditableMemoryCard
+                key={entry.id}
+                entry={entry}
+                disabled={!canWrite || busy}
+                onSave={(nextText) =>
+                  void mutate(
+                    () =>
+                      client.remember({
+                        agentId: bot.agent.id,
+                        id: entry.id,
+                        projectId: entry.projectId,
+                        text: nextText.slice(0, 2000),
+                        source: entry.source,
+                        ...(entry.scope === undefined ? {} : { scope: entry.scope }),
+                      }),
+                    entry.scope === "global" || entry.scope === "project",
+                  )
+                }
+                onDelete={() =>
+                  void mutate(
+                    () => client.forget({ agentId: bot.agent.id, id: entry.id }),
+                    entry.scope === "global" || entry.scope === "project",
+                  )
+                }
+              />
+            ))
+          )}
         </div>
-      ) : null}
+      </section>
 
-      {/* Memory 4-Piece Tools: Truncation indicator, CJK/out-of-context search, and Duplicate audit */}
-      <BotMemoryToolsBar
-        environmentId={environmentId}
-        bot={bot}
-        entries={entries}
-        onProposalsChanged={() => notifyBotMemorySync(environmentId, bot.agent.id)}
-      />
+      {/* Quiet Collapsible Advanced Tools (collapsed by default unless truncated) */}
+      <section className="overflow-hidden rounded-xl border border-border/60 bg-background/80">
+        <button
+          type="button"
+          data-testid="bot-memory-more-tools-toggle"
+          aria-expanded={toolsExpanded}
+          onClick={() => setToolsExpandedChoice(!toolsExpanded)}
+          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 transition-transform duration-200",
+                toolsExpanded && "rotate-90",
+              )}
+            />
+            <span>{gt`More options`}</span>
+          </span>
+          <span className="tabular-nums text-[11.5px] text-muted-foreground/80">
+            {truncatedCount > 0 ? gt`${{ count: truncatedCount }} overflow` : `${budgetPct}%`}
+          </span>
+        </button>
 
-      {/* Filter & Search */}
-      {context.entries.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex w-fit items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11.5px]">
-              {(
-                [
-                  { id: "all", label: gt`All (${{ count: context.entries.length }})` },
-                  { id: "global", label: gt`All bots` },
-                  { id: "project", label: gt`Project` },
-                  { id: "bot", label: gt`This bot` },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`bot-memory-scope-filter-${item.id}`}
-                  onClick={() => setScopeFilter(item.id)}
-                  className={cn(
-                    "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors",
-                    scopeFilter === item.id
-                      ? "bg-background text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
+        {toolsExpanded ? (
+          <div className="flex flex-col gap-3 border-t border-border/50 p-3.5">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
+                <span>{gt`Memory capacity`}</span>
+                <span className="tabular-nums">
+                  {context.used.toLocaleString()} / {BOT_MEMORY_CONTEXT_BUDGET.toLocaleString()}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  style={{ width: `${budgetPct}%` }}
+                  className="h-full rounded-full bg-foreground/70 transition-[width] duration-300"
+                />
+              </div>
             </div>
-            <div className="inline-flex w-fit items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11.5px]">
-              {(
-                [
-                  { id: "all", label: gt`Any` },
-                  { id: "user", label: gt`Locked` },
-                  { id: "bot", label: gt`Learned` },
-                ] as const
-              ).map((item) => (
+
+            <BotMemoryToolsBar
+              environmentId={environmentId}
+              bot={bot}
+              entries={entries}
+              onProposalsChanged={() => notifyBotMemorySync(environmentId, bot.agent.id)}
+            />
+
+            <div className="flex items-center justify-between border-t border-border/50 pt-2.5 text-[12px]">
+              <button
+                type="button"
+                onClick={copyMemoryMarkdown}
+                className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {gt`Copy memories`}
+              </button>
+              {canSaveBot ? (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setOwnerFilter(item.id)}
-                  className={cn(
-                    "cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors",
-                    ownerFilter === item.id
-                      ? "bg-background text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
+                  disabled={busy}
+                  onClick={() => switchMemoryMode("agent")}
+                  className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
                 >
-                  {item.label}
+                  {gt`Use agent memory`}
                 </button>
-              ))}
+              ) : null}
             </div>
           </div>
-          {context.entries.length >= 4 ? (
-            <div className="relative">
-              <SearchIcon
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                size="compact"
-                value={searchQuery}
-                placeholder={gt`Search memories...`}
-                aria-label={gt`Search memories`}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                className="pl-8 text-[13px] sm:text-[13px]"
-              />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Saved Memories (Click to Edit Inline) */}
-      {loading ? (
-        <p className="py-4 text-center text-[11.5px] text-muted-foreground">{gt`Loading memories...`}</p>
-      ) : filteredEntries.length === 0 ? (
-        <p className="py-4 text-center text-[11.5px] text-muted-foreground">
-          {context.entries.length === 0 ? gt`No saved memories yet.` : gt`No matching memories.`}
-        </p>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {filteredEntries.map((entry) => (
-            <EditableMemoryCard
-              key={entry.id}
-              entry={entry}
-              disabled={!canWrite || busy}
-              onSave={(nextText) =>
-                void mutate(
-                  () =>
-                    client.remember({
-                      agentId: bot.agent.id,
-                      id: entry.id,
-                      projectId: entry.projectId,
-                      text: nextText.slice(0, 2000),
-                      source: entry.source,
-                      ...(entry.scope === undefined ? {} : { scope: entry.scope }),
-                    }),
-                  entry.scope === "global" || entry.scope === "project",
-                )
-              }
-              onDelete={() =>
-                void mutate(
-                  () => client.forget({ agentId: bot.agent.id, id: entry.id }),
-                  entry.scope === "global" || entry.scope === "project",
-                )
-              }
-            />
-          ))}
-        </div>
-      )}
+        ) : null}
+      </section>
     </div>
   );
 }
@@ -2494,13 +2488,13 @@ function EditableMemoryCard({
   return (
     <div
       className={cn(
-        "group/wb-mem flex items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/80 p-2.5 transition-colors",
-        editing && "border-foreground/25 bg-background",
+        "group/wb-mem flex items-start justify-between gap-2 px-3.5 py-3 transition-colors",
+        editing ? "bg-accent/25" : "hover:bg-accent/25",
       )}
     >
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-0 flex-1 space-y-1.5">
         {editing ? (
-          <div className="text-[13px] text-foreground [&_textarea]:min-h-0 [&_textarea]:resize-none [&_textarea]:p-0 [&_textarea]:text-[13px] [&_textarea]:leading-[1.45]">
+          <div className="text-[13px] text-foreground [&_textarea]:min-h-0 [&_textarea]:resize-none [&_textarea]:p-0 [&_textarea]:text-[13px] [&_textarea]:leading-[1.5]">
             <Textarea
               unstyled
               className="block w-full"
@@ -2533,32 +2527,41 @@ function EditableMemoryCard({
               openRef.current = true;
               setDraft(entry.text);
             }}
-            className="w-full cursor-text text-left whitespace-pre-wrap break-words text-[13px] leading-[1.45] text-foreground outline-none"
+            className="w-full cursor-text text-left whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-foreground outline-none"
           >
             {entry.text}
           </button>
         )}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
           {entry.scope === "global" ? (
-            <span
-              data-testid="bot-memory-scope-badge-global"
-              className="rounded-full bg-primary/10 px-1.5 py-0.25 text-[11.5px] font-medium text-primary"
-            >
-              {gt`All bots`}
-            </span>
+            <>
+              <span
+                data-testid="bot-memory-scope-badge-global"
+                className="font-medium text-primary/90"
+              >
+                {gt`All bots`}
+              </span>
+              <span aria-hidden className="text-muted-foreground/45">
+                ·
+              </span>
+            </>
           ) : entry.scope === "project" ? (
-            <span
-              data-testid="bot-memory-scope-badge-project"
-              className="rounded-full bg-muted px-1.5 py-0.25 text-[11.5px] font-medium text-foreground/80"
-            >
-              {gt`Project`}
-            </span>
+            <>
+              <span
+                data-testid="bot-memory-scope-badge-project"
+                className="font-medium text-foreground/80"
+              >
+                {gt`Project`}
+              </span>
+              <span aria-hidden className="text-muted-foreground/45">
+                ·
+              </span>
+            </>
           ) : null}
-          {entry.owner === "user" ? (
-            <span className="font-medium text-foreground/75">{gt`Locked`}</span>
-          ) : (
-            <span>{gt`Learned`}</span>
-          )}
+          <span>{entry.owner === "user" ? gt`Locked` : gt`Learned`}</span>
+          <span aria-hidden className="text-muted-foreground/45">
+            ·
+          </span>
           <span>
             {editing
               ? gt`Enter to save · Esc to cancel`
@@ -2608,7 +2611,6 @@ function MaterialsAndSoulTab({
   readonly onConsumedFocusSoul: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const canWrite = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.save);
   const client = readTasksWebClient(environmentId).bots;
   const threadRef = useMemo(
@@ -2652,8 +2654,11 @@ function MaterialsAndSoulTab({
   );
 
   const dirtySoul = instructions.trim() !== bot.agent.config.instructions.trim();
-  const runtimeMode = bot.agent.config.runtimeMode ?? DEFAULT_RUNTIME_MODE;
   const skills = bot.agent.config.skills ?? [];
+  const compactRoot = projectRoot
+    ? projectRoot.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~")
+    : null;
+  const showFileControls = search.entries.length > 0 || query.trim().length > 0;
 
   const saveConfigPatch = async (patch: Partial<Bot["agent"]["config"]>, successTitle: string) => {
     if (!canWrite) return;
@@ -2725,149 +2730,35 @@ function MaterialsAndSoulTab({
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* SECTION 1 — Workspace Files */}
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2 rounded-xl border border-border/60 bg-background/80 p-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-              <span className="truncate">{projectTitle ?? gt`Workspace files`}</span>
-              {isPrivateWorkspace ? (
-                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[11.5px] font-medium text-primary">
-                  {gt({ context: "bot private workspace" })`Private`}
-                </span>
-              ) : null}
-            </div>
-            {projectRoot ? (
-              <div className="truncate text-[11.5px] text-muted-foreground">{projectRoot}</div>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button size="xs" variant="outline" onClick={() => openPanel(threadRef, "files")}>
-              {gt`File tree`}
-            </Button>
-            <Button size="xs" variant="outline" onClick={() => openPanel(threadRef, "diff")}>
-              {gt`Diff`}
-            </Button>
-          </div>
-          <BotMountedFolders
-            environmentId={environmentId}
-            projectId={bot.projectId}
-            workspaceRoot={projectRoot}
-            isScratch={isScratchWorkspace}
-            variant="cockpit"
-          />
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <div className="relative">
-            <SearchIcon
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              size="compact"
-              value={query}
-              placeholder={gt`Filter workspace files...`}
-              aria-label={gt`Filter workspace files`}
-              onChange={(event) => setQuery(event.target.value)}
-              className="pl-8 text-[13px] sm:text-[13px]"
-            />
-          </div>
-          <div className="inline-flex w-fit items-center gap-0.5 rounded-full bg-muted/65 p-0.5 text-[11.5px]">
-            {(
-              [
-                { id: "all", label: gt`All` },
-                { id: "docs", label: gt`Docs` },
-                { id: "data", label: gt`Data` },
-                { id: "code", label: gt`Code` },
-              ] as const
-            ).map((item) => (
+    <div className="flex flex-col gap-4">
+      {/* SECTION 1 — Instructions (First! Matches Overview -> Edit flow) */}
+      <section ref={soulSectionRef} className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[12px] font-medium text-muted-foreground">{gt`Instructions`}</span>
+          <div className="flex items-center gap-3 text-[12px]">
+            <button
+              type="button"
+              onClick={copySoul}
+              className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {gt`Copy`}
+            </button>
+            {dirtySoul ? (
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setCategory(item.id)}
-                className={cn(
-                  "cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
-                  category === item.id
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                disabled={!canWrite || savingSoul || instructions.trim().length === 0}
+                onClick={() => void handleSaveSoul()}
+                className="cursor-pointer font-medium text-foreground transition-opacity hover:opacity-80 disabled:opacity-45"
               >
-                {item.label}
+                {savingSoul ? gt`Saving...` : gt`Save`}
               </button>
-            ))}
+            ) : (
+              <span className="text-muted-foreground/75">{gt`Synced`}</span>
+            )}
           </div>
         </div>
-
-        {search.error ? (
-          <p className="text-[11.5px] text-muted-foreground">{search.error}</p>
-        ) : search.isPending && search.entries.length === 0 ? (
-          <p className="py-3 text-center text-[11.5px] text-muted-foreground">{gt`Loading files...`}</p>
-        ) : filteredFiles.length === 0 ? (
-          <p className="py-3 text-center text-[11.5px] text-muted-foreground">
-            {gt`No matching files in this workspace.`}
-          </p>
-        ) : (
-          <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto pr-0.5">
-            {filteredFiles.map((entry) => {
-              const { name, dir } = splitFilePath(entry.path);
-              return (
-                <button
-                  key={entry.path}
-                  type="button"
-                  onClick={() => openFile(threadRef, entry.path)}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-foreground/90 transition-colors hover:bg-accent hover:text-foreground"
-                >
-                  <FileTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{name}</div>
-                    {dir ? (
-                      <div className="truncate text-[11.5px] text-muted-foreground">{dir}</div>
-                    ) : null}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* SECTION 2 — Instructions & Skills */}
-      <section ref={soulSectionRef} className="flex flex-col gap-3 border-t border-border/50 pt-4">
-        <div className="flex flex-col rounded-xl border border-border/60 bg-background/80 transition-colors focus-within:border-foreground/25 focus-within:bg-background">
-          <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-            <span className="text-[13px] font-medium text-foreground">{gt`Instructions`}</span>
-            <div className="flex items-center gap-1">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={gt`Copy instructions`}
-                      onClick={copySoul}
-                    >
-                      <CopyIcon className="size-3 text-muted-foreground" />
-                    </Button>
-                  }
-                />
-                <TooltipPopup side="top">{gt`Copy instructions`}</TooltipPopup>
-              </Tooltip>
-              {dirtySoul ? (
-                <Button
-                  size="xs"
-                  disabled={!canWrite || savingSoul || instructions.trim().length === 0}
-                  onClick={() => void handleSaveSoul()}
-                >
-                  {savingSoul ? gt`Saving...` : gt`Save`}
-                </Button>
-              ) : (
-                <span className="px-1 text-[11.5px] text-muted-foreground">{gt`Synced`}</span>
-              )}
-            </div>
-          </div>
-          <div className="px-3.5 pb-3 text-[13px] text-foreground [&_textarea]:max-h-[380px] [&_textarea]:min-h-[160px] [&_textarea]:resize-y [&_textarea]:px-0 [&_textarea]:py-1 [&_textarea]:text-[13px] [&_textarea]:leading-[1.5]">
+        <div className="rounded-xl border border-border/60 bg-background/80 p-3.5 transition-colors focus-within:border-foreground/25 focus-within:bg-background">
+          <div className="text-[13px] text-foreground [&_textarea]:max-h-[360px] [&_textarea]:min-h-[140px] [&_textarea]:resize-y [&_textarea]:p-0 [&_textarea]:pb-3 [&_textarea]:text-[13px] [&_textarea]:leading-[1.55]">
             <Textarea
               unstyled
               className="block w-full"
@@ -2883,24 +2774,149 @@ function MaterialsAndSoulTab({
               }}
             />
           </div>
-          <div className="flex items-center justify-between gap-2 border-t border-border/45 px-3.5 py-2 text-[11.5px] text-muted-foreground">
-            <span className="truncate">
-              {bot.agent.config.modelSelection?.model ?? gt`Default model`}
-            </span>
-            <span className="shrink-0">{m(runtimeModeConfig[runtimeMode].label)}</span>
+        </div>
+      </section>
+
+      {/* SECTION 2 — Workspace & Files */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[12px] font-medium text-muted-foreground">{gt`Workspace`}</span>
+          <div className="flex items-center gap-3 text-[12px]">
+            <button
+              type="button"
+              onClick={() => openPanel(threadRef, "files")}
+              className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {gt`File tree`}
+            </button>
+            <button
+              type="button"
+              onClick={() => openPanel(threadRef, "diff")}
+              className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {gt`Diff`}
+            </button>
           </div>
         </div>
 
-        {/* Attached Skills */}
-        <div className="flex flex-col gap-2 rounded-xl border border-border/60 bg-background/80 p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-medium text-foreground">{gt`Skills`}</span>
-            <span className="text-[11.5px] text-muted-foreground">
-              {skills.length > 0 ? gt`${{ count: skills.length }} active` : gt`Optional`}
-            </span>
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-background/80">
+          <div className="flex flex-col gap-0.5 px-3.5 py-3">
+            <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+              <span className="truncate">{projectTitle ?? gt`Workspace files`}</span>
+              {isPrivateWorkspace ? (
+                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[11px] font-medium text-primary">
+                  {gt({ context: "bot private workspace" })`Private`}
+                </span>
+              ) : null}
+            </div>
+            {compactRoot ? (
+              <div className="truncate text-[11.5px] text-muted-foreground">{compactRoot}</div>
+            ) : null}
           </div>
+
+          <div className="px-3.5 py-3">
+            <BotMountedFolders
+              environmentId={environmentId}
+              projectId={bot.projectId}
+              workspaceRoot={projectRoot}
+              isScratch={isScratchWorkspace}
+              variant="cockpit"
+            />
+          </div>
+
+          <div className="flex flex-col gap-2.5 px-3.5 py-3">
+            {showFileControls ? (
+              <>
+                <div className="relative">
+                  <SearchIcon
+                    aria-hidden
+                    className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    size="compact"
+                    value={query}
+                    placeholder={gt`Filter workspace files...`}
+                    aria-label={gt`Filter workspace files`}
+                    onChange={(event) => setQuery(event.target.value)}
+                    className="pl-8 text-[13px] sm:text-[13px]"
+                  />
+                </div>
+                <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-muted/65 p-0.5 text-[11.5px]">
+                  {(
+                    [
+                      { id: "all", label: gt`All` },
+                      { id: "docs", label: gt`Docs` },
+                      { id: "data", label: gt`Data` },
+                      { id: "code", label: gt`Code` },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setCategory(item.id)}
+                      className={cn(
+                        "cursor-pointer rounded-md px-1.5 py-1 font-medium transition-colors",
+                        category === item.id
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+
+            {search.error ? (
+              <p className="text-[12px] text-muted-foreground">{search.error}</p>
+            ) : search.isPending && search.entries.length === 0 ? (
+              <p className="py-1 text-center text-[12px] text-muted-foreground">{gt`Loading files...`}</p>
+            ) : filteredFiles.length === 0 ? (
+              <p className="py-1 text-center text-[12px] text-muted-foreground">
+                {gt`No matching files in this workspace.`}
+              </p>
+            ) : (
+              <div className="-mx-1.5 flex max-h-56 flex-col gap-0.5 overflow-y-auto px-0.5">
+                {filteredFiles.map((entry) => {
+                  const { name, dir } = splitFilePath(entry.path);
+                  return (
+                    <button
+                      key={entry.path}
+                      type="button"
+                      onClick={() => openFile(threadRef, entry.path)}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-foreground/90 transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      <FileTextIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{name}</div>
+                        {dir ? (
+                          <div className="truncate text-[11.5px] text-muted-foreground">{dir}</div>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 3 — Attached Skills */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[12px] font-medium text-muted-foreground">{gt`Skills`}</span>
+          <span className="text-[12px] text-muted-foreground/80">
+            {skills.length > 0 ? gt`${{ count: skills.length }} active` : gt`Optional`}
+          </span>
+        </div>
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-background/80">
           {skills.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 px-3.5 py-2.5">
               {skills.map((skill) => (
                 <span
                   key={skill}
@@ -2925,9 +2941,9 @@ function MaterialsAndSoulTab({
             </div>
           ) : null}
           {canWrite ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2 px-3.5 py-2.5 transition-colors focus-within:bg-accent/20">
               <Input
-                size="compact"
+                unstyled
                 value={skillDraft}
                 disabled={savingSkills}
                 placeholder={gt`Attach skill (e.g. pdf, vave-audit)...`}
@@ -2939,16 +2955,21 @@ function MaterialsAndSoulTab({
                     addSkill();
                   }
                 }}
-                className="text-[13px] sm:text-[13px]"
+                className="min-w-0 flex-1 [&_input]:h-auto [&_input]:px-0 [&_input]:py-0.5 [&_input]:text-[13px] [&_input]:leading-[1.45]"
               />
-              <Button
-                size="sm"
-                variant="outline"
+              <button
+                type="button"
                 disabled={savingSkills || skillDraft.trim().length === 0}
                 onClick={addSkill}
+                className={cn(
+                  "shrink-0 cursor-pointer text-[12px] font-medium transition-colors disabled:cursor-default",
+                  skillDraft.trim().length > 0
+                    ? "text-foreground hover:opacity-80"
+                    : "text-muted-foreground/55",
+                )}
               >
-                <PlusIcon className="size-3.5" />
-              </Button>
+                {gt`Add`}
+              </button>
             </div>
           ) : null}
         </div>
