@@ -1,7 +1,7 @@
 import type { Bot } from "@t3tools/tasks-contracts/v1";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react";
-import { ArrowLeftRightIcon, BotIcon, ChevronRightIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 
 import { formatDayAwareTimestamp } from "../../../../apps/web/src/timestampFormat.ts";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
@@ -172,10 +172,20 @@ export function BotTimelineExchangeCard({
         )}
       >
         <div className="flex items-center justify-between gap-2 text-xs">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <ParticipantBadge participant={initiator} />
-            <ArrowLeftRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
-            <ParticipantBadge participant={responder} working={isLive} />
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            {status === "replied" ? (
+              <>
+                <ParticipantBadge participant={responder} />
+                <span className="shrink-0 text-muted-foreground">{gt`replied to`}</span>
+                <ParticipantBadge participant={initiator} />
+              </>
+            ) : (
+              <>
+                <ParticipantBadge participant={initiator} />
+                <span className="shrink-0 text-muted-foreground">{gt`messaged`}</span>
+                <ParticipantBadge participant={responder} working={isLive} />
+              </>
+            )}
             {exchangeCount > 1 ? (
               <span className="shrink-0 rounded-full bg-muted/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
                 {gt`${{ count: exchangeCount }} turns`}
@@ -212,12 +222,6 @@ export function BotTimelineExchangeCard({
                 </span>
                 <span className="tabular-nums text-muted-foreground/75">{formattedTime}</span>
               </>
-            ) : null}
-            {canOpen && onOpen ? (
-              <ChevronRightIcon
-                aria-hidden
-                className="size-3.5 text-muted-foreground/55 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground/75"
-              />
             ) : null}
           </div>
         </div>

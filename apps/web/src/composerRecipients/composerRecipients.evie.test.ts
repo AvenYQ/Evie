@@ -234,6 +234,89 @@ describe("trySendComposerRecipient (attachments, preview annotations, and 1A rou
     expect(toastCalls.at(-1)?.type).toBe("error");
   });
 
+  it("dispatches to multiple leading @Bots in parallel and handles partial failures without losing successful sends", async () => {
+    const owl = makeOwlRecipient();
+    const catSend = vi.fn(async () => ({ repliesHere: true }));
+    const cat: ExperimentalWebComposerRecipient = {
+      id: "feature:evie.tasks.web:bot:cat",
+      agentId: "bot:cat",
+      name: "小猫咪",
+      role: "视觉审校",
+      description: "视觉审校",
+      send: catSend,
+      open: vi.fn(),
+    };
+    const clearSubmittedDraft = vi.fn();
+    const toastCalls: Array<{ type?: string; title?: unknown }> = [];
+    const addToast = ((toast: { type?: string; title?: unknown }) => {
+      toastCalls.push(toast);
+      return "toast-multi";
+    }) as never;
+
+    const prompt = "@小猫咪 @鹰眼挑刺·猫头鹰 帮我看下这版开头";
+    const intercepted = await trySendComposerRecipient({
+      sendContext: makeSendContext(prompt),
+      blocked: false,
+      prompt,
+      environmentId: envId,
+      threadId,
+      hasAttachmentsOrContext: false,
+      recipientsOverride: [cat, owl.recipient],
+      resolveMessages: async () => mSource,
+      addToast,
+      preparePayload: async (strippedText) => ({
+        originThreadId: threadId,
+        text: strippedText,
+        attachments: [],
+        context: undefined,
+        clearSubmittedDraft,
+      }),
+      navigate: vi.fn(),
+    });
+
+    expect(intercepted).toBe(true);
+    expect(toastCalls).toEqual([]);
+    expect(catSend).toHaveBeenCalledTimes(1);
+    expect(owl.send).toHaveBeenCalledTimes(1);
+    expect(catSend).toHaveBeenCalledWith(
+      expect.objectContaining({ originThreadId: threadId, text: "帮我看下这版开头" }),
+    );
+    expect(owl.send).toHaveBeenCalledWith(
+      expect.objectContaining({ originThreadId: threadId, text: "帮我看下这版开头" }),
+    );
+    // Distinct messageIds are issued to each parallel recipient.
+    const catMsgId = (catSend.mock.calls[0] as unknown as [{ messageId: string }])[0].messageId;
+    const owlMsgId = (owl.send.mock.calls[0] as unknown as [{ messageId: string }])[0].messageId;
+    expect(catMsgId).not.toBe(owlMsgId);
+    expect(clearSubmittedDraft).toHaveBeenCalledTimes(1);
+
+    // Partial failure: 1 succeeds, 1 fails -> draft is cleared (no duplicate resend) and error toast names the failed bot.
+    clearSubmittedDraft.mockClear();
+    owl.send.mockRejectedValueOnce(new Error("Bot offline"));
+    const partialIntercepted = await trySendComposerRecipient({
+      sendContext: makeSendContext(prompt),
+      blocked: false,
+      prompt,
+      environmentId: envId,
+      threadId,
+      hasAttachmentsOrContext: false,
+      recipientsOverride: [cat, owl.recipient],
+      resolveMessages: async () => mSource,
+      addToast,
+      preparePayload: async (strippedText) => ({
+        originThreadId: threadId,
+        text: strippedText,
+        attachments: [],
+        context: undefined,
+        clearSubmittedDraft,
+      }),
+      navigate: vi.fn(),
+    });
+    expect(partialIntercepted).toBe(true);
+    expect(clearSubmittedDraft).toHaveBeenCalledTimes(1);
+    expect(toastCalls.at(-1)?.type).toBe("error");
+  });
+
   it("does NOT intercept mid-sentence @Bot mentions and produces clean bot_delegate metadata", async () => {
     const { recipient, send } = makeOwlRecipient();
     const chipToken = composerRecipientMention(recipient.id);

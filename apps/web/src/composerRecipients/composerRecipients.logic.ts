@@ -91,8 +91,8 @@ const WORD_CHARACTER = /[\p{L}\p{N}\p{M}_]/u;
 const JOINING_PUNCTUATION = /[./\\]/u;
 // What follows a mention that opens the message, such as "@Nova, check the build".
 const LEADING_SEPARATOR = /^[\s,;:.!?、，；：。！？]*/u;
-// Connectors that join multiple leading `@Bot` mentions before any task prose (e.g. "@BotA, @BotB hi" or "@BotA and @BotB hi").
-const LEADING_CONJUNCTION = /^(?:[\s,;+&、，；]+|\s+(?:and|or)\s+)$/iu;
+// Connectors that join multiple leading `@Bot` mentions before any task prose (e.g. "@BotA, @BotB hi", "@BotA and @BotB hi", "@小猫咪 和 @猫头鹰 帮我看下").
+const LEADING_CONJUNCTION = /^(?:[\s,;+&、，；]+|\s*(?:and|or|和|与|跟|及)\s*)$/iu;
 
 const startsMention = (text: string, at: number) =>
   text.charAt(at) === "@" && (at === 0 || !WORD_CHARACTER.test(text.charAt(at - 1)));
@@ -212,12 +212,13 @@ function scanRecipientMentions<R extends NamedRecipient>(
 
 export type ComposerRecipientMessage<R> =
   | { readonly recipient: R; readonly text: string }
-  /** More than one recipient is addressed at the start, so the message goes to none of them. */
-  | { readonly recipients: ReadonlyArray<R> };
+  /** Two or more leading recipients addressed in parallel before the task body. */
+  | { readonly recipients: ReadonlyArray<R>; readonly text: string };
 
 /**
- * Leading `@Bot` intercepts send for direct subagent dispatch (`user_direct`).
- * Mid-sentence `@Bot` returns `null` so the main agent orchestrates it via `bot_delegate`.
+ * Leading `@Bot` (single or multiple chained `@BotA @BotB`) intercepts send for direct subagent
+ * dispatch (`user_direct`). Mid-sentence `@Bot` returns `null` so the main agent orchestrates it
+ * via `bot_delegate`.
  */
 export function parseComposerRecipientMessage<R extends NamedRecipient>(
   prompt: string,
@@ -243,11 +244,7 @@ export function parseComposerRecipientMessage<R extends NamedRecipient>(
     openingMentions.push(candidate);
   }
   const openingRecipients = [...new Set(openingMentions.map((mention) => mention.recipient))];
-  if (openingRecipients.length > 1) {
-    return { recipients: openingRecipients };
-  }
 
-  const recipient = openingRecipients[0]!;
   let message = text.slice(0, first.start);
   const lastOpening = openingMentions[openingMentions.length - 1]!;
   let from = lastOpening.end + LEADING_SEPARATOR.exec(text.slice(lastOpening.end))![0].length;
@@ -259,7 +256,11 @@ export function parseComposerRecipientMessage<R extends NamedRecipient>(
     message += `@${mention.recipient.name}`;
     from = mention.end;
   }
-  return { recipient, text: (message + text.slice(from)).trim() };
+  const cleanedText = (message + text.slice(from)).trim();
+  if (openingRecipients.length > 1) {
+    return { recipients: openingRecipients, text: cleanedText };
+  }
+  return { recipient: openingRecipients[0]!, text: cleanedText };
 }
 
 export const BOT_MENTION_CONTEXT_KIND = "bot-mention";

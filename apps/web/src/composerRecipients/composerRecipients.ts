@@ -206,9 +206,8 @@ export function prepareInlineProductRecipientMentions(input: {
 const NO_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 /**
- * The composer line that says, before sending, that a leading `@Bot` message summons that bot
- * directly here as a subagent instead of disturbing the main chat, or warns when multiple bots
- * are chained at the opening.
+ * The composer line that says, before sending, that one or more leading `@Bot` mentions summon
+ * those bots directly here as subagents in parallel instead of disturbing the main chat.
  */
 export function useComposerRecipientBanner(
   environmentId: EnvironmentId,
@@ -221,14 +220,15 @@ export function useComposerRecipientBanner(
   const message = enabled ? parseComposerRecipientMessage(prompt, recipients) : null;
   if (message === null) return NO_BANNER_ITEMS;
   if ("recipients" in message) {
-    const names = message.recipients.map((recipient) => `@${recipient.name}`).join(", ");
+    const names = message.recipients.map((recipient) => `@${recipient.name}`).join("、");
     return [
       {
         id: "composer-recipient",
-        variant: "warning",
+        variant: "info",
         icon: createElement(BotIcon),
-        title: gt`Mention one bot per message`,
-        description: gt`This message mentions ${{ names }}. Send each its own message.`,
+        title: gt({
+          context: "composer notice: the message being written will be sent to multiple bots",
+        })`Goes to ${{ names }}`,
       },
     ];
   }
@@ -578,31 +578,25 @@ export async function sendComposerRecipientMessage(input: {
     );
     return false;
   }
-  if ("recipients" in input.message) {
-    const names = input.message.recipients.map((recipient) => `@${recipient.name}`).join(", ");
-    addToast(
-      stackedThreadToast({
-        type: "warning",
-        title: m(msg("Mention one bot per message")),
-        description: m(msg`This message mentions ${{ names }}. Send each its own message.`),
-      }),
-    );
-    return false;
-  }
-  const { recipient, text } = input.message;
-  const mention = `@${recipient.name}`;
+  const targetRecipients =
+    "recipients" in input.message ? input.message.recipients : [input.message.recipient];
+  const { text } = input.message;
+  const mentionLabel = targetRecipients.map((recipient) => `@${recipient.name}`).join("、");
   if (!hasNonContextRecipientText(text) && !input.hasAttachmentsOrContext) {
     addToast(
       stackedThreadToast({
         type: "warning",
-        title: m(msg`Write a message after ${{ mention }}`),
+        title: m(msg`Write a message after ${{ mention: mentionLabel }}`),
       }),
     );
     return false;
   }
   sendingThreads.add(input.sendKey);
-  let repliesHere = false;
   let prepared: PreparedComposerRecipientSendPayload | null = null;
+  let outcomes: ReadonlyArray<{
+    readonly recipient: ExperimentalWebComposerRecipient;
+    readonly result: PromiseSettledResult<{ readonly repliesHere: boolean }>;
+  }> = [];
   try {
     prepared = input.preparePayload
       ? await input.preparePayload(text)
@@ -614,13 +608,21 @@ export async function sendComposerRecipientMessage(input: {
           clearSubmittedDraft: () => undefined,
         };
     if (prepared === null) return false;
-    ({ repliesHere } = await recipient.send({
-      text: prepared.text,
-      originThreadId: prepared.originThreadId,
-      messageId: newMessageId(),
-      ...(prepared.attachments.length > 0 ? { attachments: prepared.attachments } : {}),
-      ...(prepared.context !== undefined ? { context: prepared.context } : {}),
-    }));
+    const payload = prepared;
+    outcomes = await Promise.all(
+      targetRecipients.map(async (recipient) => {
+        const result = await Promise.allSettled([
+          recipient.send({
+            text: payload.text,
+            originThreadId: payload.originThreadId,
+            messageId: newMessageId(),
+            ...(payload.attachments.length > 0 ? { attachments: payload.attachments } : {}),
+            ...(payload.context !== undefined ? { context: payload.context } : {}),
+          }),
+        ]);
+        return { recipient, result: result[0]! };
+      }),
+    );
   } catch (error) {
     if (prepared?.onSendFailed) {
       try {
@@ -632,7 +634,7 @@ export async function sendComposerRecipientMessage(input: {
     addToast(
       stackedThreadToast({
         type: "error",
-        title: m(msg`Couldn't send to ${{ mention }}`),
+        title: m(msg`Couldn't send to ${{ mention: mentionLabel }}`),
         description: errorToastDescription(error),
       }),
     );
@@ -640,18 +642,70 @@ export async function sendComposerRecipientMessage(input: {
   } finally {
     sendingThreads.delete(input.sendKey);
   }
+
+  const succeeded = outcomes.filter((entry) => entry.result.status === "fulfilled");
+  const failed = outcomes.filter(
+    (
+      entry,
+    ): entry is {
+      readonly recipient: ExperimentalWebComposerRecipient;
+      readonly result: PromiseRejectedResult;
+    } => entry.result.status === "rejected",
+  );
+
+  if (succeeded.length === 0) {
+    const firstError = failed[0]?.result.reason;
+    if (prepared.onSendFailed) {
+      try {
+        await prepared.onSendFailed(firstError);
+      } catch {
+        // Keep the original dispatch error visible to the user.
+      }
+    }
+    addToast(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg`Couldn't send to ${{ mention: mentionLabel }}`),
+        description: errorToastDescription(firstError),
+      }),
+    );
+    return false;
+  }
+
   prepared.clearSubmittedDraft();
-  // The chat shows the Bot subagent card directly in the timeline.
-  if (repliesHere) return true;
+
+  if (failed.length > 0) {
+    const failedNames = failed.map((entry) => `@${entry.recipient.name}`).join("、");
+    addToast(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg`Couldn't send to ${{ mention: failedNames }}`),
+        description: errorToastDescription(failed[0]!.result.reason),
+      }),
+    );
+    return true;
+  }
+
+  // The chat shows Bot subagent cards directly in the timeline when every dispatch replies here.
+  const remoteReplies = succeeded.filter(
+    (entry) => entry.result.status === "fulfilled" && !entry.result.value.repliesHere,
+  );
+  if (remoteReplies.length === 0) return true;
+  const firstRemote = remoteReplies[0]!.recipient;
+  const remoteNames = remoteReplies.map((entry) => `@${entry.recipient.name}`).join("、");
   addToast(
     stackedThreadToast({
       type: "success",
-      title: m(msg`Sent to ${{ mention }}`),
+      title: m(msg`Sent to ${{ mention: remoteNames }}`),
       description: m(msg("It answers in its own chat.")),
-      actionProps: {
-        children: m(msg("Open chat")),
-        onClick: () => recipient.open({ navigate: input.navigate }),
-      },
+      ...(remoteReplies.length === 1
+        ? {
+            actionProps: {
+              children: m(msg("Open chat")),
+              onClick: () => firstRemote.open({ navigate: input.navigate }),
+            },
+          }
+        : {}),
     }),
   );
   return true;

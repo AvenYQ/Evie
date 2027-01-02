@@ -4,18 +4,14 @@ import {
   ArrowLeftIcon,
   BoxIcon,
   CheckIcon,
-  ChevronDownIcon,
   DicesIcon,
   FolderLockIcon,
   FolderOpenIcon,
   FolderPlusIcon,
-  LaptopIcon,
   MessageSquareIcon,
   PinIcon,
   PinOffIcon,
   SearchIcon,
-  SparklesIcon,
-  Trash2Icon,
 } from "lucide-react";
 import { n, part, plural, useGT, useMessages } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -867,9 +863,8 @@ function BotStudioForm({
             data-testid="bot-studio-target-computer"
             className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/65 bg-card/55 px-4 py-2.5"
           >
-            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-              <LaptopIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <span>{gt`Create on computer`}</span>
+            <span className="text-[13px] font-medium text-foreground">
+              {gt`Create on computer`}
             </span>
             <div
               role="radiogroup"
@@ -943,9 +938,8 @@ function BotStudioForm({
               className="flex flex-col gap-2.5 rounded-xl border border-primary/25 bg-primary/[0.04] p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-                  <SparklesIcon aria-hidden className="size-3.5 text-primary" />
-                  <span>{gt`1-sentence create & interview`}</span>
+                <div className="text-[13px] font-semibold text-foreground">
+                  {gt`1-sentence create & interview`}
                 </div>
                 <span className="text-[11.5px] text-muted-foreground">
                   {gt`Bot asks 2-3 quick questions in chat to lock its 3-part Charter`}
@@ -983,7 +977,6 @@ function BotStudioForm({
                   }
                   onClick={createWithCharterInterview}
                 >
-                  <MessageSquareIcon className="size-3.5" />
                   {gt`Create & interview`}
                 </Button>
               </div>
@@ -1334,7 +1327,7 @@ function BotStudioForm({
               htmlFor="bot-studio-soul-input"
               className="text-[13px] font-medium text-foreground"
             >
-              {gt`Soul instructions`}
+              {gt`Instructions`}
             </label>
             <div
               role="radiogroup"
@@ -1652,14 +1645,13 @@ function BotStudioForm({
                 type="button"
                 onClick={() => setPinOnCreate((prev) => !prev)}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors",
+                  "inline-flex cursor-pointer items-center rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors",
                   pinOnCreate
                     ? "border-foreground/25 bg-accent text-foreground"
                     : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
-                <PinIcon aria-hidden className="size-3" />
-                <span>{pinOnCreate ? gt`Pinned to top` : gt`Pin to sidebar top`}</span>
+                {pinOnCreate ? gt`Pinned to top` : gt`Pin to sidebar top`}
               </button>
             ) : (
               <Button
@@ -1674,7 +1666,6 @@ function BotStudioForm({
                   );
                 }}
               >
-                <Trash2Icon className="size-3.5" />
                 {gt`Remove bot`}
               </Button>
             )}
@@ -1997,10 +1988,7 @@ export function BotMarketplaceSection({
       {/* Header + Inline Search */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-            <SparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>{gt`Bot Marketplace`}</span>
-          </div>
+          <div className="text-[13px] font-semibold text-foreground">{gt`Bot Marketplace`}</div>
           <p className="mt-0.5 text-[11.5px] text-muted-foreground">
             {gt`Pick a ready-made specialist, or let Bot Builder design and create one for you.`}
           </p>
@@ -2216,17 +2204,11 @@ export function BotMarketplaceSection({
             type="button"
             data-testid="bot-marketplace-toggle-all"
             onClick={onToggleExpanded}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+            className="inline-flex cursor-pointer items-center rounded-full border border-border/60 bg-background/70 px-3 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
           >
-            <span>
-              {expanded
-                ? gt`Show fewer templates`
-                : gt`Show all ${{ count: hiddenCount }} more templates`}
-            </span>
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("size-3 transition-transform", expanded && "rotate-180")}
-            />
+            {expanded
+              ? gt`Show fewer templates`
+              : gt`Show all ${{ count: hiddenCount }} more templates`}
           </button>
         </div>
       ) : null}

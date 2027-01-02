@@ -1,32 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  ArrowRightIcon,
   ArrowUpRightIcon,
   BotIcon,
-  BrainIcon,
-  CalendarClockIcon,
   CheckCircle2Icon,
-  CheckIcon,
   ChevronRightIcon,
   CircleIcon,
   CopyIcon,
-  CornerDownRightIcon,
   ExternalLinkIcon,
-  FileDiffIcon,
   FileTextIcon,
-  FolderOpenIcon,
-  GlobeIcon,
-  ListTodoIcon,
-  LockIcon,
-  MessagesSquareIcon,
   PlayIcon,
   PlusIcon,
   SearchIcon,
-  SendHorizontalIcon,
   SettingsIcon,
-  SparkleIcon,
-  SparklesIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -165,7 +151,7 @@ export default function BotInspectorPanel({
         <div className="max-w-xs space-y-1">
           <p className="text-[13px] font-semibold text-foreground">{gt`Not a bot conversation`}</p>
           <p className="text-[11.5px] leading-[1.45] text-muted-foreground">
-            {gt`Turn this thread into a dedicated bot with its own avatar, memory, tasks, and routines, or create a new bot.`}
+            {gt`Turn this thread into a dedicated bot with its own avatar, memory, tasks, and schedules, or create a new bot.`}
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -177,7 +163,6 @@ export default function BotInspectorPanel({
             {gt`Turn into bot`}
           </Button>
           <Button size="sm" onClick={() => void navigate(botPage(environmentId))}>
-            <PlusIcon className="size-3.5" />
             {gt`New bot`}
           </Button>
         </div>
@@ -348,7 +333,6 @@ export function BotCockpitContent({
     : countExtraMountedFolders(project?.trackedFolders);
 
   const [tab, setTab] = useState<CockpitTab>("overview");
-  const [openRoutineOnTasks, setOpenRoutineOnTasks] = useState(false);
   const [focusSoulOnMaterials, setFocusSoulOnMaterials] = useState(false);
   const [extracting, setExtracting] = useState(false);
 
@@ -376,24 +360,6 @@ export function BotCockpitContent({
     [scheduledQuery.data, bot.threadId],
   );
   const scheduleTimeZone = scheduledQuery.data?.timeZone;
-
-  const [filesReady, setFilesReady] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers workspace path search until after initial cockpit paint so opening the panel stays instant
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => setFilesReady(true));
-    return () => window.cancelAnimationFrame(frame);
-  }, []);
-
-  const recentFilesSearch = useProjectPathSearch(
-    {
-      environmentId,
-      cwd: filesReady ? (project?.workspaceRoot ?? null) : null,
-      query: "",
-      kind: "file",
-    },
-    12,
-    { allowEmptyQuery: true },
-  );
 
   const openTaskCount = useMemo(
     () => tasksLive.tasks.filter((task) => !isTaskCompletedStatus(task.status)).length,
@@ -453,7 +419,7 @@ export function BotCockpitContent({
       label: gt({ context: "bot memory" })`Memory`,
       ...(proposalCount > 0 ? { badge: proposalCount, badgeTone: "amber" as const } : {}),
     },
-    { id: "materials", label: gt`Files & Soul` },
+    { id: "materials", label: gt`Files & Setup` },
   ];
 
   return (
@@ -461,69 +427,68 @@ export function BotCockpitContent({
       data-testid="bot-inspector-panel"
       className="flex h-full min-h-0 flex-col bg-sidebar/45 text-[13px] leading-[1.45] text-foreground antialiased"
     >
-      {/* Calm, Minimal Bot Identity Header */}
-      <div className="relative shrink-0 overflow-hidden border-b border-border/55 px-4 pt-3.5 pb-3">
+      {/* Calm, Minimal Grok-Bot-Style Centered Identity Header */}
+      <div className="relative shrink-0 overflow-hidden border-b border-border/55 px-4 pt-3">
         <div
           aria-hidden
           style={{
-            background: `radial-gradient(circle at 15% 20%, ${resolvedAvatar.color}1e 0%, transparent 62%)`,
+            background: `radial-gradient(circle at 50% 18%, ${resolvedAvatar.color}1e 0%, transparent 66%)`,
           }}
           className="pointer-events-none absolute inset-0"
         />
-        <div className="relative flex items-center gap-3">
+        <div className="relative flex items-center justify-end gap-1">
+          <BotConsultPopover environmentId={environmentId} bot={bot} />
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Open Bot Studio`}
+                  onClick={() => void navigate(botPage(environmentId, { bot: bot.agent.id }))}
+                >
+                  <SettingsIcon className="size-3.5 text-muted-foreground" />
+                </Button>
+              }
+            />
+            <TooltipPopup side="bottom">{gt`Bot Studio`}</TooltipPopup>
+          </Tooltip>
+        </div>
+        <div className="relative -mt-1 flex flex-col items-center pb-3 text-center">
           <BotAvatar
             botId={bot.agent.id}
             appearance={bot.appearance}
-            size={44}
+            size={52}
             state={avatarState}
             live
             interactive
+            brushable
           />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <h3 className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-                {bot.agent.name}
-              </h3>
-              {status.label !== null && status.label.kind !== "draft" ? (
-                <span
-                  className={cn(
-                    "shrink-0 rounded-full bg-muted/80 px-1.5 py-0.5 text-[11.5px] font-medium",
-                    status.label.className,
-                  )}
-                >
-                  {m(status.label.label)}
-                </span>
-              ) : null}
-            </div>
-            <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
-              {bot.agent.config.role || gt`Personal assistant`}
-            </p>
+          <div className="mt-2 flex max-w-full items-center justify-center gap-1.5">
+            <h3 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">
+              {bot.agent.name}
+            </h3>
+            {status.label !== null && status.label.kind !== "draft" ? (
+              <span
+                className={cn(
+                  "shrink-0 rounded-full bg-muted/80 px-1.5 py-0.5 text-[11px] font-medium",
+                  status.label.className,
+                )}
+              >
+                {m(status.label.label)}
+              </span>
+            ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <BotConsultPopover environmentId={environmentId} bot={bot} />
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={gt`Open Bot Studio`}
-                    onClick={() => void navigate(botPage(environmentId, { bot: bot.agent.id }))}
-                  >
-                    <SettingsIcon className="size-3.5 text-muted-foreground" />
-                  </Button>
-                }
-              />
-              <TooltipPopup side="bottom">{gt`Bot Studio`}</TooltipPopup>
-            </Tooltip>
-          </div>
+          <p className="mt-0.5 max-w-full truncate text-[12px] text-muted-foreground">
+            {bot.agent.config.role || gt`Personal assistant`}
+          </p>
         </div>
 
-        {/* Clean 4-Tab Pill Bar: Overview · Tasks · Memory · Files & Soul */}
+        {/* Clean Grok-Bot-Style Centered Underline Tab Bar: Overview · Tasks · Memory · Files & Setup */}
         <div
           role="tablist"
           aria-label={gt`Bot cockpit sections`}
-          className="relative mt-3 flex items-center gap-0.5 rounded-xl bg-muted/65 p-0.5"
+          className="relative flex items-center justify-center gap-5"
         >
           {tabs.map((item) => {
             const active = tab === item.id;
@@ -536,31 +501,33 @@ export function BotCockpitContent({
                 data-testid={`bot-inspector-tab-${item.id}`}
                 onClick={() => {
                   setTab(item.id);
-                  if (item.id !== "tasks") setOpenRoutineOnTasks(false);
                   if (item.id !== "materials") setFocusSoulOnMaterials(false);
                 }}
                 className={cn(
-                  "flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] font-medium transition-all",
-                  item.id === "materials" && "flex-[1.3]",
-                  active
-                    ? "bg-background text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
+                  "relative inline-flex cursor-pointer items-center gap-1.5 pb-2.5 pt-0.5 text-[12px] font-medium transition-colors",
+                  active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <span className="truncate">{item.label}</span>
                 {item.badge !== undefined ? (
                   <span
                     className={cn(
-                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[11.5px] font-semibold tabular-nums",
+                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums",
                       item.badgeTone === "amber"
                         ? "bg-amber-500 text-white"
                         : active
                           ? "bg-foreground/10 text-foreground"
-                          : "bg-foreground/10 text-muted-foreground",
+                          : "bg-foreground/8 text-muted-foreground",
                     )}
                   >
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
+                ) : null}
+                {active ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full bg-foreground"
+                  />
                 ) : null}
               </button>
             );
@@ -574,26 +541,14 @@ export function BotCockpitContent({
           <OverviewTab
             environmentId={environmentId}
             bot={bot}
-            botsByAgentId={botsByAgentId}
             collaborations={collaborations}
             subagentRuns={subagentRuns}
             projectTitle={displayProjectTitle}
-            projectRoot={project?.workspaceRoot ?? null}
             isPrivateWorkspace={isPrivateWorkspace}
             mountedFolderCount={mountedFolderCount}
-            tasks={tasksLive.tasks}
-            memories={memoryLive.entries}
             proposals={memoryLive.proposals}
-            schedules={botSchedules}
-            scheduleTimeZone={scheduleTimeZone}
-            recentFiles={recentFilesSearch.entries}
-            extracting={extracting}
-            canExtract={canExtract}
-            onExtractMemory={() => void handleExtractMemory()}
-            onReloadTasks={tasksLive.reload}
             onReloadMemory={memoryLive.reload}
             onGoToTab={(nextTab, options) => {
-              setOpenRoutineOnTasks(options?.createRoutine === true);
               setFocusSoulOnMaterials(options?.focusSoul === true);
               setTab(nextTab);
             }}
@@ -612,7 +567,6 @@ export function BotCockpitContent({
             schedules={botSchedules}
             scheduleTimeZone={scheduleTimeZone}
             schedulesLoading={scheduledQuery.isPending}
-            initialCreateRoutine={openRoutineOnTasks}
             onReloadTasks={tasksLive.reload}
           />
         ) : null}
@@ -651,150 +605,46 @@ export function BotCockpitContent({
 function OverviewTab({
   environmentId,
   bot,
-  botsByAgentId,
   collaborations,
   subagentRuns,
   projectTitle,
-  projectRoot,
   isPrivateWorkspace,
   mountedFolderCount,
-  tasks,
-  memories,
   proposals,
-  schedules,
-  scheduleTimeZone,
-  recentFiles,
-  extracting,
-  canExtract,
-  onExtractMemory,
-  onReloadTasks,
   onReloadMemory,
   onGoToTab,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
-  readonly botsByAgentId: ReadonlyMap<string, Bot>;
   readonly collaborations: ReadonlyArray<BotCollaborationItem>;
   readonly subagentRuns: ReadonlyArray<BotSubagentRunSummary>;
   readonly projectTitle: string | null;
-  readonly projectRoot: string | null;
   readonly isPrivateWorkspace: boolean;
   readonly mountedFolderCount: number;
-  readonly tasks: ReadonlyArray<WorkbenchTaskItem>;
-  readonly memories: ReadonlyArray<BotMemory>;
   readonly proposals: ReadonlyArray<BotMemoryProposal>;
-  readonly schedules: ReadonlyArray<ScheduledTask>;
-  readonly scheduleTimeZone: string | undefined;
-  readonly recentFiles: ReadonlyArray<{ readonly path: string }>;
-  readonly extracting: boolean;
-  readonly canExtract: boolean;
-  readonly onExtractMemory: () => void;
-  readonly onReloadTasks: () => Promise<void>;
   readonly onReloadMemory: () => Promise<void>;
-  readonly onGoToTab: (
-    tab: CockpitTab,
-    options?: { readonly createRoutine?: boolean; readonly focusSoul?: boolean },
-  ) => void;
+  readonly onGoToTab: (tab: CockpitTab, options?: { readonly focusSoul?: boolean }) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const isZh = useIsZhLocale();
   const navigate = useNavigate();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const client = readTasksWebClient(environmentId);
-  const canAssign = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.assign);
-  const canMutateTasks = useExperimentalFeatureRpcPermission(
-    environmentId,
-    TASKS_RPC_METHODS.create,
-  );
   const canWriteMemory = useExperimentalFeatureRpcPermission(
     environmentId,
     BOTS_RPC_METHODS.remember,
   );
-  const canManageSchedules = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-
-  const toggleSchedule = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
-    reportFailure: false,
-  });
-  const runScheduleNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
-    reportFailure: false,
-  });
 
   const threadRef = useMemo(
     () => scopeThreadRef(environmentId, bot.threadId as ThreadId),
     [environmentId, bot.threadId],
   );
-  const openFile = useRightPanelStore((state) => state.openFile);
   const openThread = useRightPanelStore((state) => state.openThread);
 
-  const [quickTaskTitle, setQuickTaskTitle] = useState("");
-  const [dispatching, setDispatching] = useState(false);
   const [proposalBusy, setProposalBusy] = useState(false);
 
-  const openTasks = useMemo(
-    () => tasks.filter((task) => !isTaskCompletedStatus(task.status)),
-    [tasks],
-  );
-  const memoryCtx = useMemo(() => botMemoryContext(memories), [memories]);
-  const budgetPct = Math.min(100, Math.round((memoryCtx.used / BOT_MEMORY_CONTEXT_BUDGET) * 100));
   const skills = bot.agent.config.skills ?? [];
-
-  const handleQuickDispatch = async () => {
-    const trimmed = quickTaskTitle.trim();
-    if (trimmed.length === 0 || dispatching) return;
-    setDispatching(true);
-    try {
-      if (canAssign) {
-        await client.bots.assign({
-          agentId: bot.agent.id,
-          requestId: randomUUID(),
-          title: trimmed,
-          description: trimmed,
-        });
-        toastManager.add({
-          type: "success",
-          title: gt`Dispatched background task to ${{ name: bot.agent.name }}`,
-        });
-      } else if (canMutateTasks) {
-        await client.tasks.create({
-          projectId: bot.projectId,
-          title: trimmed,
-          description: "",
-          status: "To Do",
-          audience: "person",
-          sourceThreadId: bot.threadId,
-        });
-        toastManager.add({ type: "success", title: gt`Task added` });
-      }
-      setQuickTaskTitle("");
-      await onReloadTasks();
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: gt`Couldn't dispatch task`,
-        description: errorReason(cause, gt),
-      });
-    } finally {
-      setDispatching(false);
-    }
-  };
-
-  const handleQuickToggleTask = async (task: WorkbenchTaskItem) => {
-    if (!canMutateTasks) return;
-    try {
-      await client.tasks.update({
-        id: task.id,
-        status: nextToggledTaskStatus(task.status),
-      });
-      await onReloadTasks();
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: gt`Couldn't update task`,
-        description: errorReason(cause, gt),
-      });
-    }
-  };
+  const runtimeMode = bot.agent.config.runtimeMode ?? DEFAULT_RUNTIME_MODE;
 
   const handleProposalAction = async (proposal: BotMemoryProposal, accept: boolean) => {
     if (!canWriteMemory || proposalBusy) return;
@@ -825,23 +675,21 @@ function OverviewTab({
   const topProposal = proposals[0] ?? null;
 
   return (
-    <div className="flex flex-col gap-3.5">
+    <div className="flex flex-col gap-4">
       {/* 1. Conditional Memory Proposal Signal (0 height when calm) */}
       {topProposal !== null ? (
         <div className="flex flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/8 p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-              <SparklesIcon aria-hidden className="size-3.5 text-amber-600 dark:text-amber-400" />
-              {gt`Suggested memory`}
-              {proposals.length > 1 ? (
-                <span className="text-[11.5px] text-muted-foreground">+{proposals.length - 1}</span>
-              ) : null}
+            <span className="text-[13px] font-medium text-foreground">
+              {proposals.length > 1
+                ? gt`Suggested memories (${{ count: proposals.length }})`
+                : gt`Suggested memory`}
             </span>
             {proposals.length > 1 ? (
               <button
                 type="button"
                 onClick={() => onGoToTab("memory")}
-                className="cursor-pointer text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
+                className="cursor-pointer text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
               >
                 {gt`Review all`}
               </button>
@@ -864,21 +712,19 @@ function OverviewTab({
               disabled={!canWriteMemory || proposalBusy}
               onClick={() => void handleProposalAction(topProposal, true)}
             >
-              <CheckIcon className="size-3" />
               {gt`Approve`}
             </Button>
           </div>
         </div>
       ) : null}
 
-      {/* 1.5 Quiet Single-Line Bot-to-Bot History (0 height when none) */}
+      {/* 2. Conditional Bot-to-Bot History (0 height when none) */}
       {collaborations.length > 0 ? (
         <section
           data-testid="bot-overview-collaborations-card"
           className="flex flex-col gap-1.5 rounded-xl border border-border/60 bg-background/80 p-3"
         >
           <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-            <MessagesSquareIcon aria-hidden className="size-3.5 text-muted-foreground" />
             <span>{gt`Bot-to-Bot Chats`}</span>
             <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11.5px] tabular-nums text-muted-foreground">
               {collaborations.length}
@@ -947,7 +793,7 @@ function OverviewTab({
         </section>
       ) : null}
 
-      {/* 1.6 Cross-thread @Bot / bot_delegate subagent runs (0 height when none) */}
+      {/* 3. Conditional Cross-thread Tasks (0 height when none) */}
       {subagentRuns.length > 0 ? (
         <section
           data-testid="bot-overview-subagent-runs-card"
@@ -955,7 +801,6 @@ function OverviewTab({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-              <CornerDownRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
               <span>{gt`Cross-thread tasks`}</span>
               <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11.5px] tabular-nums text-muted-foreground">
                 {subagentRuns.length}
@@ -964,10 +809,9 @@ function OverviewTab({
             <button
               type="button"
               onClick={() => onGoToTab("tasks")}
-              className="inline-flex cursor-pointer items-center gap-0.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+              className="cursor-pointer text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
             >
-              <span>{gt`All`}</span>
-              <ArrowRightIcon className="size-3" />
+              {gt`All`}
             </button>
           </div>
 
@@ -1054,438 +898,107 @@ function OverviewTab({
         </section>
       ) : null}
 
-      {/* 2. Tasks & Progress Card */}
-      <section className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-background/80 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-            <ListTodoIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>{gt`Tasks & Progress`}</span>
-            {openTasks.length > 0 ? (
-              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11.5px] tabular-nums text-muted-foreground">
-                {openTasks.length}
-              </span>
-            ) : null}
-          </span>
+      {/* 4. Core Role & Instructions (plain-language summary, zero duplication of sibling tabs) */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between px-0.5">
+          <span className="text-[12px] font-medium text-muted-foreground">{gt`Instructions`}</span>
           <button
             type="button"
-            onClick={() => onGoToTab("tasks")}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+            onClick={() => onGoToTab("materials", { focusSoul: true })}
+            className="cursor-pointer text-[12px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            <span>{gt`All`}</span>
-            <ArrowRightIcon className="size-3" />
+            {gt`Edit`}
           </button>
         </div>
-
-        {openTasks.length > 0 ? (
-          <div className="flex flex-col gap-1">
-            {openTasks.slice(0, 3).map((task) => {
-              const running = task.latestRun !== undefined && task.latestRun.completedAt === null;
-              const { assignedBots } = splitTaskTagsAndBots(
-                task.tags,
-                botsByAgentId,
-                task.latestRun?.agentId,
-              );
-              const primaryAssignee = assignedBots[0]?.bot ?? null;
-              return (
-                <div
-                  key={task.id}
-                  className="flex items-center gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-accent/50"
+        <div className="rounded-xl border border-border/60 bg-background/80 p-3.5">
+          <p className="line-clamp-4 whitespace-pre-wrap text-[13px] leading-[1.55] text-foreground/90">
+            {bot.agent.config.instructions}
+          </p>
+          {skills.length > 0 ? (
+            <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-border/45 pt-2.5">
+              {skills.map((skill) => (
+                <span
+                  key={skill}
+                  className="rounded-full bg-muted/75 px-2 py-0.5 text-[11.5px] text-muted-foreground"
                 >
-                  <button
-                    type="button"
-                    disabled={!canMutateTasks}
-                    aria-label={gt`Mark done`}
-                    onClick={() => void handleQuickToggleTask(task)}
-                    className="shrink-0 cursor-pointer text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
-                  >
-                    <CircleIcon className="size-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onGoToTab("tasks")}
-                    className="min-w-0 flex-1 cursor-pointer truncate text-left text-[13px] text-foreground"
-                  >
-                    {task.title}
-                  </button>
-                  {primaryAssignee && primaryAssignee.agent.id !== bot.agent.id ? (
-                    <span className="inline-flex max-w-24 shrink-0 items-center gap-1 rounded-full bg-muted/70 px-1.5 py-0.5 text-[11.5px] font-medium text-foreground/80">
-                      <BotAvatar
-                        botId={primaryAssignee.agent.id}
-                        appearance={primaryAssignee.appearance}
-                        size={12}
-                      />
-                      <span className="truncate">{primaryAssignee.agent.name}</span>
-                    </span>
-                  ) : null}
-                  {running ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (primaryAssignee && primaryAssignee.agent.id !== bot.agent.id) {
-                          openBotConversation({
-                            environmentId,
-                            hostThreadId: bot.threadId as ThreadId,
-                            targetThreadId: task.latestRun!.threadId,
-                            currentBot: bot,
-                            peerBot: primaryAssignee,
-                            peerName: primaryAssignee.agent.name,
-                            direction: "outgoing",
-                          });
-                        } else {
-                          openThread(threadRef, task.latestRun!.threadId);
-                        }
-                      }}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-sky-500/12 px-1.5 py-0.5 text-[11.5px] font-medium text-sky-600 dark:text-sky-400"
-                    >
-                      <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
-                      {gt`Live`}
-                    </button>
-                  ) : (
-                    <span className="shrink-0 rounded-full bg-muted/80 px-1.5 py-0.5 text-[11.5px] text-muted-foreground">
-                      {task.status}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-            {openTasks.length > 3 ? (
-              <button
-                type="button"
-                onClick={() => onGoToTab("tasks")}
-                className="cursor-pointer px-1.5 pt-0.5 text-left text-[11.5px] text-muted-foreground hover:text-foreground"
-              >
-                {gt`+${{ count: openTasks.length - 3 }} more open tasks`}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Quick Background Dispatch Input */}
-        {canAssign || canMutateTasks ? (
-          <div className="flex items-center gap-1.5">
-            <Input
-              size="compact"
-              value={quickTaskTitle}
-              disabled={dispatching}
-              placeholder={canAssign ? gt`Dispatch a background task...` : gt`Add a quick task...`}
-              aria-label={gt`Quick dispatch task`}
-              onChange={(event) => setQuickTaskTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  void handleQuickDispatch();
-                }
-              }}
-              className="text-[13px] sm:text-[13px]"
-            />
-            <Button
-              size="icon-sm"
-              variant="outline"
-              disabled={dispatching || quickTaskTitle.trim().length === 0}
-              aria-label={gt`Dispatch`}
-              onClick={() => void handleQuickDispatch()}
-            >
-              <SendHorizontalIcon className="size-3.5" />
-            </Button>
-          </div>
-        ) : null}
+                  {skill}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </section>
 
-      {/* 3. Memory Snapshot Card (MEMORY.md) */}
-      <section className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-background/80 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-            <BrainIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>{gt`Memory (MEMORY.md)`}</span>
-            <span className="text-[11.5px] font-normal tabular-nums text-muted-foreground">
-              {bot.memoryMode === "agent"
-                ? gt`Self-managed`
-                : `${memoryCtx.entries.length} · ${budgetPct}%`}
-            </span>
-          </span>
+      {/* 5. Calm Grouped Basics (Apple / Grok Settings rhythm, zero raw paths or jargon) */}
+      <section className="flex flex-col gap-2">
+        <span className="px-0.5 text-[12px] font-medium text-muted-foreground">
+          {gt`Basic settings`}
+        </span>
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-background/80">
           <button
             type="button"
-            onClick={() => onGoToTab("memory")}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+            onClick={() => onGoToTab("materials")}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/45"
           >
-            <span>{gt`Manage`}</span>
-            <ArrowRightIcon className="size-3" />
-          </button>
-        </div>
-
-        {bot.memoryMode !== "agent" ? (
-          <>
-            <div className="h-1 overflow-hidden rounded-full bg-muted">
-              <div
-                style={{ width: `${budgetPct}%` }}
-                className="h-full rounded-full bg-foreground/70 transition-[width] duration-300"
-              />
-            </div>
-
-            {memoryCtx.entries.length > 0 ? (
-              <div className="flex flex-col gap-1">
-                {memoryCtx.entries.slice(0, 3).map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={() => onGoToTab("memory")}
-                    className="flex cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[13px] text-foreground/85 transition-colors hover:bg-accent/50"
-                  >
-                    {entry.owner === "user" ? (
-                      <LockIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <span
-                        aria-hidden
-                        className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
-                      />
-                    )}
-                    {entry.scope === "global" ? (
-                      <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.25 text-[11.5px] font-medium text-primary">
-                        {gt`All bots`}
-                      </span>
-                    ) : entry.scope === "project" ? (
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.25 text-[11.5px] font-medium text-muted-foreground">
-                        {gt`Project`}
-                      </span>
-                    ) : null}
-                    <span className="min-w-0 flex-1 truncate">{entry.text}</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[11.5px] leading-[1.45] text-muted-foreground">
-                {gt`No saved facts yet. Send “记住：...” in chat or extract from history.`}
-              </p>
-            )}
-
-            <div className="flex items-center gap-1.5 pt-0.5">
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canExtract || extracting}
-                onClick={onExtractMemory}
-              >
-                <SparklesIcon className="size-3" />
-                {extracting ? gt`Extracting...` : gt`Extract from chat`}
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => onGoToTab("memory")}>
-                <PlusIcon className="size-3" />
-                {gt`Lock rule`}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <p className="text-[11.5px] leading-[1.45] text-muted-foreground">
-            {gt`Managed directly by the agent. Open Memory to switch to Evie MEMORY.md.`}
-          </p>
-        )}
-      </section>
-
-      {/* 4. Routines Heartbeat Card */}
-      <section className="flex flex-col gap-2 rounded-xl border border-border/60 bg-background/80 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-            <CalendarClockIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>{gt`Routines`}</span>
-            {schedules.length > 0 ? (
-              <span className="rounded-full bg-muted px-1.5 py-0.25 text-[11.5px] font-normal tabular-nums text-muted-foreground">
-                {schedules.filter((task) => task.enabled).length}/{schedules.length}
-              </span>
-            ) : null}
-          </span>
-          <button
-            type="button"
-            onClick={() => onGoToTab("tasks", { createRoutine: true })}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <PlusIcon className="size-3" />
-            <span>{gt`Add`}</span>
-          </button>
-        </div>
-
-        {schedules.length === 0 ? (
-          <p className="text-[11.5px] leading-[1.45] text-muted-foreground">
-            {gt`No scheduled routines yet. Tell this bot in chat to repeat any workflow on a schedule, or click Add.`}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-1.5">
-            {schedules.slice(0, 5).map((task) => (
-              <div
-                key={task.id}
-                className="flex items-center justify-between gap-2 rounded-lg px-1.5 py-1 transition-colors hover:bg-accent/45"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        task.lastRunStatus === "running"
-                          ? "animate-pulse bg-sky-500"
-                          : task.lastRunStatus === "succeeded"
-                            ? "bg-emerald-500"
-                            : task.lastRunStatus === "failed"
-                              ? "bg-destructive"
-                              : "bg-muted-foreground/40",
-                      )}
-                    />
-                    <span className="truncate text-[13px] font-medium text-foreground">
-                      {task.title}
-                    </span>
-                  </div>
-                  <div className="truncate pl-3 text-[11.5px] text-muted-foreground">
-                    {scheduleLabel(
-                      task.schedule,
-                      timestampFormat,
-                      scheduleTimeZone,
-                      task.nextRunAt,
-                    )}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          aria-label={gt`Run now`}
-                          disabled={!canManageSchedules}
-                          onClick={() => {
-                            void runScheduleNow({ environmentId, input: { id: task.id } }).then(
-                              () => {
-                                toastManager.add({
-                                  type: "info",
-                                  title: gt`Started routine: ${{ title: task.title }}`,
-                                });
-                              },
-                            );
-                          }}
-                        >
-                          <PlayIcon className="size-3 text-muted-foreground" />
-                        </Button>
-                      }
-                    />
-                    <TooltipPopup side="top">{gt`Run now`}</TooltipPopup>
-                  </Tooltip>
-                  <Switch
-                    size="sm"
-                    checked={task.enabled}
-                    disabled={!canManageSchedules}
-                    aria-label={gt`Toggle ${{ title: task.title }}`}
-                    onCheckedChange={(checked) => {
-                      void toggleSchedule({
-                        environmentId,
-                        input: { id: task.id, enabled: checked },
-                      });
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-            {schedules.length > 5 ? (
-              <button
-                type="button"
-                onClick={() => onGoToTab("tasks")}
-                className="cursor-pointer px-1.5 pt-0.5 text-left text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {gt`View all ${{ count: schedules.length }} routines`}
-              </button>
-            ) : null}
-          </div>
-        )}
-      </section>
-
-      {/* 5. Workspace Files & SOUL Quick Card */}
-      <section className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-background/80 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-              <FolderOpenIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{projectTitle ?? gt`Workspace`}</span>
+            <span className="shrink-0 text-[13px] text-foreground">{gt`Workspace`}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted-foreground">
+              <span className="truncate">{projectTitle ?? gt`General sandbox`}</span>
               {isPrivateWorkspace ? (
-                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[11.5px] font-medium text-primary">
+                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.25 text-[11px] font-medium text-primary">
                   {gt({ context: "bot private workspace" })`Private`}
                 </span>
               ) : null}
               {mountedFolderCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onGoToTab("materials")}
-                  className="shrink-0 cursor-pointer rounded-full bg-muted px-1.5 py-0.25 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                >
-                  {gt`+${{ count: mountedFolderCount }} folders`}
-                </button>
-              ) : null}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onGoToTab("materials")}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <span>{gt`Manage`}</span>
-            <ArrowRightIcon className="size-3" />
-          </button>
-        </div>
-
-        {recentFiles.length > 0 ? (
-          <div className="flex flex-col gap-0.5">
-            {recentFiles.slice(0, 3).map((entry) => {
-              const { name, dir } = splitFilePath(entry.path);
-              return (
-                <button
-                  key={entry.path}
-                  type="button"
-                  onClick={() => openFile(threadRef, entry.path)}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] text-foreground/85 transition-colors hover:bg-accent/55 hover:text-foreground"
-                >
-                  <FileTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate font-medium">{name}</span>
-                  {dir ? (
-                    <span className="truncate text-[11.5px] text-muted-foreground">{dir}</span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        ) : projectRoot ? (
-          <p className="truncate text-[11.5px] text-muted-foreground">{projectRoot}</p>
-        ) : null}
-
-        {/* SOUL.md Compact Glance Line */}
-        <button
-          type="button"
-          onClick={() => onGoToTab("materials", { focusSoul: true })}
-          className="flex cursor-pointer flex-col gap-1 border-t border-border/50 pt-2.5 text-left transition-opacity hover:opacity-85"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-              <SparkleIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <span>{gt`Soul (SOUL.md)`}</span>
-              {skills.length > 0 ? (
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11.5px] text-muted-foreground">
-                  {gt`${{ count: skills.length }} skills`}
+                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.25 text-[11px] text-muted-foreground">
+                  {gt`${{ count: mountedFolderCount }} folders`}
                 </span>
               ) : null}
             </span>
-            <span className="text-[11.5px] text-muted-foreground">{gt`Edit →`}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void navigate(botPage(environmentId, { bot: bot.agent.id }))}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/45"
+          >
+            <span className="shrink-0 text-[13px] text-foreground">{gt`Model`}</span>
+            <span className="truncate text-[12.5px] text-muted-foreground">
+              {bot.agent.config.modelSelection?.model ?? gt`Default model`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void navigate(botPage(environmentId, { bot: bot.agent.id }))}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/45"
+          >
+            <span className="shrink-0 text-[13px] text-foreground">{gt`Permissions`}</span>
+            <span className="truncate text-[12.5px] text-muted-foreground">
+              {m(runtimeModeConfig[runtimeMode].label)}
+            </span>
+          </button>
+
+          <div
+            data-testid="bot-inspector-display-settings"
+            className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+          >
+            <span className="text-[13px] text-foreground">
+              {zhEn(isZh, "顶部悬浮头像", "Floating avatar")}
+            </span>
+            <BotStageSizeControl />
           </div>
-          <p className="line-clamp-2 text-[11.5px] leading-[1.45] text-muted-foreground">
-            {bot.agent.config.instructions}
-          </p>
-        </button>
+        </div>
       </section>
 
-      {/* 6. Display Preferences (converged from top canvas into right sidebar) */}
-      <section
-        data-testid="bot-inspector-display-settings"
-        className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/80 px-3 py-2.5"
+      {/* 6. Quiet Full Settings Entry */}
+      <Button
+        size="sm"
+        variant="outline"
+        className="w-full"
+        onClick={() => void navigate(botPage(environmentId, { bot: bot.agent.id }))}
       >
-        <span className="text-[13px] font-medium text-foreground">
-          {zhEn(isZh, "顶部悬浮头像", "Floating avatar")}
-        </span>
-        <BotStageSizeControl />
-      </section>
+        {gt`Edit avatar & full settings`}
+      </Button>
     </div>
   );
 }
@@ -1516,7 +1029,6 @@ function TasksAndRoutinesTab({
   schedules,
   scheduleTimeZone,
   schedulesLoading,
-  initialCreateRoutine,
   onReloadTasks,
 }: {
   readonly environmentId: EnvironmentId;
@@ -1529,7 +1041,6 @@ function TasksAndRoutinesTab({
   readonly schedules: ReadonlyArray<ScheduledTask>;
   readonly scheduleTimeZone: string | undefined;
   readonly schedulesLoading: boolean;
-  readonly initialCreateRoutine: boolean;
   readonly onReloadTasks: () => Promise<void>;
 }) {
   const gt = useGT();
@@ -1574,7 +1085,7 @@ function TasksAndRoutinesTab({
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
 
   // Routine state
-  const [creatingRoutine, setCreatingRoutine] = useState(initialCreateRoutine);
+  const [creatingRoutine, setCreatingRoutine] = useState(false);
   const [routineTitle, setRoutineTitle] = useState("");
   const [routinePrompt, setRoutinePrompt] = useState("");
   const [timeOfDay, setTimeOfDay] = useState("09:00");
@@ -1724,7 +1235,7 @@ function TasksAndRoutinesTab({
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt`Couldn't create routine`,
+        title: gt`Couldn't create scheduled task`,
         description: String(squashAtomCommandFailure(result)),
       });
       return;
@@ -1734,7 +1245,7 @@ function TasksAndRoutinesTab({
     setCreatingRoutine(false);
     toastManager.add({
       type: "success",
-      title: gt`Routine scheduled for ${{ name: bot.agent.name }}`,
+      title: gt`Scheduled task added for ${{ name: bot.agent.name }}`,
     });
   };
 
@@ -1769,8 +1280,7 @@ function TasksAndRoutinesTab({
 
           {(canAssign || canMutateTasks) && !creatingTask ? (
             <Button size="xs" variant="outline" onClick={() => setCreatingTask(true)}>
-              <PlusIcon className="size-3" />
-              {gt`Task`}
+              {gt`New task`}
             </Button>
           ) : null}
         </div>
@@ -2088,17 +1598,13 @@ function TasksAndRoutinesTab({
         )}
       </section>
 
-      {/* SECTION 2 — Scheduled Routines */}
+      {/* SECTION 2 — Scheduled Tasks */}
       <section className="flex flex-col gap-3 border-t border-border/50 pt-4">
         <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-            <CalendarClockIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            <span>{gt`Scheduled routines`}</span>
-          </span>
+          <span className="text-[13px] font-medium text-foreground">{gt`Scheduled tasks`}</span>
           {canManageSchedules && !creatingRoutine ? (
             <Button size="xs" variant="outline" onClick={() => setCreatingRoutine(true)}>
-              <PlusIcon className="size-3" />
-              {gt`Routine`}
+              {gt`New schedule`}
             </Button>
           ) : null}
         </div>
@@ -2109,7 +1615,7 @@ function TasksAndRoutinesTab({
               size="compact"
               value={routineTitle}
               placeholder={gt`e.g. Daily VAVE table refresh`}
-              aria-label={gt`Routine title`}
+              aria-label={gt`Scheduled task title`}
               onChange={(event) => setRoutineTitle(event.target.value)}
               className="text-[13px] sm:text-[13px]"
             />
@@ -2192,7 +1698,7 @@ function TasksAndRoutinesTab({
               <Textarea
                 value={routinePrompt}
                 placeholder={gt`What should this bot run automatically in this chat?`}
-                aria-label={gt`Routine prompt`}
+                aria-label={gt`Scheduled task instructions`}
                 onChange={(event) => setRoutinePrompt(event.target.value)}
               />
             </div>
@@ -2209,7 +1715,7 @@ function TasksAndRoutinesTab({
                 }
                 onClick={() => void handleCreateSchedule()}
               >
-                {savingRoutine ? gt`Saving...` : gt`Save routine`}
+                {savingRoutine ? gt`Saving...` : gt`Save schedule`}
               </Button>
             </div>
           </div>
@@ -2217,11 +1723,11 @@ function TasksAndRoutinesTab({
 
         {schedulesLoading && schedules.length === 0 ? (
           <p className="py-2 text-center text-[11.5px] text-muted-foreground">
-            {gt`Loading routines...`}
+            {gt`Loading scheduled tasks...`}
           </p>
         ) : schedules.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border/65 bg-background/50 p-3.5 text-center text-[11.5px] text-muted-foreground">
-            {gt`No recurring routines bound to this bot yet.`}
+            {gt`No scheduled tasks yet.`}
           </div>
         ) : (
           <div className="flex flex-col gap-2">
@@ -2294,7 +1800,7 @@ function TasksAndRoutinesTab({
                                 () => {
                                   toastManager.add({
                                     type: "info",
-                                    title: gt`Started routine: ${{ title: task.title }}`,
+                                    title: gt`Started scheduled task: ${{ title: task.title }}`,
                                   });
                                 },
                               );
@@ -2312,7 +1818,7 @@ function TasksAndRoutinesTab({
                           <Button
                             size="icon-xs"
                             variant="ghost"
-                            aria-label={gt`Delete routine`}
+                            aria-label={gt`Delete scheduled task`}
                             disabled={!canManageSchedules}
                             onClick={() => {
                               void deleteSchedule({ environmentId, input: { id: task.id } });
@@ -2322,7 +1828,7 @@ function TasksAndRoutinesTab({
                           </Button>
                         }
                       />
-                      <TooltipPopup side="top">{gt`Delete routine`}</TooltipPopup>
+                      <TooltipPopup side="top">{gt`Delete scheduled task`}</TooltipPopup>
                     </Tooltip>
                   </div>
                 </div>
@@ -2626,7 +2132,7 @@ function MemoryTab({
       entries: context.entries,
     });
     void navigator.clipboard.writeText(markdown).then(() => {
-      toastManager.add({ type: "success", title: gt`Copied MEMORY.md` });
+      toastManager.add({ type: "success", title: gt`Copied memories` });
     });
   };
 
@@ -2644,7 +2150,7 @@ function MemoryTab({
               disabled={busy}
               onClick={() => switchMemoryMode("evie")}
             >
-              {gt`Switch to Evie managed MEMORY.md`}
+              {gt`Switch to Evie memory`}
             </Button>
           </div>
         ) : null}
@@ -2657,7 +2163,9 @@ function MemoryTab({
       {/* Budget & Actions */}
       <div className="rounded-xl border border-border/60 bg-background/80 p-3">
         <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
-          <span className="text-[13px] font-medium text-foreground">{gt`Memory (MEMORY.md)`}</span>
+          <span className="text-[13px] font-medium text-foreground">
+            {gt({ context: "bot memory" })`Memory`}
+          </span>
           <span className="tabular-nums">
             {context.used.toLocaleString()} / {BOT_MEMORY_CONTEXT_BUDGET.toLocaleString()}
           </span>
@@ -2676,7 +2184,6 @@ function MemoryTab({
               disabled={!canExtract || extracting}
               onClick={onExtractMemory}
             >
-              <SparklesIcon className="size-3" />
               {extracting ? gt`Extracting...` : gt`Extract from chat`}
             </Button>
             <Tooltip>
@@ -2685,14 +2192,14 @@ function MemoryTab({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt`Copy MEMORY.md`}
+                    aria-label={gt`Copy memories`}
                     onClick={copyMemoryMarkdown}
                   >
                     <CopyIcon className="size-3 text-muted-foreground" />
                   </Button>
                 }
               />
-              <TooltipPopup side="top">{gt`Copy MEMORY.md`}</TooltipPopup>
+              <TooltipPopup side="top">{gt`Copy memories`}</TooltipPopup>
             </Tooltip>
           </div>
           {canSaveBot ? (
@@ -2827,7 +2334,6 @@ function MemoryTab({
                     )
                   }
                 >
-                  <CheckIcon className="size-3" />
                   {gt`Approve`}
                 </Button>
               </div>
@@ -3036,25 +2542,20 @@ function EditableMemoryCard({
           {entry.scope === "global" ? (
             <span
               data-testid="bot-memory-scope-badge-global"
-              className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.25 text-[11.5px] font-medium text-primary"
+              className="rounded-full bg-primary/10 px-1.5 py-0.25 text-[11.5px] font-medium text-primary"
             >
-              <GlobeIcon aria-hidden className="size-2.5" />
               {gt`All bots`}
             </span>
           ) : entry.scope === "project" ? (
             <span
               data-testid="bot-memory-scope-badge-project"
-              className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-0.25 text-[11.5px] font-medium text-foreground/80"
+              className="rounded-full bg-muted px-1.5 py-0.25 text-[11.5px] font-medium text-foreground/80"
             >
-              <FolderOpenIcon aria-hidden className="size-2.5" />
               {gt`Project`}
             </span>
           ) : null}
           {entry.owner === "user" ? (
-            <span className="inline-flex items-center gap-0.5 font-medium text-foreground/75">
-              <LockIcon aria-hidden className="size-2.5" />
-              {gt`Locked`}
-            </span>
+            <span className="font-medium text-foreground/75">{gt`Locked`}</span>
           ) : (
             <span>{gt`Learned`}</span>
           )}
@@ -3177,12 +2678,12 @@ function MaterialsAndSoulTab({
     if (!canWrite || trimmed.length === 0 || !dirtySoul || savingSoul) return;
     setSavingSoul(true);
     try {
-      await saveConfigPatch({ instructions: trimmed }, gt`SOUL.md updated`);
+      await saveConfigPatch({ instructions: trimmed }, gt`Instructions updated`);
       setSoulDraft(null);
     } catch (cause) {
       toastManager.add({
         type: "error",
-        title: gt`Couldn't save SOUL.md`,
+        title: gt`Couldn't save instructions`,
         description: errorReason(cause, gt),
       });
     } finally {
@@ -3219,7 +2720,7 @@ function MaterialsAndSoulTab({
   const copySoul = () => {
     if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
     void navigator.clipboard.writeText(instructions).then(() => {
-      toastManager.add({ type: "success", title: gt`Copied SOUL.md` });
+      toastManager.add({ type: "success", title: gt`Copied instructions` });
     });
   };
 
@@ -3243,11 +2744,9 @@ function MaterialsAndSoulTab({
           </div>
           <div className="flex items-center gap-1.5">
             <Button size="xs" variant="outline" onClick={() => openPanel(threadRef, "files")}>
-              <FolderOpenIcon className="size-3" />
               {gt`File tree`}
             </Button>
             <Button size="xs" variant="outline" onClick={() => openPanel(threadRef, "diff")}>
-              <FileDiffIcon className="size-3" />
               {gt`Diff`}
             </Button>
           </div>
@@ -3334,14 +2833,11 @@ function MaterialsAndSoulTab({
         )}
       </section>
 
-      {/* SECTION 2 — SOUL.md & Skills */}
+      {/* SECTION 2 — Instructions & Skills */}
       <section ref={soulSectionRef} className="flex flex-col gap-3 border-t border-border/50 pt-4">
         <div className="flex flex-col rounded-xl border border-border/60 bg-background/80 transition-colors focus-within:border-foreground/25 focus-within:bg-background">
           <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
-            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-              <SparkleIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <span>{gt`Soul (SOUL.md)`}</span>
-            </span>
+            <span className="text-[13px] font-medium text-foreground">{gt`Instructions`}</span>
             <div className="flex items-center gap-1">
               <Tooltip>
                 <TooltipTrigger
@@ -3349,14 +2845,14 @@ function MaterialsAndSoulTab({
                     <Button
                       size="icon-xs"
                       variant="ghost"
-                      aria-label={gt`Copy SOUL.md`}
+                      aria-label={gt`Copy instructions`}
                       onClick={copySoul}
                     >
                       <CopyIcon className="size-3 text-muted-foreground" />
                     </Button>
                   }
                 />
-                <TooltipPopup side="top">{gt`Copy SOUL.md`}</TooltipPopup>
+                <TooltipPopup side="top">{gt`Copy instructions`}</TooltipPopup>
               </Tooltip>
               {dirtySoul ? (
                 <Button
@@ -3375,7 +2871,7 @@ function MaterialsAndSoulTab({
             <Textarea
               unstyled
               className="block w-full"
-              aria-label={gt`SOUL instructions`}
+              aria-label={gt`Instructions`}
               value={instructions}
               disabled={!canWrite || savingSoul}
               onChange={(event) => setSoulDraft(event.target.value)}

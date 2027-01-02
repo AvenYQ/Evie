@@ -6,7 +6,7 @@ import {
   type BotMemoryAuditResult,
   type BotMemorySearchResult,
 } from "@t3tools/tasks-contracts/v1";
-import { AlertTriangleIcon, SearchIcon, SparklesIcon } from "lucide-react";
+import { SearchIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
@@ -100,16 +100,13 @@ export function BotMemoryToolsBar(props: {
       {truncatedCount > 0 ? (
         <div
           data-testid="bot-memory-truncation-banner"
-          className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300"
+          className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300"
         >
-          <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden />
-          <span>
-            {zhEn(
-              isZh,
-              `${truncatedCount} 条历史记忆超出当前 12k 上下文窗口，可用下方检索定位`,
-              `${truncatedCount} memories exceed the active 12k context budget. Search below to locate them.`,
-            )}
-          </span>
+          {zhEn(
+            isZh,
+            `有 ${truncatedCount} 条较早的记忆未自动带入，可在下方搜索查找`,
+            `${truncatedCount} older memories aren't auto-loaded. Search below to find them.`,
+          )}
         </div>
       ) : null}
 
@@ -124,11 +121,7 @@ export function BotMemoryToolsBar(props: {
               void runSearch();
             }
           }}
-          placeholder={zhEn(
-            isZh,
-            "检索全部记忆（含未载入条目）…",
-            "Search all memories (CJK + English)…",
-          )}
+          placeholder={zhEn(isZh, "搜索已保存的记忆…", "Search saved memories…")}
           className="flex-1 text-[13px] sm:text-[13px]"
         />
         <Button size="xs" variant="outline" disabled={searching} onClick={() => void runSearch()}>
@@ -142,9 +135,9 @@ export function BotMemoryToolsBar(props: {
             size="sm"
             checked={onlyOutOfContext}
             onCheckedChange={setOnlyOutOfContext}
-            aria-label={zhEn(isZh, "仅查未载入上下文", "Out-of-context only")}
+            aria-label={zhEn(isZh, "仅搜未自动带入的条目", "Not auto-loaded only")}
           />
-          <span>{zhEn(isZh, "仅查未载入上下文", "Out-of-context only")}</span>
+          <span>{zhEn(isZh, "仅搜未自动带入的条目", "Not auto-loaded only")}</span>
         </label>
 
         <Button
@@ -154,7 +147,6 @@ export function BotMemoryToolsBar(props: {
           disabled={auditing || props.entries.length < 2}
           onClick={() => void runAudit()}
         >
-          <SparklesIcon className="mr-1 size-3" aria-hidden />
           {auditing
             ? zhEn(isZh, "检查中…", "Auditing…")
             : zhEn(isZh, "检查重复记忆", "Audit duplicates")}

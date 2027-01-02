@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { FolderIcon, FolderPlusIcon, PlusIcon, XIcon } from "lucide-react";
+import { FolderIcon, XIcon } from "lucide-react";
 import { useGT, useMessages } from "gt-react";
 import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -210,7 +210,7 @@ export function BotMountedFolders({
             <span>{gt`Mounted folders`}</span>
             {mountedFolders.length > 0 ? (
               <span className="rounded-full bg-muted px-1.5 py-0.25 text-[11.5px] tabular-nums text-foreground/80">
-                +{mountedFolders.length}
+                {mountedFolders.length}
               </span>
             ) : null}
           </div>
@@ -222,10 +222,9 @@ export function BotMountedFolders({
             disabled={controlsDisabled || atLimit}
             data-testid="bot-mount-folder-button"
             onClick={() => void handleAddClick()}
-            className="h-6 gap-1 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
+            className="h-6 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
           >
-            <FolderPlusIcon className="size-3" />
-            <span>{gt`Mount folder`}</span>
+            {gt`Mount folder`}
           </Button>
         ) : null}
       </div>
@@ -314,7 +313,6 @@ export function BotMountedFolders({
             type="submit"
             disabled={controlsDisabled || manualPath.trim().length === 0}
           >
-            <PlusIcon className="size-3" />
             {gt`Add`}
           </Button>
           <Button

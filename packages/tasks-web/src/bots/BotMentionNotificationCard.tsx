@@ -4,7 +4,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { TaskId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { useGT, useLocale } from "gt-react";
-import { ArrowLeftRightIcon, BotIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 
 import type { ExperimentalWebNotificationCardProps } from "../../../../apps/web/src/product/WebFeature.ts";
 import {
@@ -347,12 +347,7 @@ function BotMultiSentCard({
       className="my-1 flex justify-center"
     >
       <div className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-border/55 bg-card/55 px-3.5 py-2 text-xs text-muted-foreground">
-        {hostBot ? (
-          <>
-            <PeerChip bot={hostBot} name={hostBot.agent.name} />
-            <ArrowLeftRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
-          </>
-        ) : null}
+        {hostBot ? <PeerChip bot={hostBot} name={hostBot.agent.name} /> : null}
         <span className="shrink-0">{gt`Messaged`}</span>
         {listParts.map((part, partIndex) => {
           if (part.type !== "element") {

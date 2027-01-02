@@ -738,14 +738,40 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
             });
           }
 
-          // Now test cancellation of a running user-direct subagent via bots.cancelDelegate.
+          // Wait for bot_subagent_threads row to mark completed, then verify seamless bidirectional continuity:
+          // 1) Main chat's next turn automatically receives `<evie_bot_updates>` with the Bot's settled reply.
+          yield* eventually(
+            "bot_subagent_threads marked completed",
+            sql<{ readonly status: string }>`
+              SELECT status FROM bot_subagent_threads WHERE child_thread_id = ${delegated.childThreadId}
+            `.pipe(
+              Effect.map((list) =>
+                list[0]?.status === "completed" ? Option.some(true) : Option.none(),
+              ),
+            ),
+          );
+          const originFollowupCtx = yield* bots.context({
+            threadId: originThreadId,
+            projectId: externalProject,
+            messageId: MessageId.make("msg:origin-followup"),
+            text: "就按小章鱼刚才说的改",
+            createdBy: "user",
+            interactionMode: "default",
+          });
+          assert.include(originFollowupCtx.text, "<evie_bot_updates>");
+          assert.notInclude(originFollowupCtx.text, "<evie_bot>");
+          assert.include(originFollowupCtx.text, "八爪码农·小章鱼");
+          assert.include(originFollowupCtx.text, "Bot completed");
+
+          // 2) Re-summoning the same Bot in the same origin chat carries its prior turn continuity
+          //    and concise human-first reporting baseline automatically.
           const heldDelegated = yield* rpc[BOTS_RPC_METHODS.delegate]({
             agentId: octopus.agent.id,
             originThreadId,
             messageId: MessageId.make("msg:direct-cancel"),
             text: `Long running inspection ${HOLD}`,
           });
-          yield* eventually(
+          const heldTurn = yield* eventually(
             "held direct subagent turn start",
             Ref.get(started).pipe(
               Effect.map((turns) =>
@@ -755,6 +781,12 @@ describe("Evie Bot-backed subagents (@Bot phase 1 backend)", () => {
               ),
             ),
           );
+          assert.include(
+            heldTurn.text,
+            "Prior turns you already completed in this same conversation",
+          );
+          assert.include(heldTurn.text, "Bot completed");
+          assert.include(heldTurn.text, "Communication style: lead with your concise conclusion");
           const cancelled = yield* rpc[BOTS_RPC_METHODS.cancelDelegate]({
             childThreadId: heldDelegated.childThreadId,
             reason: "User stopped direct bot run",

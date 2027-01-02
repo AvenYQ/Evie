@@ -212,7 +212,7 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
     {
       id: "bot.inspector",
       label: msg("Bot"),
-      description: msg("Overview, tasks, routines, memory, files, and SOUL.md for this bot."),
+      description: msg("Overview, tasks, schedules, memory, and settings for this bot."),
       shortcut: "O",
       icon: BotIcon,
       load: () => import("./bots/BotInspectorPanel.tsx"),

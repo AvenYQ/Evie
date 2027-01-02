@@ -6,19 +6,11 @@ import { TaskAgentId, type BotMemoryProposal } from "@t3tools/tasks-contracts/v1
 import * as Option from "effect/Option";
 import { useGT } from "gt-react";
 import {
-  BrainIcon,
   CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  CopyIcon,
-  CornerDownRightIcon,
   FileTextIcon,
-  ListTreeIcon,
-  MessageSquarePlusIcon,
   PanelRightOpenIcon,
   SearchIcon,
   SparklesIcon,
-  SquareIcon,
   TerminalIcon,
   WrenchIcon,
   XIcon,
@@ -731,7 +723,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                   data-testid="bot-subagent-toggle-process"
                   onClick={() => setProcessExpanded((prev) => !prev)}
                 >
-                  <ListTreeIcon aria-hidden className="size-3 text-muted-foreground" />
                   {processExpanded ? gt`Hide steps` : gt`Live steps`}
                 </Button>
               ) : null}
@@ -744,7 +735,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                   disabled={cancelling}
                   onClick={() => void handleCancel()}
                 >
-                  <SquareIcon aria-hidden className="size-2.5 fill-current text-muted-foreground" />
                   {gt`Stop`}
                 </Button>
               ) : null}
@@ -800,9 +790,8 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
               <button
                 type="button"
                 onClick={() => onOpenChildThread("panel")}
-                className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                className="cursor-pointer text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
-                <PanelRightOpenIcon aria-hidden className="size-3" />
                 {gt`Inspect full transcript in side panel`}
               </button>
             </div>
@@ -857,11 +846,7 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                 >
                   {detailQuery.isPending && reportExpanded ? (
                     <Spinner size="xs" tone="muted" />
-                  ) : reportExpanded ? (
-                    <ChevronUpIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                  ) : (
-                    <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                  )}
+                  ) : null}
                   {reportExpanded ? gt`Collapse report` : gt`Read full report`}
                 </Button>
               ) : null}
@@ -873,7 +858,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                   data-testid="bot-subagent-toggle-process"
                   onClick={() => setProcessExpanded((prev) => !prev)}
                 >
-                  <ListTreeIcon aria-hidden className="size-3 text-muted-foreground" />
                   {processExpanded ? gt`Hide steps` : gt`View steps`}
                 </Button>
               ) : null}
@@ -895,11 +879,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                   disabled={detailStillLoading}
                   onClick={() => void handleCopyReport()}
                 >
-                  {copied ? (
-                    <CheckIcon aria-hidden className="size-3 text-success" />
-                  ) : (
-                    <CopyIcon aria-hidden className="size-3 text-muted-foreground" />
-                  )}
                   {copied ? gt`Copied` : gt`Copy`}
                 </Button>
               </div>
@@ -929,17 +908,7 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                       disabled={applying || applied || detailStillLoading}
                       onClick={() => void sendFindingsToMainChat()}
                     >
-                      {applied ? (
-                        <>
-                          <CheckIcon aria-hidden className="size-3 text-success" />
-                          {gt`Sent to main chat`}
-                        </>
-                      ) : (
-                        <>
-                          <CornerDownRightIcon aria-hidden className="size-3" />
-                          {gt`Apply in main chat`}
-                        </>
-                      )}
+                      {applied ? gt`Sent to main chat` : gt`Apply in main chat`}
                     </Button>
                     {!applied ? (
                       <Button
@@ -956,10 +925,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                           setTeachOpen(false);
                         }}
                       >
-                        <MessageSquarePlusIcon
-                          aria-hidden
-                          className="size-3 text-muted-foreground"
-                        />
                         {gt`Add note & proceed`}
                       </Button>
                     ) : null}
@@ -971,9 +936,8 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                 {savedRuleCount > 0 ? (
                   <span
                     data-testid="bot-subagent-saved-rule-badge"
-                    className="inline-flex items-center gap-1 text-[11px] text-success"
+                    className="text-[11px] text-success"
                   >
-                    <CheckIcon aria-hidden className="size-3" />
                     {gt`Remembered`}
                   </span>
                 ) : null}
@@ -989,7 +953,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                       setRefineOpen(false);
                     }}
                   >
-                    <BrainIcon aria-hidden className="size-3 text-muted-foreground" />
                     {gt`Teach ${{ name: bot.name }}`}
                   </Button>
                 ) : null}
@@ -1056,7 +1019,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                     disabled={applying || detailStillLoading || refineNote.trim().length === 0}
                     onClick={() => void sendFindingsToMainChat(refineNote)}
                   >
-                    <CornerDownRightIcon aria-hidden className="size-3" />
                     {gt`Send with note`}
                   </Button>
                 </div>
@@ -1112,7 +1074,6 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
                     disabled={savingRule || teachText.trim().length === 0}
                     onClick={() => void handleSaveTeachRule()}
                   >
-                    <BrainIcon aria-hidden className="size-3" />
                     {savingRule ? gt`Saving...` : gt`Save memory`}
                   </Button>
                 </div>
@@ -1127,8 +1088,7 @@ export function BotSubagentTimelineCard(props: ExperimentalWebSubagentCardProps)
               className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/75 px-2.5 py-2 text-xs"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                  <SparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                <span className="font-medium text-foreground">
                   {gt`Suggested memory for ${{ name: bot.name }}`}
                 </span>
                 <button
@@ -1320,17 +1280,7 @@ export function BotSubagentFooter({
               disabled={applying || applied}
               onClick={() => void handleApplyToMainChat()}
             >
-              {applied ? (
-                <>
-                  <CheckIcon aria-hidden className="size-3 text-success" />
-                  {gt`Sent to main chat`}
-                </>
-              ) : (
-                <>
-                  <CornerDownRightIcon aria-hidden className="size-3 text-muted-foreground" />
-                  {gt`Apply in main chat`}
-                </>
-              )}
+              {applied ? gt`Sent to main chat` : gt`Apply in main chat`}
             </Button>
           ) : null}
           {canCancelDirect ? (
@@ -1341,7 +1291,6 @@ export function BotSubagentFooter({
               disabled={cancelling}
               onClick={() => void handleCancelDirect()}
             >
-              <SquareIcon aria-hidden className="size-2.5 fill-current text-muted-foreground" />
               {gt`Stop`}
             </Button>
           ) : null}
@@ -1354,8 +1303,7 @@ export function BotSubagentFooter({
           className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/35 px-2.5 py-2 text-xs"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-              <SparklesIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <span className="font-medium text-foreground">
               {gt`Suggested memory for ${{ name: bot.name }}`}
             </span>
             <button

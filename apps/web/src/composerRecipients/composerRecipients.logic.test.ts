@@ -176,9 +176,11 @@ describe("parseComposerRecipientMessage (1A leading vs mid-sentence routing)", (
     ).toEqual({ recipient: inbox, text: "ask @Nova hi" });
   });
 
-  it("warns when multiple distinct bots are chained right at the opening", () => {
+  it("dispatches to multiple distinct bots chained at the opening (English & Chinese conjunctions) and strips the leading mentions cleanly", () => {
     const first = { id: "feature:evie.tasks.web:bot:nova-1", name: "Nova" };
     const second = { id: "feature:evie.tasks.web:bot:nova-2", name: "Nova" };
+    const cat = { id: "feature:evie.tasks.web:bot:cat", name: "小猫咪" };
+    const owl = { id: "feature:evie.tasks.web:bot:owl", name: "猫头鹰" };
     expect(findComposerRecipient([first, second], second.id)).toBe(second);
     expect(findComposerRecipientChip([first, second], second.id)).toBe(second);
     expect(findComposerRecipientChip([first, second], "Nova")).toBeUndefined();
@@ -193,7 +195,10 @@ describe("parseComposerRecipientMessage (1A leading vs mid-sentence routing)", (
         `${composerRecipientMention(first.id)}and ${composerRecipientMention(second.id)}hi`,
         [first, second],
       ),
-    ).toEqual({ recipients: [first, second] });
+    ).toEqual({ recipients: [first, second], text: "hi" });
+    expect(
+      parseComposerRecipientMessage("@小猫咪 和 @猫头鹰 帮我看下这版汇报开头", [cat, owl]),
+    ).toEqual({ recipients: [cat, owl], text: "帮我看下这版汇报开头" });
     expect(composerRecipientMention("team/bot")).toBe('@"team/bot" ');
   });
 

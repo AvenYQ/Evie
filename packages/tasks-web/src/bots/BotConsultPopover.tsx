@@ -1,16 +1,15 @@
 import { TrimmedNonEmptyString, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Bot, BotConsultResult } from "@t3tools/tasks-contracts/v1";
-import {
-  CheckIcon,
-  CopyIcon,
-  MessageCircleQuestionIcon,
-  SendHorizontalIcon,
-  XIcon,
-} from "lucide-react";
+import { XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { Textarea } from "../../../../apps/web/src/components/ui/textarea.tsx";
+import {
+  Tooltip,
+  TooltipPopup,
+  TooltipTrigger,
+} from "../../../../apps/web/src/components/ui/tooltip.tsx";
 import { useIsZhLocale, zhEn } from "../evieLocale.ts";
 import { evieBotRpc } from "../rpc/evieTasksRpc.ts";
 
@@ -46,15 +45,23 @@ export function BotConsultPopover(props: {
 
   return (
     <div className="relative">
-      <Button
-        size="xs"
-        variant={open ? "secondary" : "ghost"}
-        data-testid="bot-consult-trigger"
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        <MessageCircleQuestionIcon className="mr-1 size-3.5" aria-hidden />
-        {zhEn(isZh, "快问", "Consult")}
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              size="xs"
+              variant={open ? "secondary" : "ghost"}
+              data-testid="bot-consult-trigger"
+              onClick={() => setOpen((prev) => !prev)}
+            >
+              {zhEn(isZh, "快问", "Consult")}
+            </Button>
+          }
+        />
+        <TooltipPopup side="bottom">
+          {zhEn(isZh, "单轮快速提问，不占用当前对话", "Quick one-shot question")}
+        </TooltipPopup>
+      </Tooltip>
 
       {open ? (
         <div
@@ -63,11 +70,7 @@ export function BotConsultPopover(props: {
         >
           <div className="flex items-center justify-between gap-2 pb-2">
             <span className="font-medium">
-              {zhEn(
-                isZh,
-                `快问 ${props.bot.agent.name}（单轮不建线程）`,
-                `Quick Consult · ${props.bot.agent.name}`,
-              )}
+              {zhEn(isZh, `快问 ${props.bot.agent.name}`, `Consult ${props.bot.agent.name}`)}
             </span>
             <Button size="icon-xs" variant="ghost" onClick={() => setOpen(false)}>
               <XIcon className="size-3.5" aria-hidden />
@@ -79,8 +82,8 @@ export function BotConsultPopover(props: {
             onChange={(e) => setQuestion(e.target.value)}
             placeholder={zhEn(
               isZh,
-              "问一个需要 TA 的视角与记忆快速判断的问题…",
-              "Ask a fast question using this bot's persona and memories…",
+              "快速问一个小问题，不会写入当前对话…",
+              "Ask a quick question without cluttering this chat…",
             )}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -92,14 +95,13 @@ export function BotConsultPopover(props: {
           />
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="text-[10.5px] text-muted-foreground">
-              {zhEn(isZh, "Cmd/Ctrl+Enter 发送 · 无工具快答", "Cmd/Ctrl+Enter · Tool-less")}
+              {zhEn(isZh, "按 Cmd/Ctrl+Enter 发送", "Press Cmd/Ctrl+Enter to send")}
             </span>
             <Button
               size="xs"
               disabled={loading || !question.trim()}
               onClick={() => void handleAsk()}
             >
-              <SendHorizontalIcon className="mr-1 size-3" aria-hidden />
               {loading ? zhEn(isZh, "思考中…", "Asking…") : zhEn(isZh, "提问", "Ask")}
             </Button>
           </div>
@@ -125,11 +127,6 @@ export function BotConsultPopover(props: {
                     window.setTimeout(() => setCopied(false), 1500);
                   }}
                 >
-                  {copied ? (
-                    <CheckIcon className="mr-1 size-3 text-emerald-500" aria-hidden />
-                  ) : (
-                    <CopyIcon className="mr-1 size-3" aria-hidden />
-                  )}
                   {copied ? zhEn(isZh, "已复制", "Copied") : zhEn(isZh, "复制回复", "Copy")}
                 </Button>
               </div>

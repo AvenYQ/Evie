@@ -126,7 +126,7 @@ describe("Evie Bot Marketplace & Chinese cockpit localization", () => {
     ).toBeNull();
   });
 
-  it("renders Bot Cockpit completely in Chinese with 记忆 instead of 内存", async () => {
+  it("renders Bot Cockpit completely in Chinese with 记忆 instead of 内存 and a calm minimalist Overview", async () => {
     await page.viewport(1280, 900);
     const envId = EnvironmentId.make("local");
     const bot = makeTestBot();
@@ -143,38 +143,64 @@ describe("Evie Bot Marketplace & Chinese cockpit localization", () => {
     const panel = screen.getByTestId("bot-inspector-panel");
     await expect.element(panel).toBeVisible();
 
-    const text = panel.element().textContent ?? "";
-    // Every primary Chinese label is rendered.
-    expect(text).toContain("概览");
-    expect(text).toContain("任务");
-    expect(text).toContain("记忆");
-    expect(text).toContain("文件与灵魂");
-    expect(text).toContain("任务与进度");
-    expect(text).toContain("长期记忆");
-    expect(text).toContain("定时例程");
-    expect(text).toContain("灵魂设定");
-    expect(text).toContain("从对话提炼");
-    expect(text).toContain("锁定规则");
+    const overviewText = panel.element().textContent ?? "";
+    // Overview stays calm and beginner-friendly with zero sibling-tab duplication.
+    expect(overviewText).toContain("概览");
+    expect(overviewText).toContain("任务");
+    expect(overviewText).toContain("记忆");
+    expect(overviewText).toContain("文件与设定");
+    expect(overviewText).toContain("指令");
+    expect(overviewText).toContain("基本设置");
+    expect(overviewText).toContain("工作区");
+    expect(overviewText).toContain("模型");
+    expect(overviewText).toContain("权限");
+    expect(overviewText).toContain("编辑");
+    expect(overviewText).toContain("修改头像与完整设置");
 
-    // No untranslated English UI strings and no RAM "内存" mistranslation.
-    for (const forbidden of [
+    // Overview must NOT dump Tasks, Memory, Routines, Soul jargon, or trailing arrows.
+    for (const forbiddenOnOverview of [
       "内存",
+      "→",
+      "文件与灵魂",
+      "任务与进度",
+      "长期记忆",
+      "定时例程",
+      "灵魂设定",
+      "从对话提炼",
+      "锁定规则",
       "No project",
       "Overview",
       "Files & Soul",
-      "Tasks & Progress",
+      "Files & Setup",
+      "Basic settings",
       "Routines",
       "Explorer",
-      "Extract from chat",
-      "Lock rule",
-      "Create routine",
-      "No saved facts yet",
-      "No scheduled routines yet",
     ]) {
-      expect(text, `Cockpit should not contain "${forbidden}" in zh locale`).not.toContain(
-        forbidden,
-      );
+      expect(
+        overviewText,
+        `Cockpit Overview should not contain "${forbiddenOnOverview}" in zh locale`,
+      ).not.toContain(forbiddenOnOverview);
     }
+
+    // Sibling tabs hold their own focused controls cleanly in Chinese.
+    await userEvent.click(screen.getByTestId("bot-inspector-tab-tasks"));
+    const tasksText = panel.element().textContent ?? "";
+    expect(tasksText).toContain("定时任务");
+    expect(tasksText).not.toContain("定时例程");
+    expect(tasksText).not.toContain("Scheduled tasks");
+
+    await userEvent.click(screen.getByTestId("bot-inspector-tab-memory"));
+    const memoryText = panel.element().textContent ?? "";
+    expect(memoryText).toContain("从对话提炼");
+    expect(memoryText).not.toContain("内存");
+    expect(memoryText).not.toContain("MEMORY.md");
+    expect(memoryText).not.toContain("Extract from chat");
+
+    await userEvent.click(screen.getByTestId("bot-inspector-tab-materials"));
+    const materialsText = panel.element().textContent ?? "";
+    expect(materialsText).toContain("指令");
+    expect(materialsText).not.toContain("灵魂设定");
+    expect(materialsText).not.toContain("SOUL.md");
   });
 
   it("renders Bot Workspace picker in Chinese with General sandbox, private workspaces, and inline creation actions", async () => {
