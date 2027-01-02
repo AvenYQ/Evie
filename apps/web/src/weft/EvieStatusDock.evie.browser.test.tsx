@@ -329,7 +329,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     }
   });
 
-  it("surfaces proactive preview/doc/choice shortcuts in Smart Assist mode, expands upward, sends directly on click (or prefills on Shift+click), and dismisses cleanly", async () => {
+  it("surfaces minimalist Smart Assist actions with unified expand pill, moves summary into the expanded bottom bar without duplication, sends directly on click (or prefills on Shift+click), and dismisses cleanly", async () => {
     const onSendPrompt = vi.fn();
     const onFillPrompt = vi.fn();
     const brief = deriveSmartCapsuleBrief({
@@ -363,17 +363,18 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     expect(dock.dataset.dockVisible).toBe("true");
     expect(dock.dataset.dockKind).toBe("assist");
 
+    // Blocking choices lead inline; unified expand-pill (+2) replaces redundant +N + | + chevron.
     const inlineButtons = dock.querySelectorAll<HTMLButtonElement>("[data-evie-dock-action]");
-    expect(inlineButtons.length).toBe(1);
-    expect(inlineButtons[0]!.textContent).toContain("打开预览");
-    expect(inlineButtons[0]!.querySelector('[data-evie-dock-part="format-tag"]')?.textContent).toBe(
-      ":5733",
-    );
-    expect(dock.querySelector('[data-evie-dock-part="more-count"]')?.textContent).toBe("+4");
-    expect(dock.querySelector('[data-evie-dock-part="divider"]')).not.toBeNull();
+    expect(inlineButtons.length).toBe(2);
+    expect(inlineButtons[0]!.textContent).toBe("选方案 A");
+    expect(inlineButtons[1]!.textContent).toBe("选方案 B");
+    expect(dock.querySelector('[data-evie-dock-part="expand-pill"]')?.textContent).toBe("+2");
+    expect(dock.querySelector('[data-evie-dock-part="divider"]')).toBeNull();
+    expect(dock.querySelector('[data-evie-dock-part="toggle"]')).toBeNull();
+    expect(dock.querySelector('[data-evie-dock-part="format-tag"]')).toBeNull();
 
-    // Expand upward drawer to inspect takeaway summary and click a predicted choice chip.
-    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
+    // Expand upward via the unified pill: bottom bar morphs into 1-line summary (zero duplication, zero top summary box).
+    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="expand-pill"]')!.click();
     await vi.waitFor(() => {
       expect(dock.querySelector('[data-evie-dock-part="smart-body"]')).not.toBeNull();
     });
@@ -382,9 +383,15 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     expect(smartBody.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       header.getBoundingClientRect().top + 1.5,
     );
-    expect(dock.querySelector('[data-evie-dock-part="summary-text"]')?.textContent).toContain(
+    expect(dock.querySelector('[data-evie-dock-part="summary"]')).toBeNull();
+    expect(dock.querySelector('[data-evie-dock-part="expanded-summary"]')?.textContent).toContain(
       "新版本已部署",
     );
+    // Expanded bar never duplicates inline actions or shows stale +N count.
+    expect(header.querySelector("[data-evie-dock-action]")).toBeNull();
+    expect(header.querySelector('[data-evie-dock-part="expand-pill"]')).toBeNull();
+    // Hairline divider separates reply choices from open deliverables cleanly without boxed headings.
+    expect(dock.querySelector('[data-evie-dock-part="action-divider"]')).not.toBeNull();
 
     const choiceRow = Array.from(
       dock.querySelectorAll<HTMLButtonElement>('[data-evie-dock-part="action-row"]'),
@@ -395,7 +402,10 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     expect(onFillPrompt).not.toHaveBeenCalled();
 
     // Re-open and verify Shift+click still allows prefilling the composer without immediate send.
-    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
+    await vi.waitFor(() => {
+      expect(dock.querySelector('[data-evie-dock-part="expand-pill"]')).not.toBeNull();
+    });
+    dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="expand-pill"]')!.click();
     await vi.waitFor(() => {
       expect(dock.querySelector('[data-evie-dock-part="smart-body"]')).not.toBeNull();
     });
@@ -412,7 +422,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     });
   });
 
-  it("widens immediately from a narrow working pill to untruncated choice buttons with no return icon and preserves pinned DOCX tags", async () => {
+  it("widens immediately from a narrow working pill to untruncated choice buttons and keeps single deliverable pills drawer-free", async () => {
     const onSendPrompt = vi.fn();
     const choiceBrief = deriveSmartCapsuleBrief({
       sourceId: "msg-choices",
@@ -475,8 +485,9 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     expect(choiceButtons[1]!.querySelector("svg")).toBeNull();
     expect(choiceButtons[0]!.textContent).toBe("选方案 A");
     expect(choiceButtons[1]!.textContent).toBe("选方案 B");
+    // Choices with details offer a compact Compare expand pill.
+    expect(dock.querySelector('[data-evie-dock-part="expand-pill"]')?.textContent).toBe("Compare");
 
-    // Wait for frame width CSS transition to complete (or check target frame width directly covers full untruncated labels).
     const label0 = choiceButtons[0]!.querySelector<HTMLElement>(
       '[data-evie-dock-part="action-label"]',
     )!;
@@ -491,7 +502,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     choiceButtons[0]!.click();
     expect(onSendPrompt).toHaveBeenCalledWith("选方案 A");
 
-    // Document brief displays clean stem + pinned DOCX format tag with word icon tint (never "打开 ...d...").
+    // Single deliverable brief renders as a calm single-action pill with zero drawer, zero format-tag, and zero expand chrome.
     await screen.rerender(
       <div style={{ width: "640px" }}>
         <EvieStatusDock
@@ -507,19 +518,17 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
     );
     const docButton = dock.querySelector<HTMLButtonElement>("[data-evie-dock-action]")!;
     const docLabel = docButton.querySelector<HTMLElement>('[data-evie-dock-part="action-label"]')!;
-    const docTag = docButton.querySelector<HTMLElement>('[data-evie-dock-part="format-tag"]')!;
     const docIcon = docButton.querySelector<SVGElement>('[data-evie-dock-tone="word"]')!;
-    expect(docLabel.textContent).toBe("sample-report-2027");
-    expect(docTag.textContent).toBe("DOCX");
+    expect(docLabel.textContent).toBe("sample-report-2027.docx");
     expect(docIcon).not.toBeNull();
+    expect(dock.querySelector('[data-evie-dock-part="format-tag"]')).toBeNull();
+    expect(dock.querySelector('[data-evie-dock-part="expand-pill"]')).toBeNull();
+    expect(dock.querySelector('[data-evie-dock-part="toggle"]')).toBeNull();
     const labelRect = docLabel.getBoundingClientRect();
-    const tagRect = docTag.getBoundingClientRect();
     const iconRect = docIcon.getBoundingClientRect();
-    const labelMid = labelRect.top + labelRect.height / 2;
-    const tagMid = tagRect.top + tagRect.height / 2;
-    const iconMid = iconRect.top + iconRect.height / 2;
-    expect(Math.abs(labelMid - tagMid)).toBeLessThanOrEqual(1);
-    expect(Math.abs(iconMid - tagMid)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(labelRect.top + labelRect.height / 2 - (iconRect.top + iconRect.height / 2)),
+    ).toBeLessThanOrEqual(1.5);
   });
 
   it("stays quiet on historical idle threads with zero fast-model calls, and auto-refines freshly completed live runs", async () => {
@@ -659,7 +668,7 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
 
       expect(dock.dataset.dockVisible).toBe("true");
       expect(dock.dataset.dockRefined).toBeUndefined();
-      expect(dock.textContent).toContain(":5733");
+      expect(dock.textContent).toContain("Open preview");
 
       // Advance past AUTO_SMART_SETTLE_MS so auto-smart fast model runs and upgrades seamlessly.
       await vi.advanceTimersByTimeAsync(350);
@@ -668,15 +677,17 @@ describe("EvieStatusDock Smart Capsule droplet physics and Bayer dither media su
         expect(dock.dataset.dockRefined).toBe("true");
       });
 
-      expect(dock.textContent).toContain("打开本地预览");
-      expect(dock.querySelector('[data-evie-dock-part="more-count"]')?.textContent).toBe("+2");
+      // Blocking 2-way choices lead inline with +1 overflow for the preview link.
+      expect(dock.textContent).toContain("直接删除旧接口");
+      expect(dock.textContent).toContain("先保留过渡兼容");
+      expect(dock.querySelector('[data-evie-dock-part="expand-pill"]')?.textContent).toBe("+1");
 
-      // Expand droplet upward and verify unified numbered choices + recommended badge + prefill click.
-      dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="toggle"]')!.click();
+      // Expand droplet upward via unified pill: summary lives cleanly in the expanded bottom bar.
+      dock.querySelector<HTMLButtonElement>('[data-evie-dock-part="expand-pill"]')!.click();
       await vi.waitFor(() => {
         expect(dock.dataset.dockExpanded).toBe("true");
       });
-      expect(dock.querySelector('[data-evie-dock-part="summary-text"]')?.textContent).toBe(
+      expect(dock.querySelector('[data-evie-dock-part="expanded-summary"]')?.textContent).toBe(
         "待你决定是否直接清理旧接口",
       );
       expect(dock.querySelector('[data-evie-dock-part="recommended-badge"]')).not.toBeNull();

@@ -101,6 +101,9 @@ function measureNaturalHeaderWidth(header: HTMLElement, maxWidth: number): numbe
     if (part === "title") {
       const inner = child.querySelector<HTMLElement>('[data-evie-dock-measure="text"]');
       contentWidth += inner ? Math.max(inner.offsetWidth, inner.scrollWidth) : child.scrollWidth;
+    } else if (part === "expanded-summary") {
+      // Expanded bottom-bar summary flexes inside the opened drawer's width without inflating it.
+      contentWidth += 0;
     } else if (part === "inline-actions") {
       const groupStyle = child.ownerDocument.defaultView?.getComputedStyle(child);
       const groupGap = groupStyle

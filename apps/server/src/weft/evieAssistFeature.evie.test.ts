@@ -1383,6 +1383,64 @@ describe("Evie assist contracts & server feature", () => {
           ],
         });
 
+        // Rejects generic wrap-up filler suggestions (e.g. "讨论其余事情", "Continue")
+        // and strips `recommended` whenever fewer than 2 reply-choice options exist.
+        expect(
+          parseEvieSmartCapsuleResponse(
+            JSON.stringify({
+              headline: "Evie 0.1.19 夜间版已发布",
+              picks: [{ candidateId: "U1", label: "查看 Release" }],
+              suggestions: [
+                {
+                  kind: "fill-prompt",
+                  label: "讨论其余事情",
+                  detail: "发版完成，继续讨论接下来的事项",
+                  replyText: "发版完成，继续讨论接下来的事项",
+                  recommended: true,
+                },
+                {
+                  kind: "fill-prompt",
+                  label: "Continue",
+                  replyText: "Continue",
+                },
+              ],
+            }),
+            new Set(["U1"]),
+          ),
+        ).toEqual({
+          headline: "Evie 0.1.19 夜间版已发布",
+          picks: [{ candidateId: "U1", label: "查看 Release" }],
+          suggestions: [],
+        });
+
+        expect(
+          parseEvieSmartCapsuleResponse(
+            JSON.stringify({
+              headline: "本地改动待提交",
+              picks: [],
+              suggestions: [
+                {
+                  kind: "reply-choice",
+                  label: "提交当前改动",
+                  replyText: "帮我提交当前改动",
+                  recommended: true,
+                },
+              ],
+            }),
+            new Set(),
+          ),
+        ).toEqual({
+          headline: "本地改动待提交",
+          picks: [],
+          suggestions: [
+            {
+              kind: "reply-choice",
+              label: "提交当前改动",
+              replyText: "帮我提交当前改动",
+            },
+          ],
+        });
+
         let calls = 0;
         let seenPrompt = "";
         const mockTextGen = makeMockTextGeneration((prompt) => {
@@ -1442,7 +1500,6 @@ describe("Evie assist contracts & server feature", () => {
               kind: "reply-choice",
               label: "采用自动智能触发",
               replyText: "采用自动智能触发，直接落地。",
-              recommended: true,
             },
           ],
         });

@@ -9,6 +9,8 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
+  CircleDotIcon,
   CircleIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
@@ -123,9 +125,13 @@ function readTurnMessageText(
 function SmartActionIcon({
   kind,
   tone,
+  recommended,
+  inDrawer = false,
 }: {
   readonly kind: SmartActionKind;
   readonly tone?: SmartActionTone | undefined;
+  readonly recommended?: boolean | undefined;
+  readonly inDrawer?: boolean | undefined;
 }) {
   switch (kind) {
     case "open-url":
@@ -164,9 +170,16 @@ function SmartActionIcon({
         />
       );
     case "reply-choice":
-      return null;
+      if (!inDrawer) return null;
+      return recommended ? (
+        <CircleDotIcon aria-hidden data-evie-dock-tone="accent" className="size-3.5 shrink-0" />
+      ) : (
+        <CircleIcon aria-hidden data-evie-dock-tone="neutral" className="size-3.5 shrink-0" />
+      );
     case "fill-prompt":
-      return <ArrowRightIcon aria-hidden className="size-3 shrink-0" />;
+      return (
+        <ArrowRightIcon aria-hidden data-evie-dock-tone="neutral" className="size-3.5 shrink-0" />
+      );
   }
 }
 
@@ -494,9 +507,25 @@ export const EvieStatusDock = memo(function EvieStatusDock({
     resolvedAiResult === null &&
     hasMeaningfulReply &&
     environmentId !== null;
-  const hasSmartDrawer =
-    dock?.smartBrief != null &&
-    (dock.smartBrief.summary !== null || dock.smartBrief.actions.length > 1 || canManualRefine);
+  const allSmartActions = dock?.smartBrief?.actions ?? [];
+  const isChoicePairLead =
+    isAssist &&
+    allSmartActions.length >= 2 &&
+    allSmartActions[0]?.kind === "reply-choice" &&
+    allSmartActions[1]?.kind === "reply-choice";
+  const inlineSmartActions =
+    dock?.smartBrief != null && (isAssist || dock.kind === "blocked")
+      ? isChoicePairLead
+        ? allSmartActions.slice(0, 2)
+        : allSmartActions.slice(0, 1)
+      : [];
+  const hiddenSmartCount =
+    isAssist && dock?.smartBrief != null
+      ? Math.max(0, allSmartActions.length - inlineSmartActions.length)
+      : 0;
+  const hasChoiceDetails =
+    isChoicePairLead && allSmartActions.some((action) => Boolean(action.detail));
+  const hasSmartDrawer = dock?.smartBrief != null && (hiddenSmartCount > 0 || hasChoiceDetails);
   const showExpandedBody =
     dock !== null &&
     (isDecision
@@ -612,39 +641,25 @@ export const EvieStatusDock = memo(function EvieStatusDock({
       });
   };
 
-  const allSmartActions = dock?.smartBrief?.actions ?? [];
-  const isChoicePairLead =
-    isAssist &&
-    allSmartActions.length >= 2 &&
-    allSmartActions[0]?.kind === "reply-choice" &&
-    allSmartActions[1]?.kind === "reply-choice";
-
-  // Direction A: show 1 calm unified primary item (+N count for overflow), or a clean 2-choice pair.
-  const inlineSmartActions =
-    dock?.smartBrief != null && (isAssist || dock.kind === "blocked")
-      ? isChoicePairLead
-        ? allSmartActions.slice(0, 2)
-        : allSmartActions.slice(0, 1)
-      : [];
-  const hiddenSmartCount =
-    isAssist && dock?.smartBrief != null
-      ? Math.max(0, allSmartActions.length - inlineSmartActions.length)
-      : 0;
-
   const openActions = dock?.smartBrief
     ? dock.smartBrief.actions.filter((action) => !isReplyActionKind(action.kind))
     : [];
   const replyActions = dock?.smartBrief
     ? dock.smartBrief.actions.filter((action) => isReplyActionKind(action.kind))
     : [];
-  const showSectionHeadings = openActions.length > 0 && replyActions.length > 0;
+  const replyChoiceCount = replyActions.filter((action) => action.kind === "reply-choice").length;
+  const showRecommendedBadge = replyChoiceCount >= 2;
+  const isAssistExpanded = isAssist && showExpandedBody && hasSmartDrawer;
+  const expandedBarSummary =
+    dock?.smartBrief?.summary || t.dockActionCountSummary(allSmartActions.length);
 
   const metaText =
     dock && (dock.kind === "done" || dock.kind === "assist") && dock.detail
       ? t.dockWorkedFor(dock.detail)
       : elapsedLabel;
 
-  const showToggleButton = dock !== null && (isDecision || hasWorkDrawer || hasSmartDrawer);
+  // In collapsed assist mode, the unified expand-pill (+N / Compare) is the sole expand trigger.
+  const showToggleButton = dock !== null && (isDecision || hasWorkDrawer || isAssistExpanded);
   const toggleExpandedState = isDecision ? !decisionCollapsed : expanded;
   const onToggleExpand = () => {
     if (isDecision) {
@@ -696,98 +711,85 @@ export const EvieStatusDock = memo(function EvieStatusDock({
 
               {!isDecision && showExpandedBody && dock.smartBrief && hasSmartDrawer ? (
                 <div data-evie-dock-body="true" data-evie-dock-part="smart-body">
-                  {dock.smartBrief.summary || canManualRefine || isAiRefining ? (
-                    <div data-evie-dock-part="summary">
-                      <div data-evie-dock-part="summary-header">
-                        <span data-evie-dock-part="summary-label">
-                          {dock.smartBrief.refinedByModel ? t.dockSmartRefined : t.dockKeyTakeaway}
-                        </span>
-                        {isAiRefining ? (
-                          <span data-evie-dock-part="refine-status">{t.dockAnalyzing}</span>
-                        ) : canManualRefine ? (
-                          <button
-                            type="button"
-                            data-evie-dock-part="refine-button"
-                            onClick={handleManualRefine}
-                          >
-                            <ScanSearchIcon aria-hidden className="size-3 shrink-0" />
-                            <span>{t.dockDeepAnalyze}</span>
-                          </button>
-                        ) : null}
-                      </div>
-                      {dock.smartBrief.summary ? (
-                        <p data-evie-dock-part="summary-text">{dock.smartBrief.summary}</p>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {openActions.length > 0 ? (
-                    <div data-evie-dock-part="action-group">
-                      {showSectionHeadings ? (
-                        <span data-evie-dock-part="section-label">{t.dockQuickOpen}</span>
-                      ) : null}
-                      <div data-evie-dock-part="action-list">
-                        {openActions.map((action) => (
-                          <button
-                            key={action.id}
-                            type="button"
-                            data-evie-dock-part="action-row"
-                            onClick={(event) => handleSmartAction(action, event)}
-                          >
-                            <span data-evie-dock-part="action-row-icon">
-                              <SmartActionIcon kind={action.kind} tone={action.tone} />
-                            </span>
-                            <span data-evie-dock-part="action-row-main">
-                              <span data-evie-dock-part="action-row-title-line">
-                                <span data-evie-dock-part="action-row-label">{action.label}</span>
-                                {action.formatTag ? (
-                                  <span data-evie-dock-part="format-tag">{action.formatTag}</span>
-                                ) : null}
-                              </span>
-                            </span>
-                            {action.detail ? (
-                              <span data-evie-dock-part="action-row-detail">{action.detail}</span>
-                            ) : null}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {replyActions.length > 0 ? (
-                    <div data-evie-dock-part="action-group">
-                      {showSectionHeadings ? (
-                        <span data-evie-dock-part="section-label">{t.dockSuggestedReplies}</span>
-                      ) : null}
-                      <div data-evie-dock-part="action-list">
-                        {replyActions.map((action, index) => (
-                          <button
-                            key={action.id}
-                            type="button"
-                            data-evie-dock-part="action-row"
-                            data-evie-dock-row-recommended={action.recommended ? "true" : undefined}
-                            onClick={(event) => handleSmartAction(action, event)}
-                          >
-                            <span data-evie-dock-part="choice-index">{index + 1}</span>
-                            <span data-evie-dock-part="action-row-main">
-                              <span data-evie-dock-part="action-row-title-line">
-                                <span data-evie-dock-part="action-row-label">{action.label}</span>
-                                {action.recommended ? (
-                                  <span data-evie-dock-part="recommended-badge">
-                                    {t.dockRecommended}
+                  <div data-evie-dock-part="action-list">
+                    {(isChoicePairLead
+                      ? [
+                          { kind: "reply" as const, items: replyActions },
+                          { kind: "open" as const, items: openActions },
+                        ]
+                      : [
+                          { kind: "open" as const, items: openActions },
+                          { kind: "reply" as const, items: replyActions },
+                        ]
+                    )
+                      .filter((group) => group.items.length > 0)
+                      .map((group, groupIndex) => (
+                        <div key={group.kind} data-evie-dock-part="action-group">
+                          {groupIndex > 0 ? (
+                            <div data-evie-dock-part="action-divider" aria-hidden />
+                          ) : null}
+                          {group.items.map((action) => {
+                            const isReply = isReplyActionKind(action.kind);
+                            const isStackedChoice =
+                              action.kind === "reply-choice" && Boolean(action.detail);
+                            const showRec =
+                              showRecommendedBadge &&
+                              action.kind === "reply-choice" &&
+                              action.recommended === true;
+                            return (
+                              <button
+                                key={action.id}
+                                type="button"
+                                data-evie-dock-part="action-row"
+                                data-evie-dock-row-recommended={showRec ? "true" : undefined}
+                                onClick={(event) => handleSmartAction(action, event)}
+                              >
+                                <span data-evie-dock-part="action-row-icon">
+                                  <SmartActionIcon
+                                    kind={action.kind}
+                                    tone={action.tone}
+                                    recommended={showRec}
+                                    inDrawer
+                                  />
+                                </span>
+                                <span
+                                  data-evie-dock-part="action-row-main"
+                                  data-evie-dock-stacked={isStackedChoice ? "true" : undefined}
+                                >
+                                  <span data-evie-dock-part="action-row-title-line">
+                                    <span data-evie-dock-part="action-row-label">
+                                      {action.label}
+                                    </span>
+                                    {showRec ? (
+                                      <span data-evie-dock-part="recommended-badge">
+                                        {t.dockRecommended}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  {isStackedChoice && action.detail ? (
+                                    <span data-evie-dock-part="action-row-sub">
+                                      {action.detail}
+                                    </span>
+                                  ) : null}
+                                </span>
+                                {!isStackedChoice && action.detail ? (
+                                  <span data-evie-dock-part="action-row-detail">
+                                    {action.detail}
                                   </span>
                                 ) : null}
-                              </span>
-                              {action.detail ? (
-                                <span data-evie-dock-part="action-row-sub">{action.detail}</span>
-                              ) : null}
-                            </span>
-                            <span data-evie-dock-part="action-row-detail">{t.dockPrefillHint}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
+                                {!isReply ? (
+                                  <ArrowUpRightIcon
+                                    aria-hidden
+                                    data-evie-dock-part="row-open-cue"
+                                    className="size-3 shrink-0"
+                                  />
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                  </div>
                 </div>
               ) : null}
 
@@ -896,41 +898,61 @@ export const EvieStatusDock = memo(function EvieStatusDock({
               )}
             </span>
 
-            {isAssist && inlineSmartActions.length > 0 ? (
+            {isAssistExpanded ? (
+              <>
+                <span data-evie-dock-part="expanded-summary">{expandedBarSummary}</span>
+                {isAiRefining ? (
+                  <span data-evie-dock-part="refine-status">{t.dockAnalyzing}</span>
+                ) : canManualRefine ? (
+                  <button
+                    type="button"
+                    data-evie-dock-part="refine-button"
+                    onClick={handleManualRefine}
+                  >
+                    <ScanSearchIcon aria-hidden className="size-3 shrink-0" />
+                    <span>{t.dockDeepAnalyze}</span>
+                  </button>
+                ) : null}
+              </>
+            ) : isAssist && inlineSmartActions.length > 0 ? (
               <div
                 data-evie-dock-part="inline-actions"
                 data-evie-dock-inline-mode={isChoicePairLead ? "choices" : "single"}
               >
-                {inlineSmartActions.map((action) => (
+                {inlineSmartActions.map((action) => {
+                  const showRecDot =
+                    showRecommendedBadge &&
+                    action.kind === "reply-choice" &&
+                    action.recommended === true;
+                  return (
+                    <button
+                      key={action.id}
+                      type="button"
+                      data-evie-dock-action={action.kind}
+                      data-evie-dock-action-recommended={showRecDot ? "true" : undefined}
+                      onClick={(event) => handleSmartAction(action, event)}
+                    >
+                      {showRecDot ? (
+                        <span data-evie-dock-part="rec-dot" aria-hidden />
+                      ) : (
+                        <SmartActionIcon kind={action.kind} tone={action.tone} />
+                      )}
+                      <span data-evie-dock-part="action-label">{action.label}</span>
+                    </button>
+                  );
+                })}
+                {hasSmartDrawer ? (
                   <button
-                    key={action.id}
                     type="button"
-                    data-evie-dock-action={action.kind}
-                    data-evie-dock-action-recommended={action.recommended ? "true" : undefined}
-                    onClick={(event) => handleSmartAction(action, event)}
-                  >
-                    <SmartActionIcon kind={action.kind} tone={action.tone} />
-                    <span data-evie-dock-part="action-label">{action.label}</span>
-                    {action.formatTag ? (
-                      <span data-evie-dock-part="format-tag">{action.formatTag}</span>
-                    ) : null}
-                    {action.kind !== "reply-choice" && action.kind !== "fill-prompt" ? (
-                      <ArrowUpRightIcon
-                        aria-hidden
-                        data-evie-dock-part="open-cue"
-                        className="size-3 shrink-0"
-                      />
-                    ) : null}
-                  </button>
-                ))}
-                {hiddenSmartCount > 0 ? (
-                  <button
-                    type="button"
-                    data-evie-dock-part="more-count"
+                    data-evie-dock-part="expand-pill"
+                    aria-expanded={false}
                     aria-label={t.dockMoreActions}
                     onClick={onToggleExpand}
                   >
-                    +{hiddenSmartCount}
+                    <span>
+                      {hiddenSmartCount > 0 ? `+${hiddenSmartCount}` : t.dockCompareChoices}
+                    </span>
+                    <ChevronUpIcon aria-hidden className="size-3 shrink-0" />
                   </button>
                 ) : null}
               </div>
@@ -980,10 +1002,6 @@ export const EvieStatusDock = memo(function EvieStatusDock({
                 ) : null}
               </>
             )}
-
-            {isAssist && (showToggleButton || dock.smartBrief) ? (
-              <span data-evie-dock-part="divider" aria-hidden />
-            ) : null}
 
             {showInlineStop ? (
               <button

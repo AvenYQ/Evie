@@ -326,7 +326,7 @@ describe("evieStatusDock.logic", () => {
 });
 
 describe("evieSmartCapsule.logic", () => {
-  it("prioritizes local preview URLs, user-facing documents, explicit choices, and diff actions", () => {
+  it("prioritizes blocking explicit choices first, followed by local previews and deliverable docs while excluding source code files", () => {
     const brief = deriveSmartCapsuleBrief({
       sourceId: "msg-42",
       assistantText: [
@@ -343,38 +343,32 @@ describe("evieSmartCapsule.logic", () => {
 
     expect(brief).not.toBeNull();
     expect(brief!.summary).toContain("已完成改版并通过验证");
+    // Blocking 2-way choices lead so the collapsed capsule immediately surfaces the decision.
     expect(brief!.actions[0]).toMatchObject({
-      kind: "open-url",
-      label: "打开预览",
-      formatTag: ":5733",
-      tone: "web",
-      payload: "http://127.0.0.1:5733/",
+      kind: "reply-choice",
+      label: "选方案 A",
       primary: true,
+    });
+    expect(brief!.actions[1]).toMatchObject({
+      kind: "reply-choice",
+      label: "选方案 B",
     });
     expect(
       brief!.actions.some(
         (a) =>
-          a.kind === "open-doc" &&
-          a.label === "架构评审报告" &&
-          a.formatTag === "MD" &&
-          a.tone === "markdown",
+          a.kind === "open-url" &&
+          a.label === "打开预览" &&
+          a.detail === "127.0.0.1:5733" &&
+          a.payload === "http://127.0.0.1:5733/",
       ),
     ).toBe(true);
     expect(
       brief!.actions.some(
-        (a) =>
-          a.kind === "open-doc" && a.label === "spec" && a.formatTag === "PDF" && a.tone === "pdf",
+        (a) => a.kind === "open-doc" && a.label === "架构评审报告.md" && a.tone === "markdown",
       ),
     ).toBe(true);
-    expect(brief!.actions.some((a) => a.kind === "reply-choice" && a.label === "选方案 A")).toBe(
-      true,
-    );
-    expect(brief!.actions.some((a) => a.kind === "reply-choice" && a.label === "选方案 B")).toBe(
-      true,
-    );
-    expect(brief!.actions.some((a) => a.kind === "open-diff" && a.label === "查看改动 (2)")).toBe(
-      true,
-    );
+    // Strict 4-action cap keeps the capsule crisp.
+    expect(brief!.actions.length).toBeLessThanOrEqual(4);
   });
 
   it("stays quiet for plain conversational replies and small routine code edits without deliverables", () => {
@@ -415,7 +409,63 @@ describe("evieSmartCapsule.logic", () => {
     expect(changelogBrief).toBeNull();
   });
 
-  it("grounds fast-model picks strictly against the verified candidate whitelist and preserves remaining deliverables", () => {
+  it("filters out incidental source files (.ts/.tsx) and generic wrap-up filler on finalized release replies", () => {
+    const assistantText = [
+      "Evie 0.1.19 夜间版已提交并发布，自动更新可用。",
+      "包含 [BotSidebar.tsx](/repo/apps/web/BotSidebar.tsx) 改动与 [BotService.ts](/repo/apps/server/BotService.ts) 变更。",
+      "Release: https://github.com/evie/app/releases/tag/v0.1.19-nightly.20270102.47510",
+    ].join("\n");
+    const changedFiles = ["apps/web/BotSidebar.tsx", "apps/server/BotService.ts"];
+
+    const candidates = extractSmartCapsuleCandidates({
+      assistantText,
+      changedFiles,
+      locale: "zh-CN",
+    });
+    // Incidental source code links (.tsx / .ts) must never enter candidates.
+    expect(candidates.some((c) => c.kind === "open-file")).toBe(false);
+    expect(candidates.map((c) => c.id)).toEqual(["U1", "D1"]);
+
+    const baseBrief = deriveSmartCapsuleBrief({
+      sourceId: "msg-release",
+      assistantText,
+      changedFiles,
+      latestRunFailed: false,
+      locale: "zh-CN",
+    });
+    // Finalized release distills down to 1 single deliverable: 查看 Release (no TSX, no stale diff).
+    expect(baseBrief).not.toBeNull();
+    expect(baseBrief!.actions).toHaveLength(1);
+    expect(baseBrief!.actions[0]).toMatchObject({
+      kind: "open-url",
+      label: "查看 Release",
+      primary: true,
+    });
+
+    const merged = mergeSmartCapsuleModelResult({
+      sourceId: "msg-release",
+      baseBrief,
+      candidates,
+      modelResult: {
+        headline: "Evie 0.1.19 夜间版已发布",
+        picks: [{ candidateId: "U1", label: "查看 Release" }],
+        suggestions: [
+          {
+            kind: "fill-prompt",
+            label: "讨论其余事情",
+            detail: "发版完成，继续讨论接下来的事项",
+            replyText: "发版完成，继续讨论接下来的事项",
+            recommended: true,
+          },
+        ],
+      },
+    });
+    expect(merged).not.toBeNull();
+    expect(merged!.actions).toHaveLength(1);
+    expect(merged!.actions[0]?.label).toBe("查看 Release");
+  });
+
+  it("grounds fast-model picks strictly against the verified candidate whitelist, leads with blocking choices, and preserves core deliverables", () => {
     const assistantText =
       "已完成调研，预览在 http://127.0.0.1:5733 ，详细文档见 [方案.md](/tmp/方案.md)。你要直接删旧接口还是保留兼容？";
     const changedFiles = ["apps/web/src/weft/EvieStatusDock.tsx"];
@@ -464,28 +514,31 @@ describe("evieSmartCapsule.logic", () => {
     expect(merged).not.toBeNull();
     expect(merged!.refinedByModel).toBe(true);
     expect(merged!.summary).toBe("方案与预览已就绪，待确认是否删除旧接口");
+    // Blocking 2-way decision leads ahead of secondary picks.
     expect(merged!.actions[0]).toMatchObject({
-      kind: "open-doc",
-      label: "方案文档",
-      formatTag: "MD",
-      tone: "markdown",
-      payload: "/tmp/方案.md",
+      kind: "reply-choice",
+      label: "直接删旧接口",
+      recommended: true,
       primary: true,
+    });
+    expect(merged!.actions[1]).toMatchObject({
+      kind: "reply-choice",
+      label: "保留一层兼容",
     });
     expect(merged!.actions.some((a) => a.label === "伪造文件")).toBe(false);
     expect(
       merged!.actions.some(
-        (a) => a.kind === "reply-choice" && a.label === "直接删旧接口" && a.recommended === true,
+        (a) => a.kind === "open-doc" && a.label === "方案文档" && a.payload === "/tmp/方案.md",
       ),
     ).toBe(true);
-    // Unpicked real local preview & diff deliverables stay accessible in the expanded drawer.
+    // Unpicked real local preview deliverable stays accessible, while unpicked diff is not forced back in.
     expect(
       merged!.actions.some((a) => a.kind === "open-url" && a.payload === "http://127.0.0.1:5733/"),
     ).toBe(true);
-    expect(merged!.actions.some((a) => a.kind === "open-diff")).toBe(true);
+    expect(merged!.actions.some((a) => a.kind === "open-diff")).toBe(false);
   });
 
-  it("splits document extensions into pinned format tags with semantic tones and middle-truncates long stems", () => {
+  it("preserves clean document extensions inline without noisy format tags and middle-truncates long stems", () => {
     const brief = deriveSmartCapsuleBrief({
       sourceId: "msg-docx",
       assistantText:
@@ -498,19 +551,17 @@ describe("evieSmartCapsule.logic", () => {
     expect(brief).not.toBeNull();
     expect(brief!.actions[0]).toMatchObject({
       kind: "open-doc",
-      label: "sample-report-2027",
-      formatTag: "DOCX",
+      label: "sample-report-2027.docx",
       tone: "word",
       payload: "/tmp/sample-report-2027.docx",
     });
     expect(brief!.actions[1]).toMatchObject({
       kind: "open-doc",
-      formatTag: "XLSX",
       tone: "sheet",
       payload: "/tmp/quarterly-financial-summary-final-2027.xlsx",
     });
     expect(brief!.actions[1]!.label).toContain("…");
-    expect(brief!.actions[1]!.label.endsWith("2027")).toBe(true);
+    expect(brief!.actions[1]!.label.endsWith("2027.xlsx")).toBe(true);
     expect(formatMiddleTruncatedStem("short-doc", 24)).toBe("short-doc");
   });
 });

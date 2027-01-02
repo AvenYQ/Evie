@@ -354,6 +354,8 @@ export interface WeftMessages {
   readonly dockDeepAnalyze: string;
   readonly dockAnalyzing: string;
   readonly dockMoreActions: string;
+  readonly dockCompareChoices: string;
+  readonly dockActionCountSummary: (count: number) => string;
   readonly dockPrefillHint: string;
   readonly dockActionFixError: string;
   readonly dockActionFixErrorDetail: string;
@@ -722,6 +724,8 @@ const EN_MESSAGES: WeftMessages = {
   dockDeepAnalyze: "AI refine",
   dockAnalyzing: "Refining…",
   dockMoreActions: "More actions",
+  dockCompareChoices: "Compare",
+  dockActionCountSummary: (count) => `${count} actions`,
   dockPrefillHint: "Click to send",
   dockActionFixError: "Diagnose & fix error",
   dockActionFixErrorDetail: "Ask Evie to diagnose and resolve the failure",
@@ -1085,6 +1089,8 @@ const CATALOG: Readonly<Record<string, WeftMessages>> = {
     dockDeepAnalyze: "AI 深度提炼",
     dockAnalyzing: "提炼中…",
     dockMoreActions: "更多重点与操作",
+    dockCompareChoices: "对比",
+    dockActionCountSummary: (count) => `共 ${count} 项操作`,
     dockPrefillHint: "点击发送",
     dockActionFixError: "排查并修复报错",
     dockActionFixErrorDetail: "让 Evie 根据上轮失败信息继续修复",

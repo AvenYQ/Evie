@@ -121,16 +121,38 @@ export function formatMiddleTruncatedStem(rawStem: string, maxUnits = 24): strin
   return `${head.trimEnd()}…${tail.trimStart()}`;
 }
 
+const GENERIC_FILLER_SUGGESTION_RE =
+  /^(?:(?:继续|开始|去)?讨论(?:其余|其他|接下来|后续|别的|其它)(?:事情|事项|内容|话题)?|聊(?:点|聊)?(?:别的|其他|其它)|(?:继续|接着)(?:吧|推进|下一步|处理|聊)?|下一步|查看下一步|好的|收到|谢谢|感谢|没问题|知道了|明白了?|完成了?|搞定了?|continue|discuss\s+(?:other|next|remaining)\s+(?:things|topics|matters|items)|next\s+steps?|move\s+on|sounds?\s+good|looks?\s+good|thanks?|thank\s+you|got\s+it|ok(?:ay)?|done)[。！!？?.\s]*$/iu;
+
+const GENERIC_FILLER_REPLY_PREFIX_RE =
+  /^(?:(?:发版|发布|任务|改动)?(?:已)?完成[，,。\s]*)?(?:(?:我们)?(?:继续|开始)?讨论(?:其余|其他|接下来|后续|别的|其它)(?:事情|事项|内容|话题)?|聊(?:点|聊)?(?:别的|其他|其它)|继续(?:吧|下一步)?|continue|let'?s\s+discuss\s+(?:other|next|remaining)\s+(?:things|topics|matters))[。！!？?.\s]*$/iu;
+
+const FINALIZED_RELEASE_RE = /(?:已提交并发布|已发布|发布完成|released|published)/i;
+
+function isGenericFillerSuggestion(label: string, replyText: string): boolean {
+  const cleanLabel = label.trim();
+  const cleanReply = replyText.trim();
+  if (!cleanLabel || !cleanReply) return true;
+  return (
+    GENERIC_FILLER_SUGGESTION_RE.test(cleanLabel) ||
+    GENERIC_FILLER_SUGGESTION_RE.test(cleanReply) ||
+    GENERIC_FILLER_REPLY_PREFIX_RE.test(cleanReply)
+  );
+}
+
 function splitFileDisplay(fileName: string): {
   readonly stem: string;
+  readonly displayName: string;
   readonly formatTag: string | undefined;
   readonly tone: SmartActionTone;
 } {
   const trimmed = fileName.trim();
   const lastDot = trimmed.lastIndexOf(".");
   if (lastDot <= 0 || lastDot === trimmed.length - 1) {
+    const truncated = formatMiddleTruncatedStem(trimmed);
     return {
-      stem: formatMiddleTruncatedStem(trimmed),
+      stem: truncated,
+      displayName: truncated,
       formatTag: undefined,
       tone: "neutral",
     };
@@ -156,8 +178,11 @@ function splitFileDisplay(fileName: string): {
     formatTag = "HTML";
   }
 
+  const stem = formatMiddleTruncatedStem(rawStem, 22);
+  const cleanExt = ext.length <= 6 ? `.${ext}` : "";
   return {
-    stem: formatMiddleTruncatedStem(rawStem),
+    stem,
+    displayName: `${stem}${cleanExt}`,
     formatTag: formatTag.length <= 6 ? formatTag : undefined,
     tone,
   };
@@ -166,17 +191,23 @@ function splitFileDisplay(fileName: string): {
 function formatExternalUrlDisplay(
   url: URL,
   msg: WeftMessages,
-): { readonly label: string; readonly formatTag: string | undefined } {
+): {
+  readonly label: string;
+  readonly detail: string | undefined;
+  readonly isRelease: boolean;
+} {
   const prMatch = /^\/[^/]+\/[^/]+\/pull\/(\d+)/.exec(url.pathname);
   if (url.hostname === "github.com" && prMatch?.[1]) {
-    return { label: msg.dockActionOpenPr(prMatch[1]), formatTag: "PR" };
+    return { label: msg.dockActionOpenPr(prMatch[1]), detail: undefined, isRelease: false };
   }
   const releaseMatch = /^\/[^/]+\/[^/]+\/releases\/tag\/([^/]+)/.exec(url.pathname);
   if (url.hostname === "github.com" && releaseMatch?.[1]) {
-    return { label: msg.dockActionOpenRelease, formatTag: "TAG" };
+    const rawTag = decodeURIComponent(releaseMatch[1]);
+    const shortTag = formatMiddleTruncatedStem(rawTag, 22);
+    return { label: msg.dockActionOpenRelease, detail: shortTag, isRelease: true };
   }
   const host = url.hostname.replace(/^www\./i, "");
-  return { label: formatMiddleTruncatedStem(host, 24), formatTag: undefined };
+  return { label: formatMiddleTruncatedStem(host, 24), detail: undefined, isRelease: false };
 }
 
 function stripMarkdownNoise(text: string): string {
@@ -233,7 +264,11 @@ interface ExtractedDocLink {
   readonly isDoc: boolean;
 }
 
-function extractDocumentLinks(
+/**
+ * Extracts ONLY user-facing deliverable documents (.md, .pdf, .docx, .pptx, .xlsx, .csv, .html, .txt),
+ * filtering out incidental source-code references (.ts, .tsx, .css, .json, etc.).
+ */
+function extractDeliverableDocuments(
   markdown: string,
   changedFiles: ReadonlyArray<string>,
 ): ReadonlyArray<ExtractedDocLink> {
@@ -245,8 +280,8 @@ function extractDocumentLinks(
     const normalized = normalizeFileLinkTarget(rawHref);
     if (!normalized || byPath.has(normalized)) continue;
     const base = basenameOf(normalized);
-    if (!base) continue;
-    byPath.set(normalized, { path: normalized, displayName: base, isDoc: DOC_EXT_RE.test(base) });
+    if (!base || !DOC_EXT_RE.test(base)) continue;
+    byPath.set(normalized, { path: normalized, displayName: base, isDoc: true });
   }
 
   for (const rawFile of changedFiles) {
@@ -257,8 +292,7 @@ function extractDocumentLinks(
     byPath.set(normalized, { path: normalized, displayName: base, isDoc: true });
   }
 
-  const all = [...byPath.values()];
-  return [...all.filter((item) => item.isDoc), ...all.filter((item) => !item.isDoc)];
+  return [...byPath.values()];
 }
 
 interface ExtractedOption {
@@ -390,9 +424,19 @@ function extractExplicitChoices(
   return [...found.values()];
 }
 
+function sanitizeHumanDetail(detail: string | undefined): string | undefined {
+  if (!detail) return undefined;
+  const trimmed = detail.trim();
+  if (!trimmed) return undefined;
+  // Drop raw filesystem paths and long raw URLs — they truncate awkwardly and add noise.
+  if (/^(?:file:\/\/|\/|[A-Za-z]:\\|https?:\/\/)/i.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 /**
  * Distills high-confidence, zero-token predicted next actions and a concise takeaway
  * from the latest finished assistant reply and turn file changes.
+ * Priority: failure fix -> blocking explicit choices -> end deliverables -> concrete pending next step.
  */
 export function deriveSmartCapsuleBrief(input: {
   readonly sourceId: string;
@@ -417,7 +461,7 @@ export function deriveSmartCapsuleBrief(input: {
     });
   }
 
-  // 1. Local dev preview URLs (highest convenience: 1-click open without hunting through text).
+  // Extract URLs first so we know local previews vs external links (e.g. finalized Releases).
   const localUrls: URL[] = [];
   const externalUrls: URL[] = [];
   if (text) {
@@ -436,85 +480,96 @@ export function deriveSmartCapsuleBrief(input: {
     }
   }
 
+  // Explicit decision choices proposed in the reply (e.g. 方案 A / 方案 B) take priority over links.
+  const choices = text ? extractExplicitChoices(text, msg) : [];
+  if (!input.latestRunFailed && choices.length >= 2) {
+    for (const choice of choices) {
+      actions.push({
+        id: `choice:${choice.key}`,
+        kind: "reply-choice",
+        label: choice.label,
+        detail: choice.detail,
+        primary: actions.length === 0,
+        payload: choice.prompt,
+      });
+    }
+  }
+
+  // 1. Local dev preview URLs (highest deliverable convenience: 1-click open without hunting through text).
+  const hasMultipleLocalUrls = localUrls.length > 1;
   for (const url of localUrls.slice(0, 2)) {
-    const portTag = url.port ? `:${url.port}` : undefined;
+    const portTag = url.port ? `:${url.port}` : "";
     actions.push({
       id: `url:${url.href}`,
       kind: "open-url",
-      label: msg.dockActionOpenPreview(""),
-      formatTag: portTag,
+      label:
+        hasMultipleLocalUrls && portTag
+          ? msg.dockActionOpenPreview(` ${portTag}`)
+          : msg.dockActionOpenPreview(""),
       tone: "web",
-      detail: url.href,
+      detail: url.host,
       primary: actions.length === 0,
       payload: url.href,
     });
   }
 
-  // 2. User-facing documents & deliverables (.md / .pdf / .docx / .pptx / .xlsx / .html).
-  const extractedFiles = extractDocumentLinks(text, input.changedFiles);
-  const docFiles = extractedFiles.filter((item) => item.isDoc);
+  // 2. User-facing deliverable documents (.md / .pdf / .docx / .pptx / .xlsx / .html); incidental source files excluded.
+  const docFiles = extractDeliverableDocuments(text, input.changedFiles);
   for (const doc of docFiles.slice(0, 2)) {
     const display = splitFileDisplay(doc.displayName);
     actions.push({
       id: `doc:${doc.path}`,
       kind: "open-doc",
-      label: display.stem,
+      label: display.displayName,
       formatTag: display.formatTag,
       tone: display.tone,
-      detail: doc.path,
       primary: actions.length === 0,
       payload: doc.path,
     });
   }
 
-  // 3. Explicit decision choices proposed in the reply (e.g. 方案 A / 方案 B).
-  const choices = text ? extractExplicitChoices(text, msg) : [];
-  for (const choice of choices) {
-    actions.push({
-      id: `choice:${choice.key}`,
-      kind: "reply-choice",
-      label: choice.label,
-      detail: choice.detail,
-      primary: actions.length === 0,
-      payload: choice.prompt,
-    });
-  }
-
-  // 4. External reference URLs (PRs, releases, docs/project sites).
+  // 3. External reference URLs (PRs, releases, docs/project sites).
+  let hasFinalizedRelease = false;
   for (const url of externalUrls.slice(0, 2)) {
     const extDisplay = formatExternalUrlDisplay(url, msg);
+    if (extDisplay.isRelease && FINALIZED_RELEASE_RE.test(text)) {
+      hasFinalizedRelease = true;
+    }
     actions.push({
       id: `url:${url.href}`,
       kind: "open-url",
       label: extDisplay.label,
-      formatTag: extDisplay.formatTag,
       tone: "web",
-      detail: url.href,
+      detail: extDisplay.detail,
       primary: actions.length === 0,
       payload: url.href,
     });
   }
 
-  // 5. Changed files from this turn -> surface diff only when paired with another deliverable or >= 3 files,
-  // avoiding noisy permanent pills on small routine single-file code edits.
+  // 4. Overall diff summary: surface when paired with another deliverable or >= 3 files,
+  // but skip when a release was just committed & published so the Release stays the clean single deliverable.
   const uniqueFiles = [...new Set(input.changedFiles.filter((file) => file.trim() !== ""))];
-  if (uniqueFiles.length > 0 && (actions.length > 0 || uniqueFiles.length >= 3)) {
+  if (
+    !hasFinalizedRelease &&
+    uniqueFiles.length > 0 &&
+    (actions.length > 0 || uniqueFiles.length >= 3)
+  ) {
     actions.push({
       id: "open-diff",
       kind: "open-diff",
       label: msg.dockActionViewDiff(uniqueFiles.length),
       tone: "diff",
-      detail: uniqueFiles.slice(0, 3).map(basenameOf).join(" · "),
+      detail: uniqueFiles.slice(0, 2).map(basenameOf).join(" · "),
       primary: actions.length === 0,
       payload: "diff",
     });
   }
 
-  // 6. Commit/acceptance follow-up prefill when the reply mentions pending commit/acceptance.
+  // 5. Commit/acceptance follow-up prefill when the reply mentions pending commit/acceptance.
   if (
     text &&
     /(?:未提交|尚未提交|验收.*提交|ready to commit|uncommitted)/i.test(text) &&
-    actions.length < 6
+    actions.length < 4
   ) {
     actions.push({
       id: "followup-commit",
@@ -530,13 +585,14 @@ export function deriveSmartCapsuleBrief(input: {
   return {
     sourceId: input.sourceId,
     summary: text ? extractConciseSummary(text) : null,
-    actions: actions.slice(0, 6),
+    actions: actions.slice(0, 4),
   };
 }
 
 /**
  * Builds the deterministic, verified candidate whitelist sent to the fast model so it can rank
- * and label real URLs, documents, and diffs by ID without ever inventing paths or links.
+ * and label real URLs, deliverable documents, and overall diffs by ID without ever inventing
+ * paths or pulling in incidental source-code references (.ts/.tsx/.css).
  */
 export function extractSmartCapsuleCandidates(input: {
   readonly assistantText: string | null;
@@ -565,29 +621,33 @@ export function extractSmartCapsuleCandidates(input: {
   }
 
   let urlIndex = 0;
+  const hasMultipleLocalUrls = localUrls.length > 1;
   for (const url of localUrls.slice(0, 3)) {
     urlIndex += 1;
-    const portTag = url.port ? `:${url.port}` : undefined;
+    const portTag = url.port ? `:${url.port}` : "";
     candidates.push({
       id: `U${urlIndex}`,
       kind: "open-url",
-      label: msg.dockActionOpenPreview(""),
-      formatTag: portTag,
+      label:
+        hasMultipleLocalUrls && portTag
+          ? msg.dockActionOpenPreview(` ${portTag}`)
+          : msg.dockActionOpenPreview(""),
       tone: "web",
-      target: url.href,
+      target: url.host,
       payload: url.href,
     });
   }
 
-  const extractedFiles = extractDocumentLinks(text, input.changedFiles);
+  // Strictly deliverable documents only — incidental source files (.ts/.tsx/.css) never enter candidates.
+  const deliverableDocs = extractDeliverableDocuments(text, input.changedFiles);
   let fileIndex = 0;
-  for (const entry of extractedFiles.slice(0, 4)) {
+  for (const entry of deliverableDocs.slice(0, 4)) {
     fileIndex += 1;
     const display = splitFileDisplay(entry.displayName);
     candidates.push({
       id: `F${fileIndex}`,
-      kind: entry.isDoc ? "open-doc" : "open-file",
-      label: display.stem,
+      kind: "open-doc",
+      label: display.displayName,
       formatTag: display.formatTag,
       tone: display.tone,
       target: entry.path,
@@ -602,9 +662,8 @@ export function extractSmartCapsuleCandidates(input: {
       id: `U${urlIndex}`,
       kind: "open-url",
       label: extDisplay.label,
-      formatTag: extDisplay.formatTag,
       tone: "web",
-      target: url.href,
+      target: extDisplay.detail ?? url.href,
       payload: url.href,
     });
   }
@@ -632,18 +691,15 @@ export function toWireSmartCapsuleCandidates(
   return entries.map(({ id, kind, label, target }) => ({ id, kind, label, target }));
 }
 
-function cleanModelActionLabel(raw: string, formatTag: string | undefined): string {
-  let label = raw.trim().replace(/^(?:(?:打开|查看)\s*|(?:open|view)\s+)/i, "");
-  if (formatTag && !formatTag.startsWith(":")) {
-    const suffixRe = new RegExp(`\\.${formatTag}$`, "i");
-    label = label.replace(suffixRe, "");
-  }
-  return formatMiddleTruncatedStem(label || raw.trim(), 24);
+function cleanModelActionLabel(raw: string): string {
+  const label = raw.trim().replace(/^(?:(?:打开|查看)\s*|(?:open|view)\s+)/i, "");
+  return formatMiddleTruncatedStem(label || raw.trim(), 26);
 }
 
 /**
  * Merges a fast-model `EvieSmartCapsuleResult` onto the grounded local whitelist and fallback
- * brief: every open action resolves its real payload strictly from local `candidates` by ID.
+ * brief: every open action resolves its real payload strictly from local `candidates` by ID,
+ * filler wrap-up suggestions are rejected, and blocking choices lead cleanly.
  */
 export function mergeSmartCapsuleModelResult(input: {
   readonly sourceId: string;
@@ -652,74 +708,105 @@ export function mergeSmartCapsuleModelResult(input: {
   readonly modelResult: EvieSmartCapsuleResult;
 }): SmartCapsuleBrief | null {
   const byId = new Map(input.candidates.map((candidate) => [candidate.id, candidate]));
-  const actions: SmartCapsuleAction[] = [];
+  const pickActions: SmartCapsuleAction[] = [];
+  const choiceActions: SmartCapsuleAction[] = [];
+  const followUpActions: SmartCapsuleAction[] = [];
   const usedPayloads = new Set<string>();
 
   for (const pick of input.modelResult.picks) {
     const grounded = byId.get(pick.candidateId);
-    if (!grounded) continue;
+    if (!grounded || grounded.kind === "open-file") continue;
     const dedupeKey = `${grounded.kind}:${grounded.payload}`;
     if (usedPayloads.has(dedupeKey)) continue;
     usedPayloads.add(dedupeKey);
     const cleanedLabel =
-      grounded.kind === "open-doc" || grounded.kind === "open-file"
-        ? cleanModelActionLabel(pick.label, grounded.formatTag)
-        : pick.label.trim();
-    actions.push({
+      grounded.kind === "open-doc" ? cleanModelActionLabel(pick.label) : pick.label.trim();
+    const detail = sanitizeHumanDetail(pick.detail) ?? sanitizeHumanDetail(grounded.target);
+    pickActions.push({
       id: `ai-pick:${grounded.id}`,
       kind: grounded.kind,
       label: cleanedLabel,
       formatTag: grounded.formatTag,
       tone: grounded.tone,
-      detail: pick.detail ?? grounded.target,
-      primary: actions.length === 0,
+      detail,
       payload: grounded.payload,
     });
   }
 
   for (const [index, suggestion] of input.modelResult.suggestions.entries()) {
+    if (isGenericFillerSuggestion(suggestion.label, suggestion.replyText)) continue;
     const dedupeKey = `${suggestion.kind}:${suggestion.replyText.toLowerCase()}`;
     if (usedPayloads.has(dedupeKey)) continue;
     usedPayloads.add(dedupeKey);
-    actions.push({
+    const action: SmartCapsuleAction = {
       id: `ai-suggestion:${index}:${suggestion.label}`,
       kind: suggestion.kind,
       label: suggestion.label,
       detail: suggestion.detail,
-      primary: actions.length === 0,
-      recommended: suggestion.recommended,
+      recommended: suggestion.kind === "reply-choice" ? suggestion.recommended : undefined,
       payload: suggestion.replyText,
-    });
-  }
-
-  // Keep verified local high-value deliverables (failure fix, URLs, docs, diff) that were not
-  // already surfaced by the model so nothing concrete ever gets lost in the expanded tray.
-  if (input.baseBrief) {
-    for (const localAction of input.baseBrief.actions) {
-      if (actions.length >= 6) break;
-      const isArtifactOrFix =
-        localAction.id === "fix-failure" ||
-        localAction.kind === "open-url" ||
-        localAction.kind === "open-doc" ||
-        localAction.kind === "open-diff";
-      if (!isArtifactOrFix) continue;
-      const dedupeKey = `${localAction.kind}:${localAction.payload}`;
-      if (usedPayloads.has(dedupeKey)) continue;
-      usedPayloads.add(dedupeKey);
-      actions.push({
-        ...localAction,
-        primary: actions.length === 0,
-      });
+    };
+    if (suggestion.kind === "reply-choice") {
+      choiceActions.push(action);
+    } else {
+      followUpActions.push(action);
     }
   }
 
-  if (actions.length === 0) return null;
+  // Only preserve `recommended` when at least 2 reply choices are being compared.
+  const normalizedChoices =
+    choiceActions.length >= 2
+      ? choiceActions
+      : choiceActions.map(({ recommended: _drop, ...rest }) => rest);
+
+  // Respect the model's curation while still protecting local failure fixes, local previews,
+  // and deliverable docs that must never vanish. Intentionally omit unpicked diffs/external links
+  // so finalized tasks (e.g. a published Release) stay a crisp single-action capsule.
+  const hasBlockingDecision = normalizedChoices.length >= 2;
+  const preservedLocal: SmartCapsuleAction[] = [];
+  if (input.baseBrief) {
+    for (const localAction of input.baseBrief.actions) {
+      const isFailureFix = localAction.id === "fix-failure";
+      const isLocalPreview =
+        localAction.kind === "open-url" &&
+        (() => {
+          const parsed = parseSafeHttpUrl(localAction.payload);
+          return parsed !== null && isLocalPreviewUrl(parsed);
+        })();
+      const isDeliverableDoc = localAction.kind === "open-doc";
+      if (!isFailureFix && !isLocalPreview && !isDeliverableDoc) continue;
+      const dedupeKey = `${localAction.kind}:${localAction.payload}`;
+      if (usedPayloads.has(dedupeKey)) continue;
+      usedPayloads.add(dedupeKey);
+      preservedLocal.push(localAction);
+    }
+  }
+
+  // Dominant intent order: failure fix -> blocking 2+ choice decision -> curated picks & preserved deliverables -> follow-ups.
+  const failureFixes = preservedLocal.filter((action) => action.id === "fix-failure");
+  const otherPreserved = preservedLocal.filter((action) => action.id !== "fix-failure");
+  const ordered = hasBlockingDecision
+    ? [...failureFixes, ...normalizedChoices, ...pickActions, ...otherPreserved, ...followUpActions]
+    : [
+        ...failureFixes,
+        ...pickActions,
+        ...otherPreserved,
+        ...normalizedChoices,
+        ...followUpActions,
+      ];
+
+  const finalActions = ordered.slice(0, 4).map((action, index) => ({
+    ...action,
+    primary: index === 0,
+  }));
+
+  if (finalActions.length === 0) return null;
 
   const headline = input.modelResult.headline.trim();
   return {
     sourceId: input.sourceId,
     summary: headline || input.baseBrief?.summary || null,
-    actions: actions.slice(0, 6),
+    actions: finalActions,
     refinedByModel: true,
   };
 }

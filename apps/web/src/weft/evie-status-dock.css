@@ -438,38 +438,57 @@
   transform: translateY(-0.5px);
 }
 
-/* Pinned compact format/port micro-tag: optically centered uppercase pill that never truncates. */
-[data-evie-status-dock] [data-evie-dock-part="format-tag"] {
+/* Subtle accent dot inside recommended choice pill (no loud white brick). */
+[data-evie-status-dock] [data-evie-dock-part="rec-dot"] {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  flex: none;
+  background: var(--dock-accent);
+}
+
+/* Unified single expand trigger (+N or Compare + subtle upward chevron). */
+[data-evie-status-dock] [data-evie-dock-part="expand-pill"] {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  height: 18px;
-  padding: 1px 5px 0;
-  border-radius: 5px;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px 0 8px;
+  border-radius: 9999px;
   background: var(--dock-hover);
-  color: color-mix(in srgb, var(--foreground) 58%, transparent);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
+  color: color-mix(in srgb, var(--foreground) 64%, transparent);
+  font-size: 11.5px;
   font-weight: 500;
-  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
-}
-
-[data-evie-status-dock] [data-evie-dock-part="open-cue"] {
-  flex: none;
-  color: color-mix(in srgb, var(--foreground) 34%, transparent);
+  cursor: pointer;
   transition:
-    color 140ms ease,
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
-[data-evie-status-dock] [data-evie-dock-action]:hover [data-evie-dock-part="open-cue"] {
-  color: color-mix(in srgb, var(--foreground) 78%, transparent);
-  transform: translate(1px, -1px);
+[data-evie-status-dock] [data-evie-dock-part="expand-pill"]:hover {
+  background: var(--dock-active);
+  color: var(--foreground);
 }
 
-/* Restrained semantic file-type icon tints: crisp deeper hues in daylight, soft luminous hues in dark mode. */
+/* Expanded anchor bar: single-line summary replaces the old boxed header & eliminates bar duplication. */
+[data-evie-status-dock] [data-evie-dock-part="expanded-summary"] {
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline-end: 4px;
+  font-size: 12.5px;
+  font-weight: 450;
+  line-height: 1.25;
+  color: color-mix(in srgb, var(--foreground) 68%, transparent);
+}
+
+/* Restrained semantic icon tints: crisp deeper hues in daylight, soft luminous hues in dark mode. */
 [data-evie-status-dock] [data-evie-dock-tone="word"] {
   color: color-mix(in srgb, #2563eb 80%, var(--foreground));
 }
@@ -488,6 +507,10 @@
 
 [data-evie-status-dock] [data-evie-dock-tone="web"] {
   color: color-mix(in srgb, #0284c7 80%, var(--foreground));
+}
+
+[data-evie-status-dock] [data-evie-dock-tone="accent"] {
+  color: color-mix(in srgb, var(--dock-accent) 88%, var(--foreground));
 }
 
 :where(.dark) [data-evie-status-dock] [data-evie-dock-tone="word"] {
@@ -516,37 +539,6 @@
   color: color-mix(in srgb, var(--foreground) 68%, transparent);
 }
 
-[data-evie-status-dock] [data-evie-dock-part="more-count"] {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 9999px;
-  background: var(--dock-hover);
-  color: color-mix(in srgb, var(--foreground) 58%, transparent);
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
-}
-
-[data-evie-status-dock] [data-evie-dock-part="more-count"]:hover {
-  background: var(--dock-active);
-  color: var(--foreground);
-}
-
-[data-evie-status-dock] [data-evie-dock-part="divider"] {
-  flex: none;
-  width: 1px;
-  height: 14px;
-  background: var(--dock-divider);
-}
-
 [data-evie-status-dock] [data-evie-dock-part="toggle"],
 [data-evie-status-dock] [data-evie-dock-part="dismiss"] {
   display: inline-flex;
@@ -556,11 +548,28 @@
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
-  color: color-mix(in srgb, var(--foreground) 52%, transparent);
+  color: color-mix(in srgb, var(--foreground) 54%, transparent);
   cursor: pointer;
   transition:
     background-color 140ms ease,
-    color 140ms ease;
+    color 140ms ease,
+    opacity 160ms ease;
+}
+
+/* Quiet dismiss on collapsed assist capsule: visible at low prominence, brightens on hover. */
+[data-evie-status-dock][data-dock-kind="assist"]:not([data-dock-expanded="true"])
+  [data-evie-dock-part="dismiss"] {
+  width: 24px;
+  height: 24px;
+  opacity: 0.48;
+}
+
+[data-evie-status-dock][data-dock-kind="assist"]:not([data-dock-expanded="true"])
+  [data-evie-dock-part="frame"]:hover
+  [data-evie-dock-part="dismiss"],
+[data-evie-status-dock][data-dock-kind="assist"]:not([data-dock-expanded="true"])
+  [data-evie-dock-part="dismiss"]:focus-visible {
+  opacity: 0.92;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="toggle"]:hover,
@@ -712,58 +721,38 @@
   cursor: not-allowed;
 }
 
-/* Unified expanded smart takeaway + grouped action & numbered-choice drawer */
+/* Flat, borderless expanded smart action drawer (zero box-in-box, zero duplicated header). */
 [data-evie-status-dock] [data-evie-dock-part="smart-body"] {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 10px 10px;
+  padding: 8px 8px 6px;
 }
 
-[data-evie-status-dock] [data-evie-dock-part="summary"] {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: var(--t3u-r-popover, 12px);
-  border: 1px solid var(--dock-divider);
-  background: var(--dock-hover);
-}
-
-[data-evie-status-dock] [data-evie-dock-part="summary-header"] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-[data-evie-status-dock] [data-evie-dock-part="summary-label"],
 [data-evie-status-dock] [data-evie-dock-part="section-label"] {
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--foreground) 50%, transparent);
-}
-
-[data-evie-status-dock] [data-evie-dock-part="section-label"] {
   padding: 0 8px 2px;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="refine-status"] {
+  flex: none;
   font-size: 11px;
   color: color-mix(in srgb, var(--foreground) 54%, transparent);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="refine-button"] {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   height: 22px;
   padding: 0 8px;
   border-radius: 9999px;
   border: 1px solid var(--dock-divider);
-  background: var(--dock-surface);
-  color: color-mix(in srgb, var(--foreground) 76%, transparent);
+  background: transparent;
+  color: color-mix(in srgb, var(--foreground) 72%, transparent);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -774,22 +763,15 @@
 }
 
 [data-evie-status-dock] [data-evie-dock-part="refine-button"]:hover {
-  background: var(--dock-active);
+  background: var(--dock-hover);
   border-color: var(--dock-hairline);
   color: var(--foreground);
-}
-
-[data-evie-status-dock] [data-evie-dock-part="summary-text"] {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: color-mix(in srgb, var(--foreground) 86%, transparent);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-group"] {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-list"] {
@@ -798,16 +780,22 @@
   gap: 2px;
 }
 
-/* Unified 13px/450 menu & choice rows matching ComposerApprovalCard and popovers */
+[data-evie-status-dock] [data-evie-dock-part="action-divider"] {
+  height: 1px;
+  margin: 5px 10px;
+  background: var(--dock-divider);
+}
+
+/* Unified flat 13px menu & choice rows: zero boxed icon squares, zero loud white bricks. */
 [data-evie-status-dock] [data-evie-dock-part="action-row"] {
   display: flex;
   min-width: 0;
   width: 100%;
   align-items: center;
-  gap: 9px;
-  padding: 7px 8px;
-  border-radius: var(--t3u-r-control, 8px);
-  border: 1px solid transparent;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
   text-align: start;
   font-size: 13px;
   font-weight: 450;
@@ -815,7 +803,7 @@
   cursor: pointer;
   transition:
     background-color 130ms ease,
-    border-color 130ms ease;
+    transform 90ms ease;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row"]:hover {
@@ -826,31 +814,13 @@
   background: var(--dock-active);
 }
 
-[data-evie-status-dock] [data-evie-dock-part="action-row"][data-evie-dock-row-recommended="true"] {
-  border-color: color-mix(in srgb, var(--dock-accent) 26%, var(--dock-divider));
-  background: var(--dock-hover);
-}
-
-[data-evie-status-dock]
-  [data-evie-dock-part="action-row"][data-evie-dock-row-recommended="true"]:hover {
-  background: var(--dock-active);
-}
-
-[data-evie-status-dock] [data-evie-dock-part="action-row-icon"],
-[data-evie-status-dock] [data-evie-dock-part="choice-index"] {
+[data-evie-status-dock] [data-evie-dock-part="action-row-icon"] {
   display: inline-flex;
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: var(--t3u-r-xs, 6px);
-  background: var(--dock-hover);
-  border: 1px solid var(--dock-divider);
-  color: color-mix(in srgb, var(--foreground) 72%, transparent);
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row-main"] {
@@ -875,17 +845,30 @@
   white-space: nowrap;
   font-weight: 500;
   line-height: 1.3;
+  color: color-mix(in srgb, var(--foreground) 92%, transparent);
 }
 
+/* Soft tinted recommended badge with dot (only shown when comparing 2+ choices). */
 [data-evie-status-dock] [data-evie-dock-part="recommended-badge"] {
+  display: inline-flex;
   flex: none;
-  padding: 1px 6px;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
   border-radius: 9999px;
-  background: var(--dock-badge-bg);
-  color: var(--dock-badge-fg);
-  font-size: 10.5px;
+  background: color-mix(in srgb, var(--dock-accent) 13%, transparent);
+  color: color-mix(in srgb, var(--dock-accent) 90%, var(--foreground));
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.4;
+}
+
+[data-evie-status-dock] [data-evie-dock-part="recommended-badge"]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: currentColor;
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row-sub"] {
@@ -893,9 +876,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.35;
-  color: color-mix(in srgb, var(--foreground) 54%, transparent);
+  color: color-mix(in srgb, var(--foreground) 48%, transparent);
 }
 
 [data-evie-status-dock] [data-evie-dock-part="action-row-detail"] {
@@ -906,8 +889,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: end;
-  font-size: 11.5px;
+  font-size: 12px;
   color: color-mix(in srgb, var(--foreground) 46%, transparent);
+}
+
+/* Hover-only subtle open cue in expanded rows. */
+[data-evie-status-dock] [data-evie-dock-part="row-open-cue"] {
+  flex: none;
+  opacity: 0;
+  transform: translate(-2px, 1px);
+  color: color-mix(in srgb, var(--foreground) 48%, transparent);
+  transition:
+    opacity 140ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-evie-status-dock]
+  [data-evie-dock-part="action-row"]:hover
+  [data-evie-dock-part="row-open-cue"] {
+  opacity: 1;
+  transform: translate(0, 0);
 }
 
 /* Active work drawer: live task progress checklist + subagents + compact header Stop control. */
