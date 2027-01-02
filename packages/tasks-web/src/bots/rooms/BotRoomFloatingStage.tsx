@@ -190,11 +190,6 @@ export function BotRoomFloatingStage({
       className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center pt-2.5 select-none"
     >
       <div className="group/room-stage pointer-events-auto relative flex flex-col items-center [-webkit-app-region:no-drag]">
-        <div
-          aria-hidden
-          data-bot-stage-ambient-mist="true"
-          className="pointer-events-none absolute -inset-x-6 -top-2 bottom-2 rounded-full"
-        />
         {selection.hero ? (
           <div className="relative flex items-center justify-center">
             {selection.leftFlanker ? renderFlanker(selection.leftFlanker, "left") : null}

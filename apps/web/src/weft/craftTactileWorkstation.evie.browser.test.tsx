@@ -143,7 +143,7 @@ describe("Evie craft tactile workstation & refined sidebar (zero-mock)", () => {
     expect(window.getComputedStyle(sendBtn, "::before").content).toBe("none");
   });
 
-  it("keeps evie-craft Bot stage header strictly inside the recessed L0 well below the 22px Electron top border with zero prose overlap", async () => {
+  it("keeps evie-craft Bot stage floating inside the recessed 8px top-bordered well with zero opaque header bar or timeline compression", async () => {
     using _theme = mountEvieCraftTheme(false);
 
     await using screen = await render(
@@ -173,7 +173,7 @@ describe("Evie craft tactile workstation & refined sidebar (zero-mock)", () => {
                   data-testid="craft-bot-stage"
                   className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center pt-2.5"
                 >
-                  <div className="flex flex-col items-center">
+                  <div className="relative flex flex-col items-center">
                     <div data-testid="craft-bot-avatar" style={{ width: 58, height: 58 }}>
                       Bot
                     </div>
@@ -200,36 +200,35 @@ describe("Evie craft tactile workstation & refined sidebar (zero-mock)", () => {
     const wellCanvas = screen.getByTestId("craft-well-canvas").element() as HTMLElement;
     const botStage = screen.getByTestId("craft-bot-stage").element() as HTMLElement;
     const botAvatar = screen.getByTestId("craft-bot-avatar").element() as HTMLElement;
-    const botPill = screen.getByTestId("craft-bot-pill").element() as HTMLElement;
     const timeline = screen.getByTestId("craft-bot-timeline").element() as HTMLElement;
-    const prose = screen.getByTestId("craft-bot-prose").element() as HTMLElement;
 
     const insetRect = inset.getBoundingClientRect();
-    const dragRect = dragHeader.getBoundingClientRect();
     const canvasRect = wellCanvas.getBoundingClientRect();
     const stageRect = botStage.getBoundingClientRect();
     const avatarRect = botAvatar.getBoundingClientRect();
     const timelineRect = timeline.getBoundingClientRect();
-    const proseRect = prose.getBoundingClientRect();
 
-    // 1. Electron drag strip stays in normal flex flow at exact 22px height (top L1 housing intact).
-    expect(window.getComputedStyle(dragHeader).position).toBe("relative");
-    expect(Math.round(dragRect.height)).toBe(22);
+    // 1. Electron drag strip stays floating & transparent (no opaque 22px slab eating viewport).
+    expect(window.getComputedStyle(dragHeader).position).toBe("absolute");
+    expect(window.getComputedStyle(dragHeader).backgroundColor).toBe("rgba(0, 0, 0, 0)");
 
-    // 2. Recessed L0 well canvas begins cleanly at y = inset.top + 22 and clips overflow inside 10px corners.
-    expect(Math.round(canvasRect.top - insetRect.top)).toBe(22);
+    // 2. Recessed L0 well keeps only the uniform 8px top rim and clips overflow inside 10px corners.
+    expect(Math.round(canvasRect.top - insetRect.top)).toBe(8);
     expect(window.getComputedStyle(wellCanvas).overflow).toBe("hidden");
     expect(window.getComputedStyle(wellCanvas).borderTopLeftRadius).toBe("10px");
 
-    // 3. Bot stage header & avatar sit strictly BELOW the y = 22px top border (zero border slicing).
-    expect(window.getComputedStyle(botStage).position).toBe("relative");
-    expect(stageRect.top).toBeGreaterThanOrEqual(insetRect.top + 22);
-    expect(avatarRect.top).toBeGreaterThanOrEqual(insetRect.top + 32);
+    // 3. Bot stage floats identically to other themes (no opaque header band, no bottom divider),
+    //    while sitting strictly inside the well below the 8px top border.
+    const stageStyle = window.getComputedStyle(botStage);
+    expect(stageStyle.position).toBe("absolute");
+    expect(stageStyle.borderBottomWidth).toBe("0px");
+    expect(stageStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(stageRect.top).toBeGreaterThanOrEqual(insetRect.top + 8);
+    expect(avatarRect.top).toBeGreaterThanOrEqual(insetRect.top + 18);
 
-    // 4. Matte craft pill uses zero blur, and scrollable timeline prose starts strictly BELOW the Bot header.
-    expect(window.getComputedStyle(botPill).backdropFilter).toBe("none");
-    expect(timelineRect.top).toBeGreaterThanOrEqual(stageRect.bottom - 1);
-    expect(proseRect.top).toBeGreaterThanOrEqual(stageRect.bottom);
+    // 4. Scrollable timeline spans 100% of the recessed well height (zero viewport compression).
+    expect(Math.round(timelineRect.top)).toBe(Math.round(canvasRect.top));
+    expect(Math.round(timelineRect.height)).toBe(Math.round(canvasRect.height));
   });
 
   it("renders device headers without machine icons and pinned project folders without static PinIcon", async () => {

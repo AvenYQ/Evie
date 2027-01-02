@@ -40,8 +40,9 @@ import {
 } from "./sidebarWidthMode";
 
 // The adaptive sidebar (surface `sidebarLayout`): compact, the wrapper carries `data-sidebar-compact`
-// and `adaptiveSidebar.css` draws the same sidebar as icons from it. A drag sets that attribute
-// itself as it crosses the threshold, so nothing renders mid-drag; React state follows at commit.
+// and `adaptiveSidebar.css` draws the same sidebar as icons from it. Crossing the drag threshold
+// updates `compactStore`'s live preview so React remains the single writer of `data-sidebar-compact`
+// and `--sidebar-width`; persistence follows at commit.
 
 const SIDEBAR_COMPACT_STORAGE_KEY = "evie:sidebar-compact";
 // The `max-md` breakpoint, under which the sidebar is upstream's sheet.
@@ -158,10 +159,6 @@ function readInitialFullSidebarWidth() {
   }
 }
 
-function setCompactAttribute(wrapper: HTMLElement, compact: boolean) {
-  wrapper.setAttribute("data-sidebar-compact", String(compact));
-}
-
 const switchTimers = new WeakMap<HTMLElement, number>();
 const FALLBACK_SWITCH_DURATION_MS = 380;
 
@@ -230,10 +227,9 @@ export function useAdaptiveSidebar(viewportWidth: number) {
             const previous = drag;
             drag = moveSidebarWidthDrag(drag, pointerWidth);
             if (drag.compact !== previous.compact) {
-              setCompactAttribute(wrapper, drag.compact);
-              compactStore.setLivePreview(drag.compact);
               markSidebarSwitching(wrapper, drag.compact ? "collapsing" : "expanding");
               setSnapTransition(wrapper, true);
+              compactStore.setLivePreview(drag.compact);
             } else if (previous.holding && !drag.holding) {
               setSnapTransition(wrapper, false);
             }
@@ -243,7 +239,6 @@ export function useAdaptiveSidebar(viewportWidth: number) {
             clearSnapTransition(wrapper);
             if (!committed) {
               compactStore.setLivePreview(null);
-              setCompactAttribute(wrapper, compact);
             }
           },
         };

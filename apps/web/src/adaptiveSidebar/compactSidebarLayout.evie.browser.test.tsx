@@ -16,15 +16,17 @@ import { BotAvatar } from "@t3tools/tasks-web/bots";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
+import type { CSSProperties } from "react";
 import {
   AdaptiveSidebarToggleButton,
   setSidebarCompactForTests,
   toggleSidebarCompact,
+  useAdaptiveSidebar,
   useSidebarCompact,
 } from "./adaptiveSidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "../components/sidebar/SidebarChrome";
-import { SidebarProvider } from "../components/ui/sidebar";
+import { Sidebar, SidebarProvider, SidebarRail } from "../components/ui/sidebar";
 import { TooltipProvider } from "../components/ui/tooltip";
 
 describe("Evie compact collapsed sidebar rail layout", () => {
@@ -395,5 +397,200 @@ describe("Evie compact collapsed sidebar rail layout", () => {
     expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
     expect(collapseBtn.getAttribute("aria-pressed")).toBe("true");
     expect(collapseBtn.getAttribute("aria-label")).toBe("Toggle main sidebar");
+  });
+
+  it("keeps data-sidebar-compact and --sidebar-width in sync across repeated rail drags over the compact threshold", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      setSidebarCompactForTests(false);
+      window.localStorage.removeItem("evie:sidebar-compact");
+      window.localStorage.removeItem("t3code:thread-sidebar-width");
+    });
+    await page.viewport(1280, 800);
+    window.localStorage.removeItem("t3code:thread-sidebar-width");
+    setSidebarCompactForTests(false);
+
+    function ResizableAdaptiveSidebarHarness() {
+      const adaptive = useAdaptiveSidebar(1280);
+      if (!adaptive) return null;
+      return (
+        <SidebarProvider
+          defaultOpen
+          data-panel-animations="false"
+          data-sidebar-compact={String(adaptive.compact)}
+          style={{ "--sidebar-width": adaptive.cssWidth } as CSSProperties}
+        >
+          <Sidebar
+            side="left"
+            collapsible="offcanvas"
+            data-app-sidebar=""
+            resizable={{
+              collapseOnResize: false,
+              dragWidth: adaptive.resizable.dragWidth,
+              maxWidth: adaptive.resizable.maxWidth,
+              minWidth: adaptive.resizable.minWidth,
+              storageKey: "t3code:thread-sidebar-width",
+              onResize: adaptive.resizable.onResize,
+            }}
+          >
+            <div data-testid="sidebar-body">Body</div>
+            <SidebarRail />
+          </Sidebar>
+          <div style={{ flex: 1 }} />
+        </SidebarProvider>
+      );
+    }
+
+    await using screen = await render(<ResizableAdaptiveSidebarHarness />, { router: false });
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+    const rail = screen.container.querySelector<HTMLButtonElement>('[data-slot="sidebar-rail"]')!;
+    const container = screen.container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-container"]',
+    )!;
+
+    // Synthetic pointer events have no active browser pointer to capture.
+    rail.setPointerCapture = () => {};
+
+    const dragRail = async (
+      moves: ReadonlyArray<{
+        readonly clientX: number;
+        readonly expectCompact?: "true" | "false";
+      }>,
+      pointerId: number,
+    ) => {
+      const startX = Math.round(rail.getBoundingClientRect().left + 8);
+      await act(() => {
+        rail.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            buttons: 1,
+            clientX: startX,
+            clientY: 200,
+            pointerId,
+            pointerType: "mouse",
+          }),
+        );
+      });
+      for (const move of moves) {
+        await act(() => {
+          rail.dispatchEvent(
+            new PointerEvent("pointermove", {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              buttons: 1,
+              clientX: move.clientX,
+              clientY: 200,
+              pointerId,
+              pointerType: "mouse",
+            }),
+          );
+        });
+        if (move.expectCompact !== undefined) {
+          await expect
+            .poll(() => wrapper.getAttribute("data-sidebar-compact"))
+            .toBe(move.expectCompact);
+        }
+      }
+      const endX = moves.at(-1)?.clientX ?? startX;
+      await act(() => {
+        rail.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            buttons: 0,
+            clientX: endX,
+            clientY: 200,
+            pointerId,
+            pointerType: "mouse",
+          }),
+        );
+      });
+    };
+
+    // 1. Expanded (256px) -> drag left past 170px threshold -> commits compact (92px + data-sidebar-compact="true").
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("256px");
+    expect(Math.round(container.getBoundingClientRect().width)).toBe(256);
+
+    await dragRail([{ clientX: 210 }, { clientX: 120, expectCompact: "true" }], 11);
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("true");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("92px");
+    await expect.poll(() => Math.round(container.getBoundingClientRect().width)).toBe(92);
+
+    // 2. Compact (92px) -> drag right past 170px threshold (below 256px) -> snaps & holds restored 256px.
+    await dragRail([{ clientX: 160 }, { clientX: 220, expectCompact: "false" }], 12);
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("256px");
+    await expect.poll(() => Math.round(container.getBoundingClientRect().width)).toBe(256);
+
+    // 3. Repeated back-and-forth across the threshold within one drag, ending compact, then expanding wider.
+    await dragRail(
+      [
+        { clientX: 120, expectCompact: "true" },
+        { clientX: 240, expectCompact: "false" },
+        { clientX: 110, expectCompact: "true" },
+      ],
+      13,
+    );
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("true");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("92px");
+    await expect.poll(() => Math.round(container.getBoundingClientRect().width)).toBe(92);
+
+    await dragRail(
+      [
+        { clientX: 290, expectCompact: "false" },
+        { clientX: 120, expectCompact: "true" },
+        { clientX: 310, expectCompact: "false" },
+      ],
+      14,
+    );
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("false");
+    const widenedWidth = Math.round(
+      Number.parseFloat(wrapper.style.getPropertyValue("--sidebar-width")),
+    );
+    expect(widenedWidth).toBeGreaterThanOrEqual(295);
+    await expect.poll(() => Math.round(container.getBoundingClientRect().width)).toBe(widenedWidth);
+
+    // 4. Drag interrupted by window blur after crossing threshold keeps width & compact attribute locked together.
+    const blurStartX = Math.round(rail.getBoundingClientRect().left + 8);
+    await act(() => {
+      rail.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          clientX: blurStartX,
+          clientY: 200,
+          pointerId: 15,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    await act(() => {
+      rail.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          clientX: 110,
+          clientY: 200,
+          pointerId: 15,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    await expect.poll(() => wrapper.getAttribute("data-sidebar-compact")).toBe("true");
+    await act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(wrapper.getAttribute("data-sidebar-compact")).toBe("true");
+    expect(wrapper.style.getPropertyValue("--sidebar-width")).toBe("92px");
+    await expect.poll(() => Math.round(container.getBoundingClientRect().width)).toBe(92);
   });
 });

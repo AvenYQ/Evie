@@ -276,11 +276,6 @@ export function BotChatStageView({
     >
       <div className="pointer-events-auto relative flex flex-col items-center [-webkit-app-region:no-drag]">
         <div
-          aria-hidden
-          data-bot-stage-ambient-mist="true"
-          className="pointer-events-none absolute -inset-x-5 -top-2 bottom-2 rounded-full"
-        />
-        <div
           className="relative flex items-center justify-center drop-shadow-[0_3px_8px_rgba(15,23,42,0.12)]"
           style={{ width: clampedSize, height: clampedSize }}
         >

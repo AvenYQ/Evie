@@ -1054,6 +1054,8 @@ describe("Evie Bot Rooms GrokBot-grade redesign (Chromium browser verification)"
     expect(floatingStage.element().getAttribute("data-bot-room-stage-visible-count")).toBe("3");
     expect(floatingStage.element().getAttribute("data-bot-room-stage-hero")).toBe(botOwl.agent.id);
     expect(floatingStage.element().querySelectorAll("[data-bot-room-stage-avatar]").length).toBe(3);
+    // No opaque background-tinted radial mist halo behind floating avatars (prevents dark rings over light content).
+    expect(floatingStage.element().querySelector("[data-bot-stage-ambient-mist]")).toBeNull();
 
     // Frosted room name capsule carries room title, member count, live dot, and interactive chevron.
     const capsule = screen.getByTestId("bot-room-header-pill");

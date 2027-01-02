@@ -717,8 +717,8 @@ function SidebarRail({
         commitSidebarWidth(wrapper, options, customDrag ? width : finalWidth);
         if (collapsePending) setOpen(false);
       },
-      cleanup() {
-        if (customDrag && !customDragEnded) {
+      cleanup(committed) {
+        if (!committed && customDrag && !customDragEnded) {
           customDragEnded = true;
           customDrag.end(false);
         }
